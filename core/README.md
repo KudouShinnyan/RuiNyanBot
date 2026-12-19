@@ -23,6 +23,7 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | `wos_bear.py` | 熊坑配比计算（盾:矛:射） |
 | `wos_events.py` | 寒霜/无尽活动日历 |
 | `wos_furnace.py` | 熔炉材料估算 |
+| `diss.md` | 怼人（专属功能）配置与口径说明，触发判断属上层逻辑不在核心内，模板见 `examples/diss_config.example.json` |
 
 设计口径：本地已有的直接发；本地没有的先查对应来源，查到就发
 并补进本地，下次秒回；实在查不到才说查过了没有。指令说明与

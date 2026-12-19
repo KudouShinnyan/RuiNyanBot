@@ -9,6 +9,7 @@
 data/*_state.json
 data/codes_state.json
 data/codes_routing.json
+data/diss_config.json
 data/eat_state.json
 data/genshin/
 data/starrail/
