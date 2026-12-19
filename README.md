@@ -450,6 +450,13 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 
 </details>
 
+## 一起做
+
+自己加了功能想合进来，欢迎提 Pull Request：Fork 本仓、
+开分支、脱敏并原样实测示例，再向 `main` 提 PR，维护者
+审核后合并。细则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+提交入口只有 GitHub，Gitee 同名仓是同步镜像。
+
 ## 许可证
 
 MIT，见 [LICENSE](LICENSE)。署名 KudouShinnyan。
