@@ -17,6 +17,13 @@
 图库发送等）属于部署方的上层逻辑，不在本仓内；智能体模式下
 通常由 agent 按口径文件自行实现，非智能体模式需自己接。
 
+> **现状（如实标注）**：秒回核心能直接跑（下方示例指令实测过）；
+> QQ官方 / Telegram / Discord 适配器是最小骨架，只做指令转发，
+> 接真实平台要自己补一截（图片发送、主动发言、群管等）；
+> OneBot / NoneBot / Webhook 转发适配器可直接用。大批玩法插件
+> （batch 玩法群、三桥本体）与私人状态交织较深，尚未开源化，
+> 完整版在路上，分批推进中。
+
 ## 功能一览
 
 核心指令（`/`、`#` 前缀或直接发指令词都可以）：
@@ -107,25 +114,191 @@ id 等）：运势种子、签到记账、抽卡垫抽都按它记，改昵称�
 
 ## 各平台接入
 
-每个适配器目录有自己的 README 与 `config.example.json`
-（复制为 `config.json` 改占位符；真凭证不要提交进仓库）。
-
-| 平台 | 目录 | 说明 |
-|---|---|---|
-| QQ 官方机器人 | `adapters/qq-official/` | webhook 回调 + HTTP API 骨架（纯标准库） |
-| Telegram | `adapters/telegram/` | Bot API 长轮询骨架（纯标准库） |
-| Discord | `adapters/discord/` | discord.py 骨架（需打开 Message Content Intent） |
-| OneBot | `adapters/onebot/` | go-cqhttp/NapCat/Gensokyo：`http/` 上报或长轮询，`ws/` 正向 WebSocket |
-| NoneBot2 | `adapters/nonebot/` | 插件形态，放进插件目录即可 |
-| 通用 Webhook | `adapters/webhook/` | 任意能发 HTTP POST JSON 的系统，字段映射可配 |
-
 共同逻辑：提取纯文本（剥 @机器人 与平台标记）→ 只转发 `/`、`#`
 指令或配置的关键词 → 调核心 → 发回文本/图片。其余消息放行给
-你的聊天逻辑，避免劫持闲聊。QQ/TG/DC 三个是最小骨架（只做指令
-转发，未含 AI 对话、主动推送、群管、语音等上层功能），
-OneBot/NoneBot/Webhook 为可直接用的转发适配器。
+你的聊天逻辑，避免劫持闲聊。每个适配器目录有自己的 README 与
+`config.example.json`（复制为 `config.json` 改占位符；真凭证不要
+提交进仓库，config.json 已被 .gitignore 挡住）。
 
-## 配置说明
+先看模式对照，选对再点开对应平台照步骤做：
+
+| 平台 | 模式 | 支持情况 |
+|---|---|---|
+| go-cqhttp | HTTP 上报 | ✅ 支持，推荐（通用） |
+| go-cqhttp | get_updates 长轮询 | ✅ 支持，go-cqhttp 专有，不用公网地址 |
+| go-cqhttp | 正向 WebSocket | ✅ 支持（`adapters/onebot/ws/`） |
+| go-cqhttp | 反向 WebSocket | ❌ 暂不支持（适配器未做，欢迎 PR） |
+| NapCat / Gensokyo | 正向 WebSocket | ✅ 支持，推荐 |
+| NapCat / Gensokyo | HTTP 上报 | ✅ 支持 |
+| QQ 官方机器人 | webhook 回调 | ⚠️ 最小骨架，需公网 HTTPS 回调地址 |
+| QQ 官方机器人 | WebSocket 网关 | ⚠️ 未内置，需自己换收事件段 |
+| Telegram | 长轮询（getUpdates） | ⚠️ 最小骨架，不用公网 |
+| Discord | 网关（discord.py） | ⚠️ 最小骨架，需开 Message Content Intent |
+| NoneBot2 | 插件形态 | ✅ 可直接用 |
+| 通用系统 | Webhook POST JSON | ✅ 可直接用 |
+
+<details>
+<summary><b>go-cqhttp / NapCat / Gensokyo（OneBot v11）</b></summary>
+
+模式 A：HTTP 上报（推荐，通用）
+
+1. 先把 go-cqhttp / NapCat 跑起来，记下它的 HTTP API 地址
+   （如 `http://127.0.0.1:5700`）和 access_token。
+   预期：浏览器或 curl 访问该地址有响应。
+2. 配置适配器：
+   ```bash
+   cd adapters/onebot/http
+   cp config.example.json config.json
+   # 改 config.json：api_base 填上一步地址，access_token 填令牌
+   ```
+3. 启动适配器：`python3 forward_onebot.py`
+   预期：终端打印监听地址（默认 `127.0.0.1:5701`），不报错退出。
+4. 在 go-cqhttp / NapCat 配置里把 HTTP 上报（post）地址指到
+   `http://127.0.0.1:5701/`，重启 OneBot 实现。
+5. 群里发 `/菜单`。预期：机器人回菜单文本；发 `/材料 芙宁娜`
+   回材料。没反应看 FAQ「指令没反应」。
+
+模式 B：get_updates 长轮询（仅 go-cqhttp，NapCat/Gensokyo 无此接口）
+
+1. 同模式 A 第 1、2 步配好 `api_base` / `access_token`。
+2. 启动：`python3 forward_onebot.py --poll`
+   预期：不用配上报地址，适配器主动拉事件。
+3. 群里发 `/菜单` 验证，同上。
+
+模式 C：正向 WebSocket（NapCat / Gensokyo 推荐，go-cqhttp 也可）
+
+1. 在 NapCat / Gensokyo 里开正向 WS 服务，记下地址
+   （如 `ws://127.0.0.1:3001`）和 access_token。
+2. 配置并启动：
+   ```bash
+   cd adapters/onebot/ws
+   cp config.example.json config.json
+   # 改 config.json：ws_url、access_token
+   python3 forward_onebot_ws.py
+   ```
+   预期：连接成功，断线会自动重连。
+3. 群里发 `/菜单` 验证。
+
+反向 WebSocket：暂不支持。你的 OneBot 实现只能反向 WS 时，
+改用上面任一模式，或自己补一个 WS 服务端转发（逻辑同正向版）。
+
+回复带图时用 CQ 图片码 `file://` 发送，OneBot 进程需能读到该路径。
+细节见 `adapters/onebot/` 各子目录 README。
+
+</details>
+
+<details>
+<summary><b>QQ 官方机器人（webhook 回调，最小骨架）</b></summary>
+
+1. 去 [q.qq.com](https://q.qq.com) 建机器人应用，拿到 AppID /
+   AppSecret，开通群聊场景。预期：开放平台能看到应用。
+2. 配置适配器：
+   ```bash
+   cd adapters/qq-official
+   cp config.example.json config.json
+   # 改 config.json：app_id、app_secret
+   # 或设环境变量 QQ_BOT_APP_ID / QQ_BOT_APP_SECRET
+   ```
+3. 启动：`python3 forward_qq_official.py`
+   预期：监听 `127.0.0.1:5703`。
+4. 把监听端口用反向代理/隧道暴露成公网 HTTPS，填到开放平台的
+   回调地址并通过验证。预期：平台回调验证通过。
+   不想暴露端口的改走官方 WebSocket 网关：事件结构相同，
+   把收事件那段换掉即可，骨架未内置，需自己补。
+5. 群里 @机器人 发 `/菜单`。预期：被动回复菜单文本。
+   没反应看 FAQ「指令没反应」。
+
+骨架限制：只发文字（带图需先走官方文件上传接口拿 media，
+骨架未做）；主动发言、群管、获取全部消息不在骨架内；
+回调签名校验只留 TODO，生产部署前对照
+[官方文档](https://bot.q.qq.com/wiki/)补齐。
+官方给的是 openid 不是真 QQ 号，骨架拿 member_openid 当稳定身份。
+
+</details>
+
+<details>
+<summary><b>Telegram（长轮询，最小骨架）</b></summary>
+
+1. 在 Telegram 找 @BotFather 建机器人，拿到 bot token。
+   群里要收到普通消息，在 BotFather 关掉 Group Privacy；
+   只用指令触发则不用关。
+2. 配置并启动：
+   ```bash
+   cd adapters/telegram
+   cp config.example.json config.json
+   # 改 config.json：bot_token，或设环境变量 TELEGRAM_BOT_TOKEN
+   python3 forward_telegram.py
+   ```
+   预期：长轮询启动，不用公网地址。
+3. 把机器人拉进群，发 `/菜单`。预期：回菜单文本。
+   没反应看 FAQ「指令没反应」。
+
+骨架限制：回复带图时只发文字提示文件路径，真发图需按 Bot API
+sendPhoto multipart 自己补；AI 对话、按钮菜单、主动推送不在骨架内。
+
+</details>
+
+<details>
+<summary><b>Discord（网关，最小骨架）</b></summary>
+
+1. 在 Discord 开发者后台建应用/机器人，拿到 bot token，
+   打开 **Message Content Intent**（不开读不到消息文本），
+   用 OAuth2 URL 把机器人邀进服务器。
+   预期：机器人出现在服务器成员列表。
+2. 装依赖并启动：
+   ```bash
+   pip install discord.py
+   cd adapters/discord
+   cp config.example.json config.json
+   # 改 config.json：bot_token，或设环境变量 DISCORD_BOT_TOKEN
+   python3 forward_discord.py
+   ```
+   预期：机器人上线。
+3. 频道里发 `/菜单`。预期：回菜单文本/图片。
+   没反应看 FAQ「指令没反应」。
+
+骨架限制：AI 对话、原生斜杠命令、按钮菜单、主动推送不在骨架内。
+
+</details>
+
+<details>
+<summary><b>NoneBot2（插件形态）</b></summary>
+
+1. 把 `adapters/nonebot/ruimiao_nonebot.py` 放进 NoneBot 项目
+   插件目录（如 `src/plugins/`），确保能被 load_plugin 加载。
+2. .env 配置核心路径（本目录留在包里时可不配）：
+   ```ini
+   RUIMIAO_CORE=/path/to/RuiNyanBot/core/ruimiao_plugin.py
+   RUIMIAO_KEYWORDS=运势,签到,菜单
+   ```
+3. 启动 NoneBot，群里发 `/运势`。预期：回运势文本。
+
+</details>
+
+<details>
+<summary><b>通用 Webhook</b></summary>
+
+1. 配置并启动：
+   ```bash
+   cd adapters/webhook
+   cp config.example.json config.json
+   python3 forward_webhook.py
+   ```
+   预期：监听 `127.0.0.1:5702`。
+2. POST JSON 验证：
+   ```bash
+   curl -X POST http://127.0.0.1:5702/ -H 'Content-Type: application/json' \
+     -d '{"text":"/运势","name":"昵称","user_id":"123","group":"群名"}'
+   ```
+   预期：响应回复 JSON `{ok,text,image_path?}`；请求带
+   `reply_url` 时还会把回复 POST 回去。
+
+字段映射、secret 校验见 `adapters/webhook/README.md`。
+
+</details>
+
+<details>
+<summary><b>配置说明</b></summary>
 
 核心本身无配置文件，靠参数与数据文件工作；可调项：
 
@@ -137,6 +310,8 @@ OneBot/NoneBot/Webhook 为可直接用的转发适配器。
   开坑时刻（ISO8601 UTC），活动日历才能推算下个熊坑；留空不推算。
 - 适配器配置：各目录 `config.example.json`，字段说明见各自 README；
   凭证也可用环境变量注入（各 README 有写）。
+
+</details>
 
 ## 数据更新
 
@@ -174,6 +349,16 @@ OneBot/NoneBot/Webhook 为可直接用的转发适配器。
 
 ## FAQ
 
+<details>
+<summary>点开看常见问题</summary>
+
+**指令没反应？**
+先单独跑核心验证（快速开始的单次调用），核心有输出再查适配器：
+凭证填对没、批准群/白名单是不是把群挡了、平台侧开关
+（QQ 回调验证、TG Group Privacy、Discord Message Content
+Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
+配置的关键词，普通闲聊不会触发。
+
 **为什么指令要本地数据，不能现查 Wiki？**
 秒回要快且稳：本地填表是毫秒级，现抓网页慢且容易被限流/改版
 打挂。本地缺失时会自动查 Wiki 补齐并存回，之后就是秒回。
@@ -200,7 +385,12 @@ OneBot/NoneBot/Webhook 为可直接用的转发适配器。
 核心用了 `fcntl` 文件锁，Windows 需去掉 economy/gacha/soup 里的
 锁代码（单进程跑无影响）；其余标准库部分可直接跑。
 
+</details>
+
 ## 复刻来源
+
+<details>
+<summary>点开看复刻来源与数据来源</summary>
 
 锐喵的玩法大量参考了经典群机器人生态，**只参考逻辑与玩法规则，
 不搬运任何项目代码**；实现均为本仓自写，概率模型、状态与冷却
@@ -223,6 +413,8 @@ OneBot/NoneBot/Webhook 为可直接用的转发适配器。
 实现使用 Whiteout Stats API（本仓核心未含该查询）；活动/熔炉
 数据来自社区 Wiki 与工具站多源核实，来源链接写在数据文件内。
 游戏名称、角色与素材版权归各自权利方所有，本仓仅作学习交流。
+
+</details>
 
 ## 许可证
 
