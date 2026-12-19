@@ -45,6 +45,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -86,7 +87,38 @@ GUARD_PRICE, GUARD_SECONDS = 200, 86400
 CRIT_RATE, MUTE_CAP = 8, 300
 
 
+
+def _bidi_close(text):
+    """昵称含未闭合方向隔离符时在整句末尾补闭合符(U+2069)。"""
+    if not isinstance(text, str):
+        return text
+    opens = sum(text.count(c) for c in "\u2066\u2067\u2068")
+    closes = text.count("\u2069")
+    return text + "\u2069" * max(0, opens - closes)
+
+
+def append_sentence(text, hint):
+    """追加提示句: 插到隔离符闭合符(U+2069)之前并保证句末标点。
+    提示直接拼在闭合符后, 前一句的句号会被渲染吞掉
+    (如「禁言38秒对方多半是管理员…」少句号)。桥接层执行
+    mute action 失败后往 text 后追加提示时也应这样拼。"""
+    if not text:
+        return hint
+    if not hint:
+        return text
+    m = re.match(r"^(.*?)([\u2069\s]*)$", str(text), re.S)
+    base, tail = m.group(1), m.group(2)
+    tail = "".join(c for c in tail if c == "\u2069") if "\u2069" in tail else ""
+    if not re.search(r"[。！？.!?）)】」』]$", base):
+        base += "。"
+    return base + hint + tail
+
 def emit(obj):
+    if isinstance(obj, dict):
+        obj = dict(obj)
+        for k in ("text", "error"):
+            if isinstance(obj.get(k), str):
+                obj[k] = _bidi_close(obj[k])
     print(json.dumps(obj, ensure_ascii=False))
     sys.exit(0)
 
@@ -500,8 +532,8 @@ def brick_cmd(cmd, ctx, arg):
         caught = (f"偷砖被发现，{tname}顺手" if verb == "偷"
                   else f"抢砖没抢过，{tname}反手")
         return done({"ok": True,
-                     "text": f"🧱 {name}{caught}一记【{strongest}】敲回来，"
-                             f"{name}{mute_text(secs)}。{hint}",
+                     "text": append_sentence(f"🧱 {name}{caught}一记【{strongest}】敲回来，"
+                             f"{name}{mute_text(secs)}。", hint),
                      "action": mute_action(
                          {"uid": uid, "raw_id": ctx.get("raw_id"), "name": name},
                          secs)})
@@ -544,14 +576,14 @@ def brick_cmd(cmd, ctx, arg):
         crit = r.random() * 100 < CRIT_RATE
         secs = min(dur * 2 if crit else dur, MUTE_CAP)
         return done({"ok": True,
-                     "text": f"{'💥暴击！' if crit else ''}{name}的{brick[1]}"
-                             f"【{brick[0]}】敲晕了{tname}，{mute_text(secs)}。{hint}",
+                     "text": append_sentence(f"{'💥暴击！' if crit else ''}{name}的{brick[1]}"
+                             f"【{brick[0]}】敲晕了{tname}，{mute_text(secs)}。", hint),
                      "action": mute_action(target, secs)})
     if roll < brick[3] + brick[4]:
         secs = max(5, dur // 2)
         return done({"ok": True,
-                     "text": f"😵失手了！{brick[0]}反弹回来，{name}自己被敲晕，"
-                             f"{mute_text(secs)}。{hint}",
+                     "text": append_sentence(f"😵失手了！{brick[0]}反弹回来，{name}自己被敲晕，"
+                             f"{mute_text(secs)}。", hint),
                      "action": mute_action(
                          {"uid": uid, "raw_id": ctx.get("raw_id"), "name": name},
                          secs)})
@@ -589,8 +621,8 @@ def brick_step(ctx):
     verb = f"禁言{fmt_dur(secs)}" if mute_ok else f"本来要禁言{fmt_dur(secs)}"
     hint = "" if mute_ok else "（当前平台/权限不支持真禁言，只记时长）"
     return {"ok": True,
-            "text": f"🕳️ {ctx['name']}踩中了{brec['by_name']}埋的"
-                    f"{brick[1]}【{brick[0]}】，被敲晕{verb}。{hint}",
+            "text": append_sentence(f"🕳️ {ctx['name']}踩中了{brec['by_name']}埋的"
+                    f"{brick[1]}【{brick[0]}】，被敲晕{verb}。", hint),
             "action": {"type": "mute", "target_uid": ctx["uid"],
                        "target_raw_id": ctx.get("raw_id") or ctx["uid"],
                        "target_name": ctx["name"], "secs": secs}}

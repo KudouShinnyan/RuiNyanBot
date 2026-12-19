@@ -159,6 +159,7 @@ python3 core/ruimiao_plugin.py "/闷砖" --name 阿明 --user-id u1 --group g1
 - 返回的 `action`：`{"type":"mute","target_uid":...,
   "target_raw_id":...,"target_name":...,"secs":...}`，
   桥接层负责真禁言；赎身/解禁等玩法不在本实现内。
+- 桥接层执行 mute 失败后往 `text` 后追加提示（如「对方多半是管理员/群主，禁言不了，只能口头敲晕。」）时注意断句：昵称含未闭合方向隔离符时 `text` 末尾带闭合符 U+2069，提示要插到闭合符之前并保证前文以句号收尾，直接拼在闭合符后前一句句号会被渲染吞掉（「禁言38秒对方…」）。`core/brick.py` 的 `append_sentence(text, hint)` 就是这个拼法，可照抄。
 
 埋砖踩中检查是内部接口，不走指令分发，桥接层在群里每条
 普通发言时调用（常驻模式发 `{"text":"__brick_step__",...}`，
