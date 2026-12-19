@@ -220,3 +220,7 @@ OneBot/NoneBot/Webhook 为可直接用的转发适配器。
 ## 许可证
 
 MIT，见 [LICENSE](LICENSE)。署名 KudouShinnyan。
+
+## 支持作者
+
+觉得有用可以请作者喝杯奶茶，不强求：[爱发电](https://afdian.com/a/RuiNyan)
