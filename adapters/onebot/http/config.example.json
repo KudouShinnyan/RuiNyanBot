@@ -1,0 +1,11 @@
+{
+  "api_base": "http://127.0.0.1:5700",
+  "access_token": "",
+  "listen_host": "127.0.0.1",
+  "listen_port": 5701,
+  "self_id": "",
+  "group_whitelist": [],
+  "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
+  "trigger_prefix": "/",
+  "core_path": ""
+}

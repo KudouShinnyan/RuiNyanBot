@@ -1,0 +1,10 @@
+{
+  "listen_host": "127.0.0.1",
+  "listen_port": 5702,
+  "secret": "",
+  "field_map": {"text": "text", "name": "name", "user_id": "user_id", "group": "group", "reply_url": "reply_url"},
+  "default_reply_url": "",
+  "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
+  "trigger_prefix": "/",
+  "core_path": ""
+}

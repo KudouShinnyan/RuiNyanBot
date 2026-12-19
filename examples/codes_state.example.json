@@ -1,0 +1,1 @@
+{"_comment":"复制为 data/codes_state.json 后按此格式填兑换码；status 用 active 或 pushed，last_seen_at 是 Unix 时间戳，超过 7 天未更新的码不再展示。","pushed":{"example-genshin-1":{"code_raw":"EXAMPLECODE1","expiry":"2099-12-31","game":"genshin","last_seen_at":0,"status":"active"},"example-hanshuang-1":{"code_raw":"EXAMPLECODE2","expiry":null,"game":"hanshuang","last_seen_at":0,"status":"active"}}}

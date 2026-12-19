@@ -1,0 +1,1 @@
+{"_comment":"复制为 data/codes_routing.json；按群指定 /兑换码 默认回哪几款游戏。group_id 填你平台的群标识（QQ 官方是 group_openid，OneBot 是群号）。","groups":[{"games":["genshin","starrail"],"group_id":"YOUR_GROUP_ID"},{"games":["hanshuang","wujin"],"group_id":"YOUR_OTHER_GROUP_ID"}]}

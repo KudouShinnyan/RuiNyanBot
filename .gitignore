@@ -1,0 +1,31 @@
+# 凭证与本地配置（复制 config.example.json 改的都不要提交）
+**/config.json
+.env
+*.token
+*secret*
+*credential*
+
+# 运行时状态（首次运行自动创建，含用户数据，不要提交）
+data/*_state.json
+data/codes_state.json
+data/codes_routing.json
+data/eat_state.json
+data/genshin/
+data/starrail/
+data/fun/
+*.lock
+*.tmp.*
+
+# 图片/媒体二进制（图库与熊坑图自备，见 data/gallery/README.md）
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.mp3
+*.mp4
+*.xlsx
+*.zip
+
+__pycache__/
+*.pyc

@@ -1,0 +1,5 @@
+{
+  "_comment": "NoneBot 用 .env 配置，此文件仅作说明",
+  "RUIMIAO_CORE": "/path/to/RuiNyanBot/core/ruimiao_plugin.py",
+  "RUIMIAO_KEYWORDS": "运势,签到,菜单,海龟汤,抽卡"
+}
