@@ -20,6 +20,8 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | `genshin_panel.py` / `starrail_panel.py` | UID 展柜面板与卡图（Enka 公开数据） |
 | `codes_latest.py` | 读本地兑换码状态文件（巡检/推送不在本仓） |
 | `soup.py` | 海龟汤开局/提示/揭晓（提问判断需上层 AI 或人工主持） |
+| `brick.py` | 闷砖完整玩法：抽/敲/送/偷/抢/合成/埋/我的闷砖/护砖符，返回 mute action 由桥接层执行真禁言 |
+| `brick.md` | 闷砖完整规则、数值表、文案口径与接入方式（mentions / mute_supported / 埋砖踩中检查） |
 | `wos_bear.py` | 熊坑配比计算（盾:矛:射） |
 | `wos_events.py` | 寒霜/无尽活动日历 |
 | `wos_furnace.py` | 熔炉材料估算 |
@@ -29,4 +31,4 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 并补进本地，下次秒回；实在查不到才说查过了没有。指令说明与
 实际返回保持一致，示例指令必须原样可跑。
 
-注：`economy.py` 的 `adjust` 子命令与 `--rule-break` 是给上层桥接的内部接口（结算发奖、指定用户玩法），只能本地命令行调用，不要把群消息文本直接透传成这些参数。
+注：`economy.py` 的 `adjust` 子命令与 `--rule-break` 是给上层桥接的内部接口（结算发奖、指定用户玩法），只能本地命令行调用，不要把群消息文本直接透传成这些参数。`brick.py` 的 `--rule-break` 与 `step`（埋砖踩中检查）同理，见 `brick.md`。

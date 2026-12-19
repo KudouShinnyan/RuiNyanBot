@@ -6,7 +6,8 @@
 常驻模式（接 OneBot/go-cqhttp/其他框架）:
   python3 core/ruimiao_plugin.py --serve
   stdin 逐行 JSON: {"text":"/运势","name":"昵称","user_id":"123","group":"群名"}
-  stdout 逐行 JSON: {"ok":true,"text":"..."}（可能带 image_path）
+  stdout 逐行 JSON: {"ok":true,"text":"..."}（可能带 image_path / action）
+  闷砖指令另认 mentions / prev_speakers / mute_supported 字段，见 core/brick.md
 
 --user-id 请传稳定身份（QQ号/openid哈希等），改名不重抽、记账不串号；
 不传则退化为用昵称。状态文件写在仓库根 data/ 下，首次运行自动创建。
@@ -23,7 +24,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 MENU = (
     "🐱 锐喵功能菜单\n"
     "🎮 游戏：/面板 UID [角色]、/面板 星铁 UID、/材料 [角色名]、/攻略 角色名、/兑换码 [游戏]\n"
-    "🎲 娱乐：/运势 /吃什么 /塔罗 [问题] /算卦 [问题] /海龟汤 /抽卡 [角色名]\n"
+    "🎲 娱乐：/运势 /吃什么 /塔罗 [问题] /算卦 [问题] /海龟汤 /抽卡 [角色名] /闷砖\n"
     "💰 经济：/签到 /余额 /打工 /排行 /轮盘 金额 /21点 金额\n"
     "🐻 寒霜/无尽：/熊坑 [单熊坑|双熊坑]、/熔炉 起 止、/活动\n"
     "不加斜杠直接发指令词也可以，比如「运势」；# 前缀同样认，如 #签到。"
@@ -61,7 +62,12 @@ def seed_id(user_id, name):
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
-def handle(text, name="群友", user_id=None, group=None):
+BRICK_CMDS = ("闷砖", "抽闷砖", "敲闷砖", "送闷砖", "偷闷砖", "抢闷砖",
+              "合成闷砖", "埋闷砖", "我的闷砖", "护砖符", "买护砖符")
+
+
+def handle(text, name="群友", user_id=None, group=None, mentions=None,
+           prev_speakers=None, mute_supported=False, raw_id=None):
     text = (text or "").strip().replace("／", "/")
     if text[:1] in ("/", "#"):
         text = text[1:].strip()
@@ -170,6 +176,38 @@ def handle(text, name="群友", user_id=None, group=None):
         return run_text_script("wos_furnace.py", ["--from", bits[0], "--to", bits[1]])
     if cmd in ("活动", "活动日历"):
         return run_text_script("wos_events.py", ["today"])
+    brick_cmd = cmd.replace("萌砖", "闷砖")
+    if brick_cmd in BRICK_CMDS:
+        args = [brick_cmd, "--name", name, "--uid", sid, "--arg", arg]
+        if group:
+            args += ["--group", str(group)]
+        if mentions:
+            # mentions 的 uid 同样哈希成稳定身份，与 economy 记账一致；
+            # raw_id 原样透传给桥接层执行禁言
+            people = [dict(m, uid=seed_id(m.get("uid"), m.get("name")))
+                      for m in mentions if isinstance(m, dict) and m.get("uid")]
+            args += ["--mentions-json", json.dumps(people, ensure_ascii=False)]
+        if prev_speakers:
+            people = [dict(m, uid=seed_id(m.get("uid"), m.get("name")))
+                      for m in prev_speakers
+                      if isinstance(m, dict) and m.get("uid")]
+            args += ["--prev-json", json.dumps(people, ensure_ascii=False)]
+        if raw_id:
+            args += ["--raw-id", str(raw_id)]
+        if mute_supported:
+            args.append("--mute-supported")
+        return run_script("brick.py", args)
+    if text == "__brick_step__":
+        # 埋砖踩中检查（内部接口）：桥接层在群里每条普通发言时调用，
+        # 返回空 text 不要发消息。见 core/brick.md。
+        args = ["step", "--name", name, "--uid", sid]
+        if group:
+            args += ["--group", str(group)]
+        if raw_id:
+            args += ["--raw-id", str(raw_id)]
+        if mute_supported:
+            args.append("--mute-supported")
+        return run_script("brick.py", args)
     return {"ok": False, "error": f"没这个指令「{cmd}」，发 /菜单 看全部功能"}
 
 
@@ -181,7 +219,11 @@ def serve():
         try:
             req = json.loads(line)
             resp = handle(req.get("text", ""), req.get("name") or "群友",
-                          req.get("user_id"), req.get("group"))
+                          req.get("user_id"), req.get("group"),
+                          mentions=req.get("mentions"),
+                          prev_speakers=req.get("prev_speakers"),
+                          mute_supported=bool(req.get("mute_supported")),
+                          raw_id=req.get("raw_id"))
         except Exception as e:
             resp = {"ok": False, "error": str(e)}
         print(json.dumps(resp, ensure_ascii=False), flush=True)
@@ -193,13 +235,28 @@ def main():
     ap.add_argument("--name", default="群友")
     ap.add_argument("--user-id", default=None)
     ap.add_argument("--group", default=None)
+    ap.add_argument("--target-id", default=None,
+                    help="闷砖目标稳定身份（等价 mentions 里一个人）")
+    ap.add_argument("--target-name", default="群友")
+    ap.add_argument("--prev-id", default=None,
+                    help="上一位发言者稳定身份（不 @ 敲楼上）")
+    ap.add_argument("--prev-name", default="群友")
+    ap.add_argument("--mute-supported", action="store_true",
+                    help="桥接层能执行 mute action 时才传")
     ap.add_argument("--serve", action="store_true",
                     help="stdin/stdout 逐行 JSON 常驻模式")
     a = ap.parse_args()
     if a.serve:
         serve()
         return
-    print(json.dumps(handle(a.text, a.name, a.user_id, a.group),
+    mentions = ([{"uid": a.target_id, "name": a.target_name,
+                  "raw_id": a.target_id}] if a.target_id else None)
+    prev = ([{"uid": a.prev_id, "name": a.prev_name,
+              "raw_id": a.prev_id}] if a.prev_id else None)
+    print(json.dumps(handle(a.text, a.name, a.user_id, a.group,
+                            mentions=mentions, prev_speakers=prev,
+                            mute_supported=a.mute_supported,
+                            raw_id=a.user_id),
                      ensure_ascii=False))
 
 

@@ -21,8 +21,9 @@
 > QQ官方 / Telegram / Discord 适配器是最小骨架，只做指令转发，
 > 接真实平台要自己补一截（图片发送、主动发言、群管等）；
 > OneBot / NoneBot / Webhook 转发适配器可直接用。大批玩法插件
-> （batch 玩法群、三桥本体）与私人状态交织较深，尚未开源化，
-> 完整版在路上，分批推进中。
+> （batch 玩法群、三桥本体）与私人状态交织较深，尚未全部开源化，
+> 完整版在路上，分批推进中；闷砖已先行完整开源（规则 + 实现，
+> 见功能表与 [`core/brick.md`](core/brick.md)）。
 
 ## 功能一览
 
@@ -42,6 +43,7 @@
 | `/签到` `/余额` `/打工` `/排行` | 金币经济：连签加成、里程碑、打工冷却与事件分档 | ✅ | ✅ |
 | `/轮盘 金额`、`/21点 金额` | 小游戏（公平赔率，每日额度） | ✅ | ✅ |
 | `/抽卡 [角色名]`、`/抽卡 重置` | 模拟十连，按人记垫抽/大小保底 | ✅ | ✅ |
+| `/闷砖` `/抽闷砖` `/敲闷砖 @群友` `/送闷砖` `/偷闷砖` `/抢闷砖` `/合成闷砖` `/埋闷砖` `/我的闷砖` `/护砖符` | 闷砖完整玩法：7 档砖、敲人禁言、偷抢反噬、合成、埋砖、护砖符，完整规则见 [`core/brick.md`](core/brick.md)（敲/送/偷/抢需适配器传 @ 目标，真禁言需桥接层执行 mute action） | ✅ | ✅ |
 | `/熊坑 [单熊坑\|双熊坑] [日文\|英文]` | 熊坑布局图（素材自备，见 data/bear_layout/） |
 | `/熔炉 起 止` | 熔炉材料估算，如 `/熔炉 25 30`、`/熔炉 FC1 FC5` | ✅ | ✅ |
 | `/活动` | 寒霜/无尽活动日历 | ✅ | ✅ |
@@ -104,7 +106,7 @@
 ### 核心验证（两条路线通用）
 
 环境：Python 3.10+（用了 `zoneinfo`、`fcntl`；Windows 无 fcntl
-需自行去掉 economy/gacha/soup 里的文件锁）。面板卡图渲染需要
+需自行去掉 economy/gacha/soup/brick 里的文件锁）。面板卡图渲染需要
 Pillow（`pip install Pillow`），其余纯标准库。
 
 ```bash
@@ -114,6 +116,9 @@ git clone <本仓地址> RuiNyanBot && cd RuiNyanBot
 python3 core/ruimiao_plugin.py "/菜单" --name 昵称 --user-id 123456
 python3 core/ruimiao_plugin.py "/材料 芙宁娜" --name 昵称 --user-id 123456
 python3 core/ruimiao_plugin.py "#签到" --name 昵称 --user-id 123456
+python3 core/ruimiao_plugin.py "/抽闷砖" --name 阿明 --user-id u1 --group g1
+python3 core/ruimiao_plugin.py "/我的闷砖" --name 阿明 --user-id u1 --group g1
+python3 core/ruimiao_plugin.py "/敲闷砖" --name 阿明 --user-id u1 --group g1 --target-id u2 --target-name 阿珍
 
 # 常驻模式（接框架推荐），stdin/stdout 逐行 JSON
 python3 core/ruimiao_plugin.py --serve
@@ -318,8 +323,8 @@ sendPhoto multipart 自己补；AI 对话、按钮菜单、主动推送不在骨
 
 核心本身无配置文件，靠参数与数据文件工作；可调项：
 
-- 环境变量 `ECONOMY_STATE_PATH` / `GACHA_STATE_PATH`：金币/抽卡
-  状态文件位置（默认 `data/` 下）。
+- 环境变量 `ECONOMY_STATE_PATH` / `GACHA_STATE_PATH` /
+  `BRICK_STATE_PATH`：金币/抽卡/闷砖状态文件位置（默认 `data/` 下）。
 - `data/codes_state.json` / `data/codes_routing.json`：兑换码
   状态与按群路由，格式见 `examples/`。核心只读展示，码源自备。
 - `data/wos_events.json` 的 `bear_anchor_utc`：填联盟上一次熊坑
@@ -354,7 +359,9 @@ sendPhoto multipart 自己补；AI 对话、按钮菜单、主动推送不在骨
   菜单文案在同文件 `MENU` 常量，改完记得同步指令说明与实际返回。
 - **改文案/玩法数值**：运势、塔罗、吃什么等内容池在 `fun.py` /
   `fun2.py`；经济数值（签到奖励、打工收益、赔率）在 `economy.py`；
-  抽卡概率模型在 `gacha.py`。概率类改动请保持可复算，别临场发挥。
+  抽卡概率模型在 `gacha.py`；闷砖档位/概率/冷却在 `brick.py`
+  顶部常量，规则说明在 `core/brick.md`，改数值记得同步文档。
+  概率类改动请保持可复算，别临场发挥。
 - **别名**：`data/plugin/aliases.json` 可手工加；运行时学到的别名
   存在同一文件的 learned 段，同步不会冲掉。
 - **接 AI 对话**：智能体模式见 `agent/`；非智能体模式下适配器
@@ -397,8 +404,15 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 打开详情展示；出卡图需要 Pillow。接口偶发不稳时先用缓存，
 文案会明说。
 
+**闷砖敲了人为什么没真禁言？**
+核心只算判定和时长，返回 `action: {type:"mute",...}`，真禁言要
+桥接层执行（平台要有禁言接口、机器人要有权限、目标不能免疫），
+执行得了才传 `mute_supported: true`。没传时文案写「本来要禁言X」，
+不冒充已执行。送/偷/抢/敲的目标要适配器把 @ 解析成 `mentions`
+传进来，只传纯文本会提示没目标。细节见 `core/brick.md`。
+
 **能在 Windows 跑吗？**
-核心用了 `fcntl` 文件锁，Windows 需去掉 economy/gacha/soup 里的
+核心用了 `fcntl` 文件锁，Windows 需去掉 economy/gacha/soup/brick 里的
 锁代码（单进程跑无影响）；其余标准库部分可直接跑。
 
 </details>
