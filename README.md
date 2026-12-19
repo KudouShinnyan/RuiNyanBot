@@ -327,6 +327,8 @@ sendPhoto multipart 自己补；AI 对话、按钮菜单、主动推送不在骨
   `BRICK_STATE_PATH`：金币/抽卡/闷砖状态文件位置（默认 `data/` 下）。
 - `data/codes_state.json` / `data/codes_routing.json`：兑换码
   状态与按群路由，格式见 `examples/`。核心只读展示，码源自备。
+  巡检只蹲自己群需要的游戏：没有无尽/寒霜的群就不蹲这两款，
+  原神/星铁同理，没有对应群就不蹲，别四款全开白费巡检。
 - `data/wos_events.json` 的 `bear_anchor_utc`：填联盟上一次熊坑
   开坑时刻（ISO8601 UTC），活动日历才能推算下个熊坑；留空不推算。
 - 适配器配置：各目录 `config.example.json`，字段说明见各自 README；
@@ -394,6 +396,8 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 **/兑换码 为什么是空的？**
 本仓不带兑换码巡检，`data/codes_state.json` 需要你自己填或写
 巡检脚本往里写，格式见 `examples/codes_state.example.json`。
+自己写巡检时按群判断蹲哪几款：只蹲自己群需要的游戏，没有
+无尽/寒霜的群就不蹲这两款，原神/星铁同理，没有对应群就不蹲。
 
 **/熊坑 为什么说素材缺失？**
 布局图是图片二进制，不随仓分发。按 `data/bear_layout/index.json`
