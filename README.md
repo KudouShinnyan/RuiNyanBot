@@ -108,6 +108,18 @@
 
 </details>
 
+<details>
+<summary><b>看门狗：桥接掉线自动恢复</b></summary>
+
+每分钟巡检 QQ/Telegram/Discord 等桥接的真实连接状态（进程活着
+≠ 在线，心跳会骗人），掉线自动重启，QQ 沙箱回落节流重试正式
+环境，机器更换丢 systemd unit 时从 workspace 自愈重装。主看门狗
++ 备用巡检双层，持续掉线超过 10 分钟才喊人，防刷屏。脚本、
+配置模板、systemd timer 和适配说明见
+[`tools/watchdog/`](tools/watchdog/README.md)。
+
+</details>
+
 ## 快速开始
 
 先选路线：**路线 A 非智能体**（纯程序，配置好就能用）或

@@ -1,4 +1,4 @@
-# tools：数据同步与自检
+# tools：数据同步、自检与看门狗
 
 ## sync_data.py —— 角色数据同步
 
@@ -33,3 +33,9 @@ python3 tools/scan_secrets.py
 ```
 
 有命中逐行列出，人工核查是误报还是真泄漏；退出码非 0 表示有命中。
+
+## watchdog/ —— 桥接看门狗
+
+每分钟巡检各桥接连接状态、掉线自动重启、QQ 沙箱回落恢复、
+systemd unit 自愈，主+备双层防停摆。见
+[`watchdog/README.md`](watchdog/README.md)。
