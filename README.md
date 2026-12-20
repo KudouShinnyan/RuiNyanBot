@@ -82,6 +82,20 @@
 
 </details>
 
+<details>
+<summary><b>专属功能：生成设置（唱歌/生视频/生图限制）</b></summary>
+
+消耗型生成按需软限制：每样可配谁能用（指定的人/所有人/关）、
+每人冷却、每日上限（按人或按群）。默认唱歌指定的人不限次、
+生视频所有人冷却 30 分钟每群每天 5 条、生图所有人不限；
+指定的人默认不受限（菜单不显示这条）。私聊 `/生成设置`
+看口径，主人自然语言改、信任名单只能看，群里不露。
+配置模板见
+[`examples/generation_settings.example.json`](examples/generation_settings.example.json)，
+完整口径见 [`core/generation-settings.md`](core/generation-settings.md)。
+
+</details>
+
 ## 快速开始
 
 先选路线：**路线 A 非智能体**（纯程序，配置好就能用）或
