@@ -206,6 +206,13 @@ id 等）：运势种子、签到记账、抽卡垫抽都按它记，改昵称�
 回复带图时用 CQ 图片码 `file://` 发送，OneBot 进程需能读到该路径。
 细节见 `adapters/onebot/` 各子目录 README。
 
+夺舍（主人用锐喵CQ 以机器人身份说话）是反方向：锐喵CQ 当
+客户端、桥接当 OneBot 服务端。有真 go-cqhttp 时锐喵CQ 直接连
+它；QQ 官方机器人等桥接要自己提供最小 OneBot HTTP 服务端
+（`get_updates` 长轮询、发送、头像、ID 映射、隧道与鉴权），
+规格见 [adapters/onebot/POSSESSION.md](adapters/onebot/POSSESSION.md)。
+夺舍只给主人本人、默认关，token 与隧道地址不进群不进仓。
+
 </details>
 
 <details>
