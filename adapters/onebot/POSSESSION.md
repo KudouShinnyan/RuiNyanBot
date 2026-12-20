@@ -125,6 +125,42 @@ openid 哈希映射成稳定的数字 ID 给客户端用，映射表
 名单里的人也不露），地址只回主人私聊；虚拟管理
 联系人里同步同一套隧道指令。
 
+### 实测可用的隧道解法：pinggy + ssh 穿代理
+
+智能体机器的出站往往必须走 HTTP 代理（环境变量
+`https_proxy`），很多隧道工具在这上面直接翻车：ngrok
+免费版不允许 agent 走 http 代理（ERR_NGROK_9009），
+隧道根本建不起来，地址是空的。实测能通的是 pinggy
+免费版 + ssh 远程转发：ssh 支持 `ProxyCommand`，用一
+个小脚本对代理发 HTTP CONNECT 就能把 ssh 连接穿过去，
+关键命令：
+
+```bash
+ssh -tt -p 443 -o StrictHostKeyChecking=no \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -o ProxyCommand="python3 connect_proxy.py %h %p" \
+  -R0:127.0.0.1:5700 tcp@free.pinggy.io
+```
+
+pinggy 输出里 `tcp://host:port` 那行就是公网入口，换
+成 `http://host:port` 给锐喵CQ 填——功能机客户端不
+需要 https，纯 http 更省事。免费隧道约 60 分钟过期，
+过期后 ssh 退出：单次模式就此停服务、不重连不推新
+地址；持续模式自动重连，地址变了先请求
+`/get_status` 验证真能通再私聊推主人。机器能直连外
+网的话去掉 `ProxyCommand` 即可。
+
+可直接抄的模板在本目录 `tunnel/` 下：
+`connect_proxy.py`（代理地址从环境变量读，不写死，
+带账号密码的代理也认）和 `run_pinggy.sh`（单次/持续
+模式、地址落盘、验证后推送、单次到期自停服务，推送
+命令用环境变量 `ONEBOT_NOTIFY_CMD` 接自己的私聊通道）。
+
+备选各一句：Cloudflare Tunnel 免费、地址固定，但要
+注册并在 Zero Trust 建 tunnel 拿 token，能不能穿过
+出站代理要实测；有自有 VPS 的话 frp 一接就稳，地址
+和端口都自己说了算。
+
 ## 安全口径
 
 - 夺舍等于拿机器人身份说话，只给主人本人，不给其他
