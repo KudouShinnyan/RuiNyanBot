@@ -656,7 +656,11 @@ def send_group(text, live, game="genshin", **kw):
 
 
 REDEEM_REGISTRY = {"hanshuang": ("wos_redeem_registry.json", "wos_redeem.py"),
-                   "wujin": ("wjdr_redeem_registry.json", "wjdr_redeem.py")}
+                   "wujin": ("wjdr_redeem_registry.json", "wjdr_redeem.py"),
+                   "genshin": ("mys_redeem_registry.json", "mys_redeem.py"),
+                   "starrail": ("mys_redeem_registry.json", "mys_redeem.py")}
+REDEEM_GAME_NAMES = {"hanshuang": "寒霜", "wujin": "无尽",
+                     "genshin": "原神", "starrail": "星铁"}
 
 
 def auto_redeem(code, live, game="hanshuang"):
@@ -668,6 +672,9 @@ def auto_redeem(code, live, game="hanshuang"):
         reg = json.load(open(reg_f))
     except Exception:
         reg = []
+    if game in ("genshin", "starrail"):
+        reg = [e for e in reg if e.get("game") == game
+               and e.get("enabled", True)]
     if not reg:
         print("[auto-redeem] 登记表为空，跳过")
         return
@@ -675,8 +682,11 @@ def auto_redeem(code, live, game="hanshuang"):
         print(f"[dry-run auto-redeem] {code} 登记{len(reg)}人（不真兑）")
         return
     try:
-        p = subprocess.run([sys.executable, os.path.join(BASE, "core", script),
-                            "redeem", "--code", code],
+        cmd = [sys.executable, os.path.join(BASE, "core", script),
+               "redeem", "--code", code]
+        if game in ("genshin", "starrail"):
+            cmd += ["--game", game]
+        p = subprocess.run(cmd,
                            capture_output=True, timeout=1800)
         out = p.stdout.decode().strip()
     except Exception as e:
@@ -743,6 +753,8 @@ STATUS_ZH = {"success": "成功", "already": "已兑过", "expired": "码已过�
              "bad_code": "码本身不可用", "used_up": "已达使用上限",
              "wrong_state": "玩家ID和区号对不上", "rate_limited": "被限频",
              "not_eligible": "兑不了（这个码可能是氪佬专属，你的账号兑不了）",
+             "login_expired": "cookie已失效，需重新登记",
+             "risk": "触发风控，已停下请手动兑",
              "failed": "失败"}
 
 
@@ -876,7 +888,7 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
                 for g in load_routing() if g.get("channel") == "qq"}
     for (dest, lang), lines in groups.items():
         head = (f"🤖 ホワサバ自動交換 {code}：" if lang == "ja"
-                else f"🤖 {'无尽' if game == 'wujin' else '寒霜'}自动兑换 {code}：")
+                else f"🤖 {REDEEM_GAME_NAMES.get(game, game)}自动兑换 {code}：")
         text = head + "\n" + "\n".join(lines)
         if dest[0] == "discord":
             send_discord_channel(text, live, dest[1],

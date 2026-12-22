@@ -20,3 +20,13 @@
 - 成功/已兑过/过期/码不存在/使用上限/ID 与区号或王国对不上/熔炉等级不足/管家服务专属（氪佬码）/限频/服务器繁忙/验证码，逐类大白话说明。
 - 瞬时错误（服务器繁忙、网络）隔 10/20/30 秒最多重试 3 次；限频等 60 秒；氪佬专属同轮最多重试 2 次、仍失败归资格不够、不跨轮无脑补兑；码本身不可用（过期/不存在/上限）停止给其他人兑。
 - 汇总称呼用游戏昵称（查得到时）+ ID 后 4 位，查不到回退登记昵称。
+
+## 原神/星铁（cookie 自动兑换，默认关）
+
+新码推送后本地脚本调米哈游官方兑换接口逐个兑，结果按登记来源分组发回；失败如实报不反复试，遇验证码/风控停整轮。实现 `core/mys_redeem.py`，配置模板 `core/mys_redeem_config.example.json`（私有配置 `data/mys_redeem_config.json` 0600，`enabled` 默认 false）。
+
+登记走邮箱（官方机器人不走私信收 cookie，平台可见）：群友把 cookie 发到管理员邮箱，主题「自动兑换登记 原神」（或星铁），正文写 UID、QQ昵称、来源群和 cookie；脚本每 10 分钟扫信、只读查角色验 cookie、存本地 0600 按人隔离、删原信、回信给绑定码（群里 `/自动兑换 绑定 <码>` 绑账号与来源群）。cookie 等于账号钥匙：自愿登记、只存本地只做兑换、`/自动兑换 注销` 即删；绝不进群、不进仓、不打日志、不回显。主人自己的账号可用扫码绑定的米游社主 cookie（`enable-owner`，登记表只存标记不复制 cookie，stoken 自动换 cookie_token）。
+
+### CookieIntake 预留接口（临时会话/好友私信，默认关）
+
+正常 QQ 形态（非官方机器人）可用临时会话/好友私信收 cookie，规格：适配器实现 `intake(platform, sender_identity, text) -> {game, cookie, player_id, nickname, source_group}`，校验身份后调 `mys_redeem.register_entry(parsed, sender, source="dm")`，回执不回显 cookie、原始消息不落盘。默认关（配置 `dm_intake_enabled: false`），官方机器人形态不要开——私信内容平台可见。

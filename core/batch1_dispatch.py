@@ -1475,6 +1475,60 @@ REDEEM_EXIT_WORDS = ("完成", "好了", "取消", "结束", "不用了", "没�
                      "完了", "終わり", "キャンセル", "done", "cancel", "finish")
 
 
+def _mys_redeem_cmd(ctx, arg):
+    """原神/星铁自动兑换(2026-12-22): cookie 只走邮箱登记, 群里只做
+    说明/状态/绑定/注销, 绝不在群里收 cookie。返回 dict 或 None(不归我管)。"""
+    arg = (arg or "").strip()
+    words = arg.split()
+    game = None
+    rest = arg
+    for word, g in (("原神", "genshin"), ("星铁", "starrail"),
+                    ("genshin", "genshin"), ("starrail", "starrail")):
+        if arg == word or arg.startswith(word + " "):
+            game, rest = g, arg[len(word):].strip()
+            break
+    platform = str(ctx.get("platform") or "qq").lower()
+    uid = str(ctx.get("uid") or "")
+    raw_hash = _raw_hash(ctx)
+    src = str(ctx.get("group_key") or "")
+    if ctx.get("group_kind") == "c2c":
+        src = "qq:c2c"
+    elif src and not src.startswith(("qq:", "dc:", "wechat:")):
+        src = f"qq:{src}" if platform == "qq" else src
+    def run_mys(*args):
+        try:
+            out = subprocess.run(["python3", os.path.join(BASE, "mys_redeem.py"),
+                                  *args], capture_output=True, text=True,
+                                 timeout=60)
+            return out.stdout.strip() or "自动兑换脚本没回话，稍后再试。"
+        except Exception:
+            return "自动兑换脚本出错，稍后再试。"
+    if words and words[0] in ("绑定", "bind"):
+        if len(words) < 2:
+            return {"ok": True, "text": "发 /自动兑换 绑定 <登记回信里的绑定码>。"}
+        return {"ok": True, "text": run_mys(
+            "bind", "--platform", platform, "--uid", uid,
+            "--raw-hash", raw_hash, "--nickname", str(ctx.get("name") or ""),
+            "--source-group", src, "--claim", words[1])}
+    if rest in ("注销", "取消", "删除", "unregister") or \
+            (words and words[0] in ("注销", "取消登记")):
+        args = ["unregister", "--platform",
+                "owner" if ctx.get("is_owner") else platform,
+                "--uid", uid, "--raw-hash", raw_hash]
+        if game:
+            args += ["--game", game]
+        return {"ok": True, "text": run_mys(*args)}
+    if game or rest in ("原神星铁", "米哈游"):
+        if rest in ("", "查看", "状态", "说明", "登记", "帮助", "help"):
+            return {"ok": True, "text": run_mys(
+                "status", "--platform",
+                "owner" if ctx.get("is_owner") else platform,
+                "--uid", uid, "--raw-hash", raw_hash)}
+        return {"ok": True, "text": "原神/星铁自动兑换不在群里收 cookie。"
+                "发 /自动兑换 原神 看邮箱登记办法，登记后回信有绑定码。"}
+    return None
+
+
 def _redeem_group_games(ctx):
     """本群可自动兑换的游戏(按 codes_routing 路由): 单游戏群直接登记
     该游戏, 兼顾群(寒霜+无尽/原神+无尽)须区分, 私聊须带游戏名。
@@ -2004,6 +2058,9 @@ def main():
         # 查看: 兼顾群/私聊同时显示两款; 无参/添加进连续添加追问;
         # 玩家ID+区号/王国直达本地登记; 取消登记等走AI思考。
         arg = (arg or "").strip()
+        _mys = _mys_redeem_cmd(ctx, arg)
+        if _mys is not None:
+            emit(_mys)
         game, rest = _redeem_parse_game(arg)
         if raw_cmd == "无尽自动兑换":
             game, rest = "wujin", arg
@@ -2012,6 +2069,10 @@ def main():
         if ctx.get("redeem_followup") and ctx.get("redeem_prompt_game"):
             game, rest = ctx["redeem_prompt_game"], arg
         group_games = _redeem_group_games(ctx)
+        if not group_games and ctx.get("group_kind") not in ("wos", "mixed"):
+            _mys = _mys_redeem_cmd(ctx, "原神 " + arg if arg else "原神")
+            if _mys is not None:
+                emit(_mys)
         view_words = ("查看", "我的", "状态", "查询", "看看", "確認", "確認する",
                       "check", "status", "view", "mine")
         if rest in view_words or rest.startswith("查看"):

@@ -1,0 +1,652 @@
+#!/usr/bin/env python3
+"""原神/星铁自动兑换 + 邮箱 cookie 登记（默认关、自愿登记）。
+
+口径（2026-12-22 项目口径）：
+- 官方机器人不走私信收 cookie（平台可见）；群友把 cookie 发到使用者邮箱，
+  本地脚本读信登记，处理后删信。临时会话/好友私信收 cookie 只预留接口
+  （见 core/auto-redeem.md 的 CookieIntake 规格），默认关。
+- cookie 只存本地 0600 登记表，按人隔离；绝不进群、不进仓、不打日志、
+  不回显。注销即删。
+- 新码推送后 codes_watch 调 `redeem --game genshin|starrail --code X`
+  逐个兑（限频间隔），结果每人一行 `昵称 ...后4: status detail`，
+  codes_watch 按登记来源分组发回。失败如实报、不反复试；遇验证码/风控
+  立即停整轮。
+- 主人自己的账号可用已扫码绑定的米游社主 cookie（mys_master.json），
+  登记表只存 master 标记不复制 cookie；stoken 换 cookie_token 自动刷新。
+
+配置 data/mys_redeem_config.json（0600，私有，不进仓）：
+  {"enabled": false,                 # 总开关，默认关
+   "register_email": "",             # 登记说明里展示的收件邮箱
+   "subject_keyword": "自动兑换登记",
+   "imap": {"host": "imap.qq.com", "port": 993,
+            "config_file": "~/workspace/qq-mail/data/config.json"},
+   "smtp_reply": true,               # 登记结果回信通知（不回显 cookie）
+   "interval_secs": 5}               # 逐个兑换间隔限频
+imap.config_file 指向含 email/auth_code 的私有配置（0600）；
+也可直接在 imap 里填 user + auth_code_env（环境变量名）。
+
+用法：
+  mys_redeem.py redeem --game genshin --code XXX
+  mys_redeem.py scan-mail          # 读登记信、登记、删信、回信通知
+  mys_redeem.py status --platform qq --uid <哈希> --raw-hash <哈希>
+  mys_redeem.py unregister --platform qq --uid <哈希> --raw-hash <哈希> [--game genshin]
+  mys_redeem.py enable-owner       # 主人用主 cookie 登记原神+星铁
+  mys_redeem.py check              # 只读验主 cookie 角色（脱敏输出）
+  mys_redeem.py selftest           # 离线自测
+"""
+import argparse
+import email as email_lib
+import hashlib
+import imaplib
+import json
+import os
+import re
+import smtplib
+import socket
+import ssl
+import sys
+import time
+import urllib.parse
+from email.header import decode_header
+from email.message import EmailMessage
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(BASE, "data")
+CONFIG = os.environ.get("MYS_REDEEM_CONFIG") or os.path.join(
+    DATA, "mys_redeem_config.json")
+REGISTRY = os.environ.get("MYS_REDEEM_REGISTRY") or os.path.join(
+    DATA, "mys_redeem_registry.json")
+WAKE_QUEUE = os.path.join(DATA, "mys_redeem_wake_queue.jsonl")
+
+GAMES = {
+    "genshin": {"name": "原神", "biz": "hk4e_cn",
+                "api": "https://hk4e-api.mihoyo.com/common/apicdkey/api/webExchangeCdkey"},
+    "starrail": {"name": "星铁", "biz": "hkrpg_cn",
+                 "api": "https://api-takumi.mihoyo.com/common/apicdkey/api/webExchangeCdkey"},
+}
+GAME_ALIASES = {"原神": "genshin", "genshin": "genshin", "hk4e": "genshin",
+                "星铁": "starrail", "崩坏星穹铁道": "starrail",
+                "starrail": "starrail", "hkrpg": "starrail"}
+
+
+def load_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+    except Exception:
+        raise RuntimeError(f"状态文件损坏未覆盖: {os.path.basename(path)}")
+
+
+def save_private(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def config():
+    cfg = {"enabled": False, "subject_keyword": "自动兑换登记",
+           "register_email": "", "smtp_reply": True, "interval_secs": 5}
+    cfg.update(load_json(CONFIG, {}) or {})
+    return cfg
+
+
+def load_registry():
+    reg = load_json(REGISTRY, [])
+    return reg if isinstance(reg, list) else []
+
+
+def mask(uid):
+    uid = str(uid or "")
+    return "****" + uid[-4:] if len(uid) > 4 else "****"
+
+
+def parse_cookie(text):
+    """从登记信正文提取 cookie 键值。只认已知键，避免把正文杂质存进去。"""
+    known = ("cookie_token", "cookie_token_v2", "ltoken", "ltoken_v2",
+             "ltuid", "ltuid_v2", "stoken", "stuid", "mid", "account_id",
+             "account_mid_v2")
+    out = {}
+    for k in known:
+        m = re.search(rf"(?:^|[;\s]){k}=([^;\s]+)", text or "")
+        if m:
+            out[k] = m.group(1).strip().strip(",")
+    return out
+
+
+def cookie_header(cred):
+    parts = []
+    for k in ("account_id", "ltuid", "ltuid_v2", "ltoken", "ltoken_v2",
+              "cookie_token", "cookie_token_v2", "stoken", "stuid", "mid",
+              "account_mid_v2"):
+        if cred.get(k):
+            parts.append(f"{k}={cred[k]}")
+    return "; ".join(parts)
+
+
+def http_json(url, headers, body=None, timeout=20):
+    """curl -K stdin 传 header，cookie 不进 argv/进程列表。"""
+    import subprocess
+
+    def esc(v):
+        return str(v).replace("\\", "\\\\").replace('"', '\\"')
+    lines = [f'url = "{esc(url)}"', f"max-time = {timeout}",
+             "silent", "show-error"]
+    for k, v in headers.items():
+        lines.append(f'header = "{esc(k)}: {esc(v)}"')
+    if body is not None:
+        lines.append(f'data = "{esc(body)}"')
+    try:
+        out = subprocess.run(["curl", "-K", "-"], input="\n".join(lines),
+                             capture_output=True, text=True,
+                             timeout=timeout + 10)
+        return json.loads(out.stdout)
+    except Exception as e:
+        return {"retcode": -998, "message": f"network:{type(e).__name__}"}
+
+
+def refresh_cookie(cred):
+    """有 stoken 时换新 cookie_token（主 cookie 与登记 cookie 同路）。"""
+    if not cred.get("stoken"):
+        return cred
+    try:
+        import mys_master
+        state = mys_master.load(mys_master.STATE, {})
+        new = mys_master.exchange_cookie(dict(cred), state)
+        if new.get("cookie_token"):
+            cred = {**cred, "cookie_token": new["cookie_token"]}
+            if new.get("account_id"):
+                cred["account_id"] = new["account_id"]
+    except Exception:
+        pass
+    return cred
+
+
+def fetch_roles(cred, game):
+    biz = GAMES[game]["biz"]
+    headers = {"Cookie": cookie_header(cred),
+               "User-Agent": "Mozilla/5.0 (Linux; Android 12) "
+                             "AppleWebKit/537.36 Chrome/99.0 Mobile Safari/537.36",
+               "Referer": "https://webstatic.mihoyo.com/"}
+    res = http_json("https://api-takumi.mihoyo.com/binding/api/"
+                    f"getUserGameRolesByCookie?game_biz={biz}", headers)
+    roles = []
+    for r in (res.get("data") or {}).get("list") or []:
+        roles.append({"uid": str(r.get("game_uid") or ""),
+                      "nickname": r.get("nickname") or "",
+                      "region": r.get("region") or ""})
+    return res.get("retcode"), roles
+
+
+def classify(retcode, message):
+    msg = str(message or "")
+    if retcode == 0:
+        return "success", ""
+    if retcode == -100 or "登录" in msg and ("失效" in msg or "重新" in msg):
+        return "login_expired", "cookie 已失效，需重新登记"
+    if retcode in (-2017, -2018) or "已兑换" in msg or "已经兑换" in msg \
+            or "使用过" in msg:
+        return "already", ""
+    if "过期" in msg or "失效" in msg and "兑换码" in msg:
+        return "expired", msg
+    if "不存在" in msg or "无效" in msg or "错误" in msg and "兑换码" in msg:
+        return "bad_code", msg
+    if "上限" in msg or "次数" in msg:
+        return "used_up", msg
+    if retcode in (-1071, -1034) or "验证码" in msg or "频繁" in msg \
+            or "风控" in msg:
+        return "risk", "触发验证码/风控，已停下，请手动兑换"
+    if retcode == -998:
+        return "failed", "网络错误"
+    return "failed", msg or f"retcode={retcode}"
+
+
+def redeem_one(entry, game, code):
+    if entry.get("master"):
+        import mys_master
+        cred = mys_master.load(mys_master.CRED) or {}
+        if not cred:
+            return "login_expired", "主 cookie 未绑定"
+    else:
+        cred = dict(entry.get("cookie") or {})
+    cred = refresh_cookie(cred)
+    uid, region = str(entry.get("player_id") or ""), entry.get("region") or ""
+    if not uid or not region:
+        rc, roles = fetch_roles(cred, game)
+        if rc != 0 or not roles:
+            return classify(rc, "查不到角色")
+        uid, region = roles[0]["uid"], roles[0]["region"]
+    q = urllib.parse.urlencode({
+        "uid": uid, "region": region, "lang": "zh-cn", "cdkey": code,
+        "game_biz": GAMES[game]["biz"], "t": int(time.time() * 1000)})
+    headers = {"Cookie": cookie_header(cred),
+               "User-Agent": "Mozilla/5.0 (Linux; Android 12) "
+                             "AppleWebKit/537.36 Chrome/99.0 Mobile Safari/537.36",
+               "Referer": "https://webstatic.mihoyo.com/"}
+    res = http_json(f"{GAMES[game]['api']}?{q}", headers)
+    return classify(res.get("retcode"), res.get("message"))
+
+
+def cmd_redeem(game, code):
+    cfg = config()
+    reg = [e for e in load_registry()
+           if e.get("game") == game and e.get("enabled", True)]
+    if not cfg.get("enabled"):
+        print("[mys-redeem] 总开关关，跳过")
+        return
+    interval = max(3, int(cfg.get("interval_secs") or 5))
+    for i, e in enumerate(reg):
+        if i:
+            time.sleep(interval)
+        try:
+            status, detail = redeem_one(e, game, code)
+        except Exception as ex:
+            status, detail = "failed", type(ex).__name__
+        nick = e.get("game_nickname") or e.get("nickname") or ""
+        print(f"{nick} ...{str(e.get('player_id') or '')[-4:]}: "
+              f"{status} {detail}".rstrip(), flush=True)
+        if status == "risk":
+            print("[mys-redeem] 风控停整轮，剩余未兑", file=sys.stderr)
+            break
+        if status in ("expired", "bad_code", "used_up"):
+            print("[mys-redeem] 码本身不可用，停整轮", file=sys.stderr)
+            break
+
+
+# ---------- 邮箱登记 ----------
+
+def _tunnel_socket(host, port, timeout=30):
+    """有 https_proxy 时走 CONNECT 隧道，否则直连（同 qq-mail 口径）。"""
+    import base64
+    proxy_url = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or ""
+    if not proxy_url:
+        return socket.create_connection((host, port), timeout=timeout)
+    proxy = urllib.parse.urlparse(proxy_url)
+    sock = socket.create_connection((proxy.hostname, proxy.port or 3128),
+                                    timeout=timeout)
+    lines = [f"CONNECT {host}:{port} HTTP/1.1", f"Host: {host}:{port}"]
+    if proxy.username:
+        cred = base64.b64encode(
+            f"{urllib.parse.unquote(proxy.username)}:"
+            f"{urllib.parse.unquote(proxy.password or '')}".encode()).decode()
+        lines.append(f"Proxy-Authorization: Basic {cred}")
+    sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+    resp = b""
+    while b"\r\n\r\n" not in resp:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        resp += chunk
+    if " 200" not in resp.split(b"\r\n", 1)[0].decode("latin1", "replace"):
+        sock.close()
+        raise ConnectionError(f"代理隧道连 {host}:{port} 失败")
+    return sock
+
+
+class _TunnelIMAP(imaplib.IMAP4_SSL):
+    def _create_socket(self, timeout):
+        raw = _tunnel_socket(self.host, self.port, timeout or 30)
+        return self.ssl_context.wrap_socket(raw, server_hostname=self.host)
+
+
+class _TunnelSMTP(smtplib.SMTP_SSL):
+    def _get_socket(self, host, port, timeout):
+        raw = _tunnel_socket(host, port, timeout or 30)
+        return self.context.wrap_socket(raw, server_hostname=host)
+
+
+def _mail_creds(cfg):
+    imap = cfg.get("imap") or {}
+    user, auth = imap.get("user"), None
+    if imap.get("auth_code_env"):
+        auth = os.environ.get(imap["auth_code_env"])
+    if imap.get("config_file"):
+        path = os.path.expanduser(imap["config_file"])
+        mc = load_json(path, {}) or {}
+        user = user or mc.get("email")
+        auth = auth or mc.get("auth_code")
+    return imap, user, auth
+
+
+def _decode(v):
+    if not v:
+        return ""
+    parts = []
+    for chunk, charset in decode_header(v):
+        parts.append(chunk.decode(charset or "utf-8", "replace")
+                     if isinstance(chunk, bytes) else chunk)
+    return "".join(parts)
+
+
+def _body_text(msg):
+    texts = []
+    for part in msg.walk():
+        if part.get_content_type() == "text/plain":
+            payload = part.get_payload(decode=True) or b""
+            texts.append(payload.decode(
+                part.get_content_charset() or "utf-8", "replace"))
+    return "\n".join(texts)
+
+
+def parse_registration(subject, body):
+    """约定格式（宽松解析）：主题含关键词；正文写 游戏/UID/QQ昵称/来源群/cookie。
+    游戏也可从主题取。返回 dict 或 None。"""
+    text = f"{subject}\n{body}"
+    game = None
+    for word, g in GAME_ALIASES.items():
+        if word in text:
+            game = g
+            break
+    cookie = parse_cookie(body)
+    if not game or not (cookie.get("cookie_token") or cookie.get("ltoken")
+                        or cookie.get("stoken")):
+        return None
+    uid_m = re.search(r"(?:UID|uid)\s*[:：]?\s*(\d{8,10})", body)
+    nick_m = re.search(r"(?:QQ昵称|昵称)\s*[:：]\s*(.+)", body)
+    group_m = re.search(r"(?:来源群|群)\s*[:：]\s*(.+)", body)
+    return {"game": game, "cookie": cookie,
+            "player_id": uid_m.group(1) if uid_m else "",
+            "nickname": nick_m.group(1).strip()[:32] if nick_m else "",
+            "source_group_name": group_m.group(1).strip()[:64]
+            if group_m else ""}
+
+
+def register_entry(parsed, sender, source="email"):
+    """登记/更新一条。先只读查角色验 cookie 并补 UID/区服/游戏昵称，
+    查不到角色不登记。返回 (ok, 说明)。"""
+    cred = refresh_cookie(dict(parsed["cookie"]))
+    rc, roles = fetch_roles(cred, parsed["game"])
+    if rc != 0 or not roles:
+        return False, "cookie 查不到角色（可能已失效或没绑该游戏），未登记"
+    role = next((r for r in roles
+                 if not parsed["player_id"]
+                 or r["uid"] == parsed["player_id"]), roles[0])
+    reg = load_registry()
+    email_hash = hashlib.sha256(sender.lower().encode()).hexdigest()[:16]
+    entry = {"game": parsed["game"], "player_id": role["uid"],
+             "region": role["region"], "game_nickname": role["nickname"],
+             "nickname": parsed.get("nickname") or role["nickname"],
+             "cookie": cred, "enabled": True, "source": source,
+             "source_group_name": parsed.get("source_group_name", ""),
+             "email_hash": email_hash, "identities": [],
+             "updated_at": int(time.time())}
+    reg = [e for e in reg if not (
+        e.get("email_hash") == email_hash and e.get("game") == parsed["game"]
+        and e.get("player_id") == role["uid"])]
+    import secrets as _sec
+    claim = _sec.token_hex(3).upper()
+    entry["claim_hash"] = hashlib.sha256(claim.encode()).hexdigest()[:16]
+    reg.append(entry)
+    save_private(REGISTRY, reg)
+    return True, (f"{GAMES[parsed['game']]['name']}自动兑换登记成功"
+                  f"（UID {mask(role['uid'])}），新码出来自动帮你兑；"
+                  f"在群里发 /自动兑换 绑定 {claim} 把登记绑到你的账号"
+                  "（结果发回那个群）；注销发 /自动兑换 注销。")
+
+
+def _smtp_reply(cfg, to_addr, subject, body):
+    if not cfg.get("smtp_reply", True):
+        return False
+    imap, user, auth = _mail_creds(cfg)
+    if not user or not auth:
+        return False
+    msg = EmailMessage()
+    msg["From"], msg["To"] = user, to_addr
+    msg["Subject"] = subject
+    msg.set_content(body)
+    host = (cfg.get("smtp") or {}).get("host", "smtp.qq.com")
+    port = int((cfg.get("smtp") or {}).get("port", 465))
+    try:
+        with _TunnelSMTP(host, port, timeout=30,
+                              context=ssl.create_default_context()) as s:
+            s.login(user, auth)
+            s.send_message(msg)
+        return True
+    except Exception:
+        return False
+
+
+def cmd_scan_mail():
+    cfg = config()
+    if not cfg.get("enabled"):
+        print("[mys-redeem] 总开关关，跳过扫信")
+        return
+    imap_cfg, user, auth = _mail_creds(cfg)
+    if not user or not auth:
+        print("[mys-redeem] 邮箱凭证未配，跳过")
+        return
+    keyword = cfg.get("subject_keyword") or "自动兑换登记"
+    m = _TunnelIMAP(imap_cfg.get("host", "imap.qq.com"),
+                    int(imap_cfg.get("port", 993)),
+                    ssl_context=ssl.create_default_context(), timeout=30)
+    try:
+        m.login(user, auth)
+        try:  # QQ 邮箱要求先报 ID，否则 select 报 Unsafe Login
+            m._simple_command("ID", '("name" "ruimiao-mys-redeem" '
+                                    '"version" "1.0" "vendor" "local")')
+            m._untagged_response("OK", [None], "ID")
+        except Exception:
+            pass
+        m.select("INBOX")
+        # 主题关键词含中文，IMAP SEARCH 用 UTF-8 charset
+        typ, data = m.search("UTF-8", "SUBJECT", keyword.encode("utf-8"))
+        uids = data[0].split() if typ == "OK" and data and data[0] else []
+        done = 0
+        for uid in uids:
+            typ, fetched = m.fetch(uid, "(RFC822)")
+            if typ != "OK" or not fetched or not fetched[0]:
+                continue
+            msg = email_lib.message_from_bytes(fetched[0][1])
+            subject = _decode(msg.get("Subject"))
+            sender = email_lib.utils.parseaddr(msg.get("From"))[1]
+            parsed = parse_registration(subject, _body_text(msg))
+            if parsed is None:
+                ok, note = False, ("没解析出游戏+cookie，未登记。格式：主题写"
+                                   f"「{keyword} 原神」，正文写 UID、QQ昵称、"
+                                   "来源群和 cookie。")
+            else:
+                ok, note = register_entry(parsed, sender)
+            # 处理后删信（cookie 不留在邮箱里），再回信通知（不回显 cookie）
+            m.store(uid, "+FLAGS", "\\Deleted")
+            _smtp_reply(cfg, sender, "Re: " + subject,
+                        note + "\n（cookie 只存本地、只做兑换，随时可注销；"
+                               "本信已删除。）")
+            with open(WAKE_QUEUE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(
+                    {"type": "mys_redeem_register", "ok": ok,
+                     "game": (parsed or {}).get("game"),
+                     "nickname": (parsed or {}).get("nickname", ""),
+                     "at": int(time.time())}, ensure_ascii=False) + "\n")
+            done += 1
+        m.expunge()
+        print(f"[mys-redeem] 扫信完成，处理 {done} 封登记信")
+    finally:
+        try:
+            m.logout()
+        except Exception:
+            pass
+
+
+# ---------- 状态/注销/主人 ----------
+
+def _mine(reg, platform, uid, raw_hash):
+    out = []
+    for e in reg:
+        for ident in e.get("identities") or []:
+            if (uid and ident.get("uid") == uid) or (
+                    raw_hash and ident.get("platform") == platform
+                    and ident.get("raw_hash") == raw_hash):
+                out.append(e)
+                break
+        else:
+            if e.get("master") and platform == "owner":
+                out.append(e)
+    return out
+
+
+def cmd_status(platform, uid, raw_hash):
+    cfg = config()
+    mine = _mine(load_registry(), platform, uid, raw_hash)
+    lines = [f"原神/星铁自动兑换：总开关{'开' if cfg.get('enabled') else '关'}"]
+    if mine:
+        for e in mine:
+            lines.append(f"· {GAMES[e['game']]['name']} UID "
+                         f"{mask(e.get('player_id'))}"
+                         f"{'（主人主cookie）' if e.get('master') else ''}"
+                         f"{' 已开启' if e.get('enabled', True) else ' 已暂停'}")
+    else:
+        lines.append("你名下还没有原神/星铁自动兑换登记。")
+    lines.append(register_help(cfg))
+    print("\n".join(lines))
+
+
+def register_help(cfg=None):
+    cfg = cfg or config()
+    mail = cfg.get("register_email") or "（登记邮箱未配，问管理员）"
+    kw = cfg.get("subject_keyword") or "自动兑换登记"
+    return (f"登记办法：把 cookie 发邮件到 {mail}，主题写「{kw} 原神」"
+            "（或星铁），正文写 UID、QQ昵称、来源群和 cookie；"
+            "处理后原信删除、回信通知。\n"
+            "⚠️ cookie 等于账号钥匙：自愿登记、只存本地只做兑换、"
+            "随时 /自动兑换 注销 删除。不要在群里或私信发 cookie。")
+
+
+def cmd_unregister(platform, uid, raw_hash, game=None):
+    reg = load_registry()
+    mine = _mine(reg, platform, uid, raw_hash)
+    if game:
+        mine = [e for e in mine if e.get("game") == game]
+    if not mine:
+        print("你名下没有可注销的原神/星铁自动兑换登记。")
+        return
+    ids = {id(e) for e in mine}
+    save_private(REGISTRY, [e for e in reg if id(e) not in ids])
+    print("已注销并删除本地 cookie：" + "、".join(
+        f"{GAMES[e['game']]['name']} {mask(e.get('player_id'))}"
+        for e in mine))
+
+
+def cmd_bind(platform, uid, raw_hash, nickname, source_group, claim):
+    reg = load_registry()
+    h = hashlib.sha256(str(claim).strip().upper().encode()).hexdigest()[:16]
+    for e in reg:
+        if e.get("claim_hash") == h:
+            e.setdefault("identities", []).append(
+                {"platform": platform, "uid": uid, "raw_hash": raw_hash})
+            e["source_group"] = source_group
+            if nickname:
+                e["nickname"] = nickname
+            e.pop("claim_hash", None)
+            save_private(REGISTRY, reg)
+            print(f"绑定成功：{GAMES[e['game']]['name']}自动兑换 "
+                  f"UID {mask(e.get('player_id'))}，新码自动兑、结果发回本群。")
+            return
+    print("绑定码不对或已用过，看看登记回信里的码再发一次。")
+
+
+def cmd_enable_owner():
+    import mys_master
+    cred = mys_master.load(mys_master.CRED) or {}
+    if not cred:
+        print("主 cookie 未绑定，先扫码绑定。")
+        return
+    cred = refresh_cookie(cred)
+    if cred.get("cookie_token"):
+        mys_master.save_private(mys_master.CRED, cred)
+    reg = [e for e in load_registry() if not e.get("master")]
+    for game in GAMES:
+        rc, roles = fetch_roles(cred, game)
+        if rc != 0 or not roles:
+            print(f"{GAMES[game]['name']}：查不到角色，未登记")
+            continue
+        r = roles[0]
+        reg.append({"game": game, "player_id": r["uid"],
+                    "region": r["region"], "game_nickname": r["nickname"],
+                    "nickname": r["nickname"], "master": True,
+                    "enabled": True, "source": "owner_dm",
+                    "source_group": "qq:c2c", "identities": [],
+                    "updated_at": int(time.time())})
+        print(f"{GAMES[game]['name']}：主人登记 {mask(r['uid'])} 已开启")
+    save_private(REGISTRY, reg)
+
+
+def cmd_check():
+    import mys_master
+    cred = mys_master.load(mys_master.CRED) or {}
+    if not cred:
+        print("主 cookie 未绑定")
+        return
+    cred = refresh_cookie(cred)
+    for game in GAMES:
+        rc, roles = fetch_roles(cred, game)
+        print(f"{GAMES[game]['name']}: retcode={rc} roles="
+              f"{[(mask(r['uid']), r['region']) for r in roles]}")
+
+
+def cmd_selftest():
+    assert parse_cookie("x; cookie_token=abc; ltuid=123; y") == {
+        "cookie_token": "abc", "ltuid": "123"}
+    p = parse_registration("自动兑换登记 原神",
+                           "UID：123456789\nQQ昵称：小明\n来源群：萌群\n"
+                           "cookie_token=tok; ltuid=1")
+    assert p and p["game"] == "genshin" and p["player_id"] == "123456789"
+    assert parse_registration("hi", "no cookie") is None
+    assert classify(0, "OK")[0] == "success"
+    assert classify(-100, "登录状态失效")[0] == "login_expired"
+    assert classify(-1071, "验证码")[0] == "risk"
+    assert mask("123456789") == "****6789"
+    print("selftest ok")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("redeem")
+    r.add_argument("--game", required=True, choices=list(GAMES))
+    r.add_argument("--code", required=True)
+    sub.add_parser("scan-mail")
+    for name in ("status", "unregister"):
+        s = sub.add_parser(name)
+        s.add_argument("--platform", default="qq")
+        s.add_argument("--uid", default="")
+        s.add_argument("--raw-hash", default="")
+        if name == "unregister":
+            s.add_argument("--game", choices=list(GAMES))
+    b = sub.add_parser("bind")
+    b.add_argument("--platform", default="qq")
+    b.add_argument("--uid", default="")
+    b.add_argument("--raw-hash", default="")
+    b.add_argument("--nickname", default="")
+    b.add_argument("--source-group", default="")
+    b.add_argument("--claim", required=True)
+    sub.add_parser("enable-owner")
+    sub.add_parser("check")
+    sub.add_parser("selftest")
+    a = ap.parse_args()
+    if a.cmd == "redeem":
+        cmd_redeem(a.game, a.code)
+    elif a.cmd == "scan-mail":
+        cmd_scan_mail()
+    elif a.cmd == "status":
+        cmd_status(a.platform, a.uid, a.raw_hash)
+    elif a.cmd == "unregister":
+        cmd_unregister(a.platform, a.uid, a.raw_hash, a.game)
+    elif a.cmd == "bind":
+        cmd_bind(a.platform, a.uid, a.raw_hash, a.nickname,
+                 a.source_group, a.claim)
+    elif a.cmd == "enable-owner":
+        cmd_enable_owner()
+    elif a.cmd == "check":
+        cmd_check()
+    elif a.cmd == "selftest":
+        cmd_selftest()
+
+
+if __name__ == "__main__":
+    main()

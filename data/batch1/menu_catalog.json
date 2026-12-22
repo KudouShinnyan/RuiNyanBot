@@ -2082,13 +2082,14 @@
   "ja": "自動交換",
   "en": "autoredeem",
   "category": "寒霜",
-  "desc": "查/加自动兑换登记（按群分寒霜/无尽，兼顾群带游戏名）",
+  "desc": "查/加自动兑换登记（寒霜/无尽按群分；原神/星铁走邮箱登记cookie）",
   "desc_ja": "自動交換の登録確認・追加",
-  "desc_en": "Check/add your auto-redeem registration (player ID masked to last 4)",
-  "example": "/自动兑换 无尽 12345678 340",
+  "desc_en": "Auto-redeem registration (WOS/WJDR by group; Genshin/Star Rail via email cookie)",
+  "example": "/自动兑换 原神",
   "groups": [
    "wos",
    "mixed",
+   "acg",
    "c2c"
   ],
   "platforms": [
