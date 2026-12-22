@@ -35,6 +35,34 @@ QQ 官方 / Telegram / Discord / OneBot（http、ws、reverse-ws）适配器
   防静默丢弃。回收重派前先核查是否已送达，已送达 dismiss 清理、
   不要再 claim-release；回收次数设上限（2 次）防无限唤醒。
 
+## 群回复合并 claim 租约
+
+智能体模式下同一群/频道/私聊同时只让一个 worker 思考：`pending`
+时按群/频道 claim 全部非 slow 条目并返回 token，后到的 worker 看到
+busy 安静退出；持有者回复前和结束前用 `pending --claim <token>`
+收思考期间的新消息合并/排队。组合口径：
+
+- 租约 180 秒，带 token 复查 `pending` 会刷新；思考/生成可能超过
+  180 秒的先 claim-release（慢任务）或中途复查刷新，别闷头等过期。
+- 守护巡检（约每 30 秒）回收租约过期但条目还在队列的孤儿 claim：
+  删掉过期 claim 并重写队列文件触发 hook 唤醒新 worker 接手；给
+  条目打唤醒标记节流，仍无人接手时满一个租约才重唤醒，不刷唤醒。
+  未过期 claim 不动，不误抢活 worker。
+- 发送侧归属校验：所有带 `--reply-to` 的发送都带
+  `--claim <token>`。条目已被新 token 活 claim（原 worker 租约
+  过期迟到）时发送被拦下、返回 `claim_lost` 不发送，防双发；
+  worker 收到 `claim_lost` 安静退出，不要重发也不要换 id 重试。
+  不带 token 的发送不校验（兼容旧 worker/脚本的正常发送）；
+  claim-release 后的 slow 条目不校验，原 worker 生成完照常发送。
+  放行时刷新/补上发送者的 claim，防发送途中租约过期被抢；
+  租约过期但还没人接手的条目放行并重新 claim 给发送者，不丢回复。
+- slow_task 超时回收不变：超过 20 分钟未发出取消 slow 标记重新
+  可 claim 并重写队列唤醒，回收次数设上限防无限唤醒；带
+  slow_reclaimed 的条目先确认没发过再重新生成/发送。
+- 隔离自测：各桥 `claim-sim` 命令（只许临时数据目录）覆盖孤儿
+  过期回收唤醒与节流、未过期不误抢、迟到发送被拦、slow/无
+  token 发送不误拦、slow 回收不变。
+
 ## 投递不重不丢
 
 - 每次发送结果记 `delivery_log.jsonl`（含平台 `message_id`），
