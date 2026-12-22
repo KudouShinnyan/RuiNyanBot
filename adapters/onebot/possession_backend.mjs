@@ -78,6 +78,7 @@ const ADMIN_DRY_RUN = process.env.ONEBOT_ADMIN_DRY_RUN === "1";
 const DC_DIR = process.env.ONEBOT_DC_DIR || path.join(ROOT, "..", "..", "..", "discord-bridge");
 const TG_DIR = process.env.ONEBOT_TG_DIR || path.join(ROOT, "..", "..", "..", "telegram-bridge");
 const PLATFORM_MODE_FILE = path.join(DATA, "onebot_platform_mode.json");
+const PLATFORM_SESSION_FILE = path.join(DATA, "onebot_platform_session.json");
 const PLATFORM_IDMAP = path.join(DATA, "onebot_platform_idmap.json");
 const PLATFORM_NAMES = path.join(DATA, "onebot_platform_names.json");
 const ADMIN_EVENTS = path.join(DATA, "onebot_admin_events.jsonl");
@@ -558,7 +559,10 @@ function modeLabel(platforms) {
     ? "合并"
     : platforms.map((p) => PLATFORM_LABEL[p]).join("+");
 }
-function loadPlatformMode() {
+// 默认平台 (永久, 仅「默认 dc」类指令改) 与本次临时平台分离
+// (2026-12-22): 发平台名只切本次隧道会话, 关隧道/单次到期后
+// 回默认; /夺舍 开 永远按默认开.
+function loadDefaultPlatformMode() {
   const d = readJson(PLATFORM_MODE_FILE, {});
   const raw = Array.isArray(d.platforms) ? d.platforms.join("+") : d.mode;
   return parsePlatformMode(raw) || ["qq"];
@@ -570,6 +574,38 @@ function savePlatformMode(platforms, by) {
     updated_at: now(),
     updated_by: by || "",
   });
+}
+function loadSessionPlatform() {
+  const d = readJson(PLATFORM_SESSION_FILE, {});
+  const raw = Array.isArray(d.platforms) ? d.platforms.join("+") : d.mode;
+  const platforms = parsePlatformMode(raw);
+  if (!platforms) return null;
+  const st = readJson(path.join(DATA, "onebot_tunnel_mode.json"), {});
+  if (!st || !["single", "continuous"].includes(st.mode)) return null;
+  if (d.expires_at && now() > d.expires_at) return null;
+  return platforms;
+}
+function saveSessionPlatform(platforms, by) {
+  const st = readJson(path.join(DATA, "onebot_tunnel_mode.json"), {});
+  const d = {
+    mode: modeKey(platforms), platforms,
+    updated_at: now(), updated_by: by || "",
+  };
+  if (st.mode === "single" && st.expires_at) d.expires_at = st.expires_at;
+  writeJson(PLATFORM_SESSION_FILE, d);
+}
+function clearSessionPlatform() {
+  try { fs.unlinkSync(PLATFORM_SESSION_FILE); } catch {}
+}
+function loadPlatformMode() {
+  return loadSessionPlatform() || loadDefaultPlatformMode();
+}
+function platformStatusText() {
+  const sess = loadSessionPlatform();
+  const def = loadDefaultPlatformMode();
+  return sess
+    ? `本次 ${modeLabel(sess)}（临时，关隧道后回默认 ${modeLabel(def)}）`
+    : `${modeLabel(def)}（默认）`;
 }
 
 // ------------------------------------------------------------ TG/DC registry
@@ -1286,6 +1322,7 @@ function adminTunnelCmd(rest) {
         spawnSync("systemctl", ["stop", "onebot-pinggy"],
           { encoding: "utf8", timeout: 30000 });
         saveTunnelMode("off");
+        clearSessionPlatform();
       }, 5000);
     }
     return "夺舍隧道马上关，连接会断开。想再用去 QQ 私聊发 /夺舍 开。";
@@ -1333,6 +1370,7 @@ function adminStatusText() {
     addrAge = now() - Math.floor(
       fs.statSync(path.join(DATA, "onebot_pinggy_addr.txt")).mtimeMs / 1000);
   } catch {}
+  lines.push(`平台: ${platformStatusText()}`);
   lines.push(`夺舍隧道: ${tunnel}，${tunnelStatusText()}` +
     (addrAge !== null ? `，地址 ${addrAge} 秒前更新` : "，暂无地址记录"));
   const state = loadConsumerState();
@@ -1376,7 +1414,8 @@ function adminMenuText(view, current) {
   const lines = [
     `${ADMIN_NAME} · 菜单（${modeLabel(view)}）` +
       (modeKey(view) !== modeKey(current) ? `，当前模式仍是 ${modeLabel(current)}` : ""),
-    "qq/tg/dc/合并/qq+dc — 切换夺舍平台（模式 qq 也认）",
+    "qq/tg/dc/合并/qq+dc — 本次临时切平台（不改默认，关隧道后回默认）",
+    "默认 qq/tg/dc/合并 — 改默认平台（永久，下次开生效）",
     "状态 — 三桥+夺舍后端+隧道存活与心跳",
   ];
   for (const p of view) {
@@ -1395,7 +1434,7 @@ const ADMIN_WELCOME = [
   "状态 — 看三桥和隧道活没活",
   "日志 qq / 日志 tg / 日志 dc / 日志 onebot — 最近日志",
   "重启 qq / 重启 tg / 重启 dc — 重启桥（会先让你确认）",
-  "qq/tg/dc/合并/qq+dc — 切换夺舍平台",
+  "qq/tg/dc/合并/qq+dc — 本次临时切平台；默认 dc — 改默认平台",
   "菜单 — 看全部指令",
 ].join("\n");
 const ADMIN_WELCOMED = path.join(DATA, "onebot_admin_welcomed");
@@ -1489,6 +1528,18 @@ function handleAdminSend(res, params) {
       ? adminLogText(key)
       : `当前是${modeLabel(mode)}模式，日志要带平台名：日志 qq / 日志 tg / 日志 dc / 日志 onebot。`;
     auditAdmin("日志", key || "ambiguous", "ok");
+  } else if (head === "默认" && arg) {
+    pendingRestart = null;
+    const platforms = parsePlatformMode(arg);
+    if (!platforms) {
+      replyText = `没这个夺舍模式「${arg.slice(0, 20)}」，默认可设 qq/tg/dc/合并/qq+dc。`;
+      auditAdmin("默认平台", arg, "invalid");
+    } else {
+      if (!loadSessionPlatform()) saveSessionPlatform(loadPlatformMode(), "admin-contact");
+      savePlatformMode(platforms, "admin-contact");
+      replyText = `默认平台已改成 ${modeLabel(platforms)}，下次开隧道按这个开；本次${platformStatusText()}。`;
+      auditAdmin("默认平台", modeKey(platforms), "ok");
+    }
   } else if (["qq", "tg", "dc", "合并", "qq+dc", "qq+tg", "tg+dc", "全部"]
       .includes(cmd.toLowerCase())
       || ((head === "模式" || head === "平台") && arg)) {
@@ -1502,10 +1553,10 @@ function handleAdminSend(res, params) {
       replyText = `没这个夺舍模式「${want.slice(0, 20)}」，可切 qq/tg/dc/合并/qq+dc。`;
       auditAdmin("平台", want, "invalid");
     } else {
-      savePlatformMode(platforms, "admin-contact");
+      saveSessionPlatform(platforms, "admin-contact");
       for (const p of platforms) if (p !== "qq") seedPlatform(p);
       replyText =
-        `已切到 ${modeLabel(platforms)} 模式。` +
+        `本次临时切到 ${modeLabel(platforms)}（默认仍 ${modeLabel(loadDefaultPlatformMode())}，关隧道后回默认）。` +
         "好友/群列表可能要断开重连才刷新；" +
         "关着期间攒的消息按每会话最近30条补进来。" +
         "发「菜单」看当前模式菜单。";
