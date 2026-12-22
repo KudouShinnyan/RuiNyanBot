@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""怼人模板化(项目口径): 配置 data/diss_config.json(0600)，口径见 core/diss.md。
+
+目标名单/骂词表/指代词/形式比例/按群开关都在配置里, 不再写死某个人。
+设置只走私信自然语言: 主人/信任名单私信说「以后某某骂你就怼回去」,
+AI 理解是谁后调本脚本 CLI 落配置; 对不上账号就追问, 不硬猜。
+群里不露设置过程, 普通人无权。默认 enabled=false、无目标，
+填好 targets 后私信打开（或 diss.py on）；形式比例默认
+文字70/语音15/生图10/唱歌5，pick-form 真抽选、set-form 可改。
+
+CLI(供AI/维护调用, 输出JSON):
+  diss.py show
+  diss.py add-target <昵称> [--hash <sender_uid哈希>]
+  diss.py remove-target <昵称>
+  diss.py add-keyword <词> [--ref] / remove-keyword <词> [--ref]
+  diss.py on|off
+  diss.py pick-form [--seed N]   按 form_ratio 抽回怼形式(text/voice/sing/image)
+  diss.py set-form <text,voice,sing,image 百分比>  如 70,15,5,10
+  diss.py group-off <group_openid> / group-on <group_openid>
+add-target 不带 --hash 时从 data/chatlog.jsonl 按 sender_name 精确匹配
+找 sender_uid; 找不到/多个候选返回 ok:false + candidates, 让AI追问。
+"""
+import argparse, json, os, random, sys
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+CONFIG = os.environ.get("DISS_CONFIG_PATH") or os.path.join(BASE, "data", "diss_config.json")
+CHATLOG = os.environ.get("DISS_CHATLOG_PATH") or os.path.join(BASE, "data", "chatlog.jsonl")
+
+DEFAULT_INSULT = ["笨", "蠢", "废物", "垃圾", "傻逼", "傻子", "弱智", "智障",
+                  "白痴", "脑残", "没脑子", "低能", "废柴", "人工智障",
+                  "不会唱歌", "唱歌难听"]
+# 指代词默认表：把 YOUR_BOT_NAME 换成你的机器人名/常用别名（见 diss.md）
+DEFAULT_REF = ["你", "你们", "AI", "ai", "bot", "机器人", "助手", "模型",
+               "YOUR_BOT_NAME"]
+
+
+def default_config():
+    cfg = {
+        "enabled": False,  # 默认关，填好目标后再打开
+        "targets": [],
+        "insult_words": list(DEFAULT_INSULT),
+        "ref_words": list(DEFAULT_REF),
+        "form_ratio": {"text": 0.7, "voice": 0.15, "sing": 0.05, "image": 0.1},
+        "groups": {"default_enabled": True, "disabled_groups": []},
+        "note": "怼人配置(2026-12-19模板化): 私信自然语言设置, 群里不露;"
+                "目标认sender_uid哈希(sha256(member_openid)前16位)防冒充昵称",
+    }
+    return cfg
+
+
+def load():
+    try:
+        cfg = json.load(open(CONFIG, encoding="utf-8"))
+        if isinstance(cfg, dict) and "targets" in cfg:
+            r = cfg.get("form_ratio") or {}
+            if "image" not in r:  # 2026-12-21 加生图整人: 旧默认80/15/5迁70/15/5/10
+                if abs(r.get("text",0)-0.8)<1e-9 and abs(r.get("voice",0)-0.15)<1e-9 and abs(r.get("sing",0)-0.05)<1e-9:
+                    cfg["form_ratio"] = {"text":0.7,"voice":0.15,"sing":0.05,"image":0.1}
+                else:
+                    r["image"] = 0.0; cfg["form_ratio"] = r
+                save(cfg)
+            return cfg
+    except Exception:
+        pass
+    cfg = default_config()
+    save(cfg)
+    return cfg
+
+
+def save(cfg):
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CONFIG)
+
+
+def emit(obj):
+    print(json.dumps(obj, ensure_ascii=False))
+    sys.exit(0)
+
+
+def resolve_nickname(name):
+    """chatlog 里按 sender_name 精确匹配 sender_uid, 返回 {uid: count}。"""
+    found = {}
+    try:
+        with open(CHATLOG, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except Exception:
+                    continue
+                if e.get("sender_name") == name and e.get("sender_uid"):
+                    found[e["sender_uid"]] = found.get(e["sender_uid"], 0) + 1
+    except Exception:
+        pass
+    return found
+
+
+def render_settings(cfg=None):
+    cfg = cfg or load()
+    targets = "、".join(t.get("nickname", "?") for t in cfg.get("targets") or []) or "（还没设）"
+    ratio = cfg.get("form_ratio") or {}
+    form = "多数文字、偶尔语音/生图整人、很少唱歌"
+    if ratio:
+        form += (f"（文字{round(ratio.get('text',0)*100)}%/语音{round(ratio.get('voice',0)*100)}%"
+                 f"/唱歌{round(ratio.get('sing',0)*100)}%/生图{round(ratio.get('image',0)*100)}%）")
+    state = "开着" if cfg.get("enabled") else "关着"
+    return "\n".join([
+        "/怼人设置",
+        "━━━━━━━━",
+        f"状态：{state}",
+        f"当前目标：{targets}",
+        f"关键词：骂词表{len(cfg.get('insult_words') or [])}个 + 指代词"
+        f"（{'/'.join(cfg.get('ref_words') or [])}）",
+        f"形式：{form}",
+        "━━━━━━━━",
+        "加目标：私信说「以后某某骂你就怼回去」",
+        "删目标：私信说「别怼某某了」",
+        "改关键词：私信说「怼人关键词加上某某」",
+        "开关：私信说「怼人关掉/打开」",
+        "（设置只在私信，群里不露）",
+    ])
+
+
+def render_exclusive(owner=False):
+    lines = [
+        "/专属功能",
+        "━━━━━━━━",
+        "/唱歌 suno 主题　Suno完整编曲版点歌（指定的人专属；本地音源版所有人可点）",
+        "/怼人设置　怼人目标/关键词/开关（私信设置）",
+    ]
+    if owner:  # 夺舍只给主人本人, 信任名单版不露
+        lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
+    lines.append("/生成设置　唱歌/生视频/生图的限制开关")
+    lines += [
+        "━━━━━━━━",
+        "这些只对指定的人开放，群里不点名。",
+    ]
+    return "\n".join(lines)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("action")
+    p.add_argument("arg", nargs="?", default="")
+    p.add_argument("--hash", default="")
+    p.add_argument("--ref", action="store_true")
+    p.add_argument("--ctx", default="{}")  # dispatch run() 统一传参, 本脚本不用
+    p.add_argument("--arg", default="")
+    p.add_argument("--seed", type=int, default=None)
+    a = p.parse_args()
+    cfg = load()
+    if a.action == "show":
+        emit({"ok": True, "text": render_settings(cfg),
+              "targets": [t.get("nickname") for t in cfg.get("targets") or []],
+              "enabled": bool(cfg.get("enabled"))})
+    if a.action == "exclusive":
+        try:
+            _ctx = json.loads(a.ctx)
+        except Exception:
+            _ctx = {}
+        emit({"ok": True, "text": render_exclusive(
+            owner=bool(_ctx.get("from_owner")))})
+    if a.action == "add-target":
+        name = a.arg.strip()
+        if not name:
+            emit({"ok": False, "error": "没说清是谁，追问一下昵称"})
+        hashes = [a.hash] if a.hash else []
+        if not hashes:
+            found = resolve_nickname(name)
+            if not found:
+                emit({"ok": False, "need_confirm": True,
+                      "error": f"群记录里没找到叫「{name}」的发言账号，追问确认是哪个群的谁"})
+            if len(found) > 1:
+                emit({"ok": False, "need_confirm": True,
+                      "error": f"叫「{name}」的有{len(found)}个账号，追问确认是哪一个"})
+            hashes = list(found)
+        for t in cfg["targets"]:
+            if set(t.get("sender_uid_hashes") or []) & set(hashes):
+                t["nickname"] = name
+                save(cfg)
+                emit({"ok": True, "text": f"「{name}」已经在怼人目标里了，昵称已更新。"})
+        cfg["targets"].append({"nickname": name, "sender_uid_hashes": hashes})
+        save(cfg)
+        emit({"ok": True, "text": f"好，以后「{name}」骂我/阴阳我，我就怼回去。群里不提这事。"})
+    if a.action == "remove-target":
+        name = a.arg.strip()
+        before = len(cfg["targets"])
+        cfg["targets"] = [t for t in cfg["targets"] if t.get("nickname") != name]
+        if len(cfg["targets"]) == before:
+            emit({"ok": False, "error": f"目标里没有「{name}」，现在有："
+                  + "、".join(t.get("nickname", "?") for t in cfg["targets"])})
+        save(cfg)
+        emit({"ok": True, "text": f"好，不怼「{name}」了。"})
+    if a.action in ("add-keyword", "remove-keyword"):
+        key = "ref_words" if a.ref else "insult_words"
+        word = a.arg.strip()
+        if not word:
+            emit({"ok": False, "error": "没说清加哪个词"})
+        words = cfg.setdefault(key, [])
+        if a.action == "add-keyword":
+            if word not in words:
+                words.append(word)
+            save(cfg)
+            emit({"ok": True, "text": f"怼人{'指代' if a.ref else ''}关键词加上「{word}」了。"})
+        if word in words:
+            words.remove(word)
+            save(cfg)
+            emit({"ok": True, "text": f"怼人关键词去掉「{word}」了。"})
+        emit({"ok": False, "error": f"关键词里没有「{word}」"})
+    if a.action == "pick-form":
+        ratio = cfg.get("form_ratio") or {}
+        forms = [(k, max(0.0, float(ratio.get(k, 0)))) for k in ("text","voice","sing","image")]
+        total = sum(w for _, w in forms)
+        if total <= 0:
+            emit({"ok": True, "form": "text"})
+        rng = random.Random(a.seed) if a.seed is not None else random
+        x = rng.random() * total; acc = 0.0
+        for k, w in forms:
+            acc += w
+            if x < acc:
+                emit({"ok": True, "form": k})
+        emit({"ok": True, "form": "text"})
+    if a.action == "set-form":
+        try:
+            vals = [float(v) for v in a.arg.replace("，", ",").split(",")]
+            assert len(vals) == 4 and all(v >= 0 for v in vals) and sum(vals) > 0
+        except Exception:
+            emit({"ok": False, "error": "格式：set-form 文字,语音,唱歌,生图 百分比，如 70,15,5,10"})
+        tot = sum(vals)
+        cfg["form_ratio"] = {k: round(v/tot, 4) for k, v in zip(("text","voice","sing","image"), vals)}
+        save(cfg)
+        emit({"ok": True, "text": render_settings(cfg), "form_ratio": cfg["form_ratio"]})
+    if a.action in ("on", "off"):
+        cfg["enabled"] = a.action == "on"
+        save(cfg)
+        emit({"ok": True, "text": "怼人打开了。" if cfg["enabled"] else "怼人关掉了，安静挨骂。"})
+    if a.action in ("group-on", "group-off"):
+        groups = cfg.setdefault("groups", {"default_enabled": True, "disabled_groups": []})
+        disabled = groups.setdefault("disabled_groups", [])
+        if a.action == "group-off" and a.arg not in disabled:
+            disabled.append(a.arg)
+        if a.action == "group-on" and a.arg in disabled:
+            disabled.remove(a.arg)
+        save(cfg)
+        emit({"ok": True, "text": "这个群怼人已" + ("关" if a.action == "group-off" else "开") + "。"})
+    emit({"ok": False, "error": f"未知动作 {a.action}"})
+
+
+if __name__ == "__main__":
+    main()
