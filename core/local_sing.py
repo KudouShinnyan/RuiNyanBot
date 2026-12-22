@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """本地唱歌渲染 (2026-12-22 项目口径对所有人开放; 同日旋律多样化改造)。
 
-OpenUtau CLI + 本地音源: 默认 CHiAKi(DiffSinger, 免费可商用须标
-Vocal: CHiAKi (DiffSinger)), 可切换三色零歌/三色彩歌(UTAU 中文,
+OpenUtau CLI + 本地音源: 默认浅律 Asaritsu(DiffSinger 中/日/英/韩,
+CC BY-NC-SA 非商用须署名; 未装时自动退 CHiAKi), 可切换 CHiAKi
+(DiffSinger 免费可商用须标 Vocal: CHiAKi (DiffSinger))/三色零歌/
+三色彩歌(UTAU 中文,
 免费非商用, 标音源名)。引擎与音源在 engines/singing-prototype/
 (SINGING_ENGINE_DIR 可改; 获取方式与授权见 core/music.md,
 不打包音源本体)。
@@ -39,6 +41,21 @@ ARCHIVE_DIR = os.environ.get("SING_ARCHIVE_DIR") or os.path.join(
 BPM = 120  # AI notes 未带 bpm 时的兜底
 
 VOICES = {
+    "asaritsu": {
+        "name": "浅律 Asaritsu", "credit": "音源：浅律 Asaritsu (DiffSinger)",
+        "singer": os.path.join(ENGINE_DIR, "singers", "asaritsu"),
+        "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+        "phonemizers": {  # 浅律中/日/英/韩原生, 按歌词语言选
+            "zh": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+            "ja": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer",
+            "en": "OpenUtau.Core.DiffSinger.DiffSingerEnglishPhonemizer",
+        },
+        "extra": ["--load-pitch", "untuned", "--steps", "20",
+                  "--steps-variance", "40", "--steps-pitch", "10",
+                  "--seed", "1"],
+        "aliases": r"浅律|淺律|asaritsu",
+        "rest_lyric": "SP",  # 浅律不认 R 休止, 引擎乐谱里换 SP
+    },
     "chiaki": {
         "name": "CHiAKi", "credit": "Vocal: CHiAKi (DiffSinger)",
         "singer": os.path.join(ENGINE_DIR, "ou", "Singers", "Chiaki"),
@@ -68,7 +85,7 @@ VOICES = {
         "aliases": r"三色彩歌|彩歌|ayaka|あやか",
     },
 }
-DEFAULT_VOICE = "chiaki"
+DEFAULT_VOICE = "asaritsu"  # 2026-12-23 选定浅律为默认; CHiAKi/三色家可切换
 
 
 def parse_voice(arg):
@@ -652,6 +669,14 @@ def _run(cmd, timeout=900):
     return r
 
 
+def _engine_notes(notes, voice):
+    """给引擎的乐谱音符: 个别音源休止符号不同(浅律 SP, 其余 R)。"""
+    rest = (voice or {}).get("rest_lyric")
+    if not rest:
+        return notes
+    return [[rest if n[0] == "R" else n[0], n[1], n[2]] for n in notes]
+
+
 def export_mapped(notes, bpm, adir, src_lang, dst_lang, voice=None,
                   cli=None):
     """跨音源语种工程导出 (2026-12-22项目口径): 歌词逐音节映射到目标
@@ -670,7 +695,7 @@ def export_mapped(notes, bpm, adir, src_lang, dst_lang, voice=None,
     score = {"bpm": bpm,
              "singer": (voice or {}).get("singer", ""),
              "phonemizer": phonemizers.get(dst_lang, phonemizers["zh"]),
-             "notes": mapped}
+             "notes": _engine_notes(mapped, voice)}
     score_path = os.path.join(adir, f"score-{dst_lang}.json")
     with open(score_path, "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False)
@@ -713,7 +738,8 @@ def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
         cscore = os.path.join(adir, f"score-chunk{i}.json")
         with open(cscore, "w", encoding="utf-8") as f:
             json.dump({"bpm": bpm, "singer": voice["singer"],
-                       "phonemizer": phonemizer, "notes": chunk}, f,
+                       "phonemizer": phonemizer,
+                       "notes": _engine_notes(chunk, voice)}, f,
                       ensure_ascii=False)
         os.chmod(cscore, 0o600)
         custx = os.path.join(adir, f"song-chunk{i}.ustx")
@@ -738,6 +764,9 @@ def render(job, notes=None):
     可选 style(风格 key)/bpm/accompaniment(默认 False 纯干声)。"""
     voice_key = job.get("voice") or DEFAULT_VOICE
     voice = VOICES[voice_key]
+    if not os.path.isdir(voice["singer"]) and voice_key == DEFAULT_VOICE \
+            and os.path.isdir(VOICES["chiaki"]["singer"]):
+        voice_key, voice = "chiaki", VOICES["chiaki"]  # 默认音源未装时退 CHiAKi
     cli = os.path.join(ENGINE_DIR, "ou", "OpenUtau.Cli")
     if not os.path.exists(cli) or not os.path.isdir(voice["singer"]):
         raise RuntimeError("本地音源引擎不在位: 配 SINGING_ENGINE_DIR 或把引擎/音源放到 engines/singing-prototype/ (见 core/music.md)")
@@ -759,7 +788,7 @@ def render(job, notes=None):
     os.chmod(adir, 0o700)
     # 按语言选 phonemizer: 歌词有假名=日文, 纯英文为主=英文,
     # 否则用 job lang(Discord 日文频道现编日语歌词走 ja), 默认中文。
-    # 三色家只有中文 phonemizer, 日英歌词建议用 CHiAKi。
+    # 三色家只有中文 phonemizer, 日英歌词用默认浅律或 CHiAKi(均多语言)。
     lyric_text = "".join(n[0] for n in notes)
     if re.search(r"[\u3040-\u30ff]", lyric_text):
         lang = "ja"
@@ -774,7 +803,7 @@ def render(job, notes=None):
     # 与歌词语种不同时, 歌词逐音节近音映射后用目标语种 phonemizer
     # 演唱 (如中文词日语音源唱), 并导出映射版工程; score.json 仍存
     # 原歌词 notes, 之后 /唱歌 工程 日语|中文 可再导出任意语种。
-    # 音源不支持目标语种 (三色家只有中文) 时切 CHiAKi 多语言音源。
+    # 音源不支持目标语种 (三色家只有中文) 时切默认多语言音源。
     target_lang = job.get("target_lang")
     if target_lang not in ("zh", "ja", "en") or target_lang == lang:
         target_lang = None
@@ -786,7 +815,7 @@ def render(job, notes=None):
     phonemizer = (voice.get("phonemizers") or {}).get(lang) \
         or voice["phonemizer"]
     score = {"bpm": bpm, "singer": voice["singer"],
-             "phonemizer": phonemizer, "notes": notes}
+             "phonemizer": phonemizer, "notes": _engine_notes(notes, voice)}
     score_path = os.path.join(adir, "score.json")
     with open(score_path, "w", encoding="utf-8") as f:
         json.dump(score, f, ensure_ascii=False)
