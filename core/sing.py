@@ -590,15 +590,14 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
             return {"ok": True, "text": gate_res.get("text") or T["busy"]}
     # 本地档歌词不截断(长需求照唱); Suno 档 parse_arg 已截200
     # 标题用描述分析的凝练名/明确主题原名, 不再拼「小调」后缀;
-    # 纯歌词时取首句凝练。
+    # 纯歌词从整首找副歌/钩子句当标题, 不拿首句截字凑怪名。
     if reuse_meta is not None:
         title = reuse_meta.get("title") or "小调"
     elif info is not None:
         title = info["title"]
     else:
-        _first = re.split(r"[，。！？、；：,.!?;:\n]+", lyrics or "")[0]
-        title = desc_title.analyze(_first)["title"] \
-            if _first.strip() else "小调"
+        title = desc_title.title_from_lyrics(lyrics) \
+            if (lyrics or "").strip() else "小调"
     group_kind = ctx.get("group_kind") or ("c2c" if not group_key or group_key.startswith("c2c:") else "group")
     job_id = uuid.uuid4().hex[:12]
     now = time.time()

@@ -9,6 +9,10 @@
    凝练成标题(雨天独行); 摘完没剩(只有「欢快一点」)按情绪起标题
    (晴空小跳)。
 3. 标题用生成的名字; 描述原文只作种子和歌词素材, 不上书名号。
+4. 纯歌词(没给主题)时从整首歌词里找副歌/钩子句当标题
+   (title_from_lyrics), 不拿首句盲截前4字凑怪名
+   (2026-12-22 实测: 首句「阿强走进群里来」截成《阿强走》,
+   而反复出现的钩子句「阿强是最靓的」才是完整标题)。
 """
 import re
 
@@ -173,11 +177,69 @@ def _mood_title(moods):
     return None
 
 
+TAIL_PARTICLES = "呀啊啦哦喔嘛呢吧"
+# 自然边界: 长句凝练时只能在这些虚词/趋向词之前断开, 不硬截字数。
+BOUNDARY_CHARS = "的了着著在是把被让讓给給向从從到和与與就都也还還又再很太会會要想去来來进進出上下里裡中后後前时時没沒不看听聽说說笑哭走跑飞飛唱跳过過"
+# 凝练前缀不能以这些字悬空结尾(「阿强是那个每天都」「…都在群」都算怪名)
+DANGLING_END = re.compile(
+    r"[都也还還又再很太就是的了着著在把被让讓给給向从從到和与與没沒不]$"
+    r"|(?:在|把|被|让|讓|给|給|向|从|從|到).$"
+    r"|(?:没有|沒有|还没|還沒|从没|從沒|不曾|从来|從來)$")
+BAD_STARTS = ("然后", "但是", "所以", "因为", "如果", "可是", "我们", "你们",
+              "他们", "她们", "他", "她", "它", "我", "你", "却", "就",
+              "也", "还", "又", "再", "这", "那")
+
+
+def _display_len(text):
+    """标题长度口径: 汉字/假名算1, 拉丁字母/空格算0.5(人名不截一半)。"""
+    return sum(0.5 if ch.isascii() else 1 for ch in text)
+
+
+def _strip_tail(text):
+    text = _clean(text)
+    while len(text) > 4 and text[-1] in TAIL_PARTICLES:
+        text = text[:-1]
+    return text
+
+
+def _whole_clause_title(text):
+    """完整短分句整句当标题; 太长只在自然边界凝练, 找不到返回 None。
+
+    不盲截前N字: 「阿强走进群里来」截前4字成《阿强走》、
+    「阿强在天上飞」删字拼凑、拉丁人名截一半, 都是这么来的。
+    """
+    core = _strip_tail(re.sub(r"[，。！？、；：,.!?;:]+", "", text or ""))
+    core = re.sub(r"\s+", " ", core).strip()
+    if _display_len(core) < 2:
+        return None
+    if _display_len(core) <= 12:
+        return core
+    best = None
+    for i in range(2, len(core)):
+        if core[i] not in BOUNDARY_CHARS and core[i] != " ":
+            continue
+        prefix = core[:i].rstrip()
+        # 断点不能落在拉丁词中间(人名/英文词原样保留)
+        if prefix and prefix[-1].isascii() and prefix[-1].isalnum() \
+                and core[i].isascii() and core[i].isalnum():
+            continue
+        # 断在「的」前的前缀是完整修饰语, 可略长一点
+        limit = 14 if core[i] == "的" else 12
+        if 4 <= _display_len(prefix) <= limit \
+                and not DANGLING_END.search(prefix):
+            best = prefix  # 取最长的自然边界前缀
+    return best
+
+
 def _condense(rest, moods):
-    """描述句 -> 凝练标题(2-6字)。"""
+    """描述句 -> 凝练标题。场景映射优先, 其次完整短分句整句用,
+    太长才按场景词/自然边界凝练, 实在不行用情绪标题, 不盲截。"""
     for pat, title in SCENE_TITLES:
         if re.search(pat, rest):
             return title
+    whole = _whole_clause_title(rest)
+    if whole:
+        return whole
     picked = []
     for word in SCENE_WORDS:
         pos = rest.find(word)
@@ -194,23 +256,83 @@ def _condense(rest, moods):
         title = "".join(words)[:6]
         if len(title) >= 2:
             return title
-    # 兜底: 去虚词后截前4字; 但不能把拉丁字母人名/词截一半
-    # (2026-12-22 实测: 纯歌词首句「alexanderは霜竜の覇者」标题
-    # 被截成「alex」)。截断点落在英文词中间时延长到词尾, 人名原样。
-    # 不删虚词拼凑(2026-12-22实测:「阿强在天上飞」删「在」拼成
-    # 「阿强天上」)。取连续原文前4字, 人名/词组不拆。
-    core = re.sub(r"[，。！？、,.!?：:\s]+", "", rest)
-    if len(core) >= 2:
-        cut = 4
-        if cut < len(core) and core[cut - 1].isascii() \
-                and core[cut - 1].isalnum() and core[cut].isascii() \
-                and core[cut].isalnum():
-            while cut < len(core) and cut < 16 and core[cut].isascii() \
-                    and (core[cut].isalnum() or core[cut] in "_-"):
-                cut += 1
-        return core[:cut]
     pair = _mood_title(moods)
     return pair[0] if pair else "即兴小曲"
+
+
+def _lcs_len(a, b):
+    """最长公共子串长度(歌词分句都很短, 直接 DP)。"""
+    if len(a) > len(b):
+        a, b = b, a
+    prev = [0] * (len(a) + 1)
+    best = 0
+    for ch in b:
+        cur = [0]
+        for i, ca in enumerate(a, 1):
+            cur.append(prev[i - 1] + 1 if ca == ch else 0)
+            best = max(best, cur[-1])
+        prev = cur
+    return best
+
+
+def title_from_lyrics(lyrics, default="小调"):
+    """纯歌词取标题: 整首里找副歌/钩子句, 不拿首句截字凑名。
+
+    钩子判定: 分句与其它分句共享的核心片段越多(副歌反复出现、
+    核心词反复唱), 分越高; 完整陈述句(带「是」)加分, 代词/
+    连词开头、太短(只有核心词本身)扣分, 长度以 4-10 为宜。
+    例: 「阿强走进群里来，…最靓的，最靓的，阿强是最靓的，…」
+    -> 《阿强是最靓的》, 而不是首句截出的《阿强走》。
+    没钩子时: 首句命中场景映射用场景名, 否则完整短分句整句用,
+    拉丁/日文人名原样不截一半。
+    """
+    clauses = []
+    for raw in re.split(r"[，。！？、；：,.!?;:\n\r]+", lyrics or ""):
+        clause = _strip_tail(raw)
+        if _display_len(clause) >= 2 \
+                and not re.fullmatch(r"(.)\1{2,}", clause):
+            clauses.append(clause)
+    if not clauses:
+        return default
+    best, best_score, best_support = None, None, 0
+    for first_idx, cand in enumerate(dict.fromkeys(clauses)):
+        dlen = _display_len(cand)
+        if dlen < 3 or dlen > 12:
+            continue
+        support, skipped_self = 0, False
+        for other in clauses:
+            if other == cand and not skipped_self:
+                skipped_self = True
+                continue
+            shared = _lcs_len(cand, other)
+            if shared >= 3:
+                support += min(shared, 6)
+        # 同等钩子支持时靠前的分句优先(首句/主歌先出现)
+        score = support + max(0.0, 2.0 - 0.25 * first_idx)
+        if re.search(r"是|就是|叫做|叫作", cand):
+            score += 3
+        if cand.startswith(BAD_STARTS):
+            score -= 2
+        if dlen < 4:
+            score -= 4 * (4 - dlen)
+        elif dlen > 11:
+            score -= 2 * (dlen - 11)
+        if best_score is None or score > best_score:
+            best, best_score, best_support = cand, score, support
+    if best is not None and best_support >= 4:
+        return best
+    first = clauses[0]
+    for pat, title in SCENE_TITLES:
+        if re.search(pat, first):
+            return title
+    whole = _whole_clause_title(first)
+    if whole:
+        return whole
+    for clause in clauses:
+        whole = _whole_clause_title(clause)
+        if whole:
+            return whole
+    return analyze(first, default_title=default)["title"]
 
 
 def _is_explicit(rest):
