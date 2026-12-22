@@ -409,7 +409,7 @@ def register_entry(parsed, sender, source="email"):
                   "（结果发回那个群）；注销发 /自动兑换 注销。")
 
 
-def _smtp_reply(cfg, to_addr, subject, body):
+def _smtp_reply(cfg, to_addr, subject, body, attachment=None):
     if not cfg.get("smtp_reply", True):
         return False
     imap, user, auth = _mail_creds(cfg)
@@ -419,6 +419,10 @@ def _smtp_reply(cfg, to_addr, subject, body):
     msg["From"], msg["To"] = user, to_addr
     msg["Subject"] = subject
     msg.set_content(body)
+    if attachment:
+        data, fname = attachment
+        msg.add_attachment(data, maintype="image", subtype="png",
+                           filename=fname)
     host = (cfg.get("smtp") or {}).get("host", "smtp.qq.com")
     port = int((cfg.get("smtp") or {}).get("port", 465))
     try:
@@ -467,12 +471,23 @@ def cmd_scan_mail():
             body = _body_text(msg)
             if "签到验证码" in subject:
                 vm = re.search(r"validate\s*[:=]\s*([A-Za-z0-9_\-]+)", body)
+                if not vm:  # 看图回字符：正文里单独一串4-6位字符
+                    cm2 = re.search(r"(?<![A-Za-z0-9])([A-Za-z0-9]{4,6})"
+                                    r"(?![A-Za-z0-9])", body.strip())
+                    if cm2:
+                        class _M:  # noqa
+                            def group(self, i=1):
+                                return cm2.group(1)
+                        vm = _M()
                 sm = re.search(r"seccode\s*[:=]\s*([A-Za-z0-9_|\-]+)", body)
                 cm = re.search(r"challenge\s*[:=]\s*([A-Za-z0-9_\-]+)", body)
                 pending = _pending_load()
                 hit = None
                 for key, item in pending.items():
                     if cm and item.get("challenge") == cm.group(1):
+                        hit = key
+                        break
+                    if item.get("kind") == "image" and not cm:
                         hit = key
                         break
                 if hit and vm:
@@ -482,7 +497,9 @@ def cmd_scan_mail():
                                   and str(e.get("player_id")) == pid), None)
                     if entry:
                         st, det = signin_one(entry, game, {
-                            "challenge": cm.group(1), "validate": vm.group(1),
+                            "challenge": cm.group(1) if cm else
+                            pending[hit].get("challenge", ""),
+                            "validate": vm.group(1),
                             "seccode": sm.group(1) if sm else vm.group(1) + "|jordan"})
                         ok, note = st in ("success", "already"), \
                             f"验证码回复已处理，签到结果：{st} {det}"
@@ -707,7 +724,9 @@ def signin_one(entry, game, validate=None):
         return "already", ""
     if data.get("success") == 1 or res.get("retcode") in (1034, -1071):
         return "captcha", json.dumps(
-            {"gt": data.get("gt", ""), "challenge": data.get("challenge", "")})
+            {"gt": data.get("gt", ""), "challenge": data.get("challenge", ""),
+             "image_b64": data.get("image_b64", ""),
+             "image_url": data.get("image_url", "")})
     if res.get("retcode") == 0:
         return "success", ""
     return classify(res.get("retcode"), res.get("message"))
@@ -715,6 +734,82 @@ def signin_one(entry, game, validate=None):
 
 def _pending_load():
     return load_json(PENDING, {}) or {}
+
+
+def captcha_kind(cap):
+    """字符图验证码 / 极验滑动点选 / 未知。米游社 luna 现行是极验
+    gt+challenge（滑动/点选），字符图是预留的通用路径。"""
+    if cap.get("image_b64") or cap.get("image_url") or cap.get("captcha_image"):
+        return "image"
+    if cap.get("gt") or cap.get("challenge"):
+        return "geetest"
+    return "unknown"
+
+
+def ocr_captcha_image(data):
+    """本地 OCR 字符验证码（tesseract，纯本地可跑）。认不出返回 ''。
+    智能体模式可看图兜底，纯本地靠这里+邮箱。"""
+    import subprocess, tempfile
+    try:
+        from PIL import Image
+        import io
+        im = Image.open(io.BytesIO(data)).convert("L")
+        im = im.resize((im.width * 3, im.height * 3))
+        buf = io.BytesIO(); im.save(buf, "PNG"); data = buf.getvalue()
+    except Exception:
+        pass
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            f.write(data); path = f.name
+        r = subprocess.run(
+            ["tesseract", path, "stdout", "--psm", "7", "-c",
+             "tessedit_char_whitelist="
+             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"],
+            capture_output=True, text=True, timeout=20)
+        os.unlink(path)
+        code = re.sub(r"[^A-Za-z0-9]", "", r.stdout or "")
+        return code if 4 <= len(code) <= 6 else ""
+    except Exception:
+        return ""
+
+
+def _captcha_image_bytes(cap):
+    import base64
+    if cap.get("image_b64"):
+        try:
+            return base64.b64decode(cap["image_b64"])
+        except Exception:
+            return b""
+    url = cap.get("image_url") or cap.get("captcha_image") or ""
+    if url:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return r.read()
+        except Exception:
+            return b""
+    return b""
+
+
+def _captcha_remind(cfg, e, kind):
+    """邮箱+群里@提醒（唤醒队列），带游戏昵称+UID后4防误绑。"""
+    nick = e.get("game_nickname") or e.get("nickname") or ""
+    who = f"{nick}（{GAMES[e['game']]['name']} UID {mask(e.get('player_id'))}）"
+    if kind == "image":
+        text = (f"给 {who} 的签到验证码图片发你登记邮箱了，"
+                "看图把字符回邮件里就能继续签到。")
+    else:
+        text = (f"给 {who} 的签到遇到滑动/点选验证码，邮件回字符过不了，"
+                "今天跳过签到；想签的话去米游社手动签一下。")
+    with open(WAKE_QUEUE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(
+            {"type": "mys_signin_captcha", "kind": kind, "game": e["game"],
+             "nickname": nick, "uid_masked": mask(e.get("player_id")),
+             "source_group": e.get("source_group", ""),
+             "identities": e.get("identities", []), "text": text,
+             "at": int(time.time())}, ensure_ascii=False) + "\n")
+    return text
+
 
 
 def cmd_signin(game=None):
@@ -746,21 +841,39 @@ def cmd_signin(game=None):
               f"{'' if status == 'captcha' else detail}".rstrip(), flush=True)
         if status == "captcha":
             cap = json.loads(detail or "{}")
-            key = f"{e['game']}:{e.get('player_id')}"
-            pending[key] = {"at": now, "challenge": cap.get("challenge", ""),
-                            "gt": cap.get("gt", "")}
-            save_private(PENDING, pending)
+            kind = captcha_kind(cap)
             to = e.get("email") or cfg.get("register_email")
-            if to:
-                _smtp_reply(cfg, to, "签到验证码回复",
-                            f"{GAMES[e['game']]['name']}签到遇到验证码，"
-                            "不接打码平台，请你手动过一下：打开米游社签到页"
-                            "完成验证后，回复本邮件并附上验证结果"
-                            "（validate/seccode），或直接在米游社手动签到。"
-                            f"\nchallenge={cap.get('challenge','')}"
-                            f"\ngt={cap.get('gt','')}"
-                            "\n2小时内没回复就放弃今天签到，如实报未签。")
-            print("[mys-signin] 验证码已发登记邮箱，等待回复", flush=True)
+            if kind == "image":
+                img = _captcha_image_bytes(cap)
+                code = ocr_captcha_image(img) if img else ""
+                if code:  # 先本地识别，认对直接过不打扰人
+                    st2, det2 = signin_one(e, e["game"], {
+                        "challenge": cap.get("challenge", ""),
+                        "validate": code, "seccode": code})
+                    print(f"[mys-signin] 本地OCR识别后签到: {st2}", flush=True)
+                    if st2 in ("success", "already"):
+                        continue
+                # 识别不到/失败：图片发登记邮箱，看图回字符
+                key = f"{e['game']}:{e.get('player_id')}"
+                pending[key] = {"at": now, "kind": "image",
+                                "challenge": cap.get("challenge", "")}
+                save_private(PENDING, pending)
+                remind = _captcha_remind(cfg, e, "image")
+                if to:
+                    _smtp_reply(cfg, to, "签到验证码图片",
+                                remind + "\n验证码图片在附件里，看图把字符"
+                                "回复本邮件（只写字符就行），我这边继续签到。"
+                                "\n2小时内没回复就放弃今天签到，如实报未签。",
+                                attachment=(img, "captcha.png") if img else None)
+                print("[mys-signin] 验证码图片已发登记邮箱，等待回字符",
+                      flush=True)
+            else:
+                # 滑动/点选识别不了，不接打码平台：当天跳过+提醒
+                remind = _captcha_remind(cfg, e, "geetest")
+                if to:
+                    _smtp_reply(cfg, to, "签到验证码提醒", remind)
+                print("[mys-signin] 滑动/点选验证码，今天跳过签到已提醒",
+                      flush=True)
 
 
 def cmd_signin_toggle(platform, uid, raw_hash, on, game=None):
@@ -774,7 +887,7 @@ def cmd_signin_toggle(platform, uid, raw_hash, on, game=None):
     for e in mine:
         e["signin_enabled"] = on
     save_private(REGISTRY, reg)
-    print("米游社签到已" + ("开启，每天自动签，遇验证码发你登记邮箱。" if on
+    print("米游社签到已" + ("开启，每天自动签；字符验证码先本地识别，识别不到把图片发你登记邮箱看图回字符，滑动验证码当天跳过并提醒。" if on
                             else "关闭。"))
 
 
@@ -905,6 +1018,22 @@ def cmd_selftest():
     assert classify(-100, "登录状态失效")[0] == "login_expired"
     assert classify(-1071, "验证码")[0] == "risk"
     assert mask("123456789") == "****6789"
+    assert captcha_kind({"gt": "x", "challenge": "y"}) == "geetest"
+    assert captcha_kind({"image_b64": "AA=="}) == "image"
+    assert captcha_kind({}) == "unknown"
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        import io as _io
+        im = Image.new("RGB", (320, 100), "white")
+        d = ImageDraw.Draw(im)
+        f = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 56)
+        d.text((30, 20), "Ab3K9", font=f, fill="black")
+        buf = _io.BytesIO(); im.save(buf, "PNG")
+        got = ocr_captcha_image(buf.getvalue())
+        assert got == "Ab3K9", f"ocr got {got!r}"
+    except ImportError:
+        pass
     print("selftest ok")
 
 
