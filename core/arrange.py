@@ -1,0 +1,988 @@
+#!/usr/bin/env python3
+"""编曲 (2026-12-22 项目口径): 现编纯音乐, FluidSynth+SoundFont 本地渲染。
+
+/编曲 [风格] [主音色] 主题: 6 套风格模板(中国风/抒情/摇滚/电子/
+爵士/8bit), 各自和弦进行/节奏型/音轨配置(主旋律/和弦/贝斯/鼓/琶音),
+主音色可选钢琴/弦乐/吉他/合成器, 按主题情绪自动选风格, 种子=主题+风格
+哈希可复现。时长一段完整约30-60秒。所有人可用, 每人冷却3分钟
+(指定的人不受限), 独立单渲队列(等待满3首婉拒)不堵唱歌。
+产出语音条 + MIDI 存档 data/arrange_archive/<job>/ (0600),
+/编曲 MIDI 按需发最近一首。AI 现编: arrange.py ai --ctx --arg
+[--style 风格] [--lead 音色] [--notes '[[pitch,beats],...]']。
+引擎/音色库在 engines/music-arrange/ (ARRANGE_ENGINE_DIR 可改;
+来源与授权见 core/music.md, 音色库不入仓只写获取方式)。
+投递复用 sing.py 的 QQ/TG/DC 通道。
+"""
+import argparse, fcntl, hashlib, json, os, random, re, shutil, subprocess
+import sys, time, uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+_CORE_DIR = os.path.dirname(os.path.abspath(__file__))
+if _CORE_DIR not in sys.path:
+    sys.path.insert(0, _CORE_DIR)  # 兄弟脚本同在 core/
+DATA = os.environ.get("QQ_DATA_DIR") or os.path.join(BASE, "data")
+STATE_PATH = os.environ.get("ARRANGE_STATE_PATH") or os.path.join(DATA, "arrange_state.json")
+JOBS_DIR = os.path.join(DATA, "arrange_jobs")
+ARCHIVE_DIR = os.environ.get("ARRANGE_ARCHIVE_DIR") or os.path.join(DATA, "arrange_archive")
+# 引擎目录按仓库位置推导, 不依赖 HOME(桥接 daemon 环境可能无 HOME,
+# expanduser 会落错目录)。ARRANGE_ENGINE_DIR 优先。
+ENGINE_DIR = os.environ.get("ARRANGE_ENGINE_DIR") or os.path.join(
+    BASE, "engines", "music-arrange")
+TZ = ZoneInfo("Asia/Shanghai")
+COOLDOWN_SECS = 180
+QUEUE_MAX_WAITING = 3
+TICKS = 480
+
+TEXTS = {
+    "zh": {
+        "usage": ("想编什么风格的？直接回我就行（10分钟内有效）：\n"
+                  "· 回主题或情绪，比如「雨夜」「怼人战歌」「生日」\n"
+                  "· 可带风格：中国风/抒情/摇滚/电子/爵士/8bit，比如「电子 夜店」\n"
+                  "· 可选主音色：钢琴/弦乐/吉他/合成器，不写我按风格配\n"
+                  "编完发语音条，想要 MIDI 工程发 /编曲 MIDI\n"
+                  "直接 @我喊编曲也行，那我就随意发挥啦"),
+        "accepted": "🎹 在编了，稍等一下，好了发语音条~",
+        "queued": "🎹 排上了，前面还有{pos}首，编完发语音条~",
+        "cooldown": "刚编过一首啦，歇会儿，{mins}分钟后再喊我编。",
+        "busy": "前面排了3首啦，编不过来，稍等几分钟再点。",
+        "done": "🎵《{title}》编好啦",
+        "voice_fail": "🎵《{title}》编好了，但语音条没发出去（多半是群里没开机器人主动发言）。",
+        "fail": "这首没编成：{reason}。次数不扣，稍后再试。",
+        "no_archive": "还没有存档的编曲，先 /编曲 点一首，编完再来拿 MIDI。",
+    },
+    "zh-tw": {
+        "usage": ("想編什麼風格的？直接回我就行（10分鐘內有效）：\n"
+                  "· 回主題或情緒，比如「雨夜」「生日」\n"
+                  "· 可帶風格：中國風/抒情/搖滾/電子/爵士/8bit，比如「電子 夜店」\n"
+                  "· 可選主音色：鋼琴/弦樂/吉他/合成器，不寫我按風格配\n"
+                  "編完發語音條，想要 MIDI 工程發 /編曲 MIDI\n"
+                  "直接 @我喊編曲也行，那我就隨意發揮啦"),
+        "accepted": "🎹 在編了，稍等一下，好了發語音條~",
+        "queued": "🎹 排上了，前面還有{pos}首，編完發語音條~",
+        "cooldown": "剛編過一首啦，歇會兒，{mins}分鐘後再喊我編。",
+        "busy": "前面排了3首啦，稍等幾分鐘再點。",
+        "done": "🎵《{title}》編好啦",
+        "voice_fail": "🎵《{title}》編好了，但語音條沒發出去。",
+        "fail": "這首沒編成：{reason}。次數不扣，稍後再試。",
+        "no_archive": "還沒有存檔的編曲，先 /編曲 點一首，編完再來拿 MIDI。",
+    },
+    "ja": {
+        "usage": ("どんな曲を作ってほしい？そのまま返信してね（10分以内有効）：\n"
+                  "· テーマや気分を送ってね、例「雨の夜」「誕生日」\n"
+                  "· スタイル指定可：中国風/バラード/ロック/エレクトロ/ジャズ/8bit、例「エレクトロ クラブ」\n"
+                  "· 主音色も選べるよ：ピアノ/ストリングス/ギター/シンセ、書かなければスタイルに合わせて選ぶね\n"
+                  "できたらボイスで送るよ、MIDIがほしいときは /編曲 MIDI\n"
+                  "そのまま@して頼んでもOK、そのときは自由に作るよ"),
+        "accepted": "🎹 作ってるよ、少し待ってね。できたらボイスで送る~",
+        "queued": "🎹 並んだよ、前に{pos}曲。できたらボイスで送る~",
+        "cooldown": "さっき作ったばかり、少し休ませて。{mins}分後にまた呼んでね。",
+        "busy": "3曲並んでるから少し待ってね。",
+        "done": "🎵《{title}》できたよ",
+        "voice_fail": "🎵《{title}》できたけどボイスが送れなかった。",
+        "fail": "この曲は作れなかった：{reason}。回数は減らないから、後でまた試してね。",
+        "no_archive": "まだ保存した曲がないよ、先に /編曲 でリクエストしてね。",
+    },
+    "en": {
+        "usage": ("What style should I compose? Just reply (valid for 10 min):\n"
+                  "· A theme or mood, e.g. \"rainy night\", \"birthday\"\n"
+                  "· Optional style: chinese/ballad/rock/electronic/jazz/8bit, e.g. \"electronic club\"\n"
+                  "· Optional lead: piano/strings/guitar/synth — omit and I'll match the style\n"
+                  "I'll send a voice message when done; for the MIDI file send /arrange midi\n"
+                  "Or just @ me and ask — then I'll improvise freely"),
+        "accepted": "🎹 Composing now, hang on — voice message when ready~",
+        "queued": "🎹 Queued, {pos} piece(s) ahead. Voice message when ready~",
+        "cooldown": "Just composed one, give me a breather. Try again in {mins} min.",
+        "busy": "Three pieces already queued — try again in a few minutes.",
+        "done": "🎵 \"{title}\" is ready",
+        "voice_fail": "🎵 \"{title}\" is done but the voice message couldn't be sent.",
+        "fail": "That one didn't work out: {reason}. It doesn't count; try later.",
+        "no_archive": "No archived piece yet — request one with /arrange first.",
+    },
+}
+
+def lang_of(ctx):
+    import sing
+    return sing.lang_of(ctx)
+
+# ---------------- 风格模板 ----------------
+# prog: 每小节一个和弦 (根音midi, 和弦音程表); scale: 主旋律音阶(半音偏移)
+# lead/chord/bass/arp: GM program; drums: 鼓型名; rhythm: 主旋律节奏型(拍)
+STYLES = {
+    "guofeng": {"name": "中国风", "bpm": 84, "root": 62,
+                "scale": [0, 2, 4, 7, 9, 12, 14, 16],
+                "prog": [(50, [0, 3, 7]), (46, [0, 4, 7]), (53, [0, 4, 7]), (48, [0, 4, 7])],
+                "lead": 75, "chord": 107, "bass": 32, "arp": 108, "drums": "soft",
+                "rhythm": [[1, 1, 2], [0.5, 0.5, 1, 2], [2, 1, 1], [1, 0.5, 0.5, 2]]},
+    "ballad": {"name": "抒情", "bpm": 72, "root": 60,
+               "scale": [0, 2, 4, 5, 7, 9, 11, 12],
+               "prog": [(48, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7]), (43, [0, 4, 7])],
+               "lead": 0, "chord": 48, "bass": 32, "arp": 0, "drums": "soft",
+               "rhythm": [[2, 2], [1, 1, 2], [3, 1], [1.5, 0.5, 2]]},
+    "rock": {"name": "摇滚", "bpm": 140, "root": 57,
+             "scale": [0, 2, 3, 5, 7, 8, 10, 12],
+             "prog": [(45, [0, 7, 12]), (41, [0, 7, 12]), (48, [0, 7, 12]), (43, [0, 7, 12])],
+             "lead": 30, "chord": 29, "bass": 33, "arp": 27, "drums": "rock",
+             "rhythm": [[0.5] * 8, [1, 0.5, 0.5, 1, 1], [0.5, 0.5, 1, 0.5, 0.5, 1], [2, 1, 1]]},
+    "electronic": {"name": "电子", "bpm": 128, "root": 57,
+                   "scale": [0, 2, 3, 5, 7, 8, 10, 12],
+                   "prog": [(45, [0, 3, 7]), (41, [0, 4, 7]), (48, [0, 4, 7]), (43, [0, 4, 7])],
+                   "lead": 81, "chord": 88, "bass": 38, "arp": 80, "drums": "dance",
+                   "rhythm": [[0.5] * 8, [1, 1, 0.5, 0.5, 1], [0.25] * 8 + [2], [1.5, 0.5, 1, 1]]},
+    "jazz": {"name": "爵士", "bpm": 112, "root": 62,
+             "scale": [0, 2, 4, 5, 7, 9, 11, 12, 14],
+             "prog": [(50, [0, 3, 7, 10]), (43, [0, 4, 7, 10]), (48, [0, 4, 7, 11]), (45, [0, 3, 7, 10])],
+             "lead": 65, "chord": 0, "bass": 32, "arp": 11, "drums": "jazz",
+             "rhythm": [[1, 1, 1, 1], [0.5, 0.5, 1, 2], [1.5, 0.5, 1, 1], [2, 0.5, 0.5, 1]]},
+    "chiptune": {"name": "8bit", "bpm": 150, "root": 72,
+                 "scale": [0, 2, 4, 5, 7, 9, 11, 12],
+                 "prog": [(48, [0, 4, 7]), (43, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7])],
+                 "lead": 80, "chord": 80, "bass": 38, "arp": 80, "drums": "chip",
+                 "rhythm": [[0.5] * 8, [0.25] * 16, [1, 0.5, 0.5, 1, 1], [0.5, 0.5, 0.5, 0.5, 2]]},
+}
+# 每风格多套和弦进行(种子抽选+段落轮换)与配器组合池(2026-12-22
+# 即兴丰富: 同风格不同主题进行/配器都不同, 风格特征保留)。
+# prog 元素同 STYLES.prog: (根音midi, 和弦音程表)。
+STYLE_PROGS = {
+    "guofeng": [
+        [(50, [0, 3, 7]), (46, [0, 4, 7]), (53, [0, 4, 7]), (48, [0, 4, 7])],
+        [(50, [0, 3, 7]), (53, [0, 4, 7]), (48, [0, 4, 7]), (45, [0, 3, 7])],
+        [(45, [0, 3, 7]), (48, [0, 4, 7]), (50, [0, 3, 7]), (43, [0, 4, 7])],
+    ],
+    "ballad": [
+        [(48, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7]), (43, [0, 4, 7])],
+        [(48, [0, 4, 7]), (43, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7])],
+        [(41, [0, 4, 7]), (43, [0, 4, 7]), (48, [0, 4, 7]), (45, [0, 3, 7])],
+    ],
+    "rock": [
+        [(45, [0, 7, 12]), (41, [0, 7, 12]), (48, [0, 7, 12]), (43, [0, 7, 12])],
+        [(45, [0, 7, 12]), (45, [0, 7, 12]), (41, [0, 7, 12]), (43, [0, 7, 12])],
+        [(45, [0, 7, 12]), (48, [0, 7, 12]), (50, [0, 7, 12]), (43, [0, 7, 12])],
+    ],
+    "electronic": [
+        [(45, [0, 3, 7]), (41, [0, 4, 7]), (48, [0, 4, 7]), (43, [0, 4, 7])],
+        [(45, [0, 3, 7]), (48, [0, 4, 7]), (43, [0, 4, 7]), (41, [0, 4, 7])],
+        [(41, [0, 4, 7]), (43, [0, 4, 7]), (45, [0, 3, 7]), (48, [0, 4, 7])],
+    ],
+    "jazz": [
+        [(50, [0, 3, 7, 10]), (43, [0, 4, 7, 10]), (48, [0, 4, 7, 11]), (45, [0, 3, 7, 10])],
+        [(45, [0, 3, 7, 10]), (50, [0, 3, 7, 10]), (43, [0, 4, 7, 10]), (48, [0, 4, 7, 11])],
+        [(48, [0, 4, 7, 11]), (45, [0, 3, 7, 10]), (50, [0, 3, 7, 10]), (43, [0, 4, 7, 10])],
+    ],
+    "chiptune": [
+        [(48, [0, 4, 7]), (43, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7])],
+        [(48, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7]), (43, [0, 4, 7])],
+        [(45, [0, 3, 7]), (41, [0, 4, 7]), (48, [0, 4, 7]), (43, [0, 4, 7])],
+    ],
+}
+# 配器池: lead/chord/bass/arp 的 GM program 候选(种子抽组合)
+STYLE_PROGRAMS = {
+    "guofeng": {"lead": [75, 73, 74], "chord": [107, 46, 48],
+                "bass": [32, 43], "arp": [108, 107, 46]},
+    "ballad": {"lead": [0, 48, 73], "chord": [48, 0, 89],
+               "bass": [32, 33], "arp": [0, 46, 8]},
+    "rock": {"lead": [30, 29, 27], "chord": [29, 30, 18],
+             "bass": [33, 34], "arp": [27, 29]},
+    "electronic": {"lead": [81, 80, 82], "chord": [88, 89, 91],
+                   "bass": [38, 39], "arp": [80, 81, 98]},
+    "jazz": {"lead": [65, 66, 57], "chord": [0, 4, 5],
+             "bass": [32, 43], "arp": [11, 12, 0]},
+    "chiptune": {"lead": [80, 81], "chord": [80, 81],
+                 "bass": [38, 80], "arp": [80, 81]},
+}
+
+STYLE_ALIASES = [
+    # 全称(唱歌侧风格名)也在内, 解析时按最长别名优先摘, 避免
+    # 「中国风小调」只摘「中国风」剩「小调」污染主题。
+    # 欢快儿歌/流行副歌按 SING_STYLE_MAP 对应 chiptune/electronic。
+    (r"中国风小调|中國風小調|中国风|中國風|古风|古風|国风|國風|chinese|中華風|中国風", "guofeng"),
+    (r"抒情慢歌|抒情|慢歌|ballad|バラード|抒情版", "ballad"),
+    (r"摇滚快歌|搖滾快歌|摇滚|搖滾|rock|ロック", "rock"),
+    (r"流行副歌|流行|副歌|电子|電子|electronic|edm|エレクトロ|電音|电音", "electronic"),
+    (r"爵士|jazz|ジャズ", "jazz"),
+    (r"欢快儿歌|歡快兒歌|儿歌|兒歌|童谣|童謠|8bit|8-bit|chiptune|芯片|晶片|像素|ピクセル", "chiptune"),
+]
+LEAD_ALIASES = [
+    (r"钢琴|鋼琴|piano|ピアノ", (0, "钢琴")),
+    (r"弦乐|弦樂|strings|ストリングス|小提琴", (48, "弦乐")),
+    (r"吉他|guitar|ギター", (27, "吉他")),
+    (r"合成器|synth|シンセ|合成音", (81, "合成器")),
+]
+AUTO_RULES = [
+    (r"雨|夜|月|思念|伤感|傷感|离别|離別|温柔|溫柔|安静|安靜|睡|梦|夢|rain|night|雨の", "ballad"),
+    (r"战歌|戰歌|怼|戰|燃|热血|熱血|冲|衝|battle|fight", "rock"),
+    (r"夜店|派对|派對|蹦迪|club|party|舞|dance|クラブ", "electronic"),
+    (r"咖啡|酒吧|爵士|慵懒|慵懶|cafe|coffee|カフェ", "jazz"),
+    (r"游戏|遊戲|像素|复古|復古|game|retro|ゲーム", "chiptune"),
+    (r"江南|江湖|山水|古|侠|俠|桃花|明月|长安|長安", "guofeng"),
+    (r"生日|快乐|快樂|birthday|誕生日", "ballad"),
+    (r"江南|水乡|水鄉|烟雨|煙雨|江湖|桃花|长安|長安|琴|箫|簫", "guofeng"),
+    (r"怼|骂|罵|嘴硬|战斗|戰鬥|来战|來戰", "rock"),
+    (r"思念|想念|离别|離別|孤独|孤獨|寂寞|眼泪|眼淚", "ballad"),
+    (r"蹦迪|舞池|派对|派對", "electronic"),
+    (r"复古|復古|像素|街机|街機", "chiptune"),
+    (r"午后|午後|慵懒|慵懶|咖啡馆|咖啡館", "jazz"),
+]
+# 强题材加权(自动选风格打分用, 与 AUTO_RULES 弱命中叠加)
+AUTO_WEIGHTS = [
+    (r"夜店|蹦迪|舞池|club|party", "electronic", 4),
+    (r"雨夜|夜雨|思念|离别|離別", "ballad", 4),
+    (r"怼|战歌|戰歌|嘴硬|来战|來戰", "rock", 4),
+    (r"江南|烟雨|煙雨|江湖", "guofeng", 3),
+    (r"咖啡|酒吧|慵懒|慵懶", "jazz", 3),
+    (r"游戏|遊戲|像素|街机|街機|复古|復古", "chiptune", 3),
+    (r"生日", "ballad", 2),
+]
+
+def _longest_first(pat):
+    """别名按长度降序拼正则: 全称优先于简称, 否则「抒情慢歌」
+    只摘「抒情」剩「慢歌」。四字以上中文别名容忍中间空格
+    (「欢快 儿歌」「中国风 小调」)。"""
+    expanded = []
+    for c in pat.split("|"):
+        expanded.append(c)
+        if len(c) >= 4 and re.fullmatch(r"[一-鿿぀-ヿ]+", c):
+            expanded.append(r"\s*".join(c))
+    expanded.sort(key=lambda c: (len(c.replace(r"\s*", "")), len(c)),
+                  reverse=True)
+    return "|".join(expanded)
+
+def _extract_earliest(arg, aliases, suffix):
+    """按出现位置摘第一个别名(同位置取最长), 返回 (value, 剩余)。
+    避免表序抢摘: 「抒情古风」先出现的是抒情不是古风。
+    同一别名表内最长优先: 全称不被简称截断。"""
+    best = None
+    for pat, val in aliases:
+        m = re.search(f"(?:{_longest_first(pat)})(?:\\s*(?:{suffix}))?", arg, re.I)
+        if m and (best is None or m.start() < best[0].start()
+                  or (m.start() == best[0].start() and m.end() > best[0].end())):
+            best = (m, val)
+    if not best:
+        return None, arg
+    m, val = best
+    rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
+    return val, re.sub(r"\s+", " ", rest)
+
+def parse_arg(arg):
+    """返回 (style_key_or_None, lead_(program,name)_or_None, theme)"""
+    arg = (arg or "").strip()
+    style, arg = _extract_earliest(arg, STYLE_ALIASES, "风格|風格|版|风|風")
+    lead, arg = _extract_earliest(arg, LEAD_ALIASES, "主音色|版")
+    return style, lead, arg.strip(" ，,、")
+
+def auto_style(theme):
+    # 加权打分: 弱规则每命中+1, 强题材加权, 多线索不被先命中带偏
+    # (如「雨夜的夜店」夜店4分 vs 雨夜4+夜1, 仍偏抒情需看全句)。
+    scores = {k: 0 for k in STYLES}
+    for pat, key in AUTO_RULES:
+        if re.search(pat, theme, re.I):
+            scores[key] += 1
+    for pat, key, w in AUTO_WEIGHTS:
+        if re.search(pat, theme, re.I):
+            scores[key] += w
+    best = max(STYLES, key=lambda k: scores[k])
+    if scores[best] > 0:
+        return best
+    keys = list(STYLES)
+    return keys[int(hashlib.sha256(theme.encode()).hexdigest(), 16) % len(keys)]
+
+# 描述情绪 -> 风格倾向(没显式风格、场景规则也没命中时用)
+MOOD_STYLE = {"cheerful": "electronic", "lively": "electronic",
+              "fast": "electronic", "fiery": "rock", "tense": "rock",
+              "sad": "ballad", "lonely": "ballad", "calm": "ballad",
+              "lyrical": "ballad", "gentle": "ballad", "relaxed": "jazz",
+              "romantic": "ballad", "dreamy": "ballad", "cute": "chiptune",
+              "slow": "ballad", "steady": "jazz"}
+
+# ---------------- 编曲引擎 ----------------
+def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0):
+    """返回 (tracks, bpm, bars)。tracks: [{channel, program, notes:[(start_beat, dur, pitch, vel)]}]
+    bpm_delta: 描述修饰词调速(欢快+10/慢一点-12, 见 desc_title)。"""
+    st = STYLES[style_key]
+    bpm = max(50, min(180, st["bpm"] + int(bpm_delta or 0)))
+    bars = max(12, min(24, round(42 * bpm / 240)))
+    bars -= bars % 4
+    seed = int(hashlib.sha256(f"{theme}|{style_key}".encode()).hexdigest()[:12], 16)
+    rng = random.Random(seed)
+    scale, root = st["scale"], st["root"]
+    progs = STYLE_PROGS.get(style_key) or [st["prog"]]
+    prog_start = rng.randrange(len(progs))  # 本首起始进行(种子抽选)
+    prog = progs[prog_start]
+    programs = {k: rng.choice(v) for k, v in
+                (STYLE_PROGRAMS.get(style_key) or {}).items()}
+    melody, chords, bass, arp, drums = [], [], [], [], []
+
+    def scale_note(idx):
+        octv, i = divmod(idx, len(scale))
+        return root + scale[i] + 12 * octv
+
+    # 主旋律: 动机(2小节) -> 变奏 -> 副歌抬升(后半段+2度) -> 收尾落主音
+    motif = []
+    idx = rng.randrange(2, 5)
+    # 每风格动机跳进性格: 摇滚/8bit/电子跳, 抒情/中国风稳, 爵士切分跳
+    steps_pool = {
+        "rock": [-3, -2, -1, 0, 1, 2, 3, 2],
+        "chiptune": [-2, -1, 0, 1, 2, 3, -2],
+        "electronic": [-2, -1, 0, 1, 2, 2, -1],
+        "jazz": [-2, -1, -1, 0, 1, 2, 3],
+        "ballad": [-1, -1, 0, 1, 1, 2],
+        "guofeng": [-1, -1, 0, 1, 1, 2, -2],
+    }.get(style_key, [-2, -1, -1, 0, 1, 1, 2])
+    for bar in range(2):
+        rhythm = rng.choice(st["rhythm"])
+        beat = 0.0
+        for dur in rhythm:
+            idx = max(0, min(len(scale) + 3, idx + rng.choice(steps_pool)))
+            motif.append((bar * 4 + beat, dur, idx))
+            beat += dur
+    if ai_notes:
+        beat = 0.0
+        for pitch, dur in ai_notes:
+            if pitch:
+                melody.append((beat, float(dur), int(pitch), 100))
+            beat += float(dur)
+        bars = max(4, int((beat + 3.99) // 4))
+        bars += (4 - bars % 4) % 4
+    else:
+        # 段落变奏(2026-12-22): 每4小节一段, 段段不同——
+        # 主歌原动机/副歌抬升+加密/桥段稀疏降区/尾段变奏收束,
+        # 变奏手法种子抽: 移调、倒影、节奏拉伸、音符增删。
+        section_kind = {}
+        for sec in range((bars + 3) // 4):
+            if sec == 0:
+                section_kind[sec] = "verse"
+            elif sec == 1 and bars >= 12:
+                section_kind[sec] = "chorus"
+            elif sec == (bars + 3) // 4 - 1:
+                section_kind[sec] = "outro"
+            else:
+                section_kind[sec] = rng.choice(
+                    ["verse_var", "chorus", "bridge", "verse_var"])
+        for bar in range(bars):
+            section = bar // 4
+            kind = section_kind[section]
+            lift = 2 if kind == "chorus" else (-1 if kind == "bridge" else 0)
+            bar_notes = [(s, d, i) for (s, d, i) in motif
+                         if bar % 2 * 4 <= s < bar % 2 * 4 + 4]
+            for pos, (s, d, i) in enumerate(bar_notes):
+                if kind == "bridge" and pos % 2 == 1 and rng.random() < 0.6:
+                    continue  # 桥段稀疏: 抽掉一半音
+                var = 0
+                if kind in ("verse_var", "outro", "chorus"):
+                    var = rng.choice([0, 0, 1, -1, 2, -2])
+                if kind == "verse_var" and rng.random() < 0.25:
+                    var = -var  # 偶尔倒影感
+                dur = d * 0.92
+                if kind == "bridge":
+                    dur = min(3.5, d * rng.choice([1.5, 2.0]))
+                elif kind == "chorus" and rng.random() < 0.3:
+                    dur = d * 0.5  # 副歌加密感: 短音
+                vel = 96 + (10 if kind == "chorus" else
+                            -12 if kind == "bridge" else 0) \
+                    + rng.randrange(-6, 7)
+                melody.append((bar * 4 + (s - bar % 2 * 4), dur,
+                               scale_note(max(0, i + lift + var)), vel))
+                if kind == "chorus" and rng.random() < 0.25:
+                    # 副歌加花: 主音后跟一个邻音
+                    melody.append((bar * 4 + (s - bar % 2 * 4) + d * 0.5,
+                                   d * 0.4,
+                                   scale_note(max(0, i + lift + var + 1)),
+                                   vel - 14))
+        # 收尾: 最后一音落主音拖长
+        if melody:
+            s, d, p, v = melody[-1]
+            melody[-1] = (s, max(d, 2.0), root, 100)
+
+    # pattern 变体种子: 和弦切分/贝斯走向/琶音方向每首不同
+    chord_pat = rng.randrange(3)
+    bass_pat = rng.randrange(3)
+    arp_dir = rng.choice([1, 1, -1])  # 琶音上行/下行
+    for bar in range(bars):
+        # 进行按段落轮换: 每4小节换下一套进行(副歌换进行感)
+        cur_prog = progs[(prog_start + bar // 4) % len(progs)]
+        croot, intervals = cur_prog[bar % len(cur_prog)]
+        # 和弦: 整小节垫底(电子/8bit 切分, 爵士 comping)
+        if style_key in ("electronic", "chiptune"):
+            beats = [(0, 1, 2, 3), (0, 0.5, 2, 2.5), (0, 1.5, 2, 3.5)][chord_pat]
+            for beat in beats:
+                for iv in intervals:
+                    chords.append((bar * 4 + beat, 0.45, croot + 12 + iv, 62))
+        elif style_key == "jazz":
+            beats = [(0, 1.5, 2.5), (0, 2, 3.5), (0.5, 1.5, 3)][chord_pat]
+            for beat in beats:
+                for iv in intervals:
+                    chords.append((bar * 4 + beat, 0.7, croot + 12 + iv, 66))
+        elif style_key == "rock":
+            for beat in (0, 2):
+                for iv in intervals:
+                    chords.append((bar * 4 + beat, 1.8, croot + 12 + iv, 78))
+        else:
+            for iv in intervals:
+                chords.append((bar * 4, 3.9, croot + 12 + iv, 58))
+        # 贝斯
+        if style_key == "jazz":  # walking
+            walk = [0, 4, 7, 11]
+            for i, beat in enumerate((0, 1, 2, 3)):
+                bass.append((bar * 4 + beat, 0.9, croot + walk[i % 4], 88))
+        elif style_key in ("electronic", "chiptune"):
+            for beat in [x * 0.5 for x in range(8)]:
+                extra = [0, 12 if beat in (1.5, 3.5) else 0,
+                         7 if beat == 3.5 else 0][bass_pat]
+                bass.append((bar * 4 + beat, 0.42, croot + extra, 92))
+        elif style_key == "rock":
+            for beat in [x * 0.5 for x in range(8)]:
+                extra = [12 if beat == 3.5 else 0,
+                         7 if beat in (2.5, 3.5) else 0,
+                         12 if beat in (0.5, 3.5) else 0][bass_pat]
+                bass.append((bar * 4 + beat, 0.45, croot + extra, 90))
+        else:
+            bass.append((bar * 4, 1.9, croot, 84))
+            second = [7, 4, 12][bass_pat]
+            bass.append((bar * 4 + 2, 1.9, croot + second, 80))
+        # 琶音
+        if style_key in ("guofeng", "ballad", "electronic", "chiptune"):
+            steps = 8 if style_key != "ballad" else 4
+            seq = list(range(steps))
+            if arp_dir < 0:
+                seq = seq[::-1]
+            for pos, i in enumerate(seq):
+                iv = intervals[i % len(intervals)] + (12 if i >= len(intervals) else 0)
+                arp.append((bar * 4 + pos * (4 / steps), 4 / steps * 0.9,
+                            croot + 24 + iv, 52))
+        # 鼓 (GM: 36底鼓 38军鼓 42闭镲 46开镲 51叮叮镲)
+        dk = st["drums"]
+        if dk == "soft":
+            drums += [(bar * 4, 0.1, 36, 70), (bar * 4 + 2, 0.1, 38, 60)]
+            drums += [(bar * 4 + b, 0.05, 42, 38) for b in (0, 1, 2, 3)]
+        elif dk == "rock":
+            drums += [(bar * 4 + b, 0.1, 36, 105) for b in (0, 2)]
+            drums += [(bar * 4 + b, 0.1, 38, 100) for b in (1, 3)]
+            drums += [(bar * 4 + b * 0.5, 0.05, 42, 70) for b in range(8)]
+        elif dk == "dance":
+            drums += [(bar * 4 + b, 0.1, 36, 110) for b in (0, 1, 2, 3)]
+            drums += [(bar * 4 + b, 0.1, 38, 95) for b in (1, 3)]
+            drums += [(bar * 4 + b + 0.5, 0.05, 46, 65) for b in (0, 1, 2, 3)]
+        elif dk == "jazz":
+            drums += [(bar * 4 + b, 0.05, 51, 72) for b in (0, 1, 2, 3)]
+            drums += [(bar * 4 + b + 0.67, 0.05, 51, 50) for b in (0, 2)]
+            drums += [(bar * 4 + b, 0.1, 36, 55) for b in (0, 2)]
+            drums += [(bar * 4 + b, 0.05, 42, 60) for b in (1, 3)]
+        elif dk == "chip":
+            drums += [(bar * 4 + b, 0.08, 36, 95) for b in (0, 2)]
+            drums += [(bar * 4 + b, 0.08, 38, 90) for b in (1, 3)]
+            drums += [(bar * 4 + b * 0.5, 0.04, 42, 55) for b in range(8)]
+        if bar % 4 == 3 and dk in ("rock", "dance", "chip", "jazz"):
+            # 段落末小节鼓 fill: 军鼓滚奏收尾
+            drums += [(bar * 4 + 3 + i * 0.25, 0.06, 38, 70 + i * 8)
+                      for i in range(4)]
+
+    tracks = [
+        {"channel": 0, "program": lead_program if lead_program is not None
+         else programs.get("lead", st["lead"]),
+         "name": "melody", "notes": melody},
+        {"channel": 1, "program": programs.get("chord", st["chord"]),
+         "name": "chords", "notes": chords},
+        {"channel": 2, "program": programs.get("bass", st["bass"]),
+         "name": "bass", "notes": bass},
+        {"channel": 3, "program": programs.get("arp", st["arp"]),
+         "name": "arp", "notes": arp},
+        {"channel": 9, "program": 0, "name": "drums", "notes": drums},
+    ]
+    return tracks, bpm, bars
+
+# 唱歌风格 -> 编曲风格(结合模式伴奏用)
+SING_STYLE_MAP = {"guofeng": "guofeng", "erge": "chiptune", "shuqing": "ballad",
+                  "rock": "rock", "gufeng": "guofeng", "pop": "electronic",
+                  "custom": "ballad"}
+
+def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text=""):
+    """结合模式伴奏轨: 与人声同调(chords=唱歌风格和弦进行)/同速,
+    编曲引擎的和弦/贝斯/琶音/鼓型, 无主旋律(人声就是主旋律)。
+    chords: [(根音midi, [和弦音midi...]), ...] 每小节轮一个。
+    返回 tracks(不含 melody)。"""
+    style_key = SING_STYLE_MAP.get(sing_style, "ballad")
+    st = STYLES[style_key]
+    bars = max(1, int((total_beats + 3.99) // 4))
+    rng = random.Random(int(hashlib.sha256(
+        f"acc|{seed_text}|{style_key}".encode()).hexdigest()[:12], 16))
+    chord_notes, bass, arp, drums = [], [], [], []
+    chord_pat = rng.randrange(3)
+    arp_dir = rng.choice([1, 1, -1])
+    for bar in range(bars):
+        croot, cnotes = chords[bar % len(chords)]
+        intervals = [n - cnotes[0] for n in cnotes]
+        base = cnotes[0] - 12
+        if style_key in ("electronic", "chiptune"):
+            beats = [(0, 1, 2, 3), (0, 0.5, 2, 2.5), (0, 1.5, 2, 3.5)][chord_pat]
+            for beat in beats:
+                for n in cnotes:
+                    chord_notes.append((bar * 4 + beat, 0.45, n, 56))
+        elif style_key == "rock":
+            for beat in (0, 2):
+                for n in cnotes:
+                    chord_notes.append((bar * 4 + beat, 1.8, n, 70))
+        elif style_key == "jazz":
+            for beat in (0, 1.5, 2.5):
+                for n in cnotes:
+                    chord_notes.append((bar * 4 + beat, 0.7, n, 60))
+        else:
+            for n in cnotes:
+                chord_notes.append((bar * 4, 3.9, n, 52))
+        if style_key in ("electronic", "chiptune", "rock"):
+            for beat in [x * 0.5 for x in range(8)]:
+                bass.append((bar * 4 + beat, 0.42, croot, 86))
+        elif style_key == "jazz":
+            for i, beat in enumerate((0, 1, 2, 3)):
+                bass.append((bar * 4 + beat, 0.9, croot + [0, 4, 7, 11][i], 82))
+        else:
+            bass.append((bar * 4, 1.9, croot, 80))
+            bass.append((bar * 4 + 2, 1.9, croot + 7, 76))
+        if style_key in ("guofeng", "ballad", "electronic", "chiptune"):
+            steps = 8 if style_key != "ballad" else 4
+            seq = list(range(steps))[::-1] if arp_dir < 0 else list(range(steps))
+            for pos, i in enumerate(seq):
+                n = cnotes[i % len(cnotes)] + (12 if i >= len(cnotes) else 0)
+                arp.append((bar * 4 + pos * (4 / steps), 4 / steps * 0.9, n, 46))
+        dk = st["drums"]
+        if dk == "soft":
+            drums += [(bar * 4, 0.1, 36, 64), (bar * 4 + 2, 0.1, 38, 54)]
+            drums += [(bar * 4 + b, 0.05, 42, 34) for b in (0, 1, 2, 3)]
+        elif dk == "rock":
+            drums += [(bar * 4 + b, 0.1, 36, 98) for b in (0, 2)]
+            drums += [(bar * 4 + b, 0.1, 38, 92) for b in (1, 3)]
+            drums += [(bar * 4 + b * 0.5, 0.05, 42, 62) for b in range(8)]
+        elif dk == "dance":
+            drums += [(bar * 4 + b, 0.1, 36, 102) for b in (0, 1, 2, 3)]
+            drums += [(bar * 4 + b, 0.1, 38, 88) for b in (1, 3)]
+            drums += [(bar * 4 + b + 0.5, 0.05, 46, 58) for b in (0, 1, 2, 3)]
+        elif dk == "jazz":
+            drums += [(bar * 4 + b, 0.05, 51, 66) for b in (0, 1, 2, 3)]
+            drums += [(bar * 4 + b, 0.1, 36, 50) for b in (0, 2)]
+            drums += [(bar * 4 + b, 0.05, 42, 54) for b in (1, 3)]
+        elif dk == "chip":
+            drums += [(bar * 4 + b, 0.08, 36, 88) for b in (0, 2)]
+            drums += [(bar * 4 + b, 0.08, 38, 82) for b in (1, 3)]
+            drums += [(bar * 4 + b * 0.5, 0.04, 42, 48) for b in range(8)]
+    return [
+        {"channel": 1, "program": st["chord"], "name": "chords", "notes": chord_notes},
+        {"channel": 2, "program": st["bass"], "name": "bass", "notes": bass},
+        {"channel": 3, "program": st["arp"], "name": "arp", "notes": arp},
+        {"channel": 9, "program": 0, "name": "drums", "notes": drums},
+    ], style_key, bars
+
+def render_midi_wav(midi_path, wav_path):
+    """FluidSynth 渲染 MIDI -> wav。音色库/引擎缺失抛 RuntimeError。"""
+    sf = find_soundfont()
+    if not sf:
+        raise RuntimeError("音色库没找到")
+    fluid = shutil.which("fluidsynth") or os.path.join(ENGINE_DIR, "bin", "fluidsynth")
+    if not (shutil.which("fluidsynth") or os.path.exists(fluid)):
+        raise RuntimeError("fluidsynth 没装")
+    r = subprocess.run([fluid, "-ni", "-F", wav_path, "-r", "44100", "-g", "0.9",
+                        sf, midi_path], capture_output=True, text=True, timeout=300)
+    if r.returncode != 0 or not os.path.exists(wav_path):
+        raise RuntimeError(f"fluidsynth 渲染失败 {(r.stderr or r.stdout)[-160:]}")
+    return sf
+
+def write_midi(tracks, bpm, path, title=""):
+    vendor = os.path.join(ENGINE_DIR, "vendor")
+    if os.path.isdir(vendor) and vendor not in sys.path:
+        sys.path.insert(0, vendor)
+    try:
+        import mido
+    except ImportError:
+        raise RuntimeError("mido 没装: pip install --target "
+                           "engines/music-arrange/vendor mido (见 core/music.md)")
+    mid = mido.MidiFile(type=1, ticks_per_beat=TICKS)
+    meta = mido.MidiTrack()
+    mid.tracks.append(meta)
+    safe_title = (title or "RuiMiao arrange").encode("latin-1", "ignore").decode().strip() or "RuiMiao arrange"
+    meta.append(mido.MetaMessage("track_name", name=safe_title, time=0))
+    meta.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm), time=0))
+    meta.append(mido.MetaMessage("time_signature", numerator=4, denominator=4, time=0))
+    for tr in tracks:
+        track = mido.MidiTrack()
+        mid.tracks.append(track)
+        track.append(mido.MetaMessage("track_name", name=tr["name"], time=0))
+        if tr["channel"] != 9:
+            track.append(mido.Message("program_change", channel=tr["channel"],
+                                      program=tr["program"], time=0))
+        events = []
+        for start, dur, pitch, vel in tr["notes"]:
+            events.append((round(start * TICKS), 1, pitch, vel))
+            events.append((round((start + dur) * TICKS), 0, pitch, 0))
+        events.sort(key=lambda e: (e[0], e[1]))
+        last = 0
+        for tick, on, pitch, vel in events:
+            track.append(mido.Message("note_on" if on else "note_off",
+                                      channel=tr["channel"], note=int(pitch),
+                                      velocity=int(vel), time=max(0, tick - last)))
+            last = tick
+    mid.save(path)
+    return path
+
+def find_soundfont():
+    env = os.environ.get("ARRANGE_SOUNDFONT")
+    if env and os.path.exists(env):
+        return env
+    sf_dir = os.path.join(ENGINE_DIR, "soundfonts")
+    if os.path.isdir(sf_dir):
+        for name in sorted(os.listdir(sf_dir)):
+            if name.lower().endswith((".sf2", ".sf3")):
+                return os.path.join(sf_dir, name)
+    for cand in ("/usr/share/sounds/sf2/FluidR3_GM.sf2",
+                 "/usr/share/sounds/sf2/default-GM.sf2"):
+        if os.path.exists(cand):
+            return cand
+    return None
+
+def render(job):
+    """编曲+渲染+存档, 返回 (mp3_path, meta)。"""
+    style_key = job["style_key"]
+    tracks, bpm, bars = compose(style_key, job["theme"],
+                                lead_program=job.get("lead_program"),
+                                ai_notes=job.get("ai_notes"),
+                                bpm_delta=job.get("bpm_delta") or 0)
+    adir = os.path.join(ARCHIVE_DIR, job["id"])
+    os.makedirs(adir, exist_ok=True)
+    os.chmod(ARCHIVE_DIR, 0o700)
+    midi_path = os.path.join(adir, "song.mid")
+    write_midi(tracks, bpm, midi_path, title=job["title"])
+    wav_path = os.path.join(adir, "song.wav")
+    sf = render_midi_wav(midi_path, wav_path)
+    mp3_path = os.path.join(adir, "song.mp3")
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", wav_path,
+                        "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=2.5dB,alimiter=limit=0.95",
+                        "-codec:a", "libmp3lame", "-b:a", "128k", mp3_path],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode != 0 or not os.path.exists(mp3_path):
+        raise RuntimeError(f"ffmpeg 转码失败 {(r.stderr or '')[-160:]}")
+    os.remove(wav_path)
+    duration = bars * 4 * 60 / bpm
+    meta = {"id": job["id"], "title": job["title"], "theme": job["theme"],
+            "desc": job.get("desc") or "", "moods": job.get("moods") or [],
+            "bpm_delta": job.get("bpm_delta") or 0,
+            "style": style_key, "style_name": STYLES[style_key]["name"],
+            "lead_name": job.get("lead_name") or "默认", "bpm": bpm, "bars": bars,
+            "duration": round(duration, 1), "uid": job["uid"],
+            "platform": job["platform"], "group_key": job["group_key"],
+            "soundfont": os.path.basename(sf), "at": time.time(),
+            "files": {"midi": midi_path, "mp3": mp3_path}}
+    with open(os.path.join(adir, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
+    for p in (midi_path, mp3_path, os.path.join(adir, "meta.json")):
+        os.chmod(p, 0o600)
+    idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
+    fd = os.open(idx + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with open(idx, "a", encoding="utf-8") as f:
+            f.write(json.dumps({k: meta[k] for k in
+                                ("id", "title", "uid", "platform", "group_key", "at")},
+                               ensure_ascii=False) + "\n")
+        os.chmod(idx, 0o600)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    return mp3_path, meta
+
+def latest_archive(uid=None, group_key=None, platform=None):
+    idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
+    try:
+        rows = [json.loads(x) for x in open(idx, encoding="utf-8") if x.strip()]
+    except Exception:
+        return None
+    for r in reversed(rows):
+        if uid and r.get("uid") == uid:
+            break
+        if group_key and r.get("group_key") == group_key and r.get("platform") == platform:
+            break
+    else:
+        r = rows[-1] if rows else None
+    if not r:
+        return None
+    try:
+        return json.load(open(os.path.join(ARCHIVE_DIR, r["id"], "meta.json"),
+                              encoding="utf-8"))
+    except Exception:
+        return None
+
+# ---------------- 指令入口(同步秒回) ----------------
+def with_state(fn):
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    fd = os.open(STATE_PATH + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            state = json.load(open(STATE_PATH, encoding="utf-8"))
+        except Exception:
+            state = {}
+        result = fn(state)
+        tmp = f"{STATE_PATH}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, STATE_PATH)
+        return result
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None):
+    lang = lang_of(ctx)
+    T = TEXTS[lang]
+    arg = (arg or "").strip()
+    uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
+    platform = str(ctx.get("platform") or "qq").lower()
+    group_key = str(ctx.get("group_key") or "")
+    if re.fullmatch(r"(?:发)?(midi|mid|工程|プロジェクト|project)", arg, re.I):
+        return send_midi(ctx, lang)
+    style_key, lead, desc = parse_arg(arg)
+    if style_override:
+        style_key = style_override
+    if lead_override:
+        lead = lead_override
+    # 只给风格/音色没给主题(/编曲 8bit、追问只回「钢琴」): 按该风格/
+    # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 项目口径)。
+    if not desc and not ai_notes and not (style_key or lead):
+        return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲"}
+    # 描述处理(2026-12-22 最优解): 修饰词调速/情绪, 描述凝练标题,
+    # 明确主题原样, 描述原文作种子(theme)不上书名号。
+    import desc_title
+    if desc:
+        info = desc_title.analyze(desc)
+        title, theme = info["title"], desc
+        bpm_delta, moods = info["bpm_delta"], info["moods"]
+    else:
+        title = theme = "即兴小曲"
+        bpm_delta, moods = 0, []
+    if not style_key:
+        style_key = auto_style(desc)
+        # 场景规则没命中(哈希兜底)时, 情绪倾向优先
+        if moods and not any(re.search(pat, desc, re.I)
+                             for pat, _ in AUTO_RULES):
+            style_key = MOOD_STYLE.get(moods[0], style_key)
+    import generation_gate as gg
+    designated = gg.is_designated(uid, ctx)
+    now = time.time()
+    group_kind = ctx.get("group_kind") or ("c2c" if not group_key or group_key.startswith("c2c:") else "group")
+    job = {"id": uuid.uuid4().hex[:12], "uid": uid, "platform": platform,
+           "group_key": group_key, "group_kind": group_kind,
+           "is_owner": bool(ctx.get("is_owner")), "msg_id": ctx.get("msg_id") or "",
+           "proactive": ctx.get("proactive") or "unknown", "lang": lang,
+           "title": title, "theme": theme, "desc": desc,
+           "bpm_delta": bpm_delta, "moods": moods, "style_key": style_key,
+           "lead_program": lead[0] if lead else None,
+           "lead_name": lead[1] if lead else None,
+           "ai_notes": ai_notes, "name": ctx.get("name") or "", "at": now}
+
+    def enqueue(state):
+        users = state.setdefault("users", {})
+        last = float((users.get(uid) or {}).get("last") or 0)
+        if not designated and now - last < COOLDOWN_SECS:
+            return ("cooldown", int((COOLDOWN_SECS - (now - last) + 59) // 60))
+        q = state.setdefault("queue", [])
+        running = state.get("running") or {}
+        if running.get("job") and now - float(running.get("at") or 0) > 600:
+            state["running"] = {}
+            running = {}
+        if not designated and len(q) >= QUEUE_MAX_WAITING:
+            return ("full", len(q))
+        q.append(job)
+        state["queue"] = q
+        users[uid] = {"last": now}
+        ahead = (1 if running.get("job") else 0) + \
+            next(i for i, j in enumerate(q) if j["id"] == job["id"])
+        return ("ok", ahead)
+
+    verdict, val = with_state(enqueue)
+    if verdict == "cooldown":
+        return {"ok": True, "text": T["cooldown"].format(mins=val)}
+    if verdict == "full":
+        return {"ok": True, "text": T["busy"]}
+    os.makedirs(JOBS_DIR, exist_ok=True)
+    job_path = os.path.join(JOBS_DIR, f"{job['id']}.json")
+    with open(job_path, "w", encoding="utf-8") as f:
+        json.dump(job, f, ensure_ascii=False)
+    os.chmod(job_path, 0o600)
+    accepted = T["queued"].format(pos=val) if val else T["accepted"]
+    # 2026-12-22 项目口径: 不能主动发言的群也发等待提示(被动回复占1次,
+    # 结果预留1次), 不再清空 accepted; 同日补超时说明(只 proactive
+    # !=ok 的 QQ 群, 与唱歌共用 sing.wait_timeout_note 同一句)。
+    import sing as _sing
+    accepted = _sing.with_wait_timeout_note(accepted, ctx, lang, group_kind)
+    if os.environ.get("ARRANGE_NO_SPAWN"):
+        return {"ok": True, "text": accepted, "arrange_job": job["id"], "ahead": val}
+    spawn_worker()
+    return {"ok": True, "text": accepted, "arrange_job": job["id"], "ahead": val}
+
+def spawn_worker():
+    logf = open(os.path.join(DATA, "arrange_worker.log"), "a", encoding="utf-8")
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "queue-worker"],
+                     stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
+                     start_new_session=True, cwd=BASE)
+
+def send_midi(ctx, lang):
+    import sing
+    uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
+    platform = str(ctx.get("platform") or "qq").lower()
+    group_key = str(ctx.get("group_key") or "")
+    meta = latest_archive(uid, group_key, platform)
+    if not meta:
+        return {"ok": True, "text": TEXTS[lang]["no_archive"]}
+    path = (meta.get("files") or {}).get("midi")
+    if not path or not os.path.exists(path):
+        return {"ok": True, "text": f"《{meta.get('title')}》的 MIDI 没找到，可能被清掉了。"}
+    text = (f"🎼《{meta.get('title')}》的 MIDI 工程，{meta.get('style_name')}风格"
+            f" {meta.get('bpm')}BPM，导入 DAW 就能二创。")
+    if os.environ.get("ARRANGE_NO_SPAWN"):
+        return {"ok": True, "text": text, "archive_file": path}
+    group_kind = ctx.get("group_kind") or "group"
+    if platform == "qq":
+        if group_kind == "c2c":
+            if not ctx.get("is_owner"):
+                return {"ok": True, "text": "私聊发文件暂时只支持主人，群里喊我发就行。"}
+            ok = sing.qq_cli(["send-owner-file", "--file", path], stdin_text=text)
+        elif ctx.get("proactive") == "ok":
+            ok = sing.qq_cli(["send-group-file", group_key, "--file", path], stdin_text=text)
+        elif ctx.get("msg_id"):
+            ok = sing.qq_cli(["send-group-file-reply", group_key, ctx["msg_id"],
+                              "--file", path], stdin_text=text)
+        else:
+            ok = False
+        return {"ok": True, "text": "" if ok else "MIDI 没发出去，稍后再喊我一次。"}
+    job = {"id": uuid.uuid4().hex[:12], "platform": platform,
+           "group_key": group_key, "title": meta.get("title") or ""}
+    sing.queue_entry(job, text, None, file_path=path)
+    return {"ok": True, "text": ""}
+
+# ---------------- worker ----------------
+def log(*a):
+    print(datetime.now(TZ).strftime("%m-%d %H:%M:%S"), *a, flush=True)
+
+def run_job(job):
+    import sing
+    # 复用 sing.deliver: 需要 lang/title/platform/group_kind/is_owner/
+    # proactive/msg_id/group_key/credit 字段
+    job = dict(job)
+    try:
+        mp3, meta = render(job)
+        job["credit"] = f"{meta['style_name']}风格"
+        log(job["id"], "rendered", meta["style"], meta["duration"], "s")
+        # sing.deliver 的 done 文案是「唱好啦」, 编曲换自己的投递
+        return deliver(job, mp3)
+    except Exception as e:
+        log(job["id"], "worker exception", type(e).__name__, str(e)[:200])
+        try:
+            deliver_fail(job, str(e)[:80])
+        except Exception:
+            pass
+        return False
+
+def deliver(job, audio_path):
+    import sing
+    T = TEXTS[job["lang"]]
+    done = T["done"].format(title=job["title"]) + f"（{job.get('credit', '')}）"
+    if job["platform"] == "qq":
+        if job["group_kind"] == "c2c":
+            if not job["is_owner"]:
+                log(job["id"], "qq c2c non-owner, cannot deliver")
+                return False
+            sing.qq_cli(["notify-owner"], stdin_text=done)
+            return sing.qq_cli(["send-owner-voice", "--file", audio_path])
+        if job.get("proactive") != "ok" and job.get("msg_id"):
+            if sing.qq_cli(["send-group-voice-reply", job["group_key"], job["msg_id"],
+                            "--file", audio_path]):
+                return True
+            return sing.qq_cli(["send-group-reply", job["group_key"], job["msg_id"]],
+                               stdin_text=T["voice_fail"].format(title=job["title"]))
+        sing.qq_cli(["send-group", job["group_key"]], stdin_text=done)
+        if sing.qq_cli(["send-group-voice", job["group_key"], "--file", audio_path]):
+            return True
+        if job.get("msg_id") and sing.qq_cli(
+                ["send-group-voice-reply", job["group_key"], job["msg_id"],
+                 "--file", audio_path]):
+            return True
+        fail_text = T["voice_fail"].format(title=job["title"])
+        if job.get("msg_id"):
+            sing.qq_cli(["send-group-reply", job["group_key"], job["msg_id"]],
+                        stdin_text=fail_text)
+        else:
+            sing.qq_cli(["send-group", job["group_key"]], stdin_text=fail_text)
+        return False
+    sing.queue_entry(job, done, audio_path)
+    return True
+
+def deliver_fail(job, reason):
+    import sing
+    T = TEXTS[job["lang"]]
+    text = T["fail"].format(reason=reason or "渲染出错")
+    if job["platform"] == "qq":
+        if job["group_kind"] == "c2c":
+            if job["is_owner"]:
+                sing.qq_cli(["notify-owner"], stdin_text=text)
+        elif job.get("proactive") != "ok" and job.get("msg_id"):
+            sing.qq_cli(["send-group-reply", job["group_key"], job["msg_id"]],
+                        stdin_text=text)
+        else:
+            if not sing.qq_cli(["send-group", job["group_key"]], stdin_text=text) \
+                    and job.get("msg_id"):
+                sing.qq_cli(["send-group-reply", job["group_key"], job["msg_id"]],
+                            stdin_text=text)
+    else:
+        sing.queue_entry(job, text, None)
+
+def queue_worker():
+    while True:
+        def claim(state):
+            running = state.get("running") or {}
+            now = time.time()
+            if running.get("job") and now - float(running.get("at") or 0) < 600:
+                return None
+            q = state.get("queue") or []
+            if not q:
+                state["running"] = {}
+                return None
+            job = q.pop(0)
+            state["queue"] = q
+            state["running"] = {"job": job["id"], "at": now}
+            return job
+        job = with_state(claim)
+        if not job:
+            return
+        log(job["id"], "start", job.get("style_key"), job.get("theme"))
+        delivered = run_job(job)
+        with_state(lambda s: s.update({"running": {}}))
+        log(job["id"], "done delivered=", delivered)
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("sub")
+    p.add_argument("--ctx", default="{}")
+    p.add_argument("--arg", default="")
+    p.add_argument("--style", default="")
+    p.add_argument("--lead", default="")
+    p.add_argument("--notes", default="")
+    a = p.parse_args()
+    if a.sub == "queue-worker":
+        queue_worker()
+        return
+    if a.sub in ("cmd", "ai"):
+        ctx = json.loads(a.ctx)
+        notes = json.loads(a.notes) if a.notes else None
+        style = None
+        if a.style:
+            style, _, _ = parse_arg(a.style)
+            style = style or (a.style if a.style in STYLES else None)
+        lead = None
+        if a.lead:
+            _, lead, _ = parse_arg(a.lead)
+        print(json.dumps(cmd_arrange(ctx, a.arg, ai_notes=notes,
+                                     style_override=style, lead_override=lead),
+                         ensure_ascii=False))
+        return
+    print(json.dumps({"ok": False, "error": "unknown sub"}, ensure_ascii=False))
+
+if __name__ == "__main__":
+    main()
