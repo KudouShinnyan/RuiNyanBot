@@ -647,7 +647,7 @@ def synth_accompaniment(duration, path, bpm=BPM, style_key="pop", sr=44100):
 def _run(cmd, timeout=900):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
-        raise RuntimeError(f"{os.path.basename(cmd[0])} 失败: "
+        raise RuntimeError(f"{os.path.basename(cmd[0])} 失败 rc={r.returncode}: "
                            f"{(r.stderr or r.stdout or '')[-300:]}")
     return r
 
@@ -689,6 +689,48 @@ def export_mapped(notes, bpm, adir, src_lang, dst_lang, voice=None,
         src_lang, dst_lang)
     out["coverage"] = round(cov, 3)
     return out
+
+
+def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
+    """渲染人声 wav。整首 >45 秒时按休止分段渲染再拼接:
+    DiffSinger 整首推理内存随长度涨, 135 秒慢歌实测 OOM 被杀
+    (rc=137 无报错, 2026-12-22 chen群 nop尿出心形)。分段每段
+    约30秒, 内存封顶。"""
+    if notes_duration(notes, bpm) <= 45:
+        _run([cli, "render", ustx, "--singer", voice["singer"],
+              *voice["extra"], "--out", vocal])
+        return
+    chunks, cur, cur_dur = [], [], 0.0
+    for n in notes:
+        cur.append(n)
+        cur_dur += dur_beats(n[2]) * 60.0 / bpm
+        if n[0] in ("R", "-") and cur_dur >= 30:
+            chunks.append(cur); cur, cur_dur = [], 0.0
+    if cur:
+        chunks.append(cur)
+    wavs = []
+    for i, chunk in enumerate(chunks):
+        cscore = os.path.join(adir, f"score-chunk{i}.json")
+        with open(cscore, "w", encoding="utf-8") as f:
+            json.dump({"bpm": bpm, "singer": voice["singer"],
+                       "phonemizer": phonemizer, "notes": chunk}, f,
+                      ensure_ascii=False)
+        os.chmod(cscore, 0o600)
+        custx = os.path.join(adir, f"song-chunk{i}.ustx")
+        _run([cli, "ustx", cscore, "--out", custx], timeout=120)
+        os.chmod(custx, 0o600)
+        cwav = os.path.join(adir, f"vocal-chunk{i}.wav")
+        _run([cli, "render", custx, "--singer", voice["singer"],
+              *voice["extra"], "--out", cwav])
+        os.chmod(cwav, 0o600)
+        wavs.append(cwav)
+    lst = os.path.join(adir, "chunks.txt")
+    with open(lst, "w", encoding="utf-8") as f:
+        for w in wavs:
+            f.write(f"file '{w}'\n")
+    os.chmod(lst, 0o600)
+    _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst,
+          "-c", "copy", vocal], timeout=120)
 
 
 def render(job, notes=None):
@@ -771,8 +813,11 @@ def render(job, notes=None):
         _run([cli, "ustx", score_path, "--out", ustx], timeout=120)
         os.chmod(ustx, 0o600)
     vocal = os.path.join(adir, "vocal.wav")
-    _run([cli, "render", ustx, "--singer", voice["singer"],
-          *voice["extra"], "--out", vocal])
+    if mapped_ustx and os.path.exists(mapped_ustx):
+        _run([cli, "render", ustx, "--singer", voice["singer"],
+              *voice["extra"], "--out", vocal])
+    else:
+        _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal)
     trimmed = os.path.join(adir, "vocal-trim.wav")
     _run(["ffmpeg", "-y", "-i", vocal, "-af",
           "silenceremove=start_periods=1:start_threshold=-45dB,"

@@ -69,7 +69,7 @@ TEXTS = {
         "queued": "🎤 排上了，前面还有{pos}首，唱完发语音条~\n歌词：{lyrics}",
         "done": "🎵《{title}》唱好啦",
         "voice_fail": "🎵《{title}》唱好了，但语音条没发出去（多半是群里没开机器人主动发言）。歌词：{lyrics}",
-        "fail": "这首没唱成：{reason}。次数不扣，稍后再试。",
+        "fail": "这首没唱成，生成出错了，稍后再试。",
         "credits": "唱歌的积分不够了，找主人处理一下再唱。",
         "auth": "唱歌的授权过期了，找主人重新授权一下再唱。",
         "unknown": "提交结果没确认下来，怕重复扣积分就不重发了，稍后再点一次。",
@@ -94,7 +94,7 @@ TEXTS = {
         "queued": "🎤 排上了，前面還有{pos}首，唱完發語音條~\n歌詞：{lyrics}",
         "done": "🎵《{title}》唱好啦",
         "voice_fail": "🎵《{title}》唱好了，但語音條沒發出去（多半是群裡沒開機器人主動發言）。歌詞：{lyrics}",
-        "fail": "這首沒唱成：{reason}。次數不扣，稍後再試。",
+        "fail": "這首沒唱成，生成出錯了，稍後再試。",
         "credits": "唱歌的積分不夠了，找主人處理一下再唱。",
         "auth": "唱歌的授權過期了，找主人重新授權一下再唱。",
         "unknown": "提交結果沒確認下來，怕重複扣積分就不重發了，稍後再點一次。",
@@ -119,7 +119,7 @@ TEXTS = {
         "queued": "🎤 並んだよ、前に{pos}曲。できたらボイスで送る~\n歌詞：{lyrics}",
         "done": "🎵《{title}》歌えたよ",
         "voice_fail": "🎵《{title}》歌えたけどボイスが送れなかった。歌詞：{lyrics}",
-        "fail": "この曲は歌えなかった：{reason}。回数は減らないから、後でまた試してね。",
+        "fail": "この曲は歌えなかった、生成でエラーみたい。後でまた試してね。",
         "credits": "歌うためのポイントが足りないみたい、管理人さんに相談してね。",
         "auth": "歌うための認証が切れてるみたい、管理人さんに再認証をお願いしてね。",
         "unknown": "送信結果が確認できなかった。二重にポイントを引かれないよう再送はしないよ、後でもう一度どうぞ。",
@@ -144,7 +144,7 @@ TEXTS = {
         "queued": "🎤 Queued, {pos} song(s) ahead. Voice message when ready~\nLyrics: {lyrics}",
         "done": "🎵 \"{title}\" is ready",
         "voice_fail": "🎵 \"{title}\" is done but the voice message couldn't be sent. Lyrics: {lyrics}",
-        "fail": "That one didn't work out: {reason}. It doesn't count against your limit; try later.",
+        "fail": "That one didn't work out — generation error. Try later.",
         "credits": "Not enough singing credits — ask the owner to top up.",
         "auth": "The singing authorization expired — ask the owner to re-authorize.",
         "unknown": "Submission result unconfirmed; not resending to avoid double-charging. Try again later.",
@@ -1016,10 +1016,10 @@ def deliver_fail(job, kind):
     if kind in ("credits", "auth", "unknown", "sensitive"):
         text = T[kind]
     else:
-        text = {"zh": "这首没唱成，生成那边出错了。次数不扣，稍后再试。",
-                "zh-tw": "這首沒唱成，生成那邊出錯了。次數不扣，稍後再試。",
-                "ja": "この曲は歌えなかった、生成側でエラーみたい。回数は減らないから後でまた試してね。",
-                "en": "That one didn't work out — generation error. It doesn't count; try later."}[job["lang"]]
+        text = {"zh": "这首没唱成，生成出错了，稍后再试。",
+                "zh-tw": "這首沒唱成，生成出錯了，稍後再試。",
+                "ja": "この曲は歌えなかった、生成でエラーみたい。後でまた試してね。",
+                "en": "That one didn't work out — generation error. Try later."}[job["lang"]]
     if job["platform"] == "qq":
         if job["group_kind"] == "c2c":
             if job["is_owner"]:

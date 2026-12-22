@@ -49,7 +49,7 @@ TEXTS = {
         "busy": "前面排了3首啦，编不过来，稍等几分钟再点。",
         "done": "🎵《{title}》编好啦",
         "voice_fail": "🎵《{title}》编好了，但语音条没发出去（多半是群里没开机器人主动发言）。",
-        "fail": "这首没编成：{reason}。次数不扣，稍后再试。",
+        "fail": "这首没编成，生成出错了，稍后再试。",
         "no_archive": "还没有存档的编曲，先 /编曲 点一首，编完再来拿 MIDI。",
     },
     "zh-tw": {
@@ -65,7 +65,7 @@ TEXTS = {
         "busy": "前面排了3首啦，稍等幾分鐘再點。",
         "done": "🎵《{title}》編好啦",
         "voice_fail": "🎵《{title}》編好了，但語音條沒發出去。",
-        "fail": "這首沒編成：{reason}。次數不扣，稍後再試。",
+        "fail": "這首沒編成，生成出錯了，稍後再試。",
         "no_archive": "還沒有存檔的編曲，先 /編曲 點一首，編完再來拿 MIDI。",
     },
     "ja": {
@@ -81,7 +81,7 @@ TEXTS = {
         "busy": "3曲並んでるから少し待ってね。",
         "done": "🎵《{title}》できたよ",
         "voice_fail": "🎵《{title}》できたけどボイスが送れなかった。",
-        "fail": "この曲は作れなかった：{reason}。回数は減らないから、後でまた試してね。",
+        "fail": "この曲は作れなかった、生成でエラーみたい。後でまた試してね。",
         "no_archive": "まだ保存した曲がないよ、先に /編曲 でリクエストしてね。",
     },
     "en": {
@@ -97,7 +97,7 @@ TEXTS = {
         "busy": "Three pieces already queued — try again in a few minutes.",
         "done": "🎵 \"{title}\" is ready",
         "voice_fail": "🎵 \"{title}\" is done but the voice message couldn't be sent.",
-        "fail": "That one didn't work out: {reason}. It doesn't count; try later.",
+        "fail": "That one didn't work out — generation error. Try later.",
         "no_archive": "No archived piece yet — request one with /arrange first.",
     },
 }
