@@ -2088,7 +2088,7 @@ def main():
                            "少し遅いので、できたら別送するね"),
                     "en": ("🎨 Image submenu (just reply with a description, valid 10 min)\n"
                            "· e.g. \"a cat in sunglasses, night-market neon background\"\n"
-                           "· Reference: quote an image, then /image <description>\n"
+                           "· Reference: quote an image, then /image-gen <description>\n"
                            "· Difference: slash commands are fast template fill-ins; @ me to improvise around memes/context\n"
                            "A bit slow — sent when ready"),
                 },

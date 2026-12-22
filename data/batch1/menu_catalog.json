@@ -1624,10 +1624,11 @@
   "cmd": "生图",
   "aliases": [
    "画图",
-   "生成图片"
+   "生成图片",
+   "生图改图"
   ],
   "ja": "画像生成",
-  "en": "image",
+  "en": "image-gen",
   "tw": "生圖",
   "category": "整活",
   "subcategory": "文案创作",
