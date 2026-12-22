@@ -42,7 +42,7 @@ STYLE_PATH = os.environ.get("BATCH1_STYLE_PATH") or os.path.join(
 CHATLOG_PATH = os.environ.get("BATCH1_CHATLOG") or os.path.join(
     BASE_DIR, "data", "chatlog.jsonl")
 
-CATEGORIES = ["AI助手", "游戏", "经济", "收集", "查询", "巡检", "整活", "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]
+CATEGORIES = ["AI助手", "创作", "游戏", "整活", "经济", "收集", "查询", "巡检", "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]
 CATEGORY_LABEL = {"攻略": "攻略（原神/星铁）", "寒霜": "寒霜/无尽"}
 CATEGORY_ALIASES = {
     "AI": "AI助手", "ai": "AI助手", "ai助手": "AI助手", "AIアシスタント": "AI助手", "aiアシスタント": "AI助手",
@@ -50,31 +50,39 @@ CATEGORY_ALIASES = {
     "星铁": "攻略", "原神星铁": "攻略", "无尽": "寒霜", "无尽冬日": "寒霜",
     "寒霜启示录": "寒霜", "wos": "寒霜",
     "巡检": "巡检", "巡檢": "巡检", "巡回": "巡检", "watch": "巡检",
+    "創作": "创作", "クリエイティブ": "创作", "creation": "创作", "create": "创作",
 }
-JA_CATEGORY = {"AI助手": "AIアシスタント", "游戏": "ゲーム", "经济": "経済", "收集": "コレクション",
+JA_CATEGORY = {"AI助手": "AIアシスタント", "创作": "クリエイティブ", "游戏": "ゲーム", "经济": "経済", "收集": "コレクション",
                "查询": "調べもの", "整活": "ネタ", "活动": "イベント",
                "攻略": "攻略（原神/スターレイル）", "寒霜": "ホワサバ",
                "订阅": "購読", "巡检": "巡回", "群功能": "グループ機能", "群管": "モデレーション", "平台独占": "プラットフォーム限定"}
 # 三级菜单(2026-12-18主人定): 只拆长分类, 短分类保持二级
+# 菜单重构(2026-12-22): 文案创作独立成「创作」(指令入口; AI助手是能力说明,
+# 两者不重复: 想直接用指令进创作, 想看能聊什么进AI助手); 互动整活拆
+# 闷砖/呆毛/互动关系; 词云/发言榜归群功能。旧子分类名走 SUB_ALIASES 指引。
 SUBCATEGORIES = {
+    "创作": ["文案", "音乐语音", "图像视频"],
     "游戏": ["小游戏", "棋牌长局", "异世界", "派对", "博弈"],
-    "整活": ["运势占卜", "文案创作", "图片表情", "互动整活", "工具"],
+    "整活": ["运势占卜", "闷砖", "呆毛", "互动关系", "工具"],
     "活动": ["报名抽奖", "群活动"],
 }
 JA_SUB = {"小游戏": "ミニゲーム", "棋牌长局": "ボードゲーム", "异世界": "異世界",
           "派对": "パーティー", "博弈": "賭け", "运势占卜": "占い",
-          "文案创作": "ネタ文", "图片表情": "画像・スタンプ",
-          "互动整活": "インタラクション", "工具": "ツール",
+          "文案": "ネタ文", "音乐语音": "音楽・ボイス", "图像视频": "画像・動画",
+          "闷砖": "レンガ", "呆毛": "アホ毛", "互动关系": "インタラクション",
+          "工具": "ツール",
           "报名抽奖": "申込・抽選", "群活动": "グループイベント"}
 EN_SUB = {"小游戏": "Minigames", "棋牌长局": "Board", "异世界": "Isekai",
           "派对": "Party", "博弈": "Betting", "运势占卜": "Fortune",
-          "文案创作": "Creative", "图片表情": "Images",
-          "互动整活": "Interactive", "工具": "Tools",
+          "文案": "Writing", "音乐语音": "Music & Voice", "图像视频": "Image & Video",
+          "闷砖": "Brick", "呆毛": "Ahoge", "互动关系": "Interactive",
+          "工具": "Tools",
           "报名抽奖": "Signup", "群活动": "Group Events"}
 TW_SUB = {"小游戏": "小遊戲", "棋牌长局": "棋牌長局", "异世界": "異世界",
           "派对": "派對", "博弈": "博弈", "运势占卜": "運勢占卜",
-          "文案创作": "文案創作", "图片表情": "圖片表情",
-          "互动整活": "互動整活", "工具": "工具",
+          "文案": "文案", "音乐语音": "音樂語音", "图像视频": "圖像視頻",
+          "闷砖": "悶磚", "呆毛": "呆毛", "互动关系": "互動關係",
+          "工具": "工具",
           "报名抽奖": "報名抽獎", "群活动": "群活動"}
 # 子分类别名 -> (分类, 子分类); 含与真指令同名的(异世界/群活动/占い/fortune),
 # 那些只在 /菜单 后生效, 直达不抢真指令(dispatch侧控制)
@@ -88,19 +96,30 @@ SUB_ALIASES.update({
     "minigames": ("游戏", "小游戏"), "board": ("游戏", "棋牌长局"),
     "isekai": ("游戏", "异世界"), "party": ("游戏", "派对"),
     "betting": ("游戏", "博弈"), "fortune": ("整活", "运势占卜"),
-    "creative": ("整活", "文案创作"), "images": ("整活", "图片表情"),
-    "interactive": ("整活", "互动整活"), "tools": ("整活", "工具"),
+    "writing": ("创作", "文案"), "music-voice": ("创作", "音乐语音"),
+    "image-video": ("创作", "图像视频"), "brick": ("整活", "闷砖"),
+    "ahoge": ("整活", "呆毛"),
+    "interactive": ("整活", "互动关系"), "tools": ("整活", "工具"),
+    # 旧子分类名指引(2026-12-22重构): 不报错, 直达新位置
+    "文案创作": ("创作", "文案"), "文案創作": ("创作", "文案"),
+    "图片表情": ("创作", "图像视频"), "圖片表情": ("创作", "图像视频"),
+    "互动整活": ("整活", "互动关系"), "互動整活": ("整活", "互动关系"),
+    "creative": ("创作", "文案"), "images": ("创作", "图像视频"),
     "raffle": ("活动", "报名抽奖"), "group-events": ("活动", "群活动"),
 })
 # 可直达的子分类名(不与真指令同名): 显示层给 /棋牌 式提示用
 SUB_DIRECT_SAFE = {"小游戏", "棋牌长局", "棋牌", "派对", "博弈", "运势占卜",
+                   "文案", "音乐语音", "图像视频", "互动关系",
                    "文案创作", "图片表情", "互动整活", "工具", "报名抽奖",
                    "ミニゲーム", "ボードゲーム", "パーティー", "賭け", "ネタ文",
-                   "画像・スタンプ", "インタラクション", "ツール", "申込・抽選",
+                   "音楽・ボイス", "画像・動画",
+                   "インタラクション", "ツール", "申込・抽選",
                    "グループイベント", "minigames", "board", "isekai", "party",
-                   "betting", "creative", "images", "interactive", "tools",
+                   "betting", "writing", "music-voice", "image-video",
+                   "interactive", "tools",
                    "raffle", "group-events", "小遊戲", "棋牌長局", "派對",
-                   "運勢占卜", "文案創作", "圖片表情", "互動整活", "報名抽獎"}
+                   "運勢占卜", "音樂語音", "圖像視頻", "互動關係",
+                   "文案創作", "圖片表情", "互動整活", "報名抽獎"}
 
 
 def sub_label(sub, lang):
@@ -211,11 +230,11 @@ def is_public_group_row(row):
 
 
 # ---------------------------------------------------------------------- menu
-EN_CATEGORY = {"AI助手": "AI Assistant", "游戏": "Games", "经济": "Economy", "收集": "Collection",
+EN_CATEGORY = {"AI助手": "AI Assistant", "创作": "Creation", "游戏": "Games", "经济": "Economy", "收集": "Collection",
                "查询": "Lookup", "整活": "Fun", "活动": "Events",
                "攻略": "Guides (Genshin/Star Rail)", "寒霜": "Whiteout",
                "订阅": "Subscribe", "巡检": "Watch", "群功能": "Group", "群管": "Moderation", "平台独占": "Platform"}
-TW_CATEGORY = {"AI助手": "AI助手", "游戏": "遊戲", "经济": "經濟", "收集": "收集",
+TW_CATEGORY = {"AI助手": "AI助手", "创作": "創作", "游戏": "遊戲", "经济": "經濟", "收集": "收集",
                "查询": "查詢", "整活": "整活", "活动": "活動",
                "攻略": "攻略（原神/星鐵）", "寒霜": "寒霜/無盡",
                "订阅": "訂閱", "巡检": "巡檢", "群功能": "群功能", "群管": "群管", "平台独占": "平台獨佔"}
@@ -648,6 +667,11 @@ def menu_category(ctx, catalog, cat):
             "en": "Below is only part of what I can do, including but not limited to these. No commands to memorize — just @ me and talk:",
             "zh-tw": "下面只是我能做的一部分，包括但不限於這些。直接@我說人話就行，不用背指令：",
         }.get(lang, "下面只是我能做的一部分，包括但不限于这些。直接@我说人话就行，不用背指令："))
+        lines.append({
+            "ja": "※ここは「できること」の説明。歌・絵・動画などのコマンド入口は「クリエイティブ」カテゴリにあります。",
+            "en": "Note: this page explains what I can do. Command shortcuts for songs, images and video live under Creation.",
+            "zh-tw": "※這裡是能力說明；唱歌、生圖、生視頻等指令入口在「創作」分類。",
+        }.get(lang, "※这里是能力说明；唱歌、生图、生视频等指令入口在「创作」分类。"))
         for title, desc in ai_capability_lines(ctx, lang):
             lines.append(f"• {title}　{desc}")
         lines.append({
@@ -696,6 +720,18 @@ def menu_category(ctx, catalog, cat):
             ex = entry_example(e, lang)
             line += f" ({ex_label}: {ex})" if lang == "en" else f"（{ex_label}：{ex}）"
         lines.append(line)
+    # 预留功能单独标灰分组(2026-12-22重构): 默认关, 正常QQ号才有,
+    # 不和可用指令混排; 搜索里同样带预留标注。
+    reserved = [e for e in catalog if e.get("category") == cat
+                and e.get("reserved") and entry_visible(e, ctx, include_reserved=True)]
+    if reserved:
+        lines.append({
+            "ja": "🌫 予約（デフォルトOFF・通常QQアカウント用）",
+            "en": "🌫 Reserved (off by default, normal QQ account only)",
+            "zh-tw": "🌫 預留（默認關，正常QQ號才有）",
+        }.get(lang, "🌫 预留（默认关，正常QQ号才有）"))
+        for e in reserved:
+            lines.append(f"🌫 {cmd_display(e, lang)}　{entry_desc(e, lang)}")
     return "\n".join(lines)
 
 
