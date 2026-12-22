@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""夺舍隧道单次/持续模式 + QQ 私聊 /夺舍 子菜单 (项目口径).
+"""夺舍隧道单次/持续模式 + QQ 私聊 /夺舍 子菜单 (项目口径)。
 
 夺舍后端本体（go-cqhttp 兼容 OneBot HTTP 接口：只绑 127.0.0.1、
 token 鉴权、虚拟联系人管理窗口白名单、积压按会话保留最近30条）
@@ -14,6 +14,12 @@ ONEBOT_TOKEN；隧道地址只出现在主人私聊回执里，不写日志。
 adapters/onebot/tunnel/run_pinggy.sh 每轮读它决定重连与推送;
 本模块负责开/关/切换与回执文案. 数据目录可由
 ONEBOT_TUNNEL_DATA_DIR 覆盖（自测指临时目录）.
+
+多平台夺舍: 平台模式落盘 data/onebot_platform_mode.json (0600),
+与 possession_backend.mjs 网关共用, 网关每轮 poll/发送时重读热
+生效. 默认 qq; 可切 tg/dc/合并/qq+dc 等组合. 只主人本人: 调用方
+dispatch 先核身份, 本模块再按 ctx 复核一层, 普通人/信任名单里
+的人一律拦下.
 """
 import argparse
 import json
@@ -26,6 +32,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent  # repo root
 DATA = Path(os.environ.get("ONEBOT_TUNNEL_DATA_DIR") or ROOT / "data")
 MODE_FILE = DATA / "onebot_tunnel_mode.json"
+PLATFORM_MODE_FILE = DATA / "onebot_platform_mode.json"
+PLATFORMS = ["qq", "tg", "dc"]
+PLATFORM_LABEL = {"qq": "QQ", "tg": "TG", "dc": "DC"}
 ADDR_FILE = DATA / "onebot_pinggy_addr.txt"
 TOKEN_FILE = DATA / "onebot_token.txt"
 SYSTEMCTL = os.environ.get("SYSTEMCTL_BIN") or "systemctl"
@@ -127,6 +136,65 @@ def _arm_stop_timer(expires_at):
           f"--on-active={delay}s", SYSTEMCTL, "stop", UNIT], 15)
 
 
+def parse_platform_mode(raw):
+    s = "".join(str(raw or "").strip().lower().split())
+    if s in ("合并", "全部", "all", "qq+tg+dc"):
+        return list(PLATFORMS)
+    parts = [p for p in s.split("+") if p]
+    if not parts or any(p not in PLATFORMS for p in parts):
+        return None
+    return [p for p in PLATFORMS if p in parts]
+
+
+def mode_key(platforms):
+    return "all" if len(platforms) == 3 else "+".join(platforms)
+
+
+def mode_label(platforms):
+    if len(platforms) == 3:
+        return "合并"
+    return "+".join(PLATFORM_LABEL[p] for p in platforms)
+
+
+def load_platform_mode():
+    try:
+        d = json.loads(PLATFORM_MODE_FILE.read_text())
+        raw = "+".join(d["platforms"]) if isinstance(d.get("platforms"), list) \
+            else d.get("mode")
+        platforms = parse_platform_mode(raw)
+        if platforms:
+            return platforms
+    except Exception:
+        pass
+    return ["qq"]
+
+
+def save_platform_mode(platforms, by="qq-private"):
+    DATA.mkdir(parents=True, exist_ok=True)
+    d = {"mode": mode_key(platforms), "platforms": platforms,
+         "updated_at": now(), "updated_by": by}
+    tmp = PLATFORM_MODE_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, PLATFORM_MODE_FILE)
+    try:
+        os.chmod(PLATFORM_MODE_FILE, 0o600)
+    except Exception:
+        pass
+    return platforms
+
+
+def switch_platform(want):
+    platforms = parse_platform_mode(want)
+    if not platforms:
+        return (f"没这个夺舍模式「{want}」，可切 qq/tg/dc/合并/qq+dc，"
+                f"当前是 {mode_label(load_platform_mode())}。")
+    save_platform_mode(platforms)
+    return (f"已切到 {mode_label(platforms)} 模式，网关热生效不用重启。"
+            "锐喵CQ 好友/群列表可能要断开重连才刷新；"
+            "关着期间攒的消息按每会话最近30条补进来。")
+
+
 def status_line():
     st = load_mode()
     if not tunnel_active():
@@ -144,11 +212,11 @@ def status_line():
 def submenu_text():
     return "\n".join([
         "夺舍 · 锐喵CQ",
-        f"状态：后端待命 · {status_line()} · 平台 QQ",
+        f"状态：后端待命 · {status_line()} · 平台 {mode_label(load_platform_mode())}",
         "/夺舍 开 — 单次开隧道（默认），约60分钟到期自动关，地址发到这里",
         "/夺舍 开 持续 — 持续开，过期自动换新地址推你，直到关",
         "/夺舍 关 — 关隧道",
-        "/夺舍 qq/tg/dc/合并/qq+dc — 切换夺舍平台",
+        "/夺舍 qq/tg/dc/合并/qq+dc — 切换夺舍平台（关着的平台继续攒，重开每会话补最近30条）",
         "管理联系人：锐喵CQ 好友列表里的「锐喵管理」",
     ])
 
@@ -231,13 +299,11 @@ def handle_arg(arg):
         if want.startswith(prefix):
             want = want[len(prefix):].strip()
             break
-    if want in ("qq", "tg", "dc", "合并", "qq+dc", "qq+tg", "tg+dc", "全部"):
-        if want == "qq":
-            return "当前夺舍平台：QQ。TG/DC 适配器还在规划中，做好了就能切。"
-        return (f"「{want}」还没实装，TG/DC 适配器规划中，"
-                "当前只有 QQ 能夺舍，先别切。")
+    if parse_platform_mode(want):
+        return switch_platform(want)
     if arg.startswith(("平台", "模式")) and not want:
-        return "当前夺舍平台：QQ。TG/DC 适配器还在规划中，做好了就能切。"
+        return (f"当前夺舍平台：{mode_label(load_platform_mode())}。"
+                "发 /夺舍 qq、/夺舍 tg、/夺舍 dc、/夺舍 合并 或 /夺舍 qq+dc 切换。")
     return "没听懂这个夺舍指令。\n" + submenu_text()
 
 
@@ -247,6 +313,28 @@ def main():
     p.add_argument("--ctx", default="{}")
     p.add_argument("--arg", default="")
     a = p.parse_args()
+    # 主人闸门复核 (dispatch 已核一层): ctx 带身份字段时必须对得上,
+    # 普通人/信任名单里的人一律拦. 无 ctx 的本地手动调用放行.
+    try:
+        ctx = json.loads(a.ctx or "{}")
+    except Exception:
+        ctx = {}
+    if isinstance(ctx, dict) and ctx:
+        if "from_owner" in ctx and not ctx.get("from_owner"):
+            print(json.dumps({"ok": True, "text": "这个暂时只给指定的人用哦。"},
+                             ensure_ascii=False))
+            return
+        raw_id = ctx.get("raw_id")
+        if raw_id:
+            try:
+                allow = json.loads((DATA / "allow.json").read_text())
+                owners = allow.get("owner_openids") or []
+            except Exception:
+                owners = []
+            if owners and raw_id not in owners:
+                print(json.dumps({"ok": True, "text": "这个暂时只给指定的人用哦。"},
+                                 ensure_ascii=False))
+                return
     print(json.dumps({"ok": True, "text": handle_arg(a.arg)},
                      ensure_ascii=False))
 
