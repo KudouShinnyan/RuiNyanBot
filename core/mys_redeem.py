@@ -67,6 +67,7 @@ GAMES = {
 }
 LUNA_SALT = "DlOUwIupfU6YespEUWDJmXtutuXV6owG"
 PENDING = os.path.join(DATA, "mys_signin_pending.json")
+BIND_CODES = os.path.join(DATA, "mys_bind_codes.json")
 GAME_ALIASES = {"原神": "genshin", "genshin": "genshin", "hk4e": "genshin",
                 "星铁": "starrail", "崩坏星穹铁道": "starrail",
                 "starrail": "starrail", "hkrpg": "starrail"}
@@ -350,6 +351,7 @@ def parse_registration(subject, body):
                         or cookie.get("stoken")):
         return None
     uid_m = re.search(r"(?:UID|uid)\s*[:：]?\s*(\d{8,10})", body)
+    code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", body)
     nick_m = re.search(r"(?:QQ昵称|昵称)\s*[:：]\s*(.+)", body)
     group_m = re.search(r"(?:来源群|群)\s*[:：]\s*(.+)", body)
     signin = bool(re.search(r"签到\s*[:：]?\s*(开|开启|要|是)", body))
@@ -357,7 +359,8 @@ def parse_registration(subject, body):
             "player_id": uid_m.group(1) if uid_m else "",
             "nickname": nick_m.group(1).strip()[:32] if nick_m else "",
             "source_group_name": group_m.group(1).strip()[:64]
-            if group_m else "", "signin": signin}
+            if group_m else "", "signin": signin,
+            "bind_code": code_m.group(1) if code_m else ""}
 
 
 def register_entry(parsed, sender, source="email"):
@@ -387,6 +390,16 @@ def register_entry(parsed, sender, source="email"):
     import secrets as _sec
     claim = _sec.token_hex(3).upper()
     entry["claim_hash"] = hashlib.sha256(claim.encode()).hexdigest()[:16]
+    if parsed.get("bind_code"):
+        ident, err = _consume_bind_code(parsed["bind_code"],
+                                        parsed.get("nickname", ""))
+        if ident is None:
+            return False, err + "cookie 未登记、原信已删，请带新码重发。"
+        entry["identities"] = [{"platform": ident["platform"],
+                                "uid": ident["uid"],
+                                "raw_hash": ident["raw_hash"]}]
+        entry["source_group"] = ident.get("source_group", "")
+        entry.pop("claim_hash", None)
     reg.append(entry)
     save_private(REGISTRY, reg)
     return True, (f"{GAMES[parsed['game']]['name']}自动兑换登记成功"
@@ -800,6 +813,83 @@ def cmd_note(platform, uid, raw_hash, game=None):
                   f"每日实训 {d.get('current_train_score')}/{d.get('max_train_score')}，"
                   f"模拟宇宙积分 {d.get('current_rogue_score')}/{d.get('max_rogue_score')}")
 
+
+# ---------- 绑定码（群身份 <-> 邮箱登记） ----------
+# QQ邮箱推测不到群身份（openid反查不了真QQ号）：群里/私聊发
+# /自动兑换 绑定码 生成一次性码绑账号标识，登记邮件带码+群昵称+UID，
+# 对上才绑，防绑错冒用。30分钟过期、用过作废。
+
+def cmd_bindcode_gen(platform, uid, raw_hash, nickname, source_group):
+    import secrets as _sec
+    codes = load_json(BIND_CODES, {}) or {}
+    now = int(time.time())
+    codes = {k: v for k, v in codes.items() if v.get("exp", 0) > now}
+    code = _sec.token_hex(3).upper()
+    codes[hashlib.sha256(code.encode()).hexdigest()[:16]] = {
+        "platform": platform, "uid": uid, "raw_hash": raw_hash,
+        "nickname": nickname, "source_group": source_group,
+        "exp": now + 1800, "used": False}
+    save_private(BIND_CODES, codes)
+    cfg = config()
+    mail = cfg.get("register_email") or "（登记邮箱未配）"
+    print(f"绑定码 {code}（{nickname or '你'}专用、勿转发、30分钟过期作废）\n"
+          f"把 cookie 发邮件到 {mail}，主题「自动兑换登记 原神」（或星铁），"
+          f"正文写绑定码 {code}、群昵称 {nickname}、UID 和 cookie；"
+          "对上才绑你的账号，过期/已用会拒绝。不要在群里发 cookie。")
+
+
+def _consume_bind_code(code, nickname=""):
+    """校验并消费绑定码。返回 (identity_dict|None, 错误说明)。"""
+    codes = load_json(BIND_CODES, {}) or {}
+    h = hashlib.sha256(str(code).strip().upper().encode()).hexdigest()[:16]
+    item = codes.get(h)
+    if not item:
+        return None, "绑定码不对（没生成过或已作废），重新发 /自动兑换 绑定码 生成。"
+    if item.get("used"):
+        return None, "绑定码已用过，作废。重新发 /自动兑换 绑定码 生成新码。"
+    if item.get("exp", 0) <= int(time.time()):
+        return None, "绑定码已过期作废，重新发 /自动兑换 绑定码 生成新码。"
+    if nickname and item.get("nickname") and nickname != item["nickname"]:
+        return None, "绑定码和群昵称对不上，防绑错冒用，未登记。"
+    item["used"] = True
+    codes[h] = item
+    save_private(BIND_CODES, codes)
+    return item, ""
+
+
+def cmd_register_dm():
+    """私聊 cookie 登记（stdin JSON，cookie 不进 argv）：带绑定码校验，
+    码须是发送者本人生成的。"""
+    req = json.load(sys.stdin)
+    parsed = parse_registration(req.get("subject", ""), req.get("body", ""))
+    if parsed is None:
+        print("没解析出游戏+cookie，未登记。格式：/自动兑换 原神 绑定码 XXX "
+              "UID 123456789 cookie_token=...（私聊平台可见，推荐邮箱登记）")
+        return
+    code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", req.get("body", ""))
+    if not code_m:
+        print("私聊登记要带绑定码：先发 /自动兑换 绑定码 生成，再带码发 cookie。")
+        return
+    ident, err = _consume_bind_code(code_m.group(1), parsed.get("nickname", ""))
+    if ident is None:
+        print(err)
+        return
+    if ident.get("raw_hash") != req.get("raw_hash") and \
+            ident.get("uid") != req.get("uid"):
+        print("绑定码不是你生成的，防冒用，未登记。")
+        return
+    ok, note = register_entry(parsed, req.get("email", ""), source="dm")
+    if ok:
+        reg = load_registry()
+        for e in reg:
+            if e.get("game") == parsed["game"] and not e.get("identities"):
+                e["identities"] = [{"platform": ident["platform"],
+                                    "uid": ident["uid"],
+                                    "raw_hash": ident["raw_hash"]}]
+                e["source_group"] = ident.get("source_group", "")
+        save_private(REGISTRY, reg)
+    print(note)
+
 def cmd_selftest():
     assert parse_cookie("x; cookie_token=abc; ltuid=123; y") == {
         "cookie_token": "abc", "ltuid": "123"}
@@ -844,6 +934,13 @@ def main():
         s2.add_argument("--uid", default="")
         s2.add_argument("--raw-hash", default="")
         s2.add_argument("--game", choices=list(GAMES))
+    bg = sub.add_parser("bindcode-gen")
+    bg.add_argument("--platform", default="qq")
+    bg.add_argument("--uid", default="")
+    bg.add_argument("--raw-hash", default="")
+    bg.add_argument("--nickname", default="")
+    bg.add_argument("--source-group", default="")
+    sub.add_parser("register-dm")
     sub.add_parser("enable-owner")
     sub.add_parser("check")
     sub.add_parser("selftest")
@@ -866,6 +963,11 @@ def main():
                           a.cmd == "signin-on", a.game)
     elif a.cmd == "note":
         cmd_note(a.platform, a.uid, a.raw_hash, a.game)
+    elif a.cmd == "bindcode-gen":
+        cmd_bindcode_gen(a.platform, a.uid, a.raw_hash, a.nickname,
+                         a.source_group)
+    elif a.cmd == "register-dm":
+        cmd_register_dm()
     elif a.cmd == "enable-owner":
         cmd_enable_owner()
     elif a.cmd == "check":
