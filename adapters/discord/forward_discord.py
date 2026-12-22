@@ -49,9 +49,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.py"))
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
-ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲",
+ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲", "音效", "环境音",
                   "生图", "生视频", "画图", "改图", "面板", "深渊",
-                  "speak", "sing", "arrange", "歌う", "編曲", "レンガ投げ")
+                  "speak", "sing", "arrange", "sfx", "ambience", "歌う", "編曲", "効果音", "環境音", "レンガ投げ")
 BILIBILI_LINK_RE = re.compile(r"(bilibili\.com|b23\.tv|BV[0-9A-Za-z]{10})", re.I)
 VOICE_MESSAGE_FLAG = 1 << 13  # 8192 IS_VOICE_MESSAGE
 
@@ -62,6 +62,10 @@ SLASH_COMMAND_SPECS = [
      "description": "歌う（テーマ指定・伴奏付き可）", "arg": "theme"},
     {"name": "編曲", "aliases": ["编曲", "arrange"],
      "description": "編曲（スタイル指定可）", "arg": "theme"},
+    {"name": "効果音", "aliases": ["音效", "sfx"],
+     "description": "効果音（8bit/警報/ホラー等）", "arg": "name"},
+    {"name": "環境音", "aliases": ["环境音", "ambience"],
+     "description": "環境音（雨/波/焚き火等）", "arg": "name"},
     {"name": "メニュー", "aliases": ["菜单", "menu"],
      "description": "機能メニュー", "arg": None},
     {"name": "運勢", "aliases": ["运势", "fortune"],

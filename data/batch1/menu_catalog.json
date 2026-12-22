@@ -1592,6 +1592,64 @@
   "reserved": false
  },
  {
+  "cmd": "音效",
+  "aliases": [
+   "音效合成",
+   "梗音效"
+  ],
+  "ja": "効果音",
+  "en": "sfx",
+  "tw": "音效",
+  "icon": "🔊",
+  "category": "创作",
+  "desc": "本地合成音效（8bit跳跃/金币/升级/失败/激光、叮/心跳/爆炸/警报/恐怖/滑哨/敲门，可随机，纯合成无素材）",
+  "desc_ja": "ローカル合成の効果音（8bitジャンプ/コイン/レベルアップ/失敗/レーザー、チーン/心音/爆発/警報/ホラー等、ランダム可、素材なし）",
+  "desc_en": "Locally synthesized sound effects (8bit jump/coin/levelup/fail/laser, ding/heartbeat/explosion/alarm/horror, random ok, no samples)",
+  "desc_tw": "本地合成音效（8bit跳躍/金幣/升級/失敗/雷射、叮/心跳/爆炸/警報/恐怖/滑哨/敲門，可隨機，純合成無素材）",
+  "example": "/音效 跳跃",
+  "example_ja": "/効果音 ジャンプ",
+  "example_en": "/sfx jump",
+  "example_tw": "/音效 跳躍",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "环境音",
+  "aliases": [
+   "环境声",
+   "氛围音"
+  ],
+  "ja": "環境音",
+  "en": "ambience",
+  "tw": "環境音",
+  "icon": "🎧",
+  "category": "创作",
+  "desc": "本地合成环境音（雨声/雷雨/海浪/篝火/溪流/森林/虫鸣/风声/深夜电台，默认30秒可带10-60秒，纯合成无素材）",
+  "desc_ja": "ローカル合成の環境音（雨/雷雨/波/焚き火/小川/森/虫の声/風/深夜ラジオ、既定30秒・10〜60秒指定可、素材なし）",
+  "desc_en": "Locally synthesized ambience (rain/thunderstorm/ocean/campfire/stream/forest/crickets/wind/late-night radio, 30s default, 10-60s, no samples)",
+  "desc_tw": "本地合成環境音（雨聲/雷雨/海浪/篝火/溪流/森林/蟲鳴/風聲/深夜電台，預設30秒可帶10-60秒，純合成無素材）",
+  "example": "/环境音 雨声",
+  "example_ja": "/環境音 雨",
+  "example_en": "/ambience rain",
+  "example_tw": "/環境音 雨聲",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
   "cmd": "唱歌编曲",
   "aliases": [
    "音乐菜单"

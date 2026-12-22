@@ -1,6 +1,6 @@
-# 本地唱歌 + 编曲（core/music）
+# 本地唱歌 + 编曲 + 音效/环境音（core/music）
 
-本地音源唱歌、现编纯音乐编曲、朗读/语音回的语音条投递。纯本地
+本地音源唱歌、现编纯音乐编曲、音效/环境音合成、朗读/语音回的语音条投递。纯本地
 （非智能体）模式拉下来装好引擎就能跑；智能体/半智能体模式在上面
 现编歌词、扒谱还原、按上下文发挥，指令与菜单不变。
 
@@ -11,6 +11,7 @@
 | `arrange.py` | /编曲：FluidSynth + SoundFont 现编纯音乐，6 套风格、可选主音色、MIDI 存档 |
 | `desc_title.py` | 描述处理：摘修饰词调速度/情绪、标题凝练（共享模块） |
 | `phoneme_map.py` | 跨语种近音映射：中↔日↔英逐音节映射、多音字词典、带歌词工程导出 |
+| `sfx.py` | /音效 梗音效/8bit/警报/恐怖 + /环境音 雨声/海浪/篝火/深夜电台，纯标准库合成无素材 |
 | `voice_cmd.py` | /说 原样朗读、/语音回 语音回复（TTS + 投递） |
 | `voice_silk.py` | 任意音频 → QQ 语音条 silk（ffmpeg + pilk） |
 
@@ -201,6 +202,25 @@ data/
   各桥消费。投递不重不丢：状态不确定先核查是否送达，确认
   没送达才重发。
 
+## /音效 与 /环境音（本地轻量，纯合成无素材）
+
+- `/音效 <名字>`：跳跃/金币/升级/失败/激光（8bit）、叮/心跳/
+  爆炸/警报/恐怖/滑哨/敲门，可「随机」；无参子菜单+10分钟追问
+  直接回名字。纯标准库合成（22050Hz 单声道），有 ffmpeg 转
+  mp3、没有发 wav；不依赖唱歌/编曲引擎，纯本地模式拉下来
+  就能跑。
+- `/环境音 <名字> [秒数]`：雨声/雷雨/海浪/篝火/溪流/森林/
+  虫鸣/风声/深夜电台（lofi 和弦垫+黑胶噼啪），默认 30 秒、
+  可带 10-60 秒，全部噪声整形/振荡器合成、无音频素材。
+  种子=名字+请求者+时间，同名每次略有不同。
+- 所有人可用，每人冷却 30 秒（指定的人不受限），独立单渲
+  队列等待满 3 个婉拒，不堵唱歌/编曲；60 秒环境音合成约
+  3-5 秒 CPU（异步 worker，不堵秒回通道）。
+- 四语别名等价：简体 `/音效` `/环境音`、繁体 `/音效` `/環境音`、
+  日文 `/効果音` `/環境音`（Discord）、英文 `/sfx` `/ambience`
+  （Telegram 原生命令）；参数名四语都认（跳跃/ジャンプ/jump、
+  雨声/雨/rain 等），菜单示例原样可触发。
+
 ## 菜单口径
 
 - 一级菜单只放简洁行 `/唱歌编曲`，二级子菜单再详细介绍
@@ -226,6 +246,9 @@ python3 -m py_compile core/sing.py core/arrange.py core/local_sing.py \
 python3 core/sing.py --help
 python3 core/sing.py cmd --ctx '{}' --arg ''        # 无参子菜单文案+prompt_cmd
 python3 core/arrange.py cmd --ctx '{}' --arg ''     # 无参子菜单文案+prompt_cmd
+python3 core/sfx.py sfx --ctx '{}' --arg ''         # 音效子菜单文案+prompt_cmd
+python3 core/sfx.py render --arg 'sfx 跳跃' --out /tmp/sfx-test      # 直渲验证
+python3 core/sfx.py render --arg 'ambient 雨声 10' --out /tmp/sfx-test
 python3 core/voice_cmd.py say --ctx '{}' --arg ''   # 追问文案
 python3 core/phoneme_map.py --lyrics '银行行长去长城' --from zh --to ja
 python3 core/voice_silk.py in.mp3 out.silk          # pilk 缺失应 JSON 报错指明装法

@@ -70,9 +70,9 @@ TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
 
 # 异步指令：受理后在后台慢慢做（唱歌/生图/朗读等），桥接层已处理，
 # 不触发「这个功能刚才没响应」类超时误报；等待/超时逻辑查这张表。
-ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲",
+ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲", "音效", "环境音",
                   "生图", "生视频", "画图", "改图", "面板", "深渊",
-                  "speak", "sing", "arrange", "歌う", "編曲")
+                  "speak", "sing", "arrange", "sfx", "ambience", "歌う", "編曲", "効果音", "環境音")
 BILIBILI_LINK_RE = re.compile(r"(bilibili\.com|b23\.tv|BV[0-9A-Za-z]{10})", re.I)
 
 DEFAULTS = {

@@ -2269,6 +2269,10 @@ def main():
         emit(run("sing.py", "cmd", ctx, arg))
     if cmd == "编曲":
         emit(run("arrange.py", "cmd", ctx, arg))
+    if cmd == "音效":
+        emit(run("sfx.py", "sfx", ctx, arg))
+    if cmd == "环境音":
+        emit(run("sfx.py", "ambient", ctx, arg))
     if cmd == "唱歌编曲":
         # /唱歌编曲 子菜单(2026-12-22主人定): 无参发子菜单+追问,
         # 带参转发唱歌/编曲; 跨语种映射带明确参数(日语音源/中文音源)

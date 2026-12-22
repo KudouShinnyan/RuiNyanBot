@@ -43,6 +43,8 @@ data/sing_archive/
 data/sing_jobs/
 data/arrange_archive/
 data/arrange_jobs/
+data/sfx_archive/
+data/sfx_jobs/
 data/voice_jobs/
 *.lock
 *.tmp.*
