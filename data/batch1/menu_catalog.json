@@ -1346,7 +1346,7 @@
   "ja": "QRコード",
   "en": "qr",
   "category": "查询",
-  "desc": "把文本/链接生成二维码",
+  "desc": "把文本/链接生成二维码（识别带图发 /二维码识别）",
   "desc_ja": "QRコード生成",
   "desc_en": "Make a QR code",
   "example": "/二维码 https://example.com",
@@ -1359,7 +1359,8 @@
    "dc"
   ],
   "reserved": false,
-  "tw": "二維碼"
+  "tw": "二維碼",
+  "desc_tw": "把文本/連結生成二維碼（識別帶圖發 /二維碼識別）"
  },
  {
   "cmd": "摸鱼",
@@ -4605,9 +4606,9 @@
   ],
   "category": "游戏",
   "cmd": "猜歌",
-  "desc": "本地题库文字描述猜歌名抢答计分，不放音频片段",
-  "desc_en": "Guess the song title from text descriptions",
-  "desc_ja": "説明文から曲名を当てるクイズ",
+  "desc": "猜歌抢答计分：文字描述版 /猜歌 开局；听音版 /猜歌 听音 开局 放旋律猜歌名",
+  "desc_en": "Song guess: text clues /song-guess start, or listen mode plays a melody",
+  "desc_ja": "曲当て：説明文版 /曲当て 開始、聴音版は旋律を流して当てる",
   "en": "song-guess",
   "example": "/猜歌 开局",
   "groups": [
@@ -4622,7 +4623,8 @@
   "reserved": false,
   "tw": "猜歌",
   "subcategory": "派对",
-  "example_ja": "/曲当て 開始"
+  "example_ja": "/曲当て 開始",
+  "desc_tw": "猜歌搶答計分：文字描述版 /猜歌 開局；聽音版 /猜歌 聽音 開局 放旋律猜歌名"
  },
  {
   "aliases": [
@@ -6595,5 +6597,625 @@
   ],
   "reserved": false,
   "tw": "便簽"
+ },
+ {
+  "cmd": "OCR",
+  "aliases": [
+   "提字",
+   "图片提字",
+   "识字",
+   "ocr识别"
+  ],
+  "ja": "文字認識",
+  "en": "ocr",
+  "tw": "OCR",
+  "icon": "🔤",
+  "category": "查询",
+  "desc": "图片提字：带图发或先发指令再发图，本地 tesseract 中英识别；/OCR 表格 出 csv（日文图需装 jpn 语言包）",
+  "desc_ja": "画像から文字抽出：ローカルtesseract、/OCR 表 でcsv出力",
+  "desc_en": "Extract text from an image locally (tesseract); /ocr table for csv",
+  "desc_tw": "圖片提字：帶圖發或先發指令再發圖，本地 tesseract 中英識別；/OCR 表格 出 csv",
+  "example": "/OCR",
+  "example_ja": "/文字認識",
+  "example_en": "/ocr",
+  "example_tw": "/OCR",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "文档转换",
+  "aliases": [
+   "转文档",
+   "文件转换",
+   "文档"
+  ],
+  "ja": "文書変換",
+  "en": "doc-convert",
+  "tw": "文件轉換",
+  "icon": "📄",
+  "category": "查询",
+  "desc": "PDF/Word/Excel 互转合并拆分提表格：/文档转换 pdf 带文件，合并多文件，拆分 pdf 按页，提表格出 xlsx（本地 LibreOffice）",
+  "desc_ja": "PDF/Word/Excel変換・結合・分割・表抽出（ローカルLibreOffice）",
+  "desc_en": "Convert/merge/split PDF/Word/Excel, extract tables (local LibreOffice)",
+  "desc_tw": "PDF/Word/Excel 互轉合併拆分提表格：/文件轉換 pdf 帶檔案，合併多檔案，拆分 pdf 按頁，提表格出 xlsx（本地 LibreOffice）",
+  "example": "/文档转换 pdf",
+  "example_ja": "/文書変換 pdf",
+  "example_en": "/doc-convert pdf",
+  "example_tw": "/文件轉換 pdf",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "图片处理",
+  "aliases": [
+   "修图",
+   "压图",
+   "图片压缩"
+  ],
+  "ja": "画像処理",
+  "en": "imgproc",
+  "tw": "圖片處理",
+  "icon": "🖼️",
+  "category": "查询",
+  "desc": "图片压缩（指定KB/宽度）、去背景（纯色背景出透明图）、证件照（一寸/二寸蓝红白底+排版版），带图发本地处理",
+  "desc_ja": "画像圧縮・背景削除・証明写真（ローカル処理）",
+  "desc_en": "Compress image, remove background, ID photo sizes (local)",
+  "desc_tw": "圖片壓縮（指定KB/寬度）、去背景（純色背景出透明圖）、證件照（一寸/二寸藍紅白底+排版版），帶圖發本地處理",
+  "example": "/图片处理 压缩 500KB",
+  "example_ja": "/画像処理 圧縮 500KB",
+  "example_en": "/imgproc compress 500KB",
+  "example_tw": "/圖片處理 壓縮 500KB",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "图表",
+  "aliases": [
+   "数据图表",
+   "画图表",
+   "作图"
+  ],
+  "ja": "グラフ",
+  "en": "chart",
+  "tw": "圖表",
+  "icon": "📊",
+  "category": "创作",
+  "desc": "数据图表：/图表 柱状 苹果3 香蕉5（折线/柱状/饼图），也可带 csv/xlsx 文件，本地出图",
+  "desc_ja": "データグラフ：/グラフ 棒グラフ りんご3 バナナ5（折れ線/棒/円）、csv/xlsx可",
+  "desc_en": "Charts: /chart bar apple3 banana5 (line/bar/pie), csv/xlsx attachable",
+  "desc_tw": "資料圖表：/圖表 柱狀 蘋果3 香蕉5（折線/柱狀/圓餅圖），也可帶 csv/xlsx 檔案，本地出圖",
+  "example": "/图表 柱状 苹果3 香蕉5 橙子2",
+  "example_ja": "/グラフ 棒グラフ りんご3 バナナ5 みかん2",
+  "example_en": "/chart bar apple3 banana5 orange2",
+  "example_tw": "/圖表 柱狀 蘋果3 香蕉5 柳橙2",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "二维码识别",
+  "aliases": [
+   "扫码",
+   "识码",
+   "识别二维码"
+  ],
+  "ja": "QR読み取り",
+  "en": "qr-decode",
+  "tw": "二維碼識別",
+  "icon": "📱",
+  "category": "查询",
+  "desc": "带图识别二维码/条码内容（本地纯 Python 解码，正面清晰图效果最好；生成发 /二维码）",
+  "desc_ja": "QRコード/バーコード読み取り（ローカル復号、生成は /QRコード）",
+  "desc_en": "Decode QR/barcode from an image locally (generate via /qr)",
+  "desc_tw": "帶圖識別二維碼/條碼內容（本地純 Python 解碼，正面清晰圖效果最好；生成發 /二維碼）",
+  "example": "/二维码识别",
+  "example_ja": "/QR読み取り",
+  "example_en": "/qr-decode",
+  "example_tw": "/二維碼識別",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "条码",
+  "aliases": [
+   "条形码",
+   "生成条码"
+  ],
+  "ja": "バーコード",
+  "en": "barcode",
+  "tw": "條碼",
+  "icon": "🏷️",
+  "category": "查询",
+  "desc": "生成 EAN-13/UPC-A 条码图（11-13位数字，12位自动算校验位）",
+  "desc_ja": "EAN-13/UPC-Aバーコード生成（11-13桁数字）",
+  "desc_en": "Generate EAN-13/UPC-A barcode (11-13 digits)",
+  "desc_tw": "生成 EAN-13/UPC-A 條碼圖（11-13位數字，12位自動算校驗位）",
+  "example": "/条码 690123456789",
+  "example_ja": "/バーコード 690123456789",
+  "example_en": "/barcode 690123456789",
+  "example_tw": "/條碼 690123456789",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "小工具",
+  "aliases": [
+   "工具箱",
+   "小工具集"
+  ],
+  "ja": "小道具",
+  "en": "tools",
+  "tw": "小工具",
+  "icon": "🧰",
+  "category": "查询",
+  "desc": "小工具集：密码生成/哈希/时间戳/进制/颜色/UUID/JSON格式化/去重/字数/正则测试，/小工具 看子菜单",
+  "desc_ja": "小道具集：パスワード/ハッシュ/タイムスタンプ/進数/色/UUID/JSON/重複削除/文字数/正規表現",
+  "desc_en": "Small tools: password/hash/timestamp/radix/color/UUID/JSON/dedup/count/regex",
+  "desc_tw": "小工具集：密碼生成/雜湊/時間戳/進制/顏色/UUID/JSON格式化/去重/字數/正則測試，/小工具 看子選單",
+  "example": "/小工具 密码 16",
+  "example_ja": "/小道具 パスワード 16",
+  "example_en": "/tools password 16",
+  "example_tw": "/小工具 密碼 16",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "单位换算",
+  "aliases": [
+   "换算",
+   "单位",
+   "计算器"
+  ],
+  "ja": "単位換算",
+  "en": "convert-unit",
+  "tw": "單位換算",
+  "icon": "📐",
+  "category": "查询",
+  "desc": "单位换算+计算器：/单位换算 1公里、100美元（汇率离线表非实时）、计算 1+2*3",
+  "desc_ja": "単位換算+電卓：/単位換算 1km、100ドル（為替はオフライン参考）、計算 1+2*3",
+  "desc_en": "Unit converter + calculator: /convert-unit 1km, 100USD (offline rates), calc 1+2*3",
+  "desc_tw": "單位換算+計算器：/單位換算 1公里、100美元（匯率離線表非即時）、計算 1+2*3",
+  "example": "/单位换算 1公里",
+  "example_ja": "/単位換算 1km",
+  "example_en": "/convert-unit 1km",
+  "example_tw": "/單位換算 1公里",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "背单词",
+  "aliases": [
+   "单词卡",
+   "anki",
+   "Anki"
+  ],
+  "ja": "単語カード",
+  "en": "vocab",
+  "tw": "背單詞",
+  "icon": "📚",
+  "category": "查询",
+  "desc": "背单词卡：日语/英语随机卡、今日5词、导出 Anki 卡包（.apkg+tsv 本地词库）",
+  "desc_ja": "単語カード：日本語/英語ランダム・今日の5語・Anki書き出し（.apkg+tsv）",
+  "desc_en": "Vocab cards: Japanese/English random, daily 5, export Anki deck (.apkg+tsv)",
+  "desc_tw": "背單詞卡：日語/英語隨機卡、今日5詞、匯出 Anki 卡包（.apkg+tsv 本地詞庫）",
+  "example": "/背单词 日语",
+  "example_ja": "/単語カード 日本語",
+  "example_en": "/vocab japanese",
+  "example_tw": "/背單詞 日語",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "文件整理",
+  "aliases": [
+   "整理文件",
+   "文件去重"
+  ],
+  "ja": "ファイル整理",
+  "en": "file-tidy",
+  "tw": "檔案整理",
+  "icon": "🗂️",
+  "category": "查询",
+  "desc": "多文件去重+按顺序重命名打包 zip，带文件发",
+  "desc_ja": "複数ファイルの重複削除+リネームしてzip化",
+  "desc_en": "Dedupe and rename multiple files into a zip",
+  "desc_tw": "多檔案去重+按順序重命名打包 zip，帶檔案發",
+  "example": "/文件整理",
+  "example_ja": "/ファイル整理",
+  "example_en": "/file-tidy",
+  "example_tw": "/檔案整理",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "音频剪辑",
+  "aliases": [
+   "剪音频",
+   "音频处理"
+  ],
+  "ja": "音声編集",
+  "en": "audio-edit",
+  "tw": "音訊剪輯",
+  "icon": "✂️",
+  "category": "创作",
+  "desc": "音频剪辑：截取/拼接/响度统一/降噪/转mp3 wav/变速/淡入淡出，带音频发本地 ffmpeg",
+  "desc_ja": "音声編集：切り取り/結合/音量統一/ノイズ除去/変換/速度/フェード（ffmpeg）",
+  "desc_en": "Audio edit: trim/join/loudness/denoise/convert/speed/fade (ffmpeg)",
+  "desc_tw": "音訊剪輯：截取/拼接/響度統一/降噪/轉mp3 wav/變速/淡入淡出，帶音訊發本地 ffmpeg",
+  "example": "/音频剪辑 截取 0:05 0:20",
+  "example_ja": "/音声編集 切り取り 0:05 0:20",
+  "example_en": "/audio-edit trim 0:05 0:20",
+  "example_tw": "/音訊剪輯 截取 0:05 0:20",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "鼓机",
+  "aliases": [
+   "鼓点",
+   "节奏循环"
+  ],
+  "ja": "ドラムマシン",
+  "en": "drum-machine",
+  "tw": "鼓機",
+  "icon": "🥁",
+  "category": "创作",
+  "desc": "鼓机节奏循环：/鼓机 120 流行（BPM+流行/摇滚/电子/爵士/8bit，本地合成鼓点）",
+  "desc_ja": "ドラムマシン：/ドラムマシン 120 ポップ（BPM+スタイル、ローカル合成）",
+  "desc_en": "Drum machine loop: /drum-machine 120 pop (BPM + style, local synth)",
+  "desc_tw": "鼓機節奏循環：/鼓機 120 流行（BPM+流行/搖滾/電子/爵士/8bit，本地合成鼓點）",
+  "example": "/鼓机 120 流行",
+  "example_ja": "/ドラムマシン 120 ポップ",
+  "example_en": "/drum-machine 120 pop",
+  "example_tw": "/鼓機 120 流行",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "节拍器",
+  "aliases": [
+   "打拍子"
+  ],
+  "ja": "メトロノーム",
+  "en": "metronome",
+  "tw": "節拍器",
+  "icon": "⏱️",
+  "category": "创作",
+  "desc": "节拍器：/节拍器 120（BPM 40-240，可带拍数），本地合成咔哒声",
+  "desc_ja": "メトロノーム：/メトロノーム 120（BPM 40-240）",
+  "desc_en": "Metronome: /metronome 120 (BPM 40-240)",
+  "desc_tw": "節拍器：/節拍器 120（BPM 40-240，可帶拍數），本地合成咔噠聲",
+  "example": "/节拍器 120",
+  "example_ja": "/メトロノーム 120",
+  "example_en": "/metronome 120",
+  "example_tw": "/節拍器 120",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "合唱",
+  "aliases": [
+   "二重唱",
+   "对唱"
+  ],
+  "ja": "合唱",
+  "en": "chorus",
+  "tw": "合唱",
+  "icon": "🎶",
+  "category": "创作",
+  "desc": "合唱/二重唱：双音源一人一句副歌合唱，/合唱 生日快乐 或 歌词:句1/句2，本地渲染",
+  "desc_ja": "合唱：2音源で掛け合い+サビ合唱、/合唱 誕生日（ローカルレンダリング）",
+  "desc_en": "Chorus/duet: two voicebanks trade lines, /chorus birthday (local render)",
+  "desc_tw": "合唱/二重唱：雙音源一人一句副歌合唱，/合唱 生日快樂 或 歌詞:句1/句2，本地渲染",
+  "example": "/合唱 生日快乐",
+  "example_ja": "/合唱 誕生日",
+  "example_en": "/chorus birthday",
+  "example_tw": "/合唱 生日快樂",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "电台剧",
+  "aliases": [
+   "广播剧",
+   "有声剧"
+  ],
+  "ja": "ラジオドラマ",
+  "en": "radio-drama",
+  "tw": "電台劇",
+  "icon": "📻",
+  "category": "创作",
+  "desc": "电台剧：多角色配音+音效背景音短剧，/电台剧 深夜食堂（太空站/校园/侦探或自拟主题）",
+  "desc_ja": "ラジオドラマ：多役ボイス+効果音、/ラジオドラマ 深夜食堂",
+  "desc_en": "Radio drama: multi-role voices + sfx, /radio-drama late-night diner",
+  "desc_tw": "電台劇：多角色配音+音效背景音短劇，/電台劇 深夜食堂（太空站/校園/偵探或自擬主題）",
+  "example": "/电台剧 深夜食堂",
+  "example_ja": "/ラジオドラマ 深夜食堂",
+  "example_en": "/radio-drama 深夜食堂",
+  "example_tw": "/電台劇 深夜食堂",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "变声",
+  "aliases": [
+   "变声器",
+   "音效处理"
+  ],
+  "ja": "ボイスチェンジャー",
+  "en": "voice-changer",
+  "tw": "變聲",
+  "icon": "🎭",
+  "category": "创作",
+  "desc": "变声：带语音/音频发，机器人/回声/电话/大叔/萝莉/怪兽，本地 ffmpeg 滤镜",
+  "desc_ja": "ボイスチェンジャー：ロボット/エコー/電話/おじさん/ロリ/モンスター（ffmpeg）",
+  "desc_en": "Voice changer: robot/echo/phone/uncle/loli/monster (ffmpeg)",
+  "desc_tw": "變聲：帶語音/音訊發，機器人/回聲/電話/大叔/蘿莉/怪獸，本地 ffmpeg 濾鏡",
+  "example": "/变声 机器人",
+  "example_ja": "/ボイスチェンジャー ロボット",
+  "example_en": "/voice-changer robot",
+  "example_tw": "/變聲 機器人",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "调音器",
+  "aliases": [
+   "测音高",
+   "音高检测"
+  ],
+  "ja": "チューナー",
+  "en": "tuner",
+  "tw": "調音器",
+  "icon": "🎸",
+  "category": "创作",
+  "desc": "调音器：发一段单音音频/语音，本地测基频报音名和偏差音分",
+  "desc_ja": "チューナー：単音を送ると基本周波数と音名を判定",
+  "desc_en": "Tuner: send a single note, get pitch name and cents deviation",
+  "desc_tw": "調音器：發一段單音音訊/語音，本地測基頻報音名和偏差音分",
+  "example": "/调音器",
+  "example_ja": "/チューナー",
+  "example_en": "/tuner",
+  "example_tw": "/調音器",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "对联",
+  "aliases": [
+   "春联",
+   "对下联"
+  ],
+  "ja": "対聯",
+  "en": "couplet",
+  "tw": "對聯",
+  "icon": "🧧",
+  "category": "整活",
+  "desc": "对联：/对联 来一副，给上联对下联（本地词库；藏头诗发 /藏头诗）",
+  "desc_ja": "対聯：/対聯 で一組、上聯をくれたら下聯を付ける（折句は /折句）",
+  "desc_en": "Couplet: /couplet for a pair or match your first line (acrostic via /acrostic)",
+  "desc_tw": "對聯：/對聯 來一副，給上聯對下聯（本地詞庫；藏頭詩發 /藏頭詩）",
+  "example": "/对联",
+  "example_ja": "/対聯",
+  "example_en": "/couplet",
+  "example_tw": "/對聯",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "subcategory": "文案"
+ },
+ {
+  "cmd": "打油诗",
+  "aliases": [
+   "打油詩"
+  ],
+  "ja": "打油詩",
+  "en": "doggerel",
+  "tw": "打油詩",
+  "icon": "🐶",
+  "category": "整活",
+  "desc": "打油诗：/打油诗 主题（上班/减肥/猫等本地词库，不带主题随机）",
+  "desc_ja": "打油詩：/打油詩 テーマ（ローカル詞庫）",
+  "desc_en": "Doggerel: /doggerel <topic> (local templates)",
+  "desc_tw": "打油詩：/打油詩 主題（上班/減肥/貓等本地詞庫，不帶主題隨機）",
+  "example": "/打油诗 上班",
+  "example_ja": "/打油詩 仕事",
+  "example_en": "/doggerel work",
+  "example_tw": "/打油詩 上班",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "subcategory": "文案"
+ },
+ {
+  "cmd": "随机生成",
+  "aliases": [
+   "随机",
+   "随机生成器",
+   "生成器"
+  ],
+  "ja": "ランダム生成",
+  "en": "random-gen",
+  "tw": "隨機生成",
+  "icon": "🎲",
+  "category": "整活",
+  "desc": "随机生成器：名字/网名/队名/设定/剧情梗概，/随机生成 全部 一次来全套",
+  "desc_ja": "ランダム生成：名前/ネット名/チーム名/設定/あらすじ",
+  "desc_en": "Random generator: name/nickname/team/setting/plot",
+  "desc_tw": "隨機生成器：名字/網名/隊名/設定/劇情梗概，/隨機生成 全部 一次來全套",
+  "example": "/随机生成 全部",
+  "example_ja": "/ランダム生成 全部",
+  "example_en": "/random-gen all",
+  "example_tw": "/隨機生成 全部",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "subcategory": "工具"
+ },
+ {
+  "cmd": "文字冒险",
+  "aliases": [
+   "冒险游戏",
+   "文字游戏"
+  ],
+  "ja": "テキストアドベンチャー",
+  "en": "text-adventure",
+  "tw": "文字冒險",
+  "icon": "🗺️",
+  "category": "游戏",
+  "desc": "文字冒险：本地状态机多结局，/文字冒险 开局，选编号推进，体力物品全记录",
+  "desc_ja": "テキストアドベンチャー：ローカル状態機械・マルチエンディング、/テキストアドベンチャー 開始",
+  "desc_en": "Text adventure: local state machine, multiple endings, /text-adventure start",
+  "desc_tw": "文字冒險：本地狀態機多結局，/文字冒險 開局，選編號推進，體力物品全記錄",
+  "example": "/文字冒险 开局",
+  "example_ja": "/テキストアドベンチャー 開始",
+  "example_en": "/text-adventure start",
+  "example_tw": "/文字冒險 開局",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "subcategory": "小游戏"
  }
 ]

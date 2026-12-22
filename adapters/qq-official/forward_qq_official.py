@@ -437,6 +437,9 @@ def upload_media(cfg, scope, target_openid, file_path=None, url=None,
     else:
         with open(file_path, "rb") as f:
             body["file_data"] = base64.b64encode(f.read()).decode()
+        if kind == "file":
+            # 不带 file_name 群文件列表里显示未命名
+            body["file_name"] = os.path.basename(file_path)
     resp = api(cfg, "POST", f"/v2/{scope}/{target_openid}/files", body,
                timeout=60)
     if not resp.get("file_info"):
@@ -601,6 +604,22 @@ def _reply_result(cfg, log, ev, r):
             out.append(send_private_image_reply(
                 cfg, ev["user_id"], image_path=img,
                 msg_id=ev["msg_id"] or None, log=log))
+    # 核心回 file_path（文档转换/OCR 表格/背单词卡包等）：file_type=4
+    for key in ("file_path", "document_path"):
+        fp = r.get(key)
+        if fp and os.path.exists(fp):
+            scope = "groups" if ev["is_group"] else "users"
+            target = ev["group_openid"] if ev["is_group"] else ev["user_id"]
+            file_info = upload_media(cfg, scope, target, file_path=fp,
+                                     kind="file")
+            body = {"msg_type": 7, "media": {"file_info": file_info},
+                    "content": ""}
+            if ev["msg_id"]:
+                body["msg_id"] = ev["msg_id"]
+                body["msg_seq"] = _seq.next(ev["msg_id"])
+            out.append(_send(cfg, log, f"/v2/{scope}/{target}/messages",
+                             body, f"{scope}-file:{target}:"
+                                   f"{ev['msg_id'] or 'proactive'}:{fp}"))
     return out
 
 

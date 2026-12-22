@@ -31,12 +31,17 @@ IMPORT_CHECKS = {
     "websockets": ("ws", "OneBot 反向 WebSocket 适配器"),
     "discord": ("discord", "Discord 适配器"),
     "mido": ("arrange", "编曲 MIDI 生成"),
+    "docx": ("light", "文档转换/提表格（docx 读写）"),
+    "openpyxl": ("light", "文档转换/图表读 xlsx"),
     "faster_whisper": ("media", "转文字/字幕本地 Whisper 转写"
                        "（模型另下，见 core/media-tools.md）"),
 }
 BINARIES = {
     "ffmpeg": "音视频转码/混音",
     "fluidsynth": "编曲渲染（FluidSynth）",
+    "tesseract": "OCR 图片提字",
+    "soffice": "文档转换（LibreOffice）",
+    "pdftotext": "pdf 提字/合并/拆分（poppler-utils）",
 }
 CORE_FILES = ["core/ruimiao_plugin.py", "core/templates.py",
               "providers/base.py", "providers/action_parse.py"]
@@ -64,7 +69,7 @@ def check(root):
             importlib.import_module(mod)
             optional.append((f"{mod}（{why}）", True, ""))
         except ImportError:
-            pkg = {"PIL": "Pillow", "discord": "discord.py",
+            pkg = {"PIL": "Pillow", "discord": "discord.py", "docx": "python-docx",
                    "faster_whisper": "faster-whisper"}.get(mod, mod)
             optional.append((
                 f"{mod}（{why}）", False,

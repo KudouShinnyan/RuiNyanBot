@@ -29,6 +29,8 @@ PIP_GROUPS = {
     "ws": [("websockets", "OneBot 反向 WebSocket 适配器")],
     "discord": [("discord.py", "Discord 适配器")],
     "arrange": [("mido", "编曲 MIDI 生成")],
+    "light": [("python-docx", "文档转换/提表格（docx 读写）"),
+              ("openpyxl", "文档转换/图表读 xlsx")],
     "media": [("faster-whisper", "转文字/字幕本地 Whisper 转写"
                "（CTranslate2 int8 CPU 跑，模型另下见 core/media-tools.md）")],
 }
@@ -79,6 +81,29 @@ MANUAL_ASSETS = [
         "target": "data/models/faster-whisper-base/（含 model.bin）",
         "license": "Whisper 权重 MIT（OpenAI），faster-whisper/CTranslate2 MIT",
         "check_paths": ["data/models/faster-whisper-base/model.bin"],
+    },
+    {
+        "name": "tesseract（OCR 图片提字）",
+        "get": "系统包管理器安装（如 apt install tesseract-ocr "
+               "tesseract-ocr-chi-sim，日文图再加 tesseract-ocr-jpn）",
+        "target": "PATH 里能找到 tesseract 即可",
+        "license": "Apache-2.0",
+        "check_paths": [],  # 靠 PATH 查，见 selfcheck 的 binaries
+    },
+    {
+        "name": "LibreOffice（文档转换 PDF/Word/Excel 互转）",
+        "get": "系统包管理器安装（如 apt install libreoffice），"
+               "或从 libreoffice.org 下载",
+        "target": "PATH 里能找到 soffice 即可",
+        "license": "MPL-2.0",
+        "check_paths": [],
+    },
+    {
+        "name": "poppler 工具（pdf 提字/合并/拆分/渲染）",
+        "get": "系统包管理器安装（如 apt install poppler-utils）",
+        "target": "PATH 里能找到 pdftotext/pdfunite/pdfseparate/pdftoppm",
+        "license": "GPL",
+        "check_paths": [],
     },
     {
         "name": "ffmpeg（音视频转码/混音）",

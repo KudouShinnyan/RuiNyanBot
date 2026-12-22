@@ -18,7 +18,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 CATALOG = os.path.join(BASE, "data", "batch1", "menu_catalog.json")
 STATE_PATH = os.environ.get("BATCH1_DISPATCH_STATE_PATH") or os.path.join(BASE, "data", "batch1_dispatch_state.json")
 TZ = ZoneInfo("Asia/Shanghai")
-TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢轉壓縮錄聽寫圖畫濾膠彈")
+TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢轉壓縮錄聽寫圖畫濾膠彈檔隨機險詞聯詩證調節變聲輯")
 
 CURRENT_CTX = {}
 CURRENT_CMD = ""
@@ -1868,6 +1868,8 @@ def main():
     if a.cmd.strip() == "__brick_step":
         emit(brick_step(ctx))
     cmd, lang = resolve(a.cmd.strip().lstrip("/"))
+    if a.cmd.strip().lstrip("/").upper() == "OCR" and ctx.get("menu_lang") in ("zh", "zh-tw", "ja"):
+        lang = ctx["menu_lang"]  # OCR 四语同名, 按群语言不算英文证据
     if a.cmd.strip().lstrip("/") in REDEEM_PROMPT_CMDS:
         cmd, lang = "自动兑换", "zh"  # 连续添加/选游戏追问状态的内部指令名
         ctx["redeem_followup"] = True
@@ -2295,6 +2297,23 @@ def main():
         if raw_cmd in ("拼图", "九宫格") and not _arg.startswith(raw_cmd):
             _arg = (raw_cmd + " " + _arg).strip()
         emit(run("image_tools.py", _sub, ctx, _arg, timeout=60))
+    _LIGHT_TOOLS = {"小工具": "tools", "单位换算": "unit", "图表": "chart",
+                    "二维码识别": "qrdec", "条码": "barcode",
+                    "对联": "couplet", "打油诗": "doggerel",
+                    "随机生成": "random", "文字冒险": "adventure",
+                    "背单词": "vocab"}
+    _LIGHT_MEDIA = {"OCR": "ocr", "文档转换": "doc", "图片处理": "imgproc",
+                    "文件整理": "tidy", "鼓机": "drums",
+                    "节拍器": "metronome", "合唱": "chorus",
+                    "电台剧": "radio", "变声": "voicechg",
+                    "音频剪辑": "audioedit", "调音器": "tuner"}
+    if cmd in _LIGHT_TOOLS:
+        emit(run("light_tools.py", _LIGHT_TOOLS[cmd], ctx, arg, timeout=60))
+    if cmd in _LIGHT_MEDIA:
+        emit(run("light_media.py", _LIGHT_MEDIA[cmd], ctx, arg, timeout=85))
+    if cmd == "猜歌" and (arg or "").strip().startswith(
+            ("听音", "聽音", "音频", "音頻")):
+        emit(run("light_tools.py", "songguess", ctx, arg, timeout=60))
     if cmd == "唱歌编曲":
         # /唱歌编曲 子菜单(2026-12-22主人定): 无参发子菜单+追问,
         # 带参转发唱歌/编曲; 跨语种映射带明确参数(日语音源/中文音源)
