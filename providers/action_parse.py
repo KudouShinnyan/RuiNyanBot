@@ -25,7 +25,19 @@ cookie 网页版 / 官方 API 大脑没有 function calling，靠提示词协议
     bass: C3:2 G2:2
 
     [[action:image]] / [[action:video]] 字段 prompt / negative / ref
-    （ref: attached 表示用用户这条消息带的参考图，ref: none 表示不用）
+    （ref: attached 表示用用户这条消息带的参考图，ref: none 表示不用；
+    video 另可带 duration 秒数 2-30 / aspect 16:9|9:16|1:1）
+
+判断类标记不走 parse_reply，走专用解析（误入 parse_reply 一律
+不发、text 为空，免得判断理由或未校验的回怼文字漏进群）：
+- 怼人判断 parse_diss_reply：[[action:diss target=<id后4>
+  form=text|voice|image|sing]] 或 [[judge:diss verdict=skip]]；
+  本地校验 target 在配置名单、冷却本地管（prompts/diss-judge-spec.md）。
+- 无 @ 判断 parse_ambient_judge：[[judge:ambient verdict=reply|skip
+  confidence=0-100]] 理由；本地更严阈值拍板（prompts/ambient-judge-spec.md）。
+- 推送文案校验 validate_push_copy / polish_push_copy_or_fallback：
+  码必须逐字原样出现且不多出疑似码，不过回退本地模板直发
+  （prompts/push-copy-spec.md）。
 
 本地兜底（模型写得不严谨时不翻车）：
 - 整句一个音：sing 的 notes 只有一行、歌词却是整句时，
@@ -38,10 +50,13 @@ cookie 网页版 / 官方 API 大脑没有 function calling，靠提示词协议
 
 离线自测：python3 providers/action_parse.py --selftest
 """
+import os
 import re
 import sys
 
 KNOWN_ACTIONS = ("sing", "arrange", "image", "video")
+DISS_FORMS = ("text", "voice", "image", "sing")
+AMBIENT_DEFAULT_THRESHOLD = 80  # 本地更严阈值：低于此的 reply 改判不回
 MAX_ACTIONS = 2  # 一条回复最多带两个动作，防模型刷屏式连发
 
 WAITING_TEXT = {
@@ -178,12 +193,29 @@ def _parse_media(kind, fields, sections, warnings):
     ref = (fields.get("ref") or "none").strip().lower()
     if ref not in ("none", "attached"):
         raise ActionError(f"ref 只能是 none / attached：{ref!r}")
-    return {
+    action = {
         "type": kind,
         "prompt": prompt,
         "negative": fields.get("negative", "").strip(),
         "ref": ref,
     }
+    if kind == "video":
+        # duration / aspect 可省略（本地/站点默认），写了就必须写对
+        raw_duration = (fields.get("duration") or "").strip()
+        if raw_duration:
+            try:
+                duration = int(raw_duration)
+            except ValueError:
+                raise ActionError(f"duration 应为 2-30 整数秒：{raw_duration!r}")
+            if not 2 <= duration <= 30:
+                raise ActionError(f"duration 超出 2-30：{duration}")
+            action["duration"] = duration
+        aspect = (fields.get("aspect") or "").strip()
+        if aspect:
+            if aspect not in ("16:9", "9:16", "1:1"):
+                raise ActionError(f"aspect 只能是 16:9 / 9:16 / 1:1：{aspect!r}")
+            action["aspect"] = aspect
+    return action
 
 
 _PARSERS = {"sing": _parse_sing, "arrange": _parse_arrange,
@@ -198,6 +230,14 @@ def parse_reply(raw):
     """
     raw = (raw or "").strip()
     warnings = []
+
+    # 判断类标记（diss / ambient）必须走专用解析做本地校验，
+    # 误入这里一律不发：回怼文字未经名单/冷却校验不能漏进群，
+    # 判断理由更不能当聊天发出去。text 为空 = 调用方不要发送。
+    if "[[action:diss" in raw or "[[judge:" in raw:
+        return {"text": "", "actions": [],
+                "warnings": ["judge_marker_needs_dedicated_parser"]}
+
     blocks = list(_BLOCK_RE.finditer(raw))
 
     # 有 [[action 但没配上闭合块 -> 格式错，当纯聊天
@@ -237,6 +277,197 @@ def parse_reply(raw):
         text = WAITING_TEXT[actions[0]["type"]]
         warnings.append("waiting_text_filled")
     return {"text": text, "actions": actions, "warnings": warnings}
+
+
+# ---- 怼人判断（prompts/diss-judge-spec.md）----
+
+_DISS_RE = re.compile(
+    r"\[\[action:diss\s+target=([A-Za-z0-9_-]+)\s+form=([a-z]+)\]\]")
+_DISS_SKIP_RE = re.compile(r"\[\[judge:diss\s+verdict=skip\]\]")
+
+
+def parse_diss_reply(raw, allowed_targets, cooldown_ok=True):
+    """解析怼人判断输出。allowed_targets 是本地配置名单里的
+    候选目标标识（id后4 等稳定标识，不认昵称）；cooldown_ok
+    由本地冷却逻辑给出。返回 {verdict, text, action, warnings}：
+    verdict=diss 时 text 是标记前的回怼文字、action 带
+    target/form；verdict=skip/cooldown/invalid 时 text 为空、
+    action 为 None，调用方安静不发（格式错也不把文字漏进群）。
+    """
+    raw = (raw or "").strip()
+    allowed = {str(t) for t in (allowed_targets or [])}
+
+    if _DISS_SKIP_RE.search(raw):
+        warnings = []
+        rest = _DISS_SKIP_RE.sub("", raw).strip()
+        if rest:
+            warnings.append("diss_skip_extra_text_ignored")
+        return {"verdict": "skip", "text": "", "action": None,
+                "warnings": warnings}
+
+    marks = list(_DISS_RE.finditer(raw))
+    if "[[action:diss" in raw and len(marks) != 1:
+        return {"verdict": "invalid", "text": "", "action": None,
+                "warnings": ["diss_marker_malformed_or_multiple"]}
+    if not marks:
+        return {"verdict": "invalid", "text": "", "action": None,
+                "warnings": ["diss_no_marker"]}
+
+    target, form = marks[0].group(1), marks[0].group(2)
+    if form not in DISS_FORMS:
+        return {"verdict": "invalid", "text": "", "action": None,
+                "warnings": [f"diss_form_unknown:{form}"]}
+    if target not in allowed:
+        # 模型编的目标/不在配置名单：一律不怼，文字也不发
+        return {"verdict": "invalid", "text": "", "action": None,
+                "warnings": [f"diss_target_not_allowed:{target}"]}
+    if not cooldown_ok:
+        return {"verdict": "cooldown", "text": "", "action": None,
+                "warnings": ["diss_cooldown"]}
+
+    text = (raw[:marks[0].start()] + raw[marks[0].end():]).strip()
+    warnings = []
+    if not text:
+        text = "哟，这么有精神？"
+        warnings.append("diss_text_filled")
+    return {"verdict": "diss", "text": text,
+            "action": {"type": "diss", "target": target, "form": form},
+            "warnings": warnings}
+
+
+# ---- 无 @ 判断（prompts/ambient-judge-spec.md）----
+
+_AMBIENT_RE = re.compile(
+    r"\[\[judge:ambient\s+verdict=(reply|skip)\s+confidence=(\d{1,3})\]\]\s*(.*)",
+    re.S)
+
+
+def parse_ambient_judge(raw, threshold=AMBIENT_DEFAULT_THRESHOLD):
+    """解析无 @ 判断输出，本地更严阈值拍板。返回
+    {verdict, reply, confidence, reason, warnings}：reply 是
+    本地最终决定（模型说 reply 且 confidence >= threshold
+    才为 True；调用方还要复查冷却/预筛）。格式错、缺理由、
+    confidence 超出 0-100 一律当不回。"""
+    raw = (raw or "").strip()
+    m = _AMBIENT_RE.fullmatch(raw)
+    if not m:
+        return {"verdict": "skip", "reply": False, "confidence": 0,
+                "reason": "", "warnings": ["ambient_marker_malformed"]}
+    verdict, confidence = m.group(1), int(m.group(2))
+    reason = " ".join(m.group(3).split())
+    reason = re.sub(r"^理由\s*[:：]\s*", "", reason)
+    if confidence > 100 or not reason:
+        return {"verdict": "skip", "reply": False,
+                "confidence": confidence, "reason": reason,
+                "warnings": ["ambient_confidence_or_reason_invalid"]}
+    warnings = []
+    reply = verdict == "reply" and confidence >= threshold
+    if verdict == "reply" and not reply:
+        warnings.append(f"ambient_below_threshold:{confidence}<{threshold}")
+    return {"verdict": verdict, "reply": reply,
+            "confidence": confidence, "reason": reason,
+            "warnings": warnings}
+
+
+# ---- 推送文案校验（prompts/push-copy-spec.md）----
+
+# 疑似兑换码：字母数字混合的长串，或全大写长串。纯数字（日期）、
+# 普通英文词（无数字、非全大写）不算，免得误杀正常文案。
+_SUSPECT_RE = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9][A-Za-z0-9_-]{5,}"
+                         r"(?![A-Za-z0-9_-])")
+_URL_RE = re.compile(r"https?://[^\s，。；、）)]+")
+
+
+def _is_suspect(token):
+    has_digit = any(c.isdigit() for c in token)
+    has_alpha = any(c.isalpha() for c in token)
+    if has_digit and has_alpha:
+        return True
+    return len(token) >= 8 and token.isupper() and has_alpha
+
+
+def validate_push_copy(text, codes, allowed_tokens=(), allowed_urls=(),
+                       max_chars=800):
+    """逐字校验模型润色的推送文案。返回 {ok, missing, extra, reasons}：
+    每个码必须逐字原样出现且只出现一次（改一位、加空格拆开都算
+    missing）；文案里不许多出疑似码（模型自己编的码算 extra）；
+    本地没给的链接、动作标记、未替换占位符也打回。
+    allowed_tokens/allowed_urls 放行本地确实给了的词/链接。"""
+    text = (text or "").strip()
+    codes = [str(c).strip() for c in (codes or []) if str(c).strip()]
+    reasons, missing, extra = [], [], []
+    if not codes:
+        return {"ok": False, "missing": [], "extra": [],
+                "reasons": ["no_codes_given"]}
+    if not text:
+        reasons.append("empty_text")
+    if len(text) > max_chars:
+        reasons.append(f"text_too_long:{len(text)}>{max_chars}")
+    if "[[action" in text or "[[judge" in text:
+        reasons.append("marker_leaked")
+    if "{{" in text or "}}" in text:
+        reasons.append("placeholder_leaked")
+
+    for code in codes:
+        count = len(re.findall(
+            r"(?<![A-Za-z0-9_-])" + re.escape(code) +
+            r"(?![A-Za-z0-9_-])", text))
+        if count == 0:
+            missing.append(code)
+        elif count > 1:
+            reasons.append(f"code_duplicated:{code}")
+    if missing:
+        reasons.append("code_missing_or_altered")
+
+    allowed = set(codes) | {str(t) for t in allowed_tokens}
+    scan = text
+    for url in _URL_RE.findall(text):
+        if url not in set(allowed_urls):
+            reasons.append(f"url_not_given:{url}")
+        scan = scan.replace(url, " ")
+    for token in _SUSPECT_RE.findall(scan):
+        if token not in allowed and _is_suspect(token):
+            extra.append(token)
+    if extra:
+        reasons.append("extra_suspect_codes")
+
+    return {"ok": not reasons, "missing": missing, "extra": extra,
+            "reasons": reasons}
+
+
+def _render_push_fallback(game, codes, expiry=None, reward=None, note=None):
+    """本地模板兜底文案：优先用 core/templates.py 的同一份实现，
+    导入不到时用最小版（码逐字原样、单独一行）保证能发。"""
+    try:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from core.templates import render_push_copy
+        return render_push_copy(game, codes, expiry=expiry,
+                                reward=reward, note=note)
+    except Exception:
+        lines = ["新兑换码来啦，收好～"] + [str(c) for c in codes]
+        if reward:
+            lines.append(f"奖励：{reward}")
+        if expiry:
+            lines.append(f"有效期：{expiry}，记得及时兑掉")
+        if note:
+            lines.append(str(note))
+        return "\n".join(lines)
+
+
+def polish_push_copy_or_fallback(model_text, game, codes, expiry=None,
+                                 reward=None, note=None, **validate_kw):
+    """模型文案过校验就用模型的，不过就回退本地模板直发。
+    返回 {text, used_fallback, validation}。不重试模型：
+    码是本地巡检到的事实，时效优先，模板文案立刻能发。"""
+    validation = validate_push_copy(model_text, codes, **validate_kw)
+    if validation["ok"]:
+        return {"text": model_text.strip(), "used_fallback": False,
+                "validation": validation}
+    return {"text": _render_push_fallback(game, codes, expiry=expiry,
+                                          reward=reward, note=note),
+            "used_fallback": True, "validation": validation}
 
 
 def _selftest():
@@ -301,8 +532,105 @@ def _selftest():
     assert len(r["actions"]) == MAX_ACTIONS
     assert "extra_actions_dropped" in r["warnings"]
 
-    print("action_parse selftest OK：唱歌/编曲示例解析、整句一音展开、"
-          "缺文字补等待提示、格式错当纯聊天、未知/超量动作处理")
+    # 8) 生视频示例原样解析（video-spec.md 正例）：duration/aspect
+    r = parse_reply(
+        "好呀，照着你发的图让她动起来～\n[[action:video]]\n"
+        "prompt: 同一角色站在雪地里回头比耶，围巾被风吹起，镜头固定，"
+        "雪花缓缓飘落，标准二次元比例\n"
+        "negative: 猫耳，猫尾，变形，画面抖动\nref: attached\n"
+        "duration: 5\naspect: 9:16\n[[/action]]")
+    a = r["actions"][0]
+    assert a["type"] == "video" and a["duration"] == 5
+    assert a["aspect"] == "9:16" and a["ref"] == "attached"
+    # duration/aspect 写错 -> 格式错当纯聊天
+    r = parse_reply("做视频\n[[action:video]]\nprompt: 猫\n"
+                    "duration: 5s\n[[/action]]")
+    assert r["actions"] == []
+    r = parse_reply("做视频\n[[action:video]]\nprompt: 猫\n"
+                    "aspect: 竖屏\n[[/action]]")
+    assert r["actions"] == []
+
+    # 9) 怼人判断：名单内目标+形式解析；不怼/冷却/名单外/格式错安静
+    r = parse_diss_reply(
+        "我有名字的，记一下嘛，又不收费～\n"
+        "[[action:diss target=1234 form=text]]", ["1234"])
+    assert r["verdict"] == "diss" and r["action"]["form"] == "text"
+    assert r["text"].startswith("我有名字")
+    r = parse_diss_reply("[[judge:diss verdict=skip]]", ["1234"])
+    assert r["verdict"] == "skip" and r["text"] == "" and not r["action"]
+    # 目标不在配置名单（模型编的）：不怼，文字也不发
+    r = parse_diss_reply("怼你\n[[action:diss target=9999 form=sing]]",
+                         ["1234"])
+    assert r["verdict"] == "invalid" and r["text"] == ""
+    # 冷却中：本地管，模型说怼也不发
+    r = parse_diss_reply("怼你\n[[action:diss target=1234 form=text]]",
+                         ["1234"], cooldown_ok=False)
+    assert r["verdict"] == "cooldown" and r["text"] == ""
+    # 形式写错 / 目标填昵称：格式错安静
+    assert parse_diss_reply(
+        "怼你\n[[action:diss target=1234 form=video]]",
+        ["1234"])["verdict"] == "invalid"
+    assert parse_diss_reply(
+        "怼你\n[[action:diss target=小明 form=text]]",
+        ["1234"])["verdict"] == "invalid"
+    # 判断标记误入 parse_reply：不发，防未校验回怼/理由漏进群
+    r = parse_reply("怼你\n[[action:diss target=1234 form=text]]")
+    assert r["text"] == "" and r["actions"] == []
+
+    # 10) 无 @ 判断：本地更严阈值拍板，格式错当不回
+    r = parse_ambient_judge(
+        "[[judge:ambient verdict=reply confidence=88]] 理由: 短跟问")
+    assert r["reply"] and r["confidence"] == 88 and r["reason"] == "短跟问"
+    r = parse_ambient_judge(
+        "[[judge:ambient verdict=reply confidence=70]] 理由: 大概在叫我")
+    assert not r["reply"] and r["verdict"] == "reply"  # 低于阈值改判
+    assert any("below_threshold" in w for w in r["warnings"])
+    r = parse_ambient_judge(
+        "[[judge:ambient verdict=skip confidence=92]] 理由: 群友互聊")
+    assert not r["reply"]
+    assert not parse_ambient_judge("来啦来啦～")["reply"]
+    assert not parse_ambient_judge(
+        "[[judge:ambient verdict=reply confidence=95]]")["reply"]  # 缺理由
+    assert not parse_ambient_judge(
+        "[[judge:ambient verdict=reply confidence=0.95]] 理由: x")["reply"]
+
+    # 11) 推送文案校验：示例原样过；改一位码/多编码/重复码必失败
+    good = ("旅行者们，前瞻的原神兑换码来啦，第一个先收好～\n"
+            "EXAMPLECODE01\n明日 12:00 前兑掉，别放过期啦")
+    v = validate_push_copy(good, ["EXAMPLECODE01"])
+    assert v["ok"], v
+    altered = good.replace("EXAMPLECODE01", "EXAMPLECODE0I")  # 1 改成 I
+    v = validate_push_copy(altered, ["EXAMPLECODE01"])
+    assert not v["ok"] and v["missing"] == ["EXAMPLECODE01"], v
+    assert "EXAMPLECODE0I" in v["extra"], v
+    v = validate_push_copy(good + "\n顺便再送一个 EXAMPLECODE99",
+                           ["EXAMPLECODE01"])
+    assert not v["ok"] and "EXAMPLECODE99" in v["extra"], v
+    v = validate_push_copy(good + "\nEXAMPLECODE01", ["EXAMPLECODE01"])
+    assert not v["ok"], v  # 同一码出现两次
+    v = validate_push_copy("码来啦 EXAMPLE CODE 01", ["EXAMPLECODE01"])
+    assert not v["ok"], v  # 加空格拆开
+    # 汇总条两码逐字都在才过，漏一个就失败
+    summary = ("开拓者们，前瞻最后一个码，汇总一下～\n"
+               "国服：EXAMPLECODE03\n国际服：EXAMPLECODE04")
+    assert validate_push_copy(
+        summary, ["EXAMPLECODE03", "EXAMPLECODE04"])["ok"]
+    assert not validate_push_copy(
+        summary, ["EXAMPLECODE03", "EXAMPLECODE05"])["ok"]
+
+    # 12) 润色或回退：好文案用模型的，改码文案回退本地模板直发
+    r = polish_push_copy_or_fallback(good, "genshin", ["EXAMPLECODE01"],
+                                     expiry="明日 12:00 前")
+    assert not r["used_fallback"] and r["text"] == good
+    r = polish_push_copy_or_fallback(altered, "genshin", ["EXAMPLECODE01"],
+                                     expiry="明日 12:00 前")
+    assert r["used_fallback"] and "EXAMPLECODE01" in r["text"]
+    assert "EXAMPLECODE0I" not in r["text"] and "旅行者" in r["text"]
+
+    print("action_parse selftest OK：唱歌/编曲/生视频示例解析、整句一音展开、"
+          "缺文字补等待提示、格式错当纯聊天、未知/超量动作处理、"
+          "怼人判断名单/冷却校验、无@判断阈值拍板、"
+          "推送文案码逐字校验（改一位必失败）与模板回退")
     return 0
 
 

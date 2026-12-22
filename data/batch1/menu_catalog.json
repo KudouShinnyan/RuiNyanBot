@@ -6262,5 +6262,32 @@
   ],
   "reserved": false,
   "script": "batch5_atmosphere.py"
+ },
+ {
+  "cmd": "巡检",
+  "aliases": [
+   "巡查"
+  ],
+  "ja": "巡回",
+  "en": "watch",
+  "tw": "巡檢",
+  "category": "巡检",
+  "desc": "看巡检状态（兑换码等；无参看子菜单，带项名查状态）",
+  "desc_ja": "巡回状態を確認（ギフトコード等；引数なしでサブメニュー）",
+  "desc_en": "Watch status (redeem codes etc.; no args = submenu)",
+  "desc_tw": "看巡檢狀態（兌換碼等；無參看子選單，帶項名查狀態）",
+  "example": "/巡检",
+  "example_ja": "/巡回",
+  "example_en": "/watch",
+  "example_tw": "/巡檢",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
  }
 ]

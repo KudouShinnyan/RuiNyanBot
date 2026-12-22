@@ -101,6 +101,48 @@ ALIASES = {
     "祝福": "festival", "节日祝福": "festival",
 }
 
+# 推送文案本地模板：纯本地模式直接用它发兑换码；半智能体模式
+# 模型润色的文案逐字校验不过时也回退到它直发（见
+# providers/prompts/push-copy-spec.md 与 action_parse.validate_push_copy）。
+# 称呼按游戏：原神旅行者 / 星铁开拓者 / 寒霜·无尽领主。
+PUSH_GAMES = {
+    "genshin": ("原神", "旅行者"),
+    "原神": ("原神", "旅行者"),
+    "starrail": ("崩坏：星穹铁道", "开拓者"),
+    "星铁": ("崩坏：星穹铁道", "开拓者"),
+    "崩坏：星穹铁道": ("崩坏：星穹铁道", "开拓者"),
+    "whiteout": ("寒霜启示录", "领主"),
+    "寒霜": ("寒霜启示录", "领主"),
+    "寒霜启示录": ("寒霜启示录", "领主"),
+    "wos_cn": ("无尽冬日", "领主"),
+    "无尽": ("无尽冬日", "领主"),
+    "无尽冬日": ("无尽冬日", "领主"),
+}
+
+
+def render_push_copy(game, codes, expiry=None, reward=None, note=None):
+    """拼一条本地模板推送文案。码逐字原样、每个单独一行。
+
+    game 用 PUSH_GAMES 的键（英文标识或中文名）；未知游戏就拿
+    game 本身当标题、称呼用「大家」，不猜。expiry/reward/note
+    没给就不写，绝不编有效期和奖励。codes 为空抛 ValueError：
+    没码的推送不该发，调用方先查清再调。
+    """
+    codes = [str(c).strip() for c in (codes or []) if str(c).strip()]
+    if not codes:
+        raise ValueError("render_push_copy: codes 为空，没码不推送")
+    title, call = PUSH_GAMES.get(str(game).strip(),
+                                 (str(game).strip() or "游戏", "大家"))
+    lines = [f"{call}们，{title}新兑换码来啦，收好～"]
+    lines.extend(codes)
+    if reward:
+        lines.append(f"奖励：{reward}")
+    if expiry:
+        lines.append(f"有效期：{expiry}，记得及时兑掉")
+    if note:
+        lines.append(str(note))
+    return "\n".join(lines)
+
 
 def categories():
     return sorted(TEMPLATES)
@@ -145,6 +187,19 @@ def _selftest():
         pass
     # seed 可复现
     assert pick("greeting", seed=42) == pick("greeting", seed=42)
+    # 推送模板：称呼按游戏、码逐字原样单独一行、没给的不编
+    out = render_push_copy("genshin", ["EXAMPLECODE01"],
+                           expiry="明日 12:00 前")
+    assert "旅行者" in out and "\nEXAMPLECODE01\n" in out, out
+    assert "明日 12:00 前" in out and "奖励" not in out, out
+    assert "开拓者" in render_push_copy("星铁", ["EXAMPLECODE02"])
+    assert "领主" in render_push_copy("寒霜", ["EXAMPLECODE03"])
+    assert "大家" in render_push_copy("未知游戏", ["EXAMPLECODE04"])
+    try:
+        render_push_copy("genshin", [])
+        raise AssertionError("空码应抛 ValueError")
+    except ValueError:
+        pass
     print("templates selftest OK：类别", "、".join(categories()))
     for cat in ("diss", "diss:ai_name", "greeting", "thanks", "fun", "festival:春节"):
         print(f"  {cat}: {pick(cat, seed=7)}")

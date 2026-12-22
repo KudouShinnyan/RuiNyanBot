@@ -52,7 +52,8 @@ cron 每 10 分钟唤醒，脚本内按源间隔到期才查，并行抓取。
 默认 dry-run，只打印不发送；--live 才真发。
 """
 import argparse, base64, fcntl, hashlib, html, json, os, re, socket, ssl
-import struct, subprocess, sys, time, unicodedata, urllib.request, zlib
+import struct, subprocess, sys, threading, time, unicodedata
+import urllib.request, zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
@@ -104,6 +105,54 @@ OFFICIAL_SOURCES = {"官方公告", "米游社官方帖", "TapTap官方帖", "�
 # 实用最优解巡检间隔（秒）：cron 每 10 分钟唤醒，脚本内按源判断到期
 POLL_INTERVALS = {"genshin": 600, "starrail": 600, "wujin": 600,
                   "hanshuang": 600, "mys_search": 1800, "wiki": 43200}
+# ---------- 源健康上报（2026-12-22 口径） ----------
+# 每轮每源抓取结果打一行 [source-health] {json}，守护进程
+# (tools/codes_daemon.py) 解析后维护 codes_health.json：连续失败
+# 达阈值（默认 3）判定源挂了写唤醒队列报主人，只报一次；恢复再报
+# 一声。状态四类：ok=抓到且有候选、empty=抓到但没码（源活着，
+# 不算失败——公告/Wiki 长期无码是常态，算失败会天天误报）、
+# timeout/error=失败。单源失败只记自己，不拖其他源推送。
+SOURCE_LABELS = {
+    "genshin": "原神米游社官方帖", "genshin_ann": "原神游戏公告",
+    "genshin_search": "原神米游社搜索", "genshin_wiki": "原神B站Wiki",
+    "starrail": "星铁米游社官方帖", "starrail_ann": "星铁游戏公告",
+    "starrail_search": "星铁米游社搜索", "starrail_wiki": "星铁B站Wiki",
+    "wujin": "无尽冬日TapTap官方论坛",
+    "hanshuang_wostools": "寒霜WoSTools",
+    "hanshuang_buffbuff": "寒霜buffbuff",
+    "hanshuang_gamesradar": "寒霜GamesRadar",
+}
+_SOURCE_RESULTS = []
+_SOURCE_LOCK = threading.Lock()
+
+
+def _is_timeout(e):
+    if isinstance(e, (TimeoutError, socket.timeout)):
+        return True
+    reason = getattr(e, "reason", None)
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return True
+    return "timed out" in str(e).lower() or "timeout" in str(e).lower()
+
+
+def record_source_result(source, status, detail="", count=None):
+    """记录一源本轮结果并打状态行给守护进程解析。status 见上四类。"""
+    entry = {"source": source, "label": SOURCE_LABELS.get(source, source),
+             "status": status, "detail": str(detail)[:300]}
+    if count is not None:
+        entry["count"] = count
+    with _SOURCE_LOCK:
+        _SOURCE_RESULTS.append(entry)
+    print("[source-health] " + json.dumps(entry, ensure_ascii=False),
+          flush=True)
+    return entry
+
+
+def record_source_error(source, e):
+    return record_source_result(
+        source, "timeout" if _is_timeout(e) else "error",
+        f"{type(e).__name__}: {e}")
+
 
 
 def normalize_code(code):
@@ -997,11 +1046,9 @@ def poll_mys_official(game):
 
 
 def poll_wiki(game):
-    try:
-        page = fetch(GAMES[game]["wiki"])
-    except Exception as e:
-        print(f"wiki {game} fetch failed: {e}", file=sys.stderr)
-        return []
+    # 失败抛给 run_daily 按源记录健康状态（单源失败不拖其他源），
+    # 不再吞成空列表——否则源挂了和没码分不清。
+    page = fetch(GAMES[game]["wiki"])
     return [{"game": game, "code": c, "source": "B站Wiki核对"}
             for c in extract_codes_near_keyword(page)]
 
@@ -1109,11 +1156,14 @@ def poll_hanshuang():
          ["Expired Whiteout Survival codes"]),
     ]
     for name, url, starts, ends in specs:
+        src_key = "hanshuang_" + name.lower()
         try:
             raw = fetch(url)
             text = strip_tags(raw)
         except Exception as e:
+            # 子源单独记健康：一个挂了其他两个照常互校推送
             print(f"hanshuang {name} fetch failed: {e}", file=sys.stderr)
+            record_source_error(src_key, e)
             continue
         if name == "buffbuff":
             # 表格在原始 HTML 的 data-code 属性里，strip 后会丢
@@ -1122,6 +1172,9 @@ def poll_hanshuang():
                     r'data-code="([^"]+)"(?:(?!</tr>).){0,1500}?game-code-status Working',
                     raw, re.S) if c not in HS_STOP}
             print(f"[hanshuang] {name}: active={sorted(per_source[name])}")
+            record_source_result(
+                src_key, "ok" if per_source[name] else "empty",
+                count=len(per_source[name]))
             continue
         if name == "WoSTools":
             # 列表格式: 码 \n Active / 码 \n Expired
@@ -1140,6 +1193,9 @@ def poll_hanshuang():
             if tail >= 0:
                 expired |= _hs_codes_in(text[tail:tail + 4000])
         print(f"[hanshuang] {name}: active={sorted(per_source[name])}")
+        record_source_result(
+            src_key, "ok" if per_source[name] else "empty",
+            count=len(per_source[name]))
     from collections import Counter
     votes = Counter()
     for codes in per_source.values():
@@ -1228,11 +1284,22 @@ def run_daily(live, state, cands_by_game=None, force=False):
             for fut in as_completed(futs):
                 key, game, fn = futs[fut]
                 try:
-                    fetched.setdefault(game, []).extend(fut.result())
+                    result = fut.result()
+                    fetched.setdefault(game, []).extend(result)
                     state["last_poll"][key] = now
+                    # 寒霜三子源已在 poll_hanshuang 内逐个上报，
+                    # 这里不再报聚合行，免得一个子源挂被聚合掩盖。
+                    if key != "hanshuang":
+                        record_source_result(
+                            key, "ok" if result else "empty",
+                            count=len(result))
                 except Exception as e:
+                    # 单源失败只记该源，其他源结果照常进推送流程；
+                    # last_poll 不更新，下一轮守护巡检即重试该源。
                     print(f"{fn.__name__} {game} failed: {e}",
                           file=sys.stderr)
+                    if key != "hanshuang":
+                        record_source_error(key, e)
     for game in GAMES:
         cands = (cands_by_game.get(game, []) if cands_by_game is not None
                  else fetched.get(game, []))

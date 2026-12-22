@@ -18,7 +18,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 CATALOG = os.path.join(BASE, "data", "batch1", "menu_catalog.json")
 STATE_PATH = os.environ.get("BATCH1_DISPATCH_STATE_PATH") or os.path.join(BASE, "data", "batch1_dispatch_state.json")
 TZ = ZoneInfo("Asia/Shanghai")
-TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運")
+TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢")
 
 CURRENT_CTX = {}
 CURRENT_CMD = ""
@@ -1817,7 +1817,7 @@ def main():
         ctx["redeem_followup"] = True
         ctx["redeem_prompt_game"] = REDEEM_PROMPT_CMDS[a.cmd.strip().lstrip("/")]
         CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
-    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "怼人设置", "夺舍", "生成设置"]:
+    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "怼人设置", "夺舍", "生成设置", "巡检"]:
         cmd = a.cmd.strip().lstrip("/")
     # 子分类直达: /游戏 等价 /菜单 游戏 (收集/订阅是真指令不抢; 攻略带参走AI查询)
     CAT_DIRECT = {"AI助手":"AI助手","AI":"AI助手","ai":"AI助手","AIアシスタント":"AI助手","aiアシスタント":"AI助手",
@@ -2124,6 +2124,10 @@ def main():
                           "按生成设置限额口径先过 generation_gate 检查再生成；"
                           "有引用图就贴参考图/源图，没有就按描述来；"
                           "成品抓到本地再发群里，不甩临时链接；失败如实说明不装成功。")})
+    if cmd == "巡检":
+        # 巡检子菜单(2026-12-22): 无参子菜单+追问, 带参查状态/开关;
+        # 群里只露兑换码公开项, 股票/邮箱只私聊+指定的人(裁剪在 watch_status 内)。
+        emit(run("watch_status.py", "cmd", ctx, arg))
     if cmd == "生成设置":
         # 生成设置(2026-12-20): 指定的人私聊可看, 只有主人能改,
         # 群里/普通人不露。权限判断在 generation_gate.py show 内。
