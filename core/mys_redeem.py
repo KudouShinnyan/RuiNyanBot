@@ -2,9 +2,10 @@
 """原神/星铁自动兑换 + 邮箱 cookie 登记（默认关、自愿登记）。
 
 口径（2026-12-22 项目口径）：
-- 官方机器人不走私信收 cookie（平台可见）；群友把 cookie 发到使用者邮箱，
-  本地脚本读信登记，处理后删信。临时会话/好友私信收 cookie 只预留接口
-  （见 core/auto-redeem.md 的 CookieIntake 规格），默认关。
+- cookie 登记三路：邮箱最推荐（群友发到使用者邮箱，本地脚本读信登记、
+  处理后删信）；私信也可以发（正常 QQ 临时会话/好友私信、官方私聊都行，
+  带绑定码校验，提示平台可见风险）；群里千万别发（发了作废、提醒撤回
+  换新 cookie，不登记）。
 - cookie 只存本地 0600 登记表，按人隔离；绝不进群、不进仓、不打日志、
   不回显。注销即删。
 - 新码推送后 codes_watch 调 `redeem --game genshin|starrail --code X`
@@ -560,11 +561,12 @@ def register_help(cfg=None):
     cfg = cfg or config()
     mail = cfg.get("register_email") or "（登记邮箱未配，问管理员）"
     kw = cfg.get("subject_keyword") or "自动兑换登记"
-    return (f"登记办法：把 cookie 发邮件到 {mail}，主题写「{kw} 原神」"
-            "（或星铁），正文写 UID、QQ昵称、来源群和 cookie；"
-            "处理后原信删除、回信通知。\n"
+    return (f"登记办法（邮箱最推荐）：把 cookie 发邮件到 {mail}，"
+            f"主题写「{kw} 原神」（或星铁），正文写 UID、QQ昵称、来源群和 cookie；"
+            "处理后原信删除、回信通知。私信也可以发（带绑定码，"
+            "先发 /自动兑换 绑定码 生成），但私聊内容平台可见。\n"
             "⚠️ cookie 等于账号钥匙：自愿登记、只存本地只做兑换、"
-            "随时 /自动兑换 注销 删除。不要在群里或私信发 cookie。")
+            "随时 /自动兑换 注销 删除。群里千万别发 cookie，发了作废。")
 
 
 def cmd_unregister(platform, uid, raw_hash, game=None):
@@ -835,7 +837,8 @@ def cmd_bindcode_gen(platform, uid, raw_hash, nickname, source_group):
     print(f"绑定码 {code}（{nickname or '你'}专用、勿转发、30分钟过期作废）\n"
           f"把 cookie 发邮件到 {mail}，主题「自动兑换登记 原神」（或星铁），"
           f"正文写绑定码 {code}、群昵称 {nickname}、UID 和 cookie；"
-          "对上才绑你的账号，过期/已用会拒绝。不要在群里发 cookie。")
+          "对上才绑你的账号，过期/已用会拒绝。也可以私信带这个码发 cookie"
+          "（私聊平台可见，邮箱最推荐）。群里千万别发 cookie，发了作废。")
 
 
 def _consume_bind_code(code, nickname=""):

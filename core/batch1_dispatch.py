@@ -1476,8 +1476,9 @@ REDEEM_EXIT_WORDS = ("完成", "好了", "取消", "结束", "不用了", "没�
 
 
 def _mys_redeem_cmd(ctx, arg):
-    """原神/星铁自动兑换(2026-12-22): cookie 只走邮箱登记, 群里只做
-    说明/状态/绑定/注销, 绝不在群里收 cookie。返回 dict 或 None(不归我管)。"""
+    """原神/星铁自动兑换(2026-12-22): cookie 登记邮箱最推荐/私信带绑定码
+    也可以, 群里只做说明/状态/绑定/注销, 绝不在群里收 cookie。
+    返回 dict 或 None(不归我管)。"""
     arg = (arg or "").strip()
     words = arg.split()
     game = None
@@ -1524,8 +1525,9 @@ def _mys_redeem_cmd(ctx, arg):
                 "status", "--platform",
                 "owner" if ctx.get("is_owner") else platform,
                 "--uid", uid, "--raw-hash", raw_hash)}
-        return {"ok": True, "text": "原神/星铁自动兑换不在群里收 cookie。"
-                "发 /自动兑换 原神 看邮箱登记办法，登记后回信有绑定码。"}
+        return {"ok": True, "text": "原神/星铁自动兑换不在群里收 cookie，"
+                "群里发了作废。发 /自动兑换 原神 看登记办法：邮箱最推荐，"
+                "私信带绑定码也可以（私聊平台可见）。"}
     return None
 
 

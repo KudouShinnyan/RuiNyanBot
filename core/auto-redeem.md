@@ -25,11 +25,11 @@
 
 新码推送后本地脚本调米哈游官方兑换接口逐个兑，结果按登记来源分组发回；失败如实报不反复试，遇验证码/风控停整轮。实现 `core/mys_redeem.py`，配置模板 `core/mys_redeem_config.example.json`（私有配置 `data/mys_redeem_config.json` 0600，`enabled` 默认 false）。
 
-登记走邮箱（官方机器人不走私信收 cookie，平台可见）：群友把 cookie 发到管理员邮箱，主题「自动兑换登记 原神」（或星铁），正文写 UID、QQ昵称、来源群和 cookie；脚本每 10 分钟扫信、只读查角色验 cookie、存本地 0600 按人隔离、删原信、回信给绑定码（群里 `/自动兑换 绑定 <码>` 绑账号与来源群）。cookie 等于账号钥匙：自愿登记、只存本地只做兑换、`/自动兑换 注销` 即删；绝不进群、不进仓、不打日志、不回显。主人自己的账号可用扫码绑定的米游社主 cookie（`enable-owner`，登记表只存标记不复制 cookie，stoken 自动换 cookie_token）。
+登记三路：邮箱最推荐，私信也可以发（正常 QQ 临时会话/好友私信、官方私聊都行，带绑定码校验，提示平台可见风险），群里千万别发（发了作废、提醒撤回换新 cookie，不登记）。邮箱登记：群友把 cookie 发到管理员邮箱，主题「自动兑换登记 原神」（或星铁），正文写 UID、QQ昵称、来源群和 cookie；脚本每 10 分钟扫信、只读查角色验 cookie、存本地 0600 按人隔离、删原信、回信给绑定码（群里 `/自动兑换 绑定 <码>` 绑账号与来源群）。cookie 等于账号钥匙：自愿登记、只存本地只做兑换、`/自动兑换 注销` 即删；绝不进群、不进仓、不打日志、不回显。主人自己的账号可用扫码绑定的米游社主 cookie（`enable-owner`，登记表只存标记不复制 cookie，stoken 自动换 cookie_token）。
 
 ### CookieIntake 预留接口（临时会话/好友私信，默认关）
 
-正常 QQ 形态（非官方机器人）可用临时会话/好友私信收 cookie，规格：适配器实现 `intake(platform, sender_identity, text) -> {game, cookie, player_id, nickname, source_group}`，校验身份后调 `mys_redeem.register_entry(parsed, sender, source="dm")`，回执不回显 cookie、原始消息不落盘。默认关（配置 `dm_intake_enabled: false`），官方机器人形态不要开——私信内容平台可见。
+正常 QQ 形态（非官方机器人）可用临时会话/好友私信收 cookie，规格：适配器实现 `intake(platform, sender_identity, text) -> {game, cookie, player_id, nickname, source_group}`，校验身份后调 `mys_redeem.register_entry(parsed, sender, source="dm")`，回执不回显 cookie、原始消息不落盘。默认关（配置 `dm_intake_enabled: false`），开启时文案提示私信内容平台可见、邮箱最推荐。
 
 ## 米游社签到 + 私人便签（默认关、自愿）
 
