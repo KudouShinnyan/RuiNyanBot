@@ -29,6 +29,8 @@ PIP_GROUPS = {
     "ws": [("websockets", "OneBot 反向 WebSocket 适配器")],
     "discord": [("discord.py", "Discord 适配器")],
     "arrange": [("mido", "编曲 MIDI 生成")],
+    "media": [("faster-whisper", "转文字/字幕本地 Whisper 转写"
+               "（CTranslate2 int8 CPU 跑，模型另下见 core/media-tools.md）")],
 }
 
 # 手动资产：授权受限或体积大，不自动下载、不打包本体。
@@ -68,6 +70,15 @@ MANUAL_ASSETS = [
         "check_paths": ["assets/soundfonts/FluidR3_GM.sf2",
                         "soundfonts/FluidR3_GM.sf2",
                         "/usr/share/sounds/sf2/FluidR3_GM.sf2"],
+    },
+    {
+        "name": "faster-whisper base 模型（转文字/字幕，约142MB）",
+        "get": "https://huggingface.co/Systran/faster-whisper-base"
+               "（snapshot_download 到目标目录，命令见 core/media-tools.md；"
+               "tiny 更省/small 更准也可，WHISPER_MODEL_DIR 指过去）",
+        "target": "data/models/faster-whisper-base/（含 model.bin）",
+        "license": "Whisper 权重 MIT（OpenAI），faster-whisper/CTranslate2 MIT",
+        "check_paths": ["data/models/faster-whisper-base/model.bin"],
     },
     {
         "name": "ffmpeg（音视频转码/混音）",

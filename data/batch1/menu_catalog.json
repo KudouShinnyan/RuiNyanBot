@@ -1650,6 +1650,98 @@
   "reserved": false
  },
  {
+  "cmd": "转文字",
+  "aliases": [
+   "语音转文字",
+   "转录",
+   "听写"
+  ],
+  "ja": "文字起こし",
+  "en": "transcribe",
+  "tw": "轉文字",
+  "icon": "📝",
+  "category": "创作",
+  "desc": "语音/音频/视频本地转文字（Whisper小模型CPU跑不上传，可带语言中文/日语/英语/自动；先发指令再发文件，或带附件/引用发，最长10分钟）",
+  "desc_ja": "ボイス/音声/動画をローカル文字起こし（Whisper小モデル、アップロードなし、言語指定可；先にコマンドしてからファイル送信、最大10分）",
+  "desc_en": "Transcribe voice/audio/video locally (Whisper small model on CPU, nothing uploaded; language optional; send command then file, max 10 min)",
+  "desc_tw": "語音/音訊/影片本地轉文字（Whisper小模型CPU跑不上傳，可帶語言中文/日語/英語/自動；先發指令再發檔案，或帶附件/引用發，最長10分鐘）",
+  "example": "/转文字",
+  "example_ja": "/文字起こし",
+  "example_en": "/transcribe",
+  "example_tw": "/轉文字",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "字幕",
+  "aliases": [
+   "字幕生成",
+   "生成字幕",
+   "出字幕"
+  ],
+  "ja": "字幕作成",
+  "en": "subtitle",
+  "tw": "字幕",
+  "icon": "🎬",
+  "category": "创作",
+  "desc": "视频/音频自动出字幕文件（默认srt，可vtt/txt；/字幕 硬字幕 另烧带字幕mp4；可带语言，最长10分钟）",
+  "desc_ja": "動画/音声から字幕ファイル自動生成（既定srt、vtt/txt可；焼き付けで字幕入りmp4も；言語指定可、最大10分）",
+  "desc_en": "Auto subtitle file from video/audio (srt default, vtt/txt; /subtitle burn also renders burned-in mp4; language optional, max 10 min)",
+  "desc_tw": "影片/音訊自動出字幕檔（預設srt，可vtt/txt；/字幕 硬字幕 另燒帶字幕mp4；可帶語言，最長10分鐘）",
+  "example": "/字幕",
+  "example_ja": "/字幕作成",
+  "example_en": "/subtitle",
+  "example_tw": "/字幕",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "压缩视频",
+  "aliases": [
+   "压视频",
+   "视频压缩",
+   "截GIF",
+   "转GIF",
+   "compress_video"
+  ],
+  "ja": "動画圧縮",
+  "en": "compress-video",
+  "tw": "壓縮影片",
+  "icon": "🗜️",
+  "category": "创作",
+  "desc": "ffmpeg本地压视频大小/截GIF（/压缩视频 10MB 指定大小、720p/480p按分辨率、GIF 0 5截5秒动图；先发指令再发视频，或先发视频再喊）",
+  "desc_ja": "ffmpegでローカル動画圧縮/GIF切り出し（/動画圧縮 10MB、720p/480p、GIF 0 5で5秒GIF）",
+  "desc_en": "Compress video / cut GIF locally with ffmpeg (/compress-video 10MB, 720p/480p, GIF 0 5 for a 5s GIF)",
+  "desc_tw": "ffmpeg本地壓影片大小/截GIF（/壓縮影片 10MB 指定大小、720p/480p按解析度、GIF 0 5截5秒動圖；先發指令再發影片，或先發影片再喊）",
+  "example": "/压缩视频 10MB",
+  "example_ja": "/動画圧縮 10MB",
+  "example_en": "/compress-video 10MB",
+  "example_tw": "/壓縮影片 10MB",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
   "cmd": "唱歌编曲",
   "aliases": [
    "音乐菜单"

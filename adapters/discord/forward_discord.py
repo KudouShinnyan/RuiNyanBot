@@ -49,9 +49,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.py"))
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
-ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲", "音效", "环境音",
+ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲", "音效", "环境音", "转文字", "字幕", "压缩视频",
                   "生图", "生视频", "画图", "改图", "面板", "深渊",
-                  "speak", "sing", "arrange", "sfx", "ambience", "歌う", "編曲", "効果音", "環境音", "レンガ投げ")
+                  "speak", "sing", "arrange", "sfx", "ambience", "transcribe", "subtitle", "compress-video", "歌う", "編曲", "効果音", "環境音", "文字起こし", "字幕作成", "動画圧縮", "レンガ投げ")
 BILIBILI_LINK_RE = re.compile(r"(bilibili\.com|b23\.tv|BV[0-9A-Za-z]{10})", re.I)
 VOICE_MESSAGE_FLAG = 1 << 13  # 8192 IS_VOICE_MESSAGE
 

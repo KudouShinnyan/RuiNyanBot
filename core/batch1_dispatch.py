@@ -18,7 +18,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 CATALOG = os.path.join(BASE, "data", "batch1", "menu_catalog.json")
 STATE_PATH = os.environ.get("BATCH1_DISPATCH_STATE_PATH") or os.path.join(BASE, "data", "batch1_dispatch_state.json")
 TZ = ZoneInfo("Asia/Shanghai")
-TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢")
+TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢轉壓縮錄聽寫圖")
 
 CURRENT_CTX = {}
 CURRENT_CMD = ""
@@ -2273,6 +2273,12 @@ def main():
         emit(run("sfx.py", "sfx", ctx, arg))
     if cmd == "环境音":
         emit(run("sfx.py", "ambient", ctx, arg))
+    if cmd == "转文字":
+        emit(run("media_tools.py", "transcribe", ctx, arg))
+    if cmd == "字幕":
+        emit(run("media_tools.py", "subtitle", ctx, arg))
+    if cmd == "压缩视频":
+        emit(run("media_tools.py", "compress", ctx, arg))
     if cmd == "唱歌编曲":
         # /唱歌编曲 子菜单(2026-12-22主人定): 无参发子菜单+追问,
         # 带参转发唱歌/编曲; 跨语种映射带明确参数(日语音源/中文音源)

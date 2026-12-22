@@ -31,6 +31,8 @@ IMPORT_CHECKS = {
     "websockets": ("ws", "OneBot 反向 WebSocket 适配器"),
     "discord": ("discord", "Discord 适配器"),
     "mido": ("arrange", "编曲 MIDI 生成"),
+    "faster_whisper": ("media", "转文字/字幕本地 Whisper 转写"
+                       "（模型另下，见 core/media-tools.md）"),
 }
 BINARIES = {
     "ffmpeg": "音视频转码/混音",
@@ -62,7 +64,8 @@ def check(root):
             importlib.import_module(mod)
             optional.append((f"{mod}（{why}）", True, ""))
         except ImportError:
-            pkg = {"PIL": "Pillow", "discord": "discord.py"}.get(mod, mod)
+            pkg = {"PIL": "Pillow", "discord": "discord.py",
+                   "faster_whisper": "faster-whisper"}.get(mod, mod)
             optional.append((
                 f"{mod}（{why}）", False,
                 f"python3 tools/install.py --group {group}"
