@@ -60,11 +60,13 @@ REGISTRY = os.environ.get("MYS_REDEEM_REGISTRY") or os.path.join(
 WAKE_QUEUE = os.path.join(DATA, "mys_redeem_wake_queue.jsonl")
 
 GAMES = {
-    "genshin": {"name": "原神", "biz": "hk4e_cn",
+    "genshin": {"name": "原神", "biz": "hk4e_cn", "act_id": "e202311201442471", "signgame": "hk4e",
                 "api": "https://hk4e-api.mihoyo.com/common/apicdkey/api/webExchangeCdkey"},
-    "starrail": {"name": "星铁", "biz": "hkrpg_cn",
+    "starrail": {"name": "星铁", "biz": "hkrpg_cn", "act_id": "e202304121516551", "signgame": "hkrpg",
                  "api": "https://api-takumi.mihoyo.com/common/apicdkey/api/webExchangeCdkey"},
 }
+LUNA_SALT = "DlOUwIupfU6YespEUWDJmXtutuXV6owG"
+PENDING = os.path.join(DATA, "mys_signin_pending.json")
 GAME_ALIASES = {"原神": "genshin", "genshin": "genshin", "hk4e": "genshin",
                 "星铁": "starrail", "崩坏星穹铁道": "starrail",
                 "starrail": "starrail", "hkrpg": "starrail"}
@@ -350,11 +352,12 @@ def parse_registration(subject, body):
     uid_m = re.search(r"(?:UID|uid)\s*[:：]?\s*(\d{8,10})", body)
     nick_m = re.search(r"(?:QQ昵称|昵称)\s*[:：]\s*(.+)", body)
     group_m = re.search(r"(?:来源群|群)\s*[:：]\s*(.+)", body)
+    signin = bool(re.search(r"签到\s*[:：]?\s*(开|开启|要|是)", body))
     return {"game": game, "cookie": cookie,
             "player_id": uid_m.group(1) if uid_m else "",
             "nickname": nick_m.group(1).strip()[:32] if nick_m else "",
             "source_group_name": group_m.group(1).strip()[:64]
-            if group_m else ""}
+            if group_m else "", "signin": signin}
 
 
 def register_entry(parsed, sender, source="email"):
@@ -374,7 +377,9 @@ def register_entry(parsed, sender, source="email"):
              "nickname": parsed.get("nickname") or role["nickname"],
              "cookie": cred, "enabled": True, "source": source,
              "source_group_name": parsed.get("source_group_name", ""),
-             "email_hash": email_hash, "identities": [],
+             "email_hash": email_hash, "email": sender,
+            "signin_enabled": bool(parsed.get("signin")),
+            "identities": [],
              "updated_at": int(time.time())}
     reg = [e for e in reg if not (
         e.get("email_hash") == email_hash and e.get("game") == parsed["game"]
@@ -445,7 +450,39 @@ def cmd_scan_mail():
             msg = email_lib.message_from_bytes(fetched[0][1])
             subject = _decode(msg.get("Subject"))
             sender = email_lib.utils.parseaddr(msg.get("From"))[1]
-            parsed = parse_registration(subject, _body_text(msg))
+            body = _body_text(msg)
+            if "签到验证码" in subject:
+                vm = re.search(r"validate\s*[:=]\s*([A-Za-z0-9_\-]+)", body)
+                sm = re.search(r"seccode\s*[:=]\s*([A-Za-z0-9_|\-]+)", body)
+                cm = re.search(r"challenge\s*[:=]\s*([A-Za-z0-9_\-]+)", body)
+                pending = _pending_load()
+                hit = None
+                for key, item in pending.items():
+                    if cm and item.get("challenge") == cm.group(1):
+                        hit = key
+                        break
+                if hit and vm:
+                    game, pid = hit.split(":", 1)
+                    entry = next((e for e in load_registry()
+                                  if e.get("game") == game
+                                  and str(e.get("player_id")) == pid), None)
+                    if entry:
+                        st, det = signin_one(entry, game, {
+                            "challenge": cm.group(1), "validate": vm.group(1),
+                            "seccode": sm.group(1) if sm else vm.group(1) + "|jordan"})
+                        ok, note = st in ("success", "already"), \
+                            f"验证码回复已处理，签到结果：{st} {det}"
+                        del pending[hit]
+                        save_private(PENDING, pending)
+                    else:
+                        ok, note = False, "找不到对应登记，未签到。"
+                else:
+                    ok, note = False, "没对上待验证的签到，可能已超时放弃。"
+                m.store(uid, "+FLAGS", "\\Deleted")
+                _smtp_reply(cfg, sender, "Re: " + subject, note)
+                done += 1
+                continue
+            parsed = parse_registration(subject, body)
             if parsed is None:
                 ok, note = False, ("没解析出游戏+cookie，未登记。格式：主题写"
                                    f"「{keyword} 原神」，正文写 UID、QQ昵称、"
@@ -569,7 +606,9 @@ def cmd_enable_owner():
         reg.append({"game": game, "player_id": r["uid"],
                     "region": r["region"], "game_nickname": r["nickname"],
                     "nickname": r["nickname"], "master": True,
-                    "enabled": True, "source": "owner_dm",
+                    "enabled": True, "signin_enabled": True,
+                    "email": config().get("register_email", ""),
+                    "source": "owner_dm",
                     "source_group": "qq:c2c", "identities": [],
                     "updated_at": int(time.time())})
         print(f"{GAMES[game]['name']}：主人登记 {mask(r['uid'])} 已开启")
@@ -588,6 +627,178 @@ def cmd_check():
         print(f"{GAMES[game]['name']}: retcode={rc} roles="
               f"{[(mask(r['uid']), r['region']) for r in roles]}")
 
+
+
+# ---------- 米游社签到 + 私人便签 ----------
+
+def _luna_ds():
+    import random, string
+    t = int(time.time())
+    r = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
+    sign = hashlib.md5(f"salt={LUNA_SALT}&t={t}&r={r}".encode()).hexdigest()
+    return f"{t},{r},{sign}"
+
+
+def _entry_cred(entry):
+    if entry.get("master"):
+        import mys_master
+        cred = mys_master.load(mys_master.CRED) or {}
+    else:
+        cred = dict(entry.get("cookie") or {})
+    return refresh_cookie(cred)
+
+
+def _luna_headers(cred, extra=None, game=None):
+    h = {"Cookie": cookie_header(cred), "DS": _luna_ds(),
+         "x-rpc-device_id": hashlib.md5(
+             str(cred.get("ltuid") or cred.get("stuid") or "x").encode()
+         ).hexdigest(),
+         "x-rpc-app_version": "2.70.1", "x-rpc-client_type": "5",
+         "User-Agent": "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 "
+                       "Chrome/99.0 Mobile Safari/537.36 miHoYoBBS/2.70.1",
+         "Referer": "https://act.mihoyo.com/",
+         "Origin": "https://act.mihoyo.com",
+         "Content-Type": "application/json;charset=UTF-8",
+         "x-rpc-signgame": GAMES[game]["signgame"] if game else "hk4e"}
+    h.update(extra or {})
+    return h
+
+
+def signin_one(entry, game, validate=None):
+    """返回 (status, detail)。status: success/already/captcha/failed/..."""
+    cred = _entry_cred(entry)
+    if not cred:
+        return "login_expired", "cookie 未绑定"
+    act = GAMES[game]["act_id"]
+    uid, region = str(entry.get("player_id") or ""), entry.get("region") or ""
+    info = http_json("https://api-takumi.mihoyo.com/event/luna/info?"
+                     + urllib.parse.urlencode(
+                         {"lang": "zh-cn", "act_id": act,
+                          "region": region, "uid": uid}),
+                     _luna_headers(cred, game=game))
+    if info.get("retcode") == 0 and (info.get("data") or {}).get("is_sign"):
+        return "already", f"本月已签{(info['data']).get('total_sign_day','?')}天"
+    extra = {}
+    if validate:
+        extra = {"x-rpc-challenge": validate.get("challenge", ""),
+                 "x-rpc-validate": validate.get("validate", ""),
+                 "x-rpc-seccode": validate.get("seccode", "")}
+    body = json.dumps({"act_id": act, "region": region, "uid": uid,
+                       "lang": "zh-cn"})
+    res = http_json("https://api-takumi.mihoyo.com/event/luna/sign?lang=zh-cn",
+                    _luna_headers(cred, extra, game), body)
+    data = res.get("data") or {}
+    if res.get("retcode") == -5003:
+        return "already", ""
+    if data.get("success") == 1 or res.get("retcode") in (1034, -1071):
+        return "captcha", json.dumps(
+            {"gt": data.get("gt", ""), "challenge": data.get("challenge", "")})
+    if res.get("retcode") == 0:
+        return "success", ""
+    return classify(res.get("retcode"), res.get("message"))
+
+
+def _pending_load():
+    return load_json(PENDING, {}) or {}
+
+
+def cmd_signin(game=None):
+    cfg = config()
+    if not cfg.get("enabled"):
+        print("[mys-signin] 总开关关，跳过")
+        return
+    pending = _pending_load()
+    now = int(time.time())
+    for key, item in list(pending.items()):
+        if now - item.get("at", 0) > 7200:
+            print(f"[mys-signin] 验证码超时放弃 {key}")
+            del pending[key]
+    save_private(PENDING, pending)
+    interval = max(3, int(cfg.get("interval_secs") or 5))
+    entries = [e for e in load_registry() if e.get("enabled", True)
+               and e.get("signin_enabled")
+               and (not game or e.get("game") == game)]
+    for i, e in enumerate(entries):
+        if i:
+            time.sleep(interval)
+        try:
+            status, detail = signin_one(e, e["game"])
+        except Exception as ex:
+            status, detail = "failed", type(ex).__name__
+        nick = e.get("game_nickname") or e.get("nickname") or ""
+        print(f"{GAMES[e['game']]['name']} {nick} "
+              f"...{str(e.get('player_id') or '')[-4:]}: {status} "
+              f"{'' if status == 'captcha' else detail}".rstrip(), flush=True)
+        if status == "captcha":
+            cap = json.loads(detail or "{}")
+            key = f"{e['game']}:{e.get('player_id')}"
+            pending[key] = {"at": now, "challenge": cap.get("challenge", ""),
+                            "gt": cap.get("gt", "")}
+            save_private(PENDING, pending)
+            to = e.get("email") or cfg.get("register_email")
+            if to:
+                _smtp_reply(cfg, to, "签到验证码回复",
+                            f"{GAMES[e['game']]['name']}签到遇到验证码，"
+                            "不接打码平台，请你手动过一下：打开米游社签到页"
+                            "完成验证后，回复本邮件并附上验证结果"
+                            "（validate/seccode），或直接在米游社手动签到。"
+                            f"\nchallenge={cap.get('challenge','')}"
+                            f"\ngt={cap.get('gt','')}"
+                            "\n2小时内没回复就放弃今天签到，如实报未签。")
+            print("[mys-signin] 验证码已发登记邮箱，等待回复", flush=True)
+
+
+def cmd_signin_toggle(platform, uid, raw_hash, on, game=None):
+    reg = load_registry()
+    mine = _mine(reg, platform, uid, raw_hash)
+    if game:
+        mine = [e for e in mine if e.get("game") == game]
+    if not mine:
+        print("你名下还没有原神/星铁登记，先邮箱登记 cookie 再开签到。")
+        return
+    for e in mine:
+        e["signin_enabled"] = on
+    save_private(REGISTRY, reg)
+    print("米游社签到已" + ("开启，每天自动签，遇验证码发你登记邮箱。" if on
+                            else "关闭。"))
+
+
+def cmd_note(platform, uid, raw_hash, game=None):
+    """私人便签：树脂/体力等。只供私聊本人（dispatch 层拦群聊）。"""
+    mine = _mine(load_registry(), platform, uid, raw_hash)
+    if game:
+        mine = [e for e in mine if e.get("game") == game]
+    if not mine:
+        print("你名下还没有原神/星铁登记，先邮箱登记 cookie。")
+        return
+    import mys_master
+    for e in mine:
+        cred = _entry_cred(e)
+        state = mys_master.load(mys_master.STATE, {})
+        if e["game"] == "genshin":
+            path = ("/game_record/app/genshin/api/dailyNote?role_id="
+                    f"{e['player_id']}&server={e['region']}")
+        else:
+            path = ("/game_record/app/hkrpg/api/note?role_id="
+                    f"{e['player_id']}&server={e['region']}")
+        q = path.split("?", 1)[1]
+        headers = mys_master.record_headers(cred, state, query=q)
+        res = mys_master.http_json(
+            f"https://api-takumi-record.mihoyo.com{path}", headers)
+        d = res.get("data") or {}
+        if res.get("retcode") != 0:
+            print(f"{GAMES[e['game']]['name']}便签查不了："
+                  f"{res.get('message','')}")
+            continue
+        if e["game"] == "genshin":
+            print(f"原神树脂 {d.get('current_resin')}/{d.get('max_resin')}，"
+                  f"每日委托 {d.get('finished_task_num')}/{d.get('total_task_num')}，"
+                  f"洞天宝钱 {d.get('current_home_coin')}/{d.get('max_home_coin')}，"
+                  f"探索派遣 {d.get('current_expedition_num')}/{d.get('max_expedition_num')}")
+        else:
+            print(f"星铁开拓力 {d.get('current_stamina')}/{d.get('max_stamina')}，"
+                  f"每日实训 {d.get('current_train_score')}/{d.get('max_train_score')}，"
+                  f"模拟宇宙积分 {d.get('current_rogue_score')}/{d.get('max_rogue_score')}")
 
 def cmd_selftest():
     assert parse_cookie("x; cookie_token=abc; ltuid=123; y") == {
@@ -625,6 +836,14 @@ def main():
     b.add_argument("--nickname", default="")
     b.add_argument("--source-group", default="")
     b.add_argument("--claim", required=True)
+    si = sub.add_parser("signin")
+    si.add_argument("--game", choices=list(GAMES))
+    for name in ("signin-on", "signin-off", "note"):
+        s2 = sub.add_parser(name)
+        s2.add_argument("--platform", default="qq")
+        s2.add_argument("--uid", default="")
+        s2.add_argument("--raw-hash", default="")
+        s2.add_argument("--game", choices=list(GAMES))
     sub.add_parser("enable-owner")
     sub.add_parser("check")
     sub.add_parser("selftest")
@@ -640,6 +859,13 @@ def main():
     elif a.cmd == "bind":
         cmd_bind(a.platform, a.uid, a.raw_hash, a.nickname,
                  a.source_group, a.claim)
+    elif a.cmd == "signin":
+        cmd_signin(a.game)
+    elif a.cmd in ("signin-on", "signin-off"):
+        cmd_signin_toggle(a.platform, a.uid, a.raw_hash,
+                          a.cmd == "signin-on", a.game)
+    elif a.cmd == "note":
+        cmd_note(a.platform, a.uid, a.raw_hash, a.game)
     elif a.cmd == "enable-owner":
         cmd_enable_owner()
     elif a.cmd == "check":

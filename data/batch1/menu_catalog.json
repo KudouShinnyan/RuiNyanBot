@@ -6277,5 +6277,55 @@
    "dc"
   ],
   "reserved": false
+ },
+ {
+  "cmd": "米游社签到",
+  "aliases": [
+   "签到米游社"
+  ],
+  "ja": "マイ社サインイン",
+  "en": "mys-signin",
+  "category": "攻略",
+  "desc": "原神/星铁每日自动签到（邮箱登记cookie，验证码发登记邮箱）",
+  "desc_ja": "原神/スタレ自動サインイン",
+  "desc_en": "Genshin/Star Rail daily sign-in via registered cookie",
+  "example": "/米游社签到 开启",
+  "groups": [
+   "acg",
+   "c2c"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "tw": "米遊社簽到"
+ },
+ {
+  "cmd": "便签",
+  "aliases": [
+   "树脂",
+   "体力",
+   "实时便签"
+  ],
+  "ja": "メモ",
+  "en": "note",
+  "category": "攻略",
+  "desc": "查自己树脂/开拓力等私人便签（只私聊）",
+  "desc_ja": "樹脂/開拓力メモ（DMのみ）",
+  "desc_en": "Your resin/stamina note (DM only)",
+  "example": "/便签",
+  "groups": [
+   "acg",
+   "c2c"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "tw": "便簽"
  }
 ]

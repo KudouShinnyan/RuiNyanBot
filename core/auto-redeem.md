@@ -30,3 +30,7 @@
 ### CookieIntake 预留接口（临时会话/好友私信，默认关）
 
 正常 QQ 形态（非官方机器人）可用临时会话/好友私信收 cookie，规格：适配器实现 `intake(platform, sender_identity, text) -> {game, cookie, player_id, nickname, source_group}`，校验身份后调 `mys_redeem.register_entry(parsed, sender, source="dm")`，回执不回显 cookie、原始消息不落盘。默认关（配置 `dm_intake_enabled: false`），官方机器人形态不要开——私信内容平台可见。
+
+## 米游社签到 + 私人便签（默认关、自愿）
+
+登记 cookie 时一并登记邮箱（发件邮箱即登记邮箱），正文写「签到开」或私聊 `/米游社签到 开启` 后每天 00:10 自动签原神+星铁。验证码不接打码平台：遇验证码把 challenge/gt 发登记人邮箱，对方手动验证后回信附 validate/seccode，脚本继续签；2 小时超时放弃并如实报未签。私人便签 `/便签`（树脂/开拓力/委托等）只私聊本人看，群里拒绝。

@@ -2052,6 +2052,39 @@ def main():
                             f"语气画像：{json.dumps(prof, ensure_ascii=False)}\n"
                             f"要求：开头带「🎭模仿秀·学{r.get('target_name','')}：」标记，只模仿语气不冒充本人表态，不代办改数据/金钱/决定。")
         emit(r)
+    if cmd in ("米游社签到", "便签", "树脂", "体力"):
+        # 私人数据只私聊本人看, 不进群(2026-12-22锐锐定)
+        if ctx.get("group_kind") != "c2c":
+            emit({"ok": True, "text": "这个是私人数据，私聊我看，群里不发。"})
+        platform = str(ctx.get("platform") or "qq").lower()
+        who = "owner" if ctx.get("is_owner") else platform
+        arg = (arg or "").strip()
+        game = "genshin" if cmd == "树脂" else "starrail" if cmd == "体力" else None
+        if "原神" in arg:
+            game = "genshin"
+        elif "星铁" in arg:
+            game = "starrail"
+        def _run_mys(*args):
+            try:
+                out = subprocess.run(["python3", os.path.join(BASE, "mys_redeem.py"),
+                                      *args], capture_output=True, text=True,
+                                     timeout=90)
+                return out.stdout.strip() or "脚本没回话，稍后再试。"
+            except Exception:
+                return "脚本出错，稍后再试。"
+        base_args = ["--platform", who, "--uid", str(ctx.get("uid") or ""),
+                     "--raw-hash", _raw_hash(ctx)]
+        if game:
+            base_args += ["--game", game]
+        if cmd == "米游社签到":
+            if arg.startswith(("关", "关闭", "停")):
+                emit({"ok": True, "text": _run_mys("signin-off", *base_args)})
+            if arg.startswith(("开", "开启")):
+                emit({"ok": True, "text": _run_mys("signin-on", *base_args)})
+            emit({"ok": True, "text": "米游社签到：/米游社签到 开启 每天自动签"
+                  "（原神+星铁，遇验证码发你登记邮箱手动过，不接打码）；"
+                  "/米游社签到 关闭 停。先邮箱登记 cookie，办法发 /自动兑换 原神。"})
+        emit({"ok": True, "text": _run_mys("note", *base_args)})
     if cmd in ("自动兑换", "无尽自动兑换", "寒霜自动兑换"):
         # 按群类型分游戏(2026-12-20 主人定): 单游戏群直接登记该游戏,
         # 兼顾群/私聊没带游戏名追问选哪个, 带游戏名按游戏名。
