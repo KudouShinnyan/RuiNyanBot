@@ -1033,6 +1033,14 @@ def deliver_fail(job, kind):
         queue_entry(job, text, None)
 
 def finish_job(job, delivered):
+    # 慢任务条目清理: 投递走主动发送不带 reply id, 队列条目不清会被
+    # slow_reclaimed 无限回收重派。成功/失败文案都已发, 任务已结案,
+    # 按 msg_id dismiss(桥接 dismiss 须放行 slow/slow_reclaimed 条目)。
+    if job.get("platform") == "qq" and job.get("msg_id"):
+        try:
+            qq_cli_status(["dismiss", "--reply-to", job["msg_id"]])
+        except Exception:
+            pass
     def upd(state):
         groups = state.setdefault("groups", {})
         gkey = f"{job['platform']}:{job['group_key']}"

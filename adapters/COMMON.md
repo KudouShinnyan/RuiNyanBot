@@ -28,6 +28,12 @@ QQ 官方 / Telegram / Discord / OneBot（http、ws、reverse-ws）适配器
 - 不能/不确定能主动发言的 QQ 群，等待提示多一句：
   「要是等太久还没发出来就是回复窗口过了，再 @ 我一下就行。」
   不写「超过一小时」之类夸张时长。能主动发言的群/平台不带这句。
+- 慢任务队列清理：claim-release 标 slow 的条目，投递走主动发送
+  （不带 reply id）时发送路径不会自动清条目，结案后必须显式
+  dismiss 标记完成（唱歌 finish_job 已按 msg_id 清）。dismiss 须
+  放行 slow / slow_reclaimed 条目，普通 @/主人条目仍不可 dismiss
+  防静默丢弃。回收重派前先核查是否已送达，已送达 dismiss 清理、
+  不要再 claim-release；回收次数设上限（2 次）防无限唤醒。
 
 ## 投递不重不丢
 
