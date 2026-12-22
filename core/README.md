@@ -1,34 +1,51 @@
-# core：秒回核心
+# core：秒回核心与全部玩法插件
 
-本地数据 + 本地状态，纯标准库（面板卡图渲染需要 Pillow）。
-入口是 `ruimiao_plugin.py`，其余脚本按功能拆分，由入口子进程调用，
-也可以单独跑（每个脚本头部有用法）。
+本地数据 + 本地状态，纯标准库为主（面板卡图渲染需要 Pillow，
+唱歌/编曲需要本地引擎，见 `music.md`）。通用入口是
+`ruimiao_plugin.py`：先走 `batch1_dispatch.py` 全量调度
+（菜单目录 249 条，四语别名等价），调度不认识时退回内置子集。
+其余脚本按功能拆分，也可以单独跑（每个脚本头部有用法）。
 
 ```bash
+python3 core/ruimiao_plugin.py "/菜单" --name 昵称 --user-id 123456
 python3 core/ruimiao_plugin.py "/材料 芙宁娜" --name 昵称 --user-id 123456
+python3 core/ruimiao_plugin.py "/生图" --name 昵称 --user-id 123456   # 无参子菜单
 python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接框架
 ```
 
+三套模式共用这条秒回受理路径：智能体模式由 agent 接
+`needs_ai` 的 `ai_text` 继续思考；半智能体模式由
+`providers/` 的 cookie/API 大脑接；纯本地模式只跑本地
+确定性逻辑，`needs_ai` 类功能回等待/说明文案，不装成功。
+
 | 文件 | 功能 |
 |---|---|
-| `ruimiao_plugin.py` | 通用入口：指令分发、菜单、单次/常驻两种调用 |
-| `fun.py` | 运势、吃什么（稳定身份种子，同人同日不变） |
-| `fun2.py` | 塔罗、算卦等娱乐（含日文展示映射） |
-| `economy.py` | 签到/余额/打工/排行/轮盘/21点（金币经济，凌晨 4 点游戏日界） |
-| `gacha.py` | 模拟十连（按人记垫抽/大小保底） |
-| `guide.py` | 角色材料/攻略（本地数据集 + Wiki 同步/补齐） |
-| `genshin_panel.py` / `starrail_panel.py` | UID 展柜面板与卡图（Enka 公开数据） |
-| `codes_latest.py` | 读本地兑换码状态文件（巡检/推送不在本仓） |
-| `soup.py` | 海龟汤开局/提示/揭晓（提问判断需上层 AI 或人工主持） |
-| `brick.py` | 闷砖完整玩法：抽/敲/送/偷/抢/合成/埋/我的闷砖/护砖符，返回 mute action 由桥接层执行真禁言 |
-| `brick.md` | 闷砖完整规则、数值表、文案口径与接入方式（mentions / mute_supported / 埋砖踩中检查） |
-| `wos_bear.py` | 熊坑配比计算（盾:矛:射） |
-| `wos_events.py` | 寒霜/无尽活动日历 |
-| `wos_furnace.py` | 熔炉材料估算 |
-| `diss.md` | 怼人（专属功能）配置与口径说明，触发判断属上层逻辑不在核心内，模板见 `examples/diss_config.example.json` |
+| `ruimiao_plugin.py` | 通用入口：全量调度、粘连参数拆分、单次/常驻调用 |
+| `batch1_dispatch.py` | 全量指令调度（菜单目录 `data/batch1/menu_catalog.json`，249 条） |
+| `batch1_foundation.py` / `batch1_fun.py` / `batch1_games.py` / `batch1_act.py` / `batch1_ext.py` | batch1 玩法：基础/菜单、娱乐、游戏、行动、扩展（含 B站解析默认关口径） |
+| `batch2_*.py` | batch2 玩法：核心、经济、娱乐、游戏、订阅、工具、按钮 |
+| `batch3_*.py` | batch3 玩法：棋牌、经济、派对、平台、工具 |
+| `batch4_revive.py` / `batch5_atmosphere.py` | batch4 复活类、batch5 看氛围（默认关、按群开） |
+| `group_admin.py` | 群管（默认关按群开：禁言/敏感词/刷屏/入群审核/踢人双开关，平台没接口明说） |
+| `economy.py` | 签到/余额/打工/排行/轮盘/21点；整活债豁免（余额 < -20000 花金币门槛当 0、押注走正常上限、债不清、平回 ≥0 自动恢复；转账/红包/市场/拍卖等价转出走 `--strict-balance` 按真实余额查，豁免不放行） |
+| `fun.py` / `fun2.py` / `soup.py` / `gacha.py` | 运势/吃什么、塔罗/算卦、海龟汤、模拟十连 |
+| `guide.py` / `ja_content.py` | 角色材料/攻略（本地数据集 + Wiki 同步补齐）、日文内容映射 |
+| `genshin_panel.py` / `starrail_panel.py` / `mys_master.py` | UID 面板卡图；米游社主 cookie 查询（凭证本地 0600、不进仓，限流口径见文件头） |
+| `codes_watch.py` / `codes_latest.py` | 兑换码巡检/推送/自动兑换调度与最新码展示；主动推送被拒自动暂停该群、`--resume-push` 恢复 |
+| `wos_redeem.py` / `wjdr_redeem.py` | 寒霜/无尽自动兑换（登记口径见文件头） |
+| `wos_player.py` / `wos_bear.py` / `wos_events.py` / `wos_furnace.py` / `wos_gallery.py` | 寒霜玩家/联盟查询（API key 本地自备）、熊坑配比、活动日历、熔炉估算、寒霜图库 |
+| `gallery.py` | 图库索引与按角色随机（只带逻辑，素材自备见 `data/gallery/`） |
+| `sing.py` / `arrange.py` / `local_sing.py` / `desc_title.py` / `phoneme_map.py` / `voice_cmd.py` / `voice_silk.py` | 本地唱歌+编曲、标题凝练、跨语种音素映射、朗读/语音回、QQ 语音条转码；口径与音源获取见 `music.md` |
+| `diss.py` / `diss.md` | 怼人模板化（目标/骂词/形式比例全配置、认账号哈希防冒充） |
+| `generation_gate.py` / `generation-settings.md` | 生成设置检查（唱歌/生视频/生图限谁/冷却/每日上限，指定的人默认不受限） |
+| `image_reuse.py` | 改图结果复用缓存（原图哈希+规范化要求、public/private 隔离、私聊成品不进群） |
+| `possession.py` | 夺舍后端参考实现（go-cqhttp 兼容 OneBot 接口、只绑 localhost、token 不入仓） |
+| `subscription_poll.py` | 订阅巡检 |
+| `templates.py` | 纯本地随机模板库（怼人/招呼/道谢/整活/祝福，智能体优先临场发挥、模板兜底） |
+| `brick.py` / `brick.md` | 闷砖完整玩法与规则 |
 
 设计口径：本地已有的直接发；本地没有的先查对应来源，查到就发
 并补进本地，下次秒回；实在查不到才说查过了没有。指令说明与
-实际返回保持一致，示例指令必须原样可跑。
+实际返回保持一致，示例指令必须原样可跑（含无参子菜单）。
 
 注：`economy.py` 的 `adjust` 子命令与 `--rule-break` 是给上层桥接的内部接口（结算发奖、指定用户玩法），只能本地命令行调用，不要把群消息文本直接透传成这些参数。`brick.py` 的 `--rule-break` 与 `step`（埋砖踩中检查）同理，见 `brick.md`。

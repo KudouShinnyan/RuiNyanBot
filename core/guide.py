@@ -20,7 +20,7 @@ import sys
 import time
 import urllib.parse
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root; data/ lives there
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 PLUGIN_DIR = os.path.join(BASE, "data", "plugin")
 os.makedirs(PLUGIN_DIR, exist_ok=True)
 UA = "Mozilla/5.0 RuiMiaoQQBot/1.0"

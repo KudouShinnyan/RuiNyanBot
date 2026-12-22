@@ -1,0 +1,1742 @@
+#!/usr/bin/env python3
+"""第二批模块D-1：统一订阅中心（数据源注册表 + 按群订阅 + 四层显隐）。
+
+协调者合并方式（与 batch1 同接口，不改共享文件）:
+  python3 batch2_sub.py <sub> --ctx '<json>' --arg '<参数>'
+  输出一行 JSON {ok:true,text,image_path?} / {ok:false,error|unknown}
+ctx: platform(qq/tg/dc/wechat), group_key, group_kind(acg/wos/unknown/c2c),
+     uid, name, is_owner, is_admin(可选), rule_break, menu_lang/trigger_lang,
+     caps{push,buttons,image}(可选), tz(可选,群时区 IANA), mentions[]
+建议 dispatch 路由:
+  ROUTES["订阅"]=("batch2_sub.py","subs","")，本模块自己解析中/日/英/繁子动作
+  (列表/一覧/list、开/オン/on、关/オフ/off、加源/追加、删源/削除、状态/状態)；
+  或 FAMILIES 拆 subs_list/subs_on/subs_off/subs_add/subs_del/subs_status。
+  ROUTES["Steam状态"]=("batch2_sub.py","steam","")  # 绑定/解绑/状态/公开
+  ROUTES["Pixiv"]=("batch2_sub.py","pixiv","")
+轮询推送见 subscription_poll.py（写 data/batch2/sub_push_queue.jsonl 待桥消费，
+本模块不直接发群、不加 cron）。
+
+口径（plugin-master-list 订阅显隐四层 + overseas-subscription-list）:
+  ①群相关性 group_kind：不相关源不显示（c2c 全显，unknown 只显通用源）；
+  ②源可用性：健康检查失败/缺凭证/付费未开通 -> 标灰注因，不假装能订；
+    B站 412 如实降级、不绕风控、不带 cookie；不建议源(IG/TikTok/Reddit/
+    Fantia/Facebook/Threads/BOOTH/DLsite)永不进注册表；
+  ③渠道能力：个人类(Steam状态)只走私聊不进群菜单，Discord Follow 只在 dc，
+    按钮退订 tg/dc 可用、qq/wechat 降级文本指令（文案注明）；
+  ④权限：加源/删源限 owner/管理员（白名单），群友只能开关已批准源。
+防吵：白名单、分开关(动态/直播/新作分开)、直播只推开播、夜间静默按群时区
+  攒摘要、内容ID去重、源挂只记健康状态不在群报错（都在 poll 里执行）。
+凭证：只读环境变量 TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET/STEAM_API_KEY/
+  QWEATHER_API_KEY/PIXIV_REFRESH_TOKEN/X_BEARER_TOKEN，缺失标灰降级，
+  不硬编码不落盘不回显。
+状态：data/batch2/sub_state.json (0600, flock, 原子写)；tools 共用此文件
+  的 "tools" 键。测试可用 BATCH2_STATE / BATCH2_QUEUE 覆盖路径。
+"""
+import argparse, fcntl, hashlib, html, ipaddress, json, os, re, sys, time
+import urllib.error, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+STATE_PATH = os.environ.get("BATCH2_STATE") or os.path.join(
+    BASE, "data", "batch2", "sub_state.json")
+QUEUE_PATH = os.environ.get("BATCH2_QUEUE") or os.path.join(
+    BASE, "data", "batch2", "sub_push_queue.jsonl")
+GALLERY_INDEX = os.path.join(BASE, "data", "gallery", "index.json")
+GALLERY_DIR = os.path.join(BASE, "data", "gallery")
+TIMEOUT = 6
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+SEEN_TTL = 30 * 86400
+SEEN_CAP = 800
+
+# ---------------------------------------------------------------- 注册表
+# kinds: dynamic动态 live直播 video新作/投稿 news新闻 alert预警 digest摘要
+# groups: 相关 group_kind（all=通用）；personal=True 只私聊；platforms 限制渠道
+SOURCE_TYPES = {
+    "bilibili_dynamic": dict(label="B站动态", label_ja="bilibili動態",
+        kinds=["dynamic", "video"], groups=["acg"],
+        target_hint="UP主UID或space主页/视频页链接", fetch="fetch_bilibili_dynamic"),
+    "bilibili_live": dict(label="B站直播", label_ja="bilibili配信",
+        kinds=["live"], groups=["acg"],
+        target_hint="直播间号或live.bilibili.com链接", fetch="fetch_bilibili_live"),
+    "bilibili_bangumi": dict(label="B站番剧", label_ja="bilibiliアニメ",
+        kinds=["video"], groups=["acg"],
+        target_hint="season_id或bangumi/play/ss链接", fetch="fetch_bilibili_bangumi"),
+    "youtube": dict(label="YouTube频道", label_ja="YouTubeチャンネル",
+        kinds=["video", "live"], groups=["all"],
+        target_hint="channel_id或youtube频道/@handle链接", fetch="fetch_youtube"),
+    "rss": dict(label="通用RSS/Atom", label_ja="RSS/Atom",
+        kinds=["news"], groups=["all"],
+        target_hint="feed URL", fetch="fetch_rss_target"),
+    "note": dict(label="note作者", label_ja="note",
+        kinds=["news"], groups=["all"],
+        target_hint="note handle", fetch="fetch_note"),
+    "misskey": dict(label="Misskey用户", label_ja="Misskey",
+        kinds=["dynamic"], groups=["all"],
+        target_hint="user@instance", fetch="fetch_fedi"),
+    "mastodon": dict(label="Mastodon用户", label_ja="Mastodon",
+        kinds=["dynamic"], groups=["all"],
+        target_hint="user@instance", fetch="fetch_fedi"),
+    "bluesky": dict(label="Bluesky用户", label_ja="Bluesky",
+        kinds=["dynamic"], groups=["all"],
+        target_hint="handle（如 xxx.bsky.social）", fetch="fetch_bluesky"),
+    "github_releases": dict(label="GitHub发布", label_ja="GitHubリリース",
+        kinds=["news"], groups=["all"],
+        target_hint="owner/repo或github仓库链接", fetch="fetch_github"),
+    "steam_news": dict(label="Steam游戏新闻", label_ja="Steamニュース",
+        kinds=["news"], groups=["all"],
+        target_hint="appid或Steam商店页链接", fetch="fetch_steam_news"),
+    "twitch": dict(label="Twitch开播(预留)", label_ja="Twitch配信(予約)",
+        kinds=["live"], groups=["all"],
+        env=["TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET"],
+        env_grey="Twitch应用凭证未配（预留，有人点名主播再开）",
+        target_hint="频道login名", fetch="fetch_twitch"),
+    "discord_follow": dict(label="Discord官方公告Follow",
+        label_ja="公式Discordお知らせ", kinds=["news"], groups=["wos", "all"],
+        platforms=["dc"], manual=True,
+        target_hint="官方公告频道名（仅确认提醒，不替管理员操作）", fetch=None),
+    "bangumi_calendar": dict(label="番剧更新表", label_ja="アニメ放送表",
+        kinds=["digest"], groups=["acg"], target_hint="可空（Bangumi日历）",
+        fetch="fetch_bangumi_calendar"),
+    "epic_free": dict(label="Epic喜加一", label_ja="Epic無料配布",
+        kinds=["news"], groups=["all"], target_hint="可空（只提醒不领取）",
+        fetch="fetch_epic"),
+    "weather_alert": dict(label="天气预警", label_ja="気象警報",
+        kinds=["alert"], groups=["all"], env=["QWEATHER_API_KEY"],
+        env_grey="天气预警key未配（QWEATHER_API_KEY）",
+        target_hint="城市LocationID", fetch="fetch_weather_alert"),
+    "quake_p2p": dict(label="地震速报", label_ja="地震速報",
+        kinds=["alert"], groups=["all"],
+        target_hint="震度阈值（默认4）", fetch="fetch_quake"),
+    "steam_status": dict(label="Steam状态播报", label_ja="Steamステータス",
+        kinds=["dynamic"], groups=["all"], personal=True,
+        env=["STEAM_API_KEY"], env_grey="Steam API key未配，可先绑定ID",
+        target_hint="自愿绑定：/Steam状态 绑定 <17位SteamID>", fetch=None),
+    "pixiv": dict(label="Pixiv查询", label_ja="Pixiv検索",
+        kinds=["video"], groups=["acg"], query_only=True,
+        env=["PIXIV_REFRESH_TOKEN"],
+        env_grey="Pixiv非官方接口凭证未配，查询回退本地图库",
+        target_hint="查询版：/Pixiv <关键词>（不走订阅推送）", fetch=None),
+    "x_api": dict(label="X官方号", label_ja="X公式",
+        kinds=["dynamic"], groups=["all"], env=["X_BEARER_TOKEN"],
+        env_grey="暂未开通：X按量付费接口未充值，只订官方号；不付费不申请key、不用cookie桥，未开通不进订阅菜单",
+        target_hint="官方号handle（开通后）", fetch=None, menu_visible=False),
+    "niconico_rss": dict(label="niconico投稿RSS", label_ja="ニコニコ投稿RSS",
+        kinds=["video"], groups=["acg", "all"],
+        target_hint="用户ID/tag:/mylist:或nicovideo用户页链接",
+        fetch="fetch_niconico"),
+    "weibo_lowfreq": dict(label="微博(低频)", label_ja="Weibo(低頻度)",
+        kinds=["dynamic"], groups=["all"],
+        target_hint="微博UID（数字）", fetch="fetch_weibo"),
+}
+# 预置选装源（白名单种子，默认全关，群里 /订阅 开 <名字> 才推）
+SEED_SOURCES = [
+    dict(id="bangumi-calendar", name="番剧更新表", type="bangumi_calendar",
+         target="", groups=["acg"]),
+    dict(id="epic-free", name="Epic喜加一", type="epic_free",
+         target="", groups=["all"]),
+    dict(id="quake-p2p", name="地震速报", type="quake_p2p",
+         target="4", groups=["all"]),
+    dict(id="weather-alert", name="天气预警", type="weather_alert",
+         target="", groups=["all"]),
+    dict(id="discord-follow", name="Discord官方公告Follow",
+         type="discord_follow", target="", groups=["wos", "all"]),
+    dict(id="x-official", name="X官方号", type="x_api",
+         target="", groups=["all"]),
+    dict(id="niconico-rss", name="niconico投稿RSS", type="niconico_rss",
+         target="", groups=["acg", "all"]),
+    dict(id="weibo-lowfreq", name="微博(低频)", type="weibo_lowfreq",
+         target="", groups=["all"]),
+]
+KIND_LABEL = {"dynamic": "动态", "live": "直播", "video": "新作",
+              "news": "新闻", "alert": "预警", "digest": "摘要"}
+KIND_LABEL_JA = {"dynamic": "動態", "live": "配信", "video": "新作",
+                 "news": "ニュース", "alert": "警報", "digest": "まとめ"}
+EXPLICIT_TAGS = {"r-18", "r18", "r-18g", "nsfw", "explicit", "露骨",
+                 "成人向", "エロ", "裸", "nude"}
+
+
+def emit(obj):
+    print(json.dumps(obj, ensure_ascii=False))
+    sys.exit(0)
+
+
+def ok(text, **kw):
+    return {"ok": True, "text": text, **kw}
+
+
+# ---------------------------------------------------------------- 状态
+def empty_state():
+    return {"sources": {}, "groups": {}, "seen": {}, "health": {},
+            "steam_binds": {}, "tools": {}, "seeded": False}
+
+
+def load_state():
+    try:
+        with open(STATE_PATH, encoding="utf-8") as f:
+            st = json.load(f)
+        if not isinstance(st, dict):
+            raise ValueError("sub_state 格式异常")
+    except FileNotFoundError:
+        return empty_state()
+    for k, v in empty_state().items():
+        if not isinstance(st.get(k), type(v)):
+            st[k] = v
+    return st
+
+
+def save_state(st):
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    tmp = f"{STATE_PATH}.tmp.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False, indent=1)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, STATE_PATH)
+    os.chmod(STATE_PATH, 0o600)
+
+
+def with_state(fn, save=True):
+    """flock 保护的 load-modify-save；fn(state)->result。save=False 只读(dry-run)。"""
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    fd = os.open(STATE_PATH + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            st = load_state()
+        except Exception:
+            emit({"ok": False, "error": "订阅状态文件损坏，已停下没敢覆盖，找主人处理。"})
+        seed_sources(st)
+        result = fn(st)
+        if save:
+            save_state(st)
+        return result
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def seed_sources(st):
+    for s in SEED_SOURCES:  # setdefault: 新批次种子源也能补进旧状态
+        st["sources"].setdefault(s["id"], dict(
+            s, added_by="seed", created=int(time.time())))
+    st["seeded"] = True
+
+
+def prune_seen(st, now=None):
+    """seen 按群: seen[sid][group_key][item_id]=ts。legacy 扁平格式保留待迁移。"""
+    now = now or time.time()
+    for sid, by_group in list(st["seen"].items()):
+        if not isinstance(by_group, dict):
+            st["seen"][sid] = {}
+            continue
+        if by_group and all(isinstance(v, (int, float)) for v in by_group.values()):
+            continue  # legacy, poll 时迁移
+        for gk, ids in list(by_group.items()):
+            if not isinstance(ids, dict):
+                by_group[gk] = {}
+                continue
+            kept = {k: v for k, v in ids.items()
+                    if isinstance(v, (int, float)) and now - v < SEEN_TTL}
+            if len(kept) > SEEN_CAP:
+                kept = dict(sorted(kept.items(), key=lambda x: -x[1])[:SEEN_CAP])
+            by_group[gk] = kept
+
+
+# ---------------------------------------------------------------- ctx/显隐
+def lang_of(ctx):
+    lang = ctx.get("menu_lang") or ctx.get("trigger_lang")
+    if lang in ("zh", "zh-tw", "ja", "en"):
+        return lang
+    return "ja" if ctx.get("platform") == "dc" else "zh"
+
+
+def group_tz(ctx, gstate=None):
+    name = (gstate or {}).get("tz") or ctx.get("tz") or (
+        "Asia/Tokyo" if ctx.get("platform") == "dc" else "Asia/Shanghai")
+    try:
+        return ZoneInfo(name), name
+    except Exception:
+        return ZoneInfo("Asia/Shanghai"), "Asia/Shanghai"
+
+
+def is_admin(ctx):
+    # 加删源限 owner/管理员, rule_break 不等于管理员
+    if ctx.get("is_owner") or ctx.get("is_admin"):
+        return True
+    return False
+
+def admin_hint(ctx):
+    if ctx.get("admin_known") is False and not ctx.get("is_owner"):
+        return "这边拿不到管理员名单，只有主人能操作。"
+    return "要管理员或主人来操作。"
+
+
+def env_missing(spec):
+    return [e for e in spec.get("env", []) if not os.environ.get(e)]
+
+
+def source_grey_reason(st, src):
+    """②可用性：返回标灰原因或 None（可用）。"""
+    spec = SOURCE_TYPES.get(src["type"], {})
+    if env_missing(spec):
+        return spec.get("env_grey") or "凭证未配"
+    h = (st.get("health") or {}).get(src["id"]) or {}
+    if h.get("status") in ("grey", "down") and h.get("reason"):
+        return h["reason"]
+    if src["type"] in ("niconico_rss", "weibo_lowfreq") and not str(src.get("target") or "").strip():
+        return "冷启动未配目标，标灰（管理员加源时带目标后可用）"
+    if src["type"].startswith("bilibili") and h.get("status") != "ok":
+        return "B站接口易风控（412），未验证通过前标灰"
+    if spec.get("manual"):
+        return "需管理员在官方公告频道点Follow（锐喵只提醒确认，不替操作）"
+    if spec.get("query_only"):
+        return "查询版，不走订阅推送"
+    if not spec.get("fetch"):
+        return "暂未开通"
+    return None
+
+
+def visible_sources(ctx, st):
+    """四层显隐，返回 [(src, grey_reason|None)]。"""
+    kind = ctx.get("group_kind") or "unknown"
+    platform = ctx.get("platform") or "qq"
+    out = []
+    for src in st["sources"].values():
+        spec = SOURCE_TYPES.get(src["type"])
+        if not spec:
+            continue
+        if spec.get("menu_visible") is False:
+            continue  # 未开通付费源不进订阅菜单(X按量未充值)
+        groups = src.get("groups") or spec.get("groups") or ["all"]
+        # ①群相关性
+        if kind != "c2c" and "all" not in groups and kind not in groups:
+            continue
+        if kind == "unknown" and "all" not in groups:
+            continue
+        # ③渠道能力
+        if spec.get("personal") and kind != "c2c":
+            continue
+        plats = spec.get("platforms")
+        if plats and platform not in plats:
+            continue
+        out.append((src, source_grey_reason(st, src)))
+    out.sort(key=lambda x: (x[1] is not None, x[0]["name"]))
+    return out
+
+
+def group_state(st, ctx):
+    gk = str(ctx.get("group_key")
+             or f"{ctx.get('platform')}:{ctx.get('uid')}")
+    g = st["groups"].setdefault(gk, {"subs": {}, "digest": [],
+                                     "daily": {}, "hourly": {}})
+    g["kind"] = ctx.get("group_kind") or g.get("kind") or "unknown"
+    g["platform"] = ctx.get("platform") or g.get("platform") or "qq"
+    g["lang"] = lang_of(ctx)
+    _, tzname = group_tz(ctx, g)
+    g["tz"] = tzname
+    g.setdefault("quiet", [23, 8])
+    return gk, g
+
+
+def display_name(src):
+    """备注名优先：有 alias 显示「备注名（原名）」，没有就原名。"""
+    alias = str(src.get("alias") or "").strip()
+    if alias and alias != src["name"]:
+        return f"{alias}（{src['name']}）"
+    return src["name"]
+
+
+def find_source(st, ctx, name):
+    name = (name or "").strip()
+    if not name:
+        return None
+    for src, _ in visible_sources(ctx, st):
+        if name in (src["id"], src["name"],
+                    str(src.get("alias") or "").strip()):
+            return src
+    low = name.lower()
+    hits = [s for s, _ in visible_sources(ctx, st)
+            if low in s["name"].lower() or low in s["id"].lower()
+            or low in str(s.get("alias") or "").lower()]
+    return hits[0] if len(hits) == 1 else None
+
+
+# ---------------------------------------------------------------- HTTP/抓取
+class FetchError(Exception):
+    """抓取失败（记健康状态，不进群报错）。"""
+
+
+def guard_url(url):
+    p = urllib.parse.urlparse(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise FetchError("URL不合法")
+    host = p.hostname.lower()
+    if host == "localhost" or host.endswith(".local"):
+        raise FetchError("拒绝内网地址")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local:
+            raise FetchError("拒绝内网地址")
+    except ValueError:
+        pass
+    return url
+
+
+def http_get(url, headers=None, timeout=TIMEOUT):
+    guard_url(url)
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA, "Accept": "*/*", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read(2_000_000)
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, e.read(200_000)
+        except Exception:
+            return e.code, b""
+    except Exception as e:
+        raise FetchError(f"{type(e).__name__}: {e}")
+
+
+def http_json(url, headers=None):
+    status, body = http_get(url, headers)
+    if status == 412:
+        raise FetchError("接口返回412（请求被拦/疑似风控），降级不绕风控")
+    if status != 200:
+        raise FetchError(f"接口返回{status}")
+    try:
+        return json.loads(body.decode("utf-8", "replace"))
+    except Exception:
+        raise FetchError("接口返回非JSON")
+
+
+def _text(el, *tags):
+    for t in tags:
+        for child in el.iter():
+            if child.tag.rsplit("}", 1)[-1] == t and child.text:
+                return html.unescape(child.text.strip())
+    return ""
+
+
+def parse_feed(body):
+    """RSS2/Atom 通用解析 -> [{id,title,link,published}]。"""
+    try:
+        root = ET.fromstring(body)
+    except Exception:
+        raise FetchError("feed解析失败（非RSS/Atom）")
+    items = []
+    for el in root.iter():
+        tag = el.tag.rsplit("}", 1)[-1]
+        if tag not in ("item", "entry"):
+            continue
+        link = _text(el, "link")
+        if not link:
+            for child in el:
+                if child.tag.rsplit("}", 1)[-1] == "link" and child.get("href"):
+                    link = child.get("href")
+                    break
+        title = _text(el, "title") or "(无标题)"
+        cid = _text(el, "guid", "id") or link or title
+        items.append({"id": hashlib.sha1(cid.encode()).hexdigest()[:20],
+                      "raw_id": cid[:300], "title": title[:200],
+                      "link": link[:500],
+                      "published": _text(el, "pubDate", "published",
+                                         "updated")[:60]})
+    if not items:
+        raise FetchError("feed里没有条目")
+    return items
+
+
+def fetch_feed_url(url, kind="news"):
+    status, body = http_get(url)
+    if status == 412:
+        raise FetchError("接口返回412（请求被拦/疑似风控），降级不绕风控")
+    if status != 200:
+        raise FetchError(f"feed返回{status}")
+    return [dict(it, kind=kind) for it in parse_feed(body)]
+
+
+def fetch_rss_target(src):
+    return fetch_feed_url(src["target"], "news")
+
+
+def fetch_youtube(src):
+    cid = src["target"].strip()
+    if not re.fullmatch(r"UC[\w-]{20,}", cid):
+        raise FetchError("YouTube源需要UC开头的channel_id（@handle订不了RSS）")
+    return fetch_feed_url(
+        f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", "video")
+
+
+def fetch_github(src):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", src["target"].strip()):
+        raise FetchError("GitHub源格式应为 owner/repo")
+    return fetch_feed_url(
+        f"https://github.com/{src['target'].strip()}/releases.atom", "news")
+
+
+def fetch_note(src):
+    handle = re.sub(r"[^A-Za-z0-9_-]", "", src["target"])
+    return fetch_feed_url(f"https://note.com/{handle}/rss/", "news")
+
+
+def fetch_fedi(src):
+    m = re.fullmatch(r"@?([\w.-]+)@([\w.-]+)", src["target"].strip())
+    if not m:
+        raise FetchError("格式应为 user@instance")
+    user, inst = m.groups()
+    return fetch_feed_url(f"https://{inst}/@{user}.rss", "dynamic")
+
+
+def fetch_bluesky(src):
+    handle = src["target"].strip().lstrip("@")
+    return fetch_feed_url(f"https://bsky.app/profile/{handle}/rss", "dynamic")
+
+
+def fetch_steam_news(src):
+    appid = re.sub(r"\D", "", src["target"])
+    if not appid:
+        raise FetchError("Steam新闻源需要数字appid")
+    data = http_json("https://api.steampowered.com/ISteamNews/"
+                     f"GetNewsForApp/v0002/?appid={appid}&count=10"
+                     "&maxlength=200&format=json")
+    news = ((data.get("appnews") or {}).get("newsitems")) or []
+    if not news:
+        raise FetchError("该appid暂无新闻")
+    return [{"id": hashlib.sha1(str(n.get("gid")).encode()).hexdigest()[:20],
+             "raw_id": str(n.get("gid")), "title": (n.get("title") or "")[:200],
+             "link": (n.get("url") or "")[:500], "kind": "news",
+             "published": str(n.get("date") or "")} for n in news]
+
+
+def _bili_json(url):
+    data = http_json(url, {"Referer": "https://www.bilibili.com/"})
+    code = data.get("code")
+    if code not in (0, None):
+        raise FetchError(f"B站接口code={code}（{data.get('message', '')}），"
+                         "降级不绕风控、不带cookie")
+    return data.get("data") or {}
+
+
+def fetch_bilibili_dynamic(src):
+    mid = re.sub(r"\D", "", src["target"])
+    if not mid:
+        raise FetchError("B站动态源需要数字UID")
+    data = _bili_json("https://api.bilibili.com/x/polymer/web-dynamic/v1/"
+                      f"feed/space?host_mid={mid}")
+    items = []
+    for it in (data.get("items") or [])[:15]:
+        basic = it.get("basic") or {}
+        modules = it.get("modules") or {}
+        dyn = modules.get("module_dynamic") or {}
+        archive = (dyn.get("major") or {}).get("archive") or {}
+        desc = dyn.get("desc") or {}
+        title = archive.get("title") or (desc.get("text") or "新动态")[:80]
+        rid = str(it.get("id_str") or basic.get("rid_str") or title)
+        items.append({"id": hashlib.sha1(rid.encode()).hexdigest()[:20],
+                      "raw_id": rid, "title": title[:200],
+                      "link": (f"https://www.bilibili.com/video/"
+                               f"{archive['bvid']}" if archive.get("bvid")
+                               else f"https://t.bilibili.com/{rid}"),
+                      "kind": "video" if archive else "dynamic",
+                      "published": ""})
+    if not items:
+        raise FetchError("该UP主暂无动态或接口无数据")
+    return items
+
+
+def fetch_bilibili_live(src):
+    room = re.sub(r"\D", "", src["target"])
+    if not room:
+        raise FetchError("B站直播源需要数字房间号")
+    data = _bili_json("https://api.live.bilibili.com/room/v1/Room/"
+                      f"get_info?room_id={room}")
+    return [{"id": f"live-{room}-{data.get('live_time') or ''}",
+             "raw_id": room, "title": data.get("title") or "直播间",
+             "link": f"https://live.bilibili.com/{room}", "kind": "live",
+             "live": data.get("live_status") == 1,
+             "published": str(data.get("live_time") or "")}]
+
+
+def fetch_bilibili_bangumi(src):
+    sid = re.sub(r"\D", "", src["target"])
+    if not sid:
+        raise FetchError("B站番剧源需要数字season_id")
+    data = _bili_json("https://api.bilibili.com/pgc/view/web/season"
+                      f"?season_id={sid}")
+    eps = data.get("episodes") or []
+    if not eps:
+        raise FetchError("该番剧暂无剧集数据")
+    return [{"id": hashlib.sha1(str(e.get("id")).encode()).hexdigest()[:20],
+             "raw_id": str(e.get("id")),
+             "title": f"{data.get('title', '番剧')} {e.get('title', '')} "
+                      f"{e.get('long_title', '')}".strip()[:200],
+             "link": e.get("link") or e.get("share_url") or "",
+             "kind": "video", "published": str(e.get("pub_time") or "")}
+            for e in eps[-10:]]
+
+
+def fetch_bangumi_calendar(src):
+    data = http_json("https://api.bgm.tv/calendar",
+                     {"User-Agent": "RuiNyanBot/1.0 (group subscription)"})
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).isoweekday()
+    items = []
+    for day in data if isinstance(data, list) else []:
+        if (day.get("weekday") or {}).get("id") != today:
+            continue
+        for it in day.get("items") or []:
+            name = it.get("name_cn") or it.get("name") or ""
+            items.append({
+                "id": hashlib.sha1(f"{today}-{it.get('id')}".encode()
+                                   ).hexdigest()[:20],
+                "raw_id": str(it.get("id")), "title": f"今日放送：{name}",
+                "link": it.get("url") or "", "kind": "digest",
+                "published": ""})
+    if not items:
+        raise FetchError("Bangumi日历今日无条目")
+    return items
+
+
+def fetch_epic(src):
+    data = http_json("https://store-site-backend-static.ak.epicgames.com/"
+                     "freeGamesPromotions?locale=zh-CN&country=CN"
+                     "&allowCountries=CN")
+    elements = (((data.get("data") or {}).get("Catalog") or {})
+                .get("searchStore") or {}).get("elements") or []
+    now = datetime.now(timezone.utc).isoformat()
+    items = []
+    for el in elements:
+        promos = ((el.get("promotions") or {}).get("promotionalOffers")
+                  or [])
+        offers = [o for p in promos
+                  for o in (p.get("promotionalOffers") or [])]
+        free_now = any(o.get("startDate", "") <= now
+                       <= o.get("endDate", "9999")
+                       and ((o.get("discountSetting") or {})
+                            .get("discountPercentage") == 0)
+                       for o in offers)
+        if not free_now:
+            continue
+        slug = el.get("productSlug") or el.get("urlSlug") or ""
+        items.append({
+            "id": hashlib.sha1(f"epic-{el.get('id')}".encode()
+                               ).hexdigest()[:20],
+            "raw_id": str(el.get("id")),
+            "title": f"Epic喜加一：{el.get('title', '')}（只提醒，自己去领）",
+            "link": f"https://store.epicgames.com/zh-CN/p/{slug}",
+            "kind": "news", "published": ""})
+    if not items:
+        raise FetchError("Epic当前无免费领取中游戏")
+    return items
+
+
+def fetch_weather_alert(src):
+    key = os.environ.get("QWEATHER_API_KEY")
+    if not key:
+        raise FetchError("天气预警key未配（QWEATHER_API_KEY），降级标灰")
+    loc = src["target"].strip()
+    if not loc:
+        raise FetchError("天气预警源需要城市LocationID")
+    data = http_json("https://devapi.qweather.com/v7/warning/now"
+                     f"?location={urllib.parse.quote(loc)}&key={key}")
+    warns = data.get("warning") or []
+    if not warns:
+        return [{"id": "weather-none", "raw_id": "none", "title": "",
+                 "link": "", "kind": "alert", "published": "",
+                 "empty": True}]
+    return [{"id": hashlib.sha1(str(w.get("id")).encode()).hexdigest()[:20],
+             "raw_id": str(w.get("id")),
+             "title": w.get("title") or "天气预警",
+             "link": w.get("fxLink") or "", "kind": "alert",
+             "published": w.get("pubTime") or ""} for w in warns]
+
+
+SCALE_LABEL = {10: "1", 20: "2", 30: "3", 40: "4", 45: "5弱", 50: "5強",
+               55: "6弱", 60: "6強", 70: "7"}
+
+
+def fetch_quake(src):
+    """P2P地震情報 history 轮询版（WS版留给协调者；阈值按震度）。"""
+    try:
+        threshold = int(float(src["target"] or 4)) * 10
+    except ValueError:
+        threshold = 40
+    data = http_json("https://api.p2pquake.net/v2/history?codes=551&limit=10")
+    items = []
+    for ev in data if isinstance(data, list) else []:
+        eq = ev.get("earthquake") or {}
+        scale = eq.get("maxScale") or 0
+        if scale < threshold:
+            continue
+        hypo = eq.get("hypocenter") or {}
+        items.append({
+            "id": hashlib.sha1(str(ev.get("id")).encode()).hexdigest()[:20],
+            "raw_id": str(ev.get("id")),
+            "title": (f"地震速報：{hypo.get('name', '')} 最大震度"
+                      f"{SCALE_LABEL.get(scale, scale)} "
+                      f"M{hypo.get('magnitude', '?')}"),
+            "link": "https://www.p2pquake.net/", "kind": "alert",
+            "published": ev.get("time") or "", "urgent": True})
+    return items  # 无达阈值地震 = 空列表（正常，不算失败）
+
+
+def fetch_twitch(src):
+    cid = os.environ.get("TWITCH_CLIENT_ID")
+    secret = os.environ.get("TWITCH_CLIENT_SECRET")
+    if not cid or not secret:
+        raise FetchError("Twitch应用凭证未配（预留），降级标灰")
+    body = urllib.parse.urlencode({
+        "client_id": cid, "client_secret": secret,
+        "grant_type": "client_credentials"}).encode()
+    req = urllib.request.Request("https://id.twitch.tv/oauth2/token",
+                                 data=body, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            token = json.loads(r.read())["access_token"]  # 不落盘
+    except Exception as e:
+        raise FetchError(f"Twitch取token失败（{type(e).__name__}）")
+    login = urllib.parse.quote(src["target"].strip().lower())
+    data = http_json(
+        f"https://api.twitch.tv/helix/streams?user_login={login}",
+        {"Client-Id": cid, "Authorization": f"Bearer {token}"})
+    streams = data.get("data") or []
+    if not streams:
+        return [{"id": f"twitch-{login}-off", "raw_id": login, "title": "",
+                 "link": f"https://www.twitch.tv/{login}", "kind": "live",
+                 "live": False, "published": ""}]
+    s = streams[0]
+    return [{"id": f"twitch-{s.get('id')}", "raw_id": str(s.get("id")),
+             "title": s.get("title") or "Twitch直播",
+             "link": f"https://www.twitch.tv/{login}", "kind": "live",
+             "live": True, "published": s.get("started_at") or ""}]
+
+
+def _batch3_fetch(name, src):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "batch3_platform", os.path.join(BASE, "core", "batch3_platform.py"))
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    return getattr(mod, name)(src)
+
+def fetch_niconico(src):
+    return _batch3_fetch("fetch_niconico", src)
+
+def fetch_weibo(src):
+    return _batch3_fetch("fetch_weibo", src)
+
+FETCHERS = {name: globals()[name] for name in list(globals())
+            if name.startswith("fetch_")}
+
+
+def fetch_source(src):
+    spec = SOURCE_TYPES.get(src["type"]) or {}
+    fn = FETCHERS.get(spec.get("fetch") or "")
+    if not fn:
+        raise FetchError(source_grey_reason({"health": {}}, src)
+                         or "该源不可抓取")
+    return fn(src)
+
+
+def record_health(st, src_id, err=None):
+    h = st["health"].setdefault(src_id, {"fail_count": 0})
+    h["checked_at"] = int(time.time())
+    if err is None:
+        h.update(status="ok", reason="", fail_count=0)
+    else:
+        h["fail_count"] = h.get("fail_count", 0) + 1
+        h["status"] = "down" if h["fail_count"] >= 3 else "grey"
+        h["reason"] = str(err)[:160]
+    return h
+
+
+# ---------------------------------------------------------------- 指令
+TXT = {
+    "zh": dict(title="🔔 订阅", on="已订", grey="标灰", avail="可订",
+               usage="/订阅 开 <名字>　/订阅 关 <名字>　/订阅 列表　/订阅 状态",
+               add_hint="想订新UP主/频道？@锐喵说一声，管理员加白名单后就能订",
+               btn_hint="（这渠道用文本指令退订：/订阅 关 <名字>）"),
+    "ja": dict(title="🔔 購読", on="購読中", grey="利用不可", avail="購読可",
+               usage="/購読 オン <名前>　/購読 オフ <名前>　/購読 一覧　/購読 状態",
+               add_hint="新しい配信者を追加したい場合は @鋭にゃん に声を"
+                        "かけてください（管理者が許可リストに追加します）",
+               btn_hint=""),
+    "en": dict(title="🔔 Subscriptions", on="on", grey="grey",
+               avail="available",
+               usage="/subscribe on <name>  /subscribe off <name>  "
+                     "/subscribe list",
+               add_hint="Ask an admin to whitelist a new source.",
+               btn_hint=""),
+    "zh-tw": dict(title="🔔 訂閱", on="已訂", grey="標灰", avail="可訂",
+                  usage="/訂閱 開 <名字>　/訂閱 關 <名字>　/訂閱 清單",
+                  add_hint="想訂新UP主/頻道？@銳喵說一聲，管理員加白名單後就能訂",
+                  btn_hint="（這渠道用文字指令退訂：/訂閱 關 <名字>）"),
+}
+
+
+
+# 可加源类型状态注记（未配目标时在列表露出，避免群友不知道能加）
+TYPE_STATUS = {
+    "bilibili_dynamic": dict(zh="标灰：B站动态接口412风控，加了也可能推不了，不绕风控",
+        ja="利用不可：bilibili動態APIが412制限中", en="grey: Bilibili dynamic API rate-limited (412)",
+        tw="標灰：B站動態接口412風控"),
+    "bilibili_live": dict(zh="可用（直播状态接口实测通，只推开播）",
+        ja="利用可（配信開始のみ通知）", en="available (live-start only)",
+        tw="可用（只推開播）"),
+    "bilibili_bangumi": dict(zh="可加（加源后首次轮询验证，可能受412影响）",
+        ja="追加可（初回確認あり）", en="addable (verified on first poll)",
+        tw="可加（首次輪詢驗證）"),
+    "twitch": dict(zh="预留：应用凭证未配，有人点名主播再开",
+        ja="予約：認証情報未設定", en="reserved: credentials not set",
+        tw="預留：憑證未配"),
+    "discord_follow": dict(zh="需管理员在官方公告频道点Follow，锐喵只提醒确认",
+        ja="管理者が公式チャンネルでFollowする必要あり",
+        en="admin must Follow the official channel", tw="需管理員點Follow"),
+}
+ADDABLE_TXT = {
+    "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
+               target="目标", addable="可加",
+               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+    "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
+               target="対象", addable="追加可",
+               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。メンバーは許可済み源のオン/オフのみ。"),
+    "en": dict(title="Addable source types (admin adds, members toggle)",
+               target="target", addable="addable",
+               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>. Members can only toggle approved sources."),
+    "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
+               target="目標", addable="可加",
+               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。群友只能開關已批准源。"),
+}
+
+def addable_types(ctx, st, lang):
+    """未配目标但可加的源类型，按群相关性/渠道过滤，已配置类型不重复露。"""
+    kind = ctx.get("group_kind") or "unknown"
+    platform = ctx.get("platform") or "qq"
+    configured = {s.get("type") for s in st["sources"].values()}
+    at = ADDABLE_TXT.get(lang, ADDABLE_TXT["zh"])
+    out = []
+    for stype, spec in SOURCE_TYPES.items():
+        if stype in configured:
+            continue
+        if spec.get("menu_visible") is False:
+            continue  # X未开通不进菜单
+        if spec.get("personal") or spec.get("query_only"):
+            continue  # Steam状态私聊绑定/Pixiv查询版，菜单另有条目
+        groups = spec.get("groups") or ["all"]
+        if kind != "c2c" and "all" not in groups and kind not in groups:
+            continue
+        if kind == "unknown" and "all" not in groups:
+            continue
+        plats = spec.get("platforms")
+        if plats and platform not in plats:
+            continue
+        label = spec["label_ja"] if lang == "ja" else spec["label"]
+        status = (TYPE_STATUS.get(stype) or {}).get(lang)
+        if not status and env_missing(spec):
+            status = spec.get("env_grey") or at["addable"]
+        if not status:
+            status = at["addable"]
+        out.append(dict(type=stype, label=label, status=status,
+                        hint=spec.get("target_hint", "")))
+    return out
+
+
+def addable_type_lines(ctx, st, lang):
+    at = ADDABLE_TXT.get(lang, ADDABLE_TXT["zh"])
+    return [f"· {x['label']}（{x['type']}，{at['target']}：{x['hint']}）[{x['status']}]"
+            for x in addable_types(ctx, st, lang)]
+
+
+GREY_SHORT = [
+    ("Follow", dict(zh="需Follow", ja="Follow要", en="needs Follow", tw="需Follow")),
+    ("412", dict(zh="412风控", ja="412制限", en="412 limited", tw="412風控")),
+    ("key未配", dict(zh="缺key", ja="key未設定", en="no key", tw="缺key")),
+    ("凭证未配", dict(zh="缺凭证", ja="認証未設定", en="no credentials", tw="缺憑證")),
+    ("冷启动", dict(zh="未配目标", ja="対象未設定", en="no target", tw="未配目標")),
+    ("未配目标", dict(zh="未配目标", ja="対象未設定", en="no target", tw="未配目標")),
+    ("未开通", dict(zh="未开通", ja="未開通", en="not enabled", tw="未開通")),
+    ("风控", dict(zh="风控", ja="制限中", en="rate-limited", tw="風控")),
+    ("失败", dict(zh="抓取失败", ja="取得失敗", en="fetch failed", tw="抓取失敗")),
+    ("不可用", dict(zh="不可用", ja="利用不可", en="unavailable", tw="不可用")),
+]
+
+
+def _grey_keyword(grey, lang="zh"):
+    """标灰原因压成短词，折中版列表逐行用。"""
+    for kw, shorts in GREY_SHORT:
+        if kw in grey:
+            return shorts.get(lang, shorts["zh"])
+    return grey[:8]
+
+
+# 可加类型分组短名（折中版列表：类型全列、2-3行分组，不刷屏）
+ADDABLE_GROUPS = [
+    ("bilibili", ["bilibili_dynamic", "bilibili_live", "bilibili_bangumi"]),
+    ("video", ["youtube", "niconico_rss"]),
+    ("social", ["note", "misskey", "mastodon", "bluesky", "weibo_lowfreq"]),
+    ("dev", ["github_releases", "steam_news", "rss"]),
+    ("info", ["epic_free", "bangumi_calendar", "quake_p2p", "weather_alert"]),
+    ("reserved", ["twitch", "discord_follow"]),
+]
+ADDABLE_SHORT = {
+    "bilibili_dynamic": dict(zh="动态(412标灰)", ja="動態(412)", en="dynamic(412)", tw="動態(412標灰)"),
+    "bilibili_live": dict(zh="直播", ja="配信", en="live", tw="直播"),
+    "bilibili_bangumi": dict(zh="番剧", ja="アニメ", en="anime", tw="番劇"),
+    "youtube": dict(zh="YouTube", ja="YouTube", en="YouTube", tw="YouTube"),
+    "niconico_rss": dict(zh="niconico", ja="ニコニコ", en="niconico", tw="niconico"),
+    "note": dict(zh="note", ja="note", en="note", tw="note"),
+    "misskey": dict(zh="Misskey", ja="Misskey", en="Misskey", tw="Misskey"),
+    "mastodon": dict(zh="Mastodon", ja="Mastodon", en="Mastodon", tw="Mastodon"),
+    "bluesky": dict(zh="Bluesky", ja="Bluesky", en="Bluesky", tw="Bluesky"),
+    "weibo_lowfreq": dict(zh="微博", ja="Weibo", en="Weibo", tw="微博"),
+    "github_releases": dict(zh="GitHub", ja="GitHub", en="GitHub", tw="GitHub"),
+    "steam_news": dict(zh="Steam新闻", ja="Steamニュース", en="Steam news", tw="Steam新聞"),
+    "rss": dict(zh="RSS", ja="RSS", en="RSS", tw="RSS"),
+    "epic_free": dict(zh="Epic喜加一", ja="Epic無料", en="Epic free", tw="Epic喜加一"),
+    "bangumi_calendar": dict(zh="番剧更新表", ja="アニメ放送表", en="anime calendar", tw="番劇更新表"),
+    "quake_p2p": dict(zh="地震速报", ja="地震速報", en="quake alerts", tw="地震速報"),
+    "weather_alert": dict(zh="天气预警", ja="気象警報", en="weather alerts", tw="天氣預警"),
+    "twitch": dict(zh="Twitch", ja="Twitch", en="Twitch", tw="Twitch"),
+    "discord_follow": dict(zh="Discord公告Follow", ja="公式お知らせFollow", en="Discord Follow", tw="Discord公告Follow"),
+}
+ADDABLE_GROUP_LABEL = {
+    "bilibili": dict(zh="B站", ja="bilibili", en="Bilibili", tw="B站"),
+    "video": dict(zh="视频", ja="動画", en="Video", tw="影片"),
+    "social": dict(zh="社交", ja="SNS", en="Social", tw="社交"),
+    "dev": dict(zh="开发", ja="開発", en="Dev", tw="開發"),
+    "info": dict(zh="资讯", ja="情報", en="Info", tw="資訊"),
+    "reserved": dict(zh="预留", ja="予約", en="Reserved", tw="預留"),
+}
+ADDABLE_HEAD = {
+    "zh": "可加", "ja": "追加可", "en": "Addable", "zh-tw": "可加",
+}
+ADDABLE_DETAIL = {
+    "zh": "/订阅 可加 看目标格式详情",
+    "ja": "/購読 追加可能 で対象形式の詳細",
+    "en": "/subscribe addable for target formats",
+    "zh-tw": "/訂閱 可加 看目標格式詳情",
+}
+
+
+def addable_group_lines(ctx, st, lang):
+    """可加类型全列分组，压成2-3行；按群裁剪由 addable_types 保证。"""
+    types = {x["type"] for x in addable_types(ctx, st, lang)}
+    if not types:
+        return []
+    segs = []
+    for gkey, members in ADDABLE_GROUPS:
+        present = [m for m in members if m in types]
+        if not present:
+            continue
+        names = "/".join(ADDABLE_SHORT[m].get(lang, ADDABLE_SHORT[m]["zh"])
+                         for m in present)
+        label = ADDABLE_GROUP_LABEL[gkey].get(lang, ADDABLE_GROUP_LABEL[gkey]["zh"])
+        segs.append(f"{label}：{names}")
+    # 未分组的兜底全列，不遗漏
+    grouped = {m for _, ms in ADDABLE_GROUPS for m in ms}
+    rest = [t for t in types if t not in grouped]
+    if rest:
+        segs.append("/".join(
+            (ADDABLE_SHORT.get(t) or {}).get(lang, t) for t in sorted(rest)))
+    head = ADDABLE_HEAD.get(lang, ADDABLE_HEAD["zh"])
+    detail = ADDABLE_DETAIL.get(lang, ADDABLE_DETAIL["zh"])
+    # 两段一行，末尾带详情提示，总行数2-3行
+    lines = []
+    for i in range(0, len(segs), 2):
+        chunk = "｜".join(segs[i:i + 2])
+        lines.append(f"【{head}】{chunk}" if i == 0 else chunk)
+    lines[-1] = lines[-1] + "；" + detail
+    return lines
+
+
+SIMPLE_TXT = {
+    "zh": dict(on="✓已开", off="未开", grey="标灰",
+               addable="可加：{names}等{n}类，/订阅 可加 看详情",
+               tail1="开关：/订阅 开 <名字>　/订阅 关 <名字>",
+               tail2="加源/改备注（管理员）：/订阅 <新名> <链接或源名>（不分前后）；想订谁 @锐喵 说一声",
+               none="这个群暂时没有可订的源。"),
+    "ja": dict(on="✓オン", off="オフ", grey="利用不可",
+               addable="追加可：{names}など{n}種、/購読 追加可能 で詳細",
+               tail1="オン/オフ：/購読 オン <名前>　/購読 オフ <名前>",
+               tail2="追加/名前付け（管理者）：/購読 <新しい名前> <リンクまたは源名>（順不同）。希望は @鋭にゃん へ",
+               none="このグループで購読できる源はまだありません。"),
+    "en": dict(on="✓on", off="off", grey="grey",
+               addable="Addable: {names} and {n} types total, /subscribe addable for details",
+               tail1="Toggle: /subscribe on <name>  /subscribe off <name>",
+               tail2="Add/rename (admin): /subscribe <new name> <link or source> (either order); ask @RuiMiao for new sources",
+               none="No subscribable sources in this group yet."),
+    "zh-tw": dict(on="✓已開", off="未開", grey="標灰",
+                  addable="可加：{names}等{n}類，/訂閱 可加 看詳情",
+                  tail1="開關：/訂閱 開 <名字>　/訂閱 關 <名字>",
+                  tail2="加源/改備註（管理員）：/訂閱 <新名> <連結或源名>（不分前後）；想訂誰 @銳喵 說一聲",
+                  none="這個群暫時沒有可訂的源。"),
+}
+
+
+def cmd_list(ctx, arg):
+    """折中版列表：可订逐行+标灰逐行短因+可加类型全列分组2-3行+尾巴两行。"""
+    def work(st):
+        gk, g = group_state(st, ctx)
+        lang = lang_of(ctx)
+        t = TXT.get(lang, TXT["zh"])
+        s = SIMPLE_TXT.get(lang, SIMPLE_TXT["zh"])
+        vis = visible_sources(ctx, st)
+        lines, rows, greyed = [t["title"]], [], []
+        for src, grey in vis:
+            if grey:
+                greyed.append(f"{display_name(src)}（{_grey_keyword(grey, lang)}）")
+            else:
+                on = bool((g["subs"].get(src["id"]) or {}).get("on"))
+                rows.append(f"· {display_name(src)}　{s['on'] if on else s['off']}")
+        if rows:
+            lines.append(f"【{t['avail']}】\n" + "\n".join(rows))
+        elif not greyed:
+            lines.append(s["none"])
+        if greyed:
+            lines.append(f"【{s['grey']}】\n"
+                         + "\n".join(f"· {x}" for x in greyed))
+        lines.extend(addable_group_lines(ctx, st, lang))
+        lines.append(s["tail1"])
+        lines.append(s["tail2"])
+        return ok("\n".join(lines))
+    return with_state(work)
+
+
+def cmd_addable(ctx, arg):
+    """可加源类型详情（简版列表只汇总一行，详情在这里）。"""
+    def work(st):
+        lang = lang_of(ctx)
+        at = ADDABLE_TXT.get(lang, ADDABLE_TXT["zh"])
+        lines = addable_type_lines(ctx, st, lang)
+        if not lines:
+            return ok(f"【{at['title']}】\n—")
+        return ok(f"【{at['title']}】\n" + "\n".join(lines)
+                  + "\n" + at["tail"])
+    return with_state(work)
+
+
+def _toggle(ctx, arg, on):
+    name, _, kind = (arg or "").strip().partition(" ")
+    kind = kind.strip()
+
+    def work(st):
+        gk, g = group_state(st, ctx)
+        src = find_source(st, ctx, name)
+        if not src:
+            return ok(f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+        grey = source_grey_reason(st, src)
+        if on and grey:
+            return ok(f"「{display_name(src)}」现在订不了（标灰：{grey}），"
+                      "恢复后会自动出现在可订列表里。")
+        sub = g["subs"].setdefault(src["id"], {"on": False, "kinds": {}})
+        spec = SOURCE_TYPES[src["type"]]
+        if kind:  # 分开关：/订阅 开 <名字> 直播
+            kmap = {v: k for k, v in KIND_LABEL.items()}
+            kmap.update({v: k for k, v in KIND_LABEL_JA.items()})
+            k = kmap.get(kind, kind)
+            if k not in spec["kinds"]:
+                return ok(f"「{display_name(src)}」没有「{kind}」这一类，只有："
+                          + "/".join(KIND_LABEL.get(x, x)
+                                     for x in spec["kinds"]))
+            sub["kinds"][k] = on
+            if on:
+                sub["on"] = True
+            return ok(f"{'已开' if on else '已关'}「{display_name(src)}」的"
+                      f"{KIND_LABEL.get(k, k)}提醒。")
+        sub["on"] = on
+        if on:
+            sub.setdefault("since", int(time.time()))
+            sub["kinds"] = {k: True for k in spec["kinds"]}
+            extra = ("直播只推开播、夜间静默攒摘要，不会刷屏。"
+                     if "live" in spec["kinds"] else "有更新才推，不刷屏。")
+            return ok(f"已订阅「{display_name(src)}」。{extra}")
+        return ok(f"已退订「{display_name(src)}」，之后不再推这个源。")
+    return with_state(work)
+
+
+
+# ---------------------------------------------------------------- 链接加源
+# 贴页面链接自动解析类型+目标；只解析白名单域名，短链跳转只跟白名单、
+# 限跳数，不带 cookie、不绕 412。解析失败明说该贴什么格式，不假装成功。
+class LinkParseError(Exception):
+    """链接解析失败（回给操作者看的原因+正确格式）。"""
+
+
+_BILI_HOSTS = ("bilibili.com", "live.bilibili.com", "space.bilibili.com",
+               "t.bilibili.com", "api.bilibili.com", "b23.tv")
+_YT_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com",
+             "music.youtube.com", "youtu.be")
+_MISSKEY_HOSTS = {"misskey.io", "misskey.design", "misskey.gg",
+                  "misskey.cloud", "misskey.systems", "sushi.ski",
+                  "submarin.online", "mogeko.me"}
+_GITHUB_RESERVED = {"settings", "explore", "notifications", "login",
+                    "join", "search", "marketplace", "topics",
+                    "trending", "collections", "events", "sponsors",
+                    "features", "pricing", "about", "orgs", "users"}
+_LINK_USAGE = ("支持贴链接：B站直播 live.bilibili.com/<房间号>、"
+               "番剧 bilibili.com/bangumi/play/ss<id>、"
+               "UP主 space.bilibili.com/<UID>（或视频页）、b23.tv 短链、"
+               "GitHub github.com/<owner>/<repo>、"
+               "YouTube youtube.com/channel/UC… 或 /@handle、"
+               "Steam store.steampowered.com/app/<appid>、"
+               "niconico nicovideo.jp/user/<id>、note/misskey/mastodon/"
+               "bluesky 个人页、通用 RSS feed 链接。")
+
+
+def _norm_url(raw):
+    s = (raw or "").strip().strip("<>【】()（）\"'")
+    s = s.rstrip("，。；、")
+    if not s:
+        raise LinkParseError("链接是空的。" + _LINK_USAGE)
+    if "://" not in s:
+        if re.match(r"^[\w-]+(\.[\w-]+)+(/|$)", s):
+            s = "https://" + s
+        else:
+            raise LinkParseError(f"「{raw}」不像链接。" + _LINK_USAGE)
+    p = urllib.parse.urlparse(s)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise LinkParseError(f"「{raw}」链接不合法。" + _LINK_USAGE)
+    if p.username or p.password:
+        raise LinkParseError("链接里带账号密码的不收，贴公开页面链接就行。")
+    return s
+
+
+def _is_url_token(tok):
+    t = (tok or "").strip()
+    if "://" in t:
+        return True
+    return bool(re.match(
+        r"^(www\.|live\.|space\.|b23\.tv/|github\.com/|youtube\.com/|"
+        r"youtu\.be/|store\.steampowered\.com/|nicovideo\.jp/|note\.com/|"
+        r"bsky\.app/|misskey\.|mastodon\.|[\w-]+\.(com|jp|io|social|"
+        r"app|net|org|tv|me)/)", t))
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _get_whitelisted(url, allowed_hosts, headers=None, max_hops=5):
+    """只跟白名单域名跳转的 GET；返回 (status, body, final_url)。"""
+    opener = urllib.request.build_opener(_NoRedirect)
+    cur = url
+    for _ in range(max_hops + 1):
+        p = urllib.parse.urlparse(cur)
+        host = (p.hostname or "").lower()
+        if p.scheme not in ("http", "https") or host not in allowed_hosts:
+            raise LinkParseError(
+                f"跳转到了不认识的域名 {host or '?'}，停下没敢跟，"
+                "贴原站页面链接试试。")
+        guard_url(cur)
+        req = urllib.request.Request(cur, headers={
+            "User-Agent": UA, "Accept": "*/*", **(headers or {})})
+        try:
+            with opener.open(req, timeout=TIMEOUT) as r:
+                deadline = time.time() + TIMEOUT * 2
+                chunks, total = [], 0
+                while total < 1_500_000:
+                    if time.time() > deadline:
+                        break
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                return r.status, b"".join(chunks), cur
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308):
+                loc = e.headers.get("Location") or ""
+                if not loc:
+                    raise LinkParseError("短链跳转没给地址，解析不了，"
+                                         "贴原站页面链接或直接给目标。")
+                cur = urllib.parse.urljoin(cur, loc)
+                continue
+            try:
+                return e.code, e.read(200_000), cur
+            except Exception:
+                return e.code, b"", cur
+        except LinkParseError:
+            raise
+        except Exception as e:
+            raise LinkParseError(f"打开链接失败（{type(e).__name__}），"
+                                 "稍后再试或直接给目标。")
+    raise LinkParseError("跳转次数太多，解析不了，贴原站页面链接试试。")
+
+
+def _resolve_b23(url):
+    _, _, final = _get_whitelisted(url, set(_BILI_HOSTS))
+    if (urllib.parse.urlparse(final).hostname or "").lower() == "b23.tv":
+        raise LinkParseError("b23 短链没跳转（可能已失效），解析不了，"
+                             "贴原站页面链接或直接给房间号/UID。")
+    return final
+
+
+def _bili_video_owner(bvid=None, aid=None):
+    q = f"bvid={bvid}" if bvid else f"aid={aid}"
+    status, body, _ = _get_whitelisted(
+        f"https://api.bilibili.com/x/web-interface/view?{q}",
+        {"api.bilibili.com"}, {"Referer": "https://www.bilibili.com/"})
+    if status == 412:
+        raise LinkParseError("B站接口返回412（风控），视频页解析不了UP主，"
+                             "不绕风控——贴 space.bilibili.com/<UID> "
+                             "主页链接就行。")
+    if status != 200:
+        raise LinkParseError(f"B站接口返回{status}，视频页解析不了UP主，"
+                             "贴 space.bilibili.com/<UID> 主页链接就行。")
+    try:
+        data = json.loads(body.decode("utf-8", "replace"))
+    except Exception:
+        raise LinkParseError("B站接口返回非JSON，贴UP主主页链接试试。")
+    owner = ((data.get("data") or {}).get("owner") or {})
+    mid = owner.get("mid")
+    if not mid:
+        raise LinkParseError("没从视频页解析出UP主，贴 "
+                             "space.bilibili.com/<UID> 主页链接试试。")
+    return str(mid), (owner.get("name") or "").replace(" ", "")
+
+
+def _youtube_channel_id(url):
+    """@handle / 视频链接 -> channel_id，解析不了明说。"""
+    status, body, _ = _get_whitelisted(url, set(_YT_HOSTS))
+    text = body.decode("utf-8", "replace")
+    if status != 200:
+        raise LinkParseError(f"YouTube 页面返回{status}，解析不了频道，"
+                             "贴 youtube.com/channel/UC… 链接试试。")
+    for pat in (r'"channelId":"(UC[\w-]{20,})"',
+                r'"externalId":"(UC[\w-]{20,})"',
+                r'/channel/(UC[\w-]{20,})'):
+        m = re.search(pat, text)
+        if m:
+            return m.group(1)
+    raise LinkParseError("没从页面解析出 channel_id，贴 "
+                         "youtube.com/channel/UC… 链接试试。")
+
+
+def _youtube_from_video(video_url):
+    oembed = ("https://www.youtube.com/oembed?format=json&url="
+              + urllib.parse.quote(video_url, safe=""))
+    status, body, _ = _get_whitelisted(oembed, set(_YT_HOSTS))
+    if status == 200:
+        try:
+            author = json.loads(body.decode("utf-8", "replace")).get(
+                "author_url") or ""
+        except Exception:
+            author = ""
+        m = re.search(r"/channel/(UC[\w-]{20,})", author)
+        if m:
+            return m.group(1)
+        if "/@" in author:
+            return _youtube_channel_id(author)
+    return _youtube_channel_id(video_url)
+
+
+def parse_source_link(raw):
+    """链接 -> dict(type,target,name)。失败抛 LinkParseError。"""
+    url = _norm_url(raw)
+    p = urllib.parse.urlparse(url)
+    host = (p.hostname or "").lower()
+    path = urllib.parse.unquote(p.path or "/")
+    segs = [s for s in path.split("/") if s]
+
+    if host == "b23.tv":
+        return parse_source_link(_resolve_b23(url))
+
+    if host == "live.bilibili.com":
+        nums = [s for s in segs if s.isdigit()]
+        if nums:
+            return dict(type="bilibili_live", target=nums[0],
+                        name=f"B站直播{nums[0]}")
+        raise LinkParseError("直播链接里没找到房间号，贴 "
+                             "live.bilibili.com/<房间号> 或直接给房间号。")
+    if host == "space.bilibili.com":
+        if segs and segs[0].isdigit():
+            return dict(type="bilibili_dynamic", target=segs[0],
+                        name=f"UP主{segs[0]}")
+        raise LinkParseError("UP主主页链接里没找到UID，贴 "
+                             "space.bilibili.com/<UID>。")
+    if host in ("bilibili.com", "www.bilibili.com", "m.bilibili.com"):
+        m = re.match(r"^/bangumi/play/ss(\d+)", path)
+        if m:
+            return dict(type="bilibili_bangumi", target=m.group(1),
+                        name=f"B站番剧ss{m.group(1)}")
+        if re.match(r"^/bangumi/media/md\d+", path):
+            raise LinkParseError("这是番剧 md 媒体页，转换不了 season_id，"
+                                 "贴播放页链接 bilibili.com/bangumi/"
+                                 "play/ss<id> 试试。")
+        if re.match(r"^/bangumi/play/ep\d+", path):
+            raise LinkParseError("这是单集 ep 链接，解析不了 season_id，"
+                                 "贴番剧播放页 bilibili.com/bangumi/"
+                                 "play/ss<id> 试试。")
+        m = re.match(r"^/video/(BV[\w]+)", path)
+        if m:
+            mid, uname = _bili_video_owner(bvid=m.group(1))
+            return dict(type="bilibili_dynamic", target=mid,
+                        name=uname or f"UP主{mid}")
+        m = re.match(r"^/video/av(\d+)", path)
+        if m:
+            mid, uname = _bili_video_owner(aid=m.group(1))
+            return dict(type="bilibili_dynamic", target=mid,
+                        name=uname or f"UP主{mid}")
+        raise LinkParseError("这个B站链接认不出是直播/番剧/UP主，"
+                             "贴直播间、番剧ss播放页或UP主主页链接。")
+    if host == "t.bilibili.com":
+        raise LinkParseError("动态链接解析不了UP主UID，贴 "
+                             "space.bilibili.com/<UID> 主页链接。")
+    if host in ("github.com", "www.github.com"):
+        if (len(segs) >= 2 and segs[0].lower() not in _GITHUB_RESERVED
+                and re.fullmatch(r"[\w.-]+", segs[0])
+                and re.fullmatch(r"[\w.-]+", segs[1])):
+            repo = segs[1][:-4] if segs[1].endswith(".git") else segs[1]
+            return dict(type="github_releases",
+                        target=f"{segs[0]}/{repo}", name=repo)
+        raise LinkParseError("GitHub 链接要长这样：github.com/<owner>/<repo>"
+                             "（带 /releases 等子路径也行）。")
+    if host in _YT_HOSTS:
+        m = re.match(r"^/channel/(UC[\w-]{20,})", path)
+        if m:
+            return dict(type="youtube", target=m.group(1),
+                        name=f"YouTube{m.group(1)[:10]}")
+        m = re.match(r"^/@([\w.-]+)", path)
+        if m:
+            cid = _youtube_channel_id(url)
+            return dict(type="youtube", target=cid, name=m.group(1))
+        if host == "youtu.be" and segs:
+            cid = _youtube_from_video(url)
+            return dict(type="youtube", target=cid,
+                        name=f"YouTube{cid[:10]}")
+        if path.startswith("/watch") or path.startswith("/shorts/") \
+                or path.startswith("/live/"):
+            cid = _youtube_from_video(url)
+            return dict(type="youtube", target=cid,
+                        name=f"YouTube{cid[:10]}")
+        raise LinkParseError("YouTube 链接贴频道页 youtube.com/channel/UC… "
+                             "或 /@handle，视频链接也尽量解析。")
+    if host == "store.steampowered.com":
+        m = re.match(r"^/app/(\d+)", path)
+        if m:
+            name = segs[2] if len(segs) > 2 else f"Steam{m.group(1)}"
+            return dict(type="steam_news", target=m.group(1),
+                        name=name.replace("_", "")[:40])
+        raise LinkParseError("Steam 链接贴商店页 "
+                             "store.steampowered.com/app/<appid>。")
+    if host in ("nicovideo.jp", "www.nicovideo.jp"):
+        m = re.match(r"^/user/(\d+)", path)
+        if m:
+            return dict(type="niconico_rss", target=m.group(1),
+                        name=f"niconico{m.group(1)}")
+        m = re.match(r"^/mylist/(\d+)", path)
+        if m:
+            return dict(type="niconico_rss", target=f"mylist:{m.group(1)}",
+                        name=f"niconico列表{m.group(1)}")
+        m = re.match(r"^/tag/(.+)", path)
+        if m:
+            tag = urllib.parse.unquote(m.group(1))
+            return dict(type="niconico_rss", target=f"tag:{tag}",
+                        name=f"niconico#{tag}"[:40])
+        raise LinkParseError("niconico 链接贴用户页 nicovideo.jp/user/<id> "
+                             "或 mylist/<id>。")
+    if host == "note.com":
+        if segs and re.fullmatch(r"[\w-]+", segs[0]) and segs[0] not in (
+                "search", "hashtag", "info", "login", "signup"):
+            return dict(type="note", target=segs[0], name=segs[0])
+        raise LinkParseError("note 链接贴作者页 note.com/<handle>。")
+    if host == "bsky.app":
+        m = re.match(r"^/profile/([\w.-]+)", path)
+        if m:
+            return dict(type="bluesky", target=m.group(1), name=m.group(1))
+        raise LinkParseError("Bluesky 链接贴个人页 bsky.app/profile/<handle>。")
+    if host in ("twitch.tv", "www.twitch.tv"):
+        if segs and re.fullmatch(r"[\w]+", segs[0]):
+            return dict(type="twitch", target=segs[0].lower(),
+                        name=segs[0])
+        raise LinkParseError("Twitch 链接贴频道页 twitch.tv/<login>。")
+    if host in ("weibo.com", "www.weibo.com", "m.weibo.cn"):
+        m = re.match(r"^/u/(\d+)", path)
+        if m:
+            return dict(type="weibo_lowfreq", target=m.group(1),
+                        name=f"微博{m.group(1)}")
+        raise LinkParseError("微博链接贴 weibo.com/u/<UID>，或直接给UID。")
+    if segs and segs[0].startswith("@"):
+        m = re.fullmatch(r"@([\w.-]+)(?:@([\w.-]+))?", segs[0])
+        if m:
+            user, remote = m.groups()
+            inst = remote or host
+            stype = "misskey" if host in _MISSKEY_HOSTS else "mastodon"
+            return dict(type=stype, target=f"{user}@{inst}", name=user)
+    if host in _MISSKEY_HOSTS and segs and re.fullmatch(r"[\w.-]+", segs[0]):
+        return dict(type="misskey", target=f"{segs[0]}@{host}",
+                    name=segs[0])
+    low = path.lower()
+    if (low.endswith((".xml", ".rss", ".atom", ".rdf"))
+            or "/feed" in low or "rss" in low or "atom" in low):
+        guard_url(url)
+        return dict(type="rss", target=url, name=host)
+    raise LinkParseError(f"不认识 {host} 这个链接。" + _LINK_USAGE)
+
+
+def cmd_add(ctx, arg):
+    if not is_admin(ctx):
+        return ok("加源" + admin_hint(ctx) + "（白名单防刷屏），群友可以开关已批准的源，想订谁 @锐喵 说一声。")
+    parts = (arg or "").strip().split()
+    usage = ("用法：/订阅 <链接> [名字] [acg/wos/all]（贴页面链接自动识别，「加源」可省略）\n"
+             "或 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]\n"
+             f"类型：{'、'.join(SOURCE_TYPES)}\n" + _LINK_USAGE)
+    if not parts:
+        return ok(usage)
+    groups = None
+    if parts[-1] in ("acg", "wos", "all") and len(parts) > 1:
+        groups = [parts[-1]]
+        parts = parts[:-1]
+    stype = name = target = None
+    link_tok = None
+    alias = None
+    if _is_url_token(parts[0]):
+        link_tok = parts[0]
+        if len(parts) > 1:
+            alias = parts[1][:20]
+    elif len(parts) >= 2 and _is_url_token(parts[1]) \
+            and parts[0] not in SOURCE_TYPES:
+        # /订阅 <新名> <链接>：新名作备注，原名取链接解析名
+        alias, link_tok = parts[0][:20], parts[1]
+    if link_tok:
+        try:
+            parsed = parse_source_link(link_tok)
+        except LinkParseError as e:
+            return ok(f"链接没解析成：{e}")
+        stype, target = parsed["type"], parsed["target"]
+        name = parsed["name"].replace(" ", "")[:40]
+    else:
+        if len(parts) < 3:
+            return ok(usage)
+        stype, name, target = parts[0], parts[1], parts[2]
+        if stype not in SOURCE_TYPES:
+            return ok(f"没有「{stype}」这种源类型，可选：{'、'.join(SOURCE_TYPES)}")
+        if _is_url_token(target):
+            try:
+                parsed = parse_source_link(target)
+            except LinkParseError as e:
+                return ok(f"链接没解析成：{e}")
+            if parsed["type"] != stype:
+                return ok(f"这个链接解析出来是「{SOURCE_TYPES[parsed['type']]['label']}」"
+                          f"（目标 {parsed['target']}），和你写的类型 {stype} 对不上。"
+                          "直接 /订阅 加源 <链接> 自动识别就行。")
+            target = parsed["target"]
+    spec = SOURCE_TYPES[stype]
+
+    def work(st):
+        sid = f"{stype}-" + hashlib.sha1(
+            f"{stype}|{target}".encode()).hexdigest()[:10]
+        if sid in st["sources"]:
+            src = st["sources"][sid]
+            if alias and alias != src.get("alias"):
+                for other in st["sources"].values():
+                    if other["id"] != sid and alias in (other["name"], str(other.get("alias") or "").strip()):
+                        return ok(f"备注名「{alias}」和另一个源撞了，换一个。")
+                src["alias"] = alias
+                return ok(f"源已在白名单「{src['name']}」，已备注为「{alias}」，不重复添加。推送会写「🔔 {alias} 更新了」。")
+            return ok(f"这个源已经在白名单里了：{display_name(src)}")
+        st["sources"][sid] = {
+            "id": sid, "name": name[:40], "type": stype, "target": target,
+            "groups": groups or spec["groups"],
+            "added_by": str(ctx.get("uid") or ""),
+            "created": int(time.time()),
+            **({"alias": alias} if alias else {})}
+        grey = source_grey_reason(st, st["sources"][sid])
+        note = f"（当前标灰：{grey}）" if grey else ""
+        disp = f"{alias}（{name}）" if alias else name
+        return ok(f"已加白名单源「{disp}」（{spec['label']}，目标 {target}）"
+                  f"{note}。群里 /订阅 开 {alias or name} 就开始推。")
+    return with_state(work)
+
+
+def cmd_del(ctx, arg):
+    if not is_admin(ctx):
+        return ok("删源" + admin_hint(ctx) + "不想看某个源用 /订阅 关 <名字> 就行。")
+
+    def work(st):
+        src = find_source(st, ctx, arg)
+        if not src:
+            return ok(f"没找到叫「{(arg or '').strip()}」的源。")
+        st["sources"].pop(src["id"], None)
+        st["seen"].pop(src["id"], None)
+        st["health"].pop(src["id"], None)
+        for g in st["groups"].values():
+            (g.get("subs") or {}).pop(src["id"], None)
+        return ok(f"已删除源「{display_name(src)}」，各群订阅一并清掉。")
+    return with_state(work)
+
+
+def cmd_rename(ctx, arg):
+    """改备注：/订阅 <新名> <源名>（管理员/主人）；新名写「清除」取消。
+    与加源共用一种格式：第二段是链接就加源并备注，是已有源名就改备注。
+    推送标题与列表用备注名，开关源时原名/备注名都能找。"""
+    lang = lang_of(ctx)
+    ja = lang == "ja"
+    if not is_admin(ctx):
+        return ok("名前付けは管理者のみです。" if ja
+                  else "改备注" + admin_hint(ctx))
+    parts = (arg or "").strip().split()
+    usage = ("/購読 <新しい名前> <源名またはリンク>（順不同、「クリア <源名>」で解除）"
+             if ja else
+             "用法：/订阅 <新名> <源名或链接>（不分前后，如 /订阅 叶萝莉 Unlucky-Launcher；"
+             "取消备注：/订阅 清除 <源名>）")
+    if len(parts) < 2:
+        return ok(usage)
+    alias, name = parts[0][:20], " ".join(parts[1:]).strip()
+
+    def work(st):
+        src = find_source(st, ctx, name)
+        if not src:
+            return ok(f"「{name}」という源が見つかりません。/購読 リスト で確認を。"
+                      if ja else
+                      f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+        if alias in ("清除", "删除", "无", "クリア", "clear", "none"):
+            src.pop("alias", None)
+            return ok(f"「{src['name']}」のあだ名を解除しました。" if ja
+                      else f"已清除「{src['name']}」的备注，之后用原名。")
+        # 备注名不能和别的源原名/备注名撞车，免得开关时找错源
+        for other in st["sources"].values():
+            if other["id"] == src["id"]:
+                continue
+            if alias in (other["name"],
+                         str(other.get("alias") or "").strip()):
+                return ok(f"「{alias}」は別の源と重なります。別の名前にして。"
+                          if ja else
+                          f"备注名「{alias}」和另一个源撞了，换一个。")
+        src["alias"] = alias
+        return ok(f"「{src['name']}」のあだ名を「{alias}」にしました。"
+                  "通知は「🔔 " + alias + " 更新されました」で出ます。" if ja
+                  else f"已把「{src['name']}」备注为「{alias}」，"
+                       f"推送会写「🔔 {alias} 更新了」，列表也显示备注名。")
+    return with_state(work)
+
+
+def cmd_status(ctx, arg):
+    def work(st):
+        gk, g = group_state(st, ctx)
+        tz, tzname = group_tz(ctx, g)
+        now = datetime.now(tz)
+        q0, q1 = g.get("quiet", [23, 8])
+        quiet = (now.hour >= q0 or now.hour < q1) if q0 > q1 else (q0 <= now.hour < q1 if q0 != q1 else False)
+        lines = [f"🔔 订阅状态（{tzname} {now:%H:%M}，夜间静默 "
+                 f"{q0}:00–{q1}:00{'，现在静默中' if quiet else ''}）"]
+        for src, grey in visible_sources(ctx, st):
+            sub = g["subs"].get(src["id"]) or {}
+            h = st["health"].get(src["id"]) or {}
+            health = {"ok": "源正常", "grey": "源降级",
+                      "down": "源挂了"}.get(h.get("status"), "未检查")
+            lines.append(f"· {display_name(src)}：{'已订' if sub.get('on') else '未订'}"
+                         f"｜{health}" + (f"（{grey}）" if grey else ""))
+        digest_n = len(g.get("digest") or [])
+        if digest_n:
+            lines.append(f"静默摘要攒了 {digest_n} 条，早上合并发。")
+        return ok("\n".join(lines))
+    return with_state(work)
+
+
+# ---------------------------------------------------------------- Steam/Pixiv
+def cmd_steam(ctx, arg):
+    parts = (arg or "").strip().split()
+    head = parts[0] if parts else "状态"
+    uid = str(ctx.get("uid") or "")
+
+    def work(st):
+        bind = st["steam_binds"].get(uid)
+        if head in ("绑定", "bind"):
+            sid = parts[1] if len(parts) > 1 else ""
+            if not re.fullmatch(r"7656\d{13}", sid):
+                return ok("用法：/Steam状态 绑定 <17位SteamID64>（自愿绑定，"
+                          "只存ID不存密码；个人资料设为公开才能查状态）")
+            st["steam_binds"][uid] = {"steamid": sid, "public": False,
+                                      "name": ctx.get("name") or ""}
+            note = ("" if os.environ.get("STEAM_API_KEY")
+                    else "（Steam API key未配，先记下ID，配好key后能查状态）")
+            return ok(f"已绑定 SteamID {sid}。默认不公开播报，"
+                      f"/Steam状态 公开 后群里才看得到。{note}")
+        if head in ("解绑", "unbind"):
+            st["steam_binds"].pop(uid, None)
+            return ok("已解绑 Steam，记录删掉了。")
+        if head in ("公开", "public", "隐藏", "private"):
+            if not bind:
+                return ok("还没绑定，先 /Steam状态 绑定 <17位SteamID64>。")
+            bind["public"] = head in ("公开", "public")
+            return ok("已设为公开播报。" if bind["public"]
+                      else "已设为不公开，只自己查。")
+        if not bind:
+            return ok("还没绑定 Steam。/Steam状态 绑定 <17位SteamID64> 自愿绑定，"
+                      "不绑不查、不播报。")
+        if not os.environ.get("STEAM_API_KEY"):
+            return ok(f"你绑的 SteamID 是 {bind['steamid']}"
+                      f"（{'公开' if bind.get('public') else '不公开'}）。"
+                      "Steam API key未配，暂时查不到在线状态（降级明说）。")
+        try:
+            data = http_json("https://api.steampowered.com/ISteamUser/"
+                             "GetPlayerSummaries/v0002/?key="
+                             + os.environ["STEAM_API_KEY"]
+                             + f"&steamids={bind['steamid']}")
+            players = ((data.get("response") or {}).get("players")) or []
+        except FetchError as e:
+            return ok(f"Steam状态没查成（{e}），稍后再试。")
+        if not players:
+            return ok("Steam那边查不到这个ID（资料可能不公开）。")
+        p = players[0]
+        state_label = {0: "离线", 1: "在线", 2: "忙碌", 3: "离开",
+                       4: "打盹", 5: "想交易", 6: "想玩游戏"}.get(
+                           p.get("personastate"), "未知")
+        game = p.get("gameextrainfo")
+        return ok(f"🎮 {p.get('personaname', 'Steam玩家')}：{state_label}"
+                  + (f"，正在玩 {game}" if game else ""))
+    return with_state(work)
+
+
+def pixiv_filter(items):
+    """过滤露骨：标签黑名单 + x_restrict>0 全拦。"""
+    kept = []
+    for it in items:
+        tags = {str(t).lower() for t in it.get("tags") or []}
+        if tags & EXPLICIT_TAGS or (it.get("x_restrict") or 0) > 0:
+            continue
+        kept.append(it)
+    return kept
+
+
+def gallery_fallback(keyword):
+    try:
+        idx = json.load(open(GALLERY_INDEX, encoding="utf-8"))
+    except Exception:
+        return None
+    chars = {}
+    for entry in (idx.get("hashes") or {}).values():
+        chars.setdefault(entry.get("char") or "", []).append(entry)
+    kw = (keyword or "").strip()
+    hit = None
+    for char, entries in chars.items():
+        if kw and kw in char:
+            hit = (char, entries[0])
+            break
+    if not hit and chars:
+        char = sorted(chars)[int(time.time()) % len(chars)]
+        hit = (char, chars[char][0])
+    if not hit:
+        return None
+    path = os.path.join(GALLERY_DIR, hit[1].get("path") or "")
+    return (hit[0], path if os.path.isfile(path) else None)
+
+
+def cmd_pixiv(ctx, arg):
+    kw = (arg or "").strip()
+    if not kw:
+        return ok("用法：/Pixiv <关键词>（只查全年龄，露骨标签过滤；"
+                  "非官方接口不可用时回退本地图库）")
+    if any(t in kw.lower() for t in EXPLICIT_TAGS):
+        return ok("这个关键词带露骨标签，不查。换个全年龄关键词吧。")
+    # 非官方 App API 需 refresh_token 换 access_token，属凭证托管，
+    # 本模块不做：如实降级回退本地已净化图库（见 overseas 清单 Pixiv 条）。
+    reason = ("Pixiv凭证未配" if not os.environ.get("PIXIV_REFRESH_TOKEN")
+              else "Pixiv非官方接口不走凭证托管")
+    fb = gallery_fallback(kw)
+    if fb and fb[1]:
+        return ok(f"（降级：{reason}，回退本地图库）给你一张「{fb[0]}」的图，"
+                  "图库已做全年龄净化。", image_path=fb[1])
+    return ok(f"（降级：{reason}）本地图库里也没找到「{kw}」，换个角色名试试。")
+
+
+# ---------------------------------------------------------------- 入口
+SUB_ACTIONS = {
+    "列表": "list", "一覧": "list", "list": "list", "清單": "list",
+    "清单": "list", "": "list",
+    "开": "on", "オン": "on", "on": "on", "開": "on", "开启": "on",
+    "关": "off", "オフ": "off", "off": "off", "關": "off", "关闭": "off",
+    "加源": "add", "追加": "add", "add": "add", "添加": "add",
+    "删源": "del", "削除": "del", "del": "del", "删除": "del",
+    "状态": "status", "状態": "status", "status": "status", "狀態": "status",
+    "可加": "addable", "可加源": "addable", "追加可能": "addable",
+    "タイプ": "addable", "addable": "addable", "types": "addable",
+    "可加類型": "addable",
+}
+
+# 旧的「/订阅 备注 <源名> <新名>」已去掉，只留 /订阅 <新名> <源名或链接>；
+# 旧写法不再执行，只回新用法，免得把「备注」误当新名改掉源。
+OLD_RENAME_HEADS = {"备注", "外号", "備註", "外號", "あだ名", "alias",
+                    "昵称", "别名", "暱稱", "別名", "ニックネーム", "nickname"}
+
+
+def cmd_subs(ctx, arg):
+    parts = (arg or "").strip().split(None, 1)
+    head = parts[0] if parts else ""
+    rest = parts[1] if len(parts) > 1 else ""
+    if head in OLD_RENAME_HEADS:
+        return ok("/購読 <新しい名前> <源名またはリンク> の形でどうぞ（順不同、"
+                  "例：/購読 叶萝莉 Unlucky-Launcher）。"
+                  if lang_of(ctx) == "ja" else
+                  "改备注直接 /订阅 <新名> <源名或链接> 就行（不分前后，"
+                  "如 /订阅 叶萝莉 Unlucky-Launcher）。")
+    action = SUB_ACTIONS.get(head)
+    if action is None and head and (_is_url_token(head) or (rest and _is_url_token(rest.split()[0]))):
+        # /订阅 <链接> [新名] 或 /订阅 <新名> <链接>：加源（并备注）
+        return cmd_add(ctx, arg)
+    if action is None and head and rest:
+        # 改备注不分前后：/订阅 <新名> <源名> 或 /订阅 <源名> <新名>；
+        # 两段都不是已有源就按旧习惯回列表，不误报改备注。
+        st = load_state()
+        seed_sources(st)
+        if find_source(st, ctx, rest):
+            return cmd_rename(ctx, arg)
+        if (len(rest.split()) == 1 and rest not in SUB_ACTIONS
+                and rest not in OLD_RENAME_HEADS
+                and find_source(st, ctx, head)):
+            return cmd_rename(ctx, f"{rest} {head}")
+    if action is None:
+        return cmd_list(ctx, arg)
+    return {"list": cmd_list, "status": cmd_status, "add": cmd_add,
+            "addable": cmd_addable,
+            "del": cmd_del,
+            "on": lambda c, a: _toggle(c, a, True),
+            "off": lambda c, a: _toggle(c, a, False)}[action](ctx, rest)
+
+
+COMMANDS = {
+    "subs": cmd_subs, "subs_list": cmd_list, "subs_status": cmd_status,
+    "subs_add": cmd_add, "subs_del": cmd_del,
+    "subs_on": lambda c, a: _toggle(c, a, True),
+    "subs_off": lambda c, a: _toggle(c, a, False),
+    "steam": cmd_steam, "pixiv": cmd_pixiv,
+}
+
+
+def parse_ctx(raw):
+    try:
+        ctx = json.loads(raw) if raw else {}
+    except Exception:
+        emit({"ok": False, "error": "--ctx 不是合法 JSON"})
+    if not isinstance(ctx, dict):
+        emit({"ok": False, "error": "--ctx 必须是 JSON 对象"})
+    ctx.setdefault("platform", "qq")
+    ctx.setdefault("group_kind", "unknown")
+    ctx.setdefault("uid", "")
+    ctx.setdefault("name", "群友")
+    return ctx
+
+
+def main():
+    p = argparse.ArgumentParser(description="统一订阅中心 batch2")
+    p.add_argument("cmd", nargs="?", default="subs")
+    p.add_argument("--ctx", default="{}")
+    p.add_argument("--arg", default="")
+    a, _ = p.parse_known_args()
+    if a.cmd not in COMMANDS:
+        emit({"ok": False, "unknown": True,
+              "error": f"未知子命令 {a.cmd}，可用：{', '.join(COMMANDS)}"})
+    ctx = parse_ctx(a.ctx)
+    try:
+        emit(COMMANDS[a.cmd](ctx, a.arg or ""))
+    except Exception as e:
+        emit({"ok": False,
+              "error": f"订阅模块出错（{type(e).__name__}），稍后再试。"})
+
+
+if __name__ == "__main__":
+    main()

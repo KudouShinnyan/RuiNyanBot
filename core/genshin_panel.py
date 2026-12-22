@@ -14,7 +14,7 @@ Output: one JSON object {ok, text, image_path?, characters?} or {ok:false,error}
 import json, os, sys, time, urllib.request, urllib.error
 from collections import Counter
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root; data/ lives there
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 CACHE = os.path.join(BASE, "data", "genshin")
 os.makedirs(CACHE, exist_ok=True)
 UA = {"User-Agent": "RuiMiaoQQBot/1.0 (personal QQ bot; genshin panel lookup)"}

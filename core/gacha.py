@@ -158,6 +158,7 @@ def cmd_sim(args):
     lock = None
     state = {}
     if args.uid:
+        os.makedirs(os.path.dirname(STATE_F), exist_ok=True)
         lock = open(STATE_F + ".lock", "a+")
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
