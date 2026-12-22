@@ -527,7 +527,7 @@
    "dc"
   ],
   "reserved": false,
-  "subcategory": "互动整活"
+  "subcategory": "闷砖"
  },
  {
   "cmd": "抽闷砖",
@@ -552,7 +552,7 @@
   "reserved": false,
   "tw": "抽悶磚",
   "needs": "mute",
-  "subcategory": "互动整活"
+  "subcategory": "闷砖"
  },
  {
   "cmd": "敲闷砖",
@@ -577,7 +577,7 @@
   "reserved": false,
   "tw": "敲悶磚",
   "needs": "mute",
-  "subcategory": "互动整活",
+  "subcategory": "闷砖",
   "example_ja": "/レンガ投げ @メンバー"
  },
  {
@@ -603,7 +603,7 @@
   "reserved": false,
   "tw": "抽萌磚",
   "needs": "mute",
-  "subcategory": "互动整活"
+  "subcategory": "闷砖"
  },
  {
   "cmd": "敲萌砖",
@@ -628,7 +628,7 @@
   "reserved": false,
   "tw": "敲萌磚",
   "needs": "mute",
-  "subcategory": "互动整活",
+  "subcategory": "闷砖",
   "example_ja": "/萌えレンガ投げ @メンバー"
  },
  {
@@ -722,7 +722,7 @@
   "reserved": false,
   "tw": "我要自閉",
   "needs": "mute",
-  "subcategory": "互动整活"
+  "subcategory": "互动关系"
  },
  {
   "cmd": "猜拳",
@@ -957,7 +957,7 @@
   ],
   "reserved": false,
   "tw": "二選一",
-  "subcategory": "互动整活"
+  "subcategory": "互动关系"
  },
  {
   "cmd": "呆毛比拼",
@@ -979,7 +979,7 @@
   ],
   "reserved": false,
   "tw": "",
-  "subcategory": "互动整活",
+  "subcategory": "呆毛",
   "example_ja": "/アホ毛勝負 @メンバー"
  },
  {
@@ -1002,7 +1002,7 @@
   ],
   "reserved": false,
   "tw": "比劃",
-  "subcategory": "互动整活",
+  "subcategory": "呆毛",
   "example_ja": "/勝負 @メンバー"
  },
  {
@@ -1048,7 +1048,7 @@
   ],
   "reserved": false,
   "tw": "拔呆毛",
-  "subcategory": "互动整活",
+  "subcategory": "呆毛",
   "example_ja": "/アホ毛抜き @メンバー"
  },
  {
@@ -1071,7 +1071,7 @@
   ],
   "reserved": false,
   "tw": "呆毛排行",
-  "subcategory": "互动整活"
+  "subcategory": "呆毛"
  },
  {
   "cmd": "护理液",
@@ -1093,7 +1093,7 @@
   ],
   "reserved": false,
   "tw": "護理液",
-  "subcategory": "互动整活"
+  "subcategory": "呆毛"
  },
  {
   "cmd": "定型",
@@ -1115,7 +1115,7 @@
   ],
   "reserved": false,
   "tw": "定型",
-  "subcategory": "互动整活"
+  "subcategory": "呆毛"
  },
  {
   "cmd": "修剪",
@@ -1137,7 +1137,7 @@
   ],
   "reserved": false,
   "tw": "修剪",
-  "subcategory": "互动整活"
+  "subcategory": "呆毛"
  },
  {
   "cmd": "梳理",
@@ -1159,7 +1159,7 @@
   ],
   "reserved": false,
   "tw": "梳理",
-  "subcategory": "互动整活"
+  "subcategory": "呆毛"
  },
  {
   "cmd": "摸呆毛",
@@ -1181,7 +1181,7 @@
   ],
   "reserved": false,
   "tw": "摸呆毛",
-  "subcategory": "互动整活"
+  "subcategory": "呆毛"
  },
  {
   "cmd": "粘回去",
@@ -1203,7 +1203,7 @@
   ],
   "reserved": false,
   "tw": "黏回去",
-  "subcategory": "互动整活"
+  "subcategory": "呆毛"
  },
  {
   "cmd": "代码",
@@ -1232,7 +1232,7 @@
   "aliases": [],
   "ja": "ジョーク",
   "en": "joke",
-  "category": "整活",
+  "category": "创作",
   "desc": "讲个笑话",
   "desc_ja": "ジョークを言う",
   "desc_en": "Tell a joke",
@@ -1247,14 +1247,14 @@
   ],
   "reserved": false,
   "tw": "笑話",
-  "subcategory": "文案创作"
+  "subcategory": "文案"
  },
  {
   "cmd": "毒鸡汤",
   "aliases": [],
   "ja": "毒スープ",
   "en": "toxicsoup",
-  "category": "整活",
+  "category": "创作",
   "desc": "来一碗毒鸡汤",
   "desc_ja": "毒舌スープ",
   "desc_en": "Toxic motivational quote",
@@ -1269,14 +1269,14 @@
   ],
   "reserved": false,
   "tw": "毒雞湯",
-  "subcategory": "文案创作"
+  "subcategory": "文案"
  },
  {
   "cmd": "彩虹屁",
   "aliases": [],
   "ja": "褒めて",
   "en": "praise",
-  "category": "整活",
+  "category": "创作",
   "desc": "夸夸你",
   "desc_ja": "褒めまくる",
   "desc_en": "Compliment me",
@@ -1291,7 +1291,7 @@
   ],
   "reserved": false,
   "tw": "彩虹屁",
-  "subcategory": "文案创作"
+  "subcategory": "文案"
  },
  {
   "cmd": "人品",
@@ -1320,7 +1320,7 @@
   "aliases": [],
   "ja": "折句",
   "en": "acrostic",
-  "category": "整活",
+  "category": "创作",
   "desc": "按关键词作藏头诗",
   "desc_ja": "折句を作る",
   "desc_en": "Acrostic poem",
@@ -1335,7 +1335,7 @@
   ],
   "reserved": false,
   "tw": "藏頭詩",
-  "subcategory": "文案创作",
+  "subcategory": "文案",
   "example_ja": "/折句 さくらさく"
  },
  {
@@ -1388,7 +1388,7 @@
   "aliases": [],
   "ja": "チェル語",
   "en": "cheru",
-  "category": "整活",
+  "category": "创作",
   "desc": "切噜语翻译整活",
   "desc_ja": "チェル語翻訳",
   "desc_en": "Cheru language translator",
@@ -1403,7 +1403,7 @@
   ],
   "reserved": false,
   "tw": "",
-  "subcategory": "文案创作",
+  "subcategory": "文案",
   "example_ja": "/チェル語 こんにちは"
  },
  {
@@ -1519,7 +1519,7 @@
   "aliases": [],
   "ja": "詩",
   "en": "poem",
-  "category": "整活",
+  "category": "创作",
   "desc": "按主题作诗",
   "desc_ja": "詩を作る",
   "desc_en": "Write a poem",
@@ -1534,7 +1534,7 @@
   ],
   "reserved": false,
   "tw": "作詩",
-  "subcategory": "文案创作",
+  "subcategory": "文案",
   "example_ja": "/詩 春"
  },
  {
@@ -1546,8 +1546,8 @@
   "ja": "歌う",
   "en": "sing",
   "tw": "唱歌",
-  "category": "整活",
-  "subcategory": "文案创作",
+  "category": "创作",
+  "subcategory": "音乐语音",
   "desc": "本地音源点歌（换音源/风格、可带伴奏，点已有歌曲用原旋律；工程/MIDI按需发，中日跨语种工程可导出）",
   "desc_ja": "ローカル音源でリクエスト（音源/スタイル/伴奏指定可、既存曲は原曲メロディ；プロジェクト/MIDI希望時、中日クロス言語プロジェクト出力可）",
   "desc_en": "Request a song with local voicebank (voice/style/accompaniment; known songs with original melody; project/MIDI on request, zh-ja cross-language export)",
@@ -1575,8 +1575,8 @@
   "en": "arrange",
   "tw": "編曲",
   "icon": "🎹",
-  "category": "整活",
-  "subcategory": "文案创作",
+  "category": "创作",
+  "subcategory": "音乐语音",
   "desc": "现编纯音乐（可选风格/主音色，渲染好发语音，MIDI按需发；也能给唱歌配伴奏）",
   "desc_ja": "インスト曲を作るよ（スタイル/音色指定可、ボイスで送信、MIDI希望時；歌の伴奏も可）",
   "desc_en": "Compose instrumental music (style/lead, voice + MIDI on request; can accompany singing)",
@@ -1602,8 +1602,8 @@
   "en": "singarrange",
   "tw": "唱歌編曲",
   "icon": "🎤",
-  "category": "整活",
-  "subcategory": "文案创作",
+  "category": "创作",
+  "subcategory": "音乐语音",
   "desc": "唱歌编曲子菜单（无参看唱歌/编曲/带伴奏/换音源/风格/工程导出/跨语种映射，带参直接转发）",
   "desc_ja": "歌と編曲サブメニュー（伴奏/音源/スタイル/プロジェクト出力/クロス言語、引数付きはそのまま実行）",
   "desc_en": "Sing & arrange submenu (accompaniment/voicebank/styles/export/cross-language; args forwarded)",
@@ -1630,8 +1630,8 @@
   "ja": "画像生成",
   "en": "image-gen",
   "tw": "生圖",
-  "category": "整活",
-  "subcategory": "文案创作",
+  "category": "创作",
+  "subcategory": "图像视频",
   "desc": "按描述生成图片（可带参考图；无参看子菜单，慢一点好了另发；斜杠模板快、@自由发挥更对梗；限额见生成设置）",
   "desc_ja": "説明から画像生成（参考画像可・引数なしでサブメニュー・少し待ってね）",
   "desc_en": "Generate an image from a description (reference image optional; no args = submenu)",
@@ -1656,8 +1656,8 @@
   "ja": "動画生成",
   "en": "video",
   "tw": "生視頻",
-  "category": "整活",
-  "subcategory": "文案创作",
+  "category": "创作",
+  "subcategory": "图像视频",
   "desc": "按描述生成短视频（可带源图；无参看子菜单，慢一点好了另发；斜杠模板快、@自由发挥更对梗；限额见生成设置）",
   "desc_ja": "説明から短い動画生成（元画像可・引数なしでサブメニュー・少し待ってね）",
   "desc_en": "Generate a short video from a description (source image optional; no args = submenu)",
@@ -1679,8 +1679,8 @@
   "ja": "生成設定",
   "en": "generation-settings",
   "tw": "生成設定",
-  "category": "整活",
-  "subcategory": "文案创作",
+  "category": "创作",
+  "subcategory": "音乐语音",
   "desc": "唱歌/生视频/生图的限制开关（指定的人私聊）",
   "desc_ja": "歌/動画/画像生成の制限設定（指定の人のみ）",
   "desc_en": "Singing/video/image generation limits (designated people, DM)",
@@ -1706,8 +1706,8 @@
   "ja": "音声で答えて",
   "en": "voice",
   "tw": "語音回",
-  "category": "整活",
-  "subcategory": "文案创作",
+  "category": "创作",
+  "subcategory": "音乐语音",
   "desc": "问我问题，语音回复你",
   "desc_ja": "質問にボイスで答えるよ",
   "desc_en": "Ask me, I'll answer by voice",
@@ -1735,8 +1735,8 @@
   "ja": "読み上げ",
   "en": "say",
   "tw": "說",
-  "category": "整活",
-  "subcategory": "文案创作",
+  "category": "创作",
+  "subcategory": "音乐语音",
   "desc": "原样朗读你给的文字",
   "desc_ja": "くれた文章をそのまま読み上げるよ",
   "desc_en": "Read your text aloud verbatim",
@@ -1958,7 +1958,7 @@
   ],
   "reserved": false,
   "tw": "學我",
-  "subcategory": "互动整活",
+  "subcategory": "互动关系",
   "example_ja": "/私を真似て オン"
  },
  {
@@ -1983,7 +1983,7 @@
   ],
   "reserved": false,
   "tw": "模仿",
-  "subcategory": "互动整活",
+  "subcategory": "互动关系",
   "example_ja": "/真似 @メンバー"
  },
  {
@@ -2006,7 +2006,7 @@
   ],
   "reserved": false,
   "tw": "群風格",
-  "subcategory": "互动整活",
+  "subcategory": "互动关系",
   "example_ja": "/グループスタイル 状態"
  },
  {
@@ -2845,7 +2845,7 @@
   ],
   "reserved": false,
   "tw": "結婚",
-  "subcategory": "互动整活",
+  "subcategory": "互动关系",
   "example_ja": "/結婚 状態"
  },
  {
@@ -2870,7 +2870,7 @@
   ],
   "reserved": false,
   "tw": "好感",
-  "subcategory": "互动整活"
+  "subcategory": "互动关系"
  },
  {
   "cmd": "集章",
@@ -3254,7 +3254,7 @@
   ],
   "ja": "petpet",
   "en": "petpet",
-  "category": "整活",
+  "category": "创作",
   "desc": "头像表情包：摸头/爬/贴贴/看扁等",
   "desc_ja": "アバターGIF生成",
   "desc_en": "Avatar petpet GIF",
@@ -3269,7 +3269,7 @@
   ],
   "reserved": false,
   "tw": "petpet",
-  "subcategory": "图片表情",
+  "subcategory": "图像视频",
   "example_ja": "/petpet なでなで"
  },
  {
@@ -3280,7 +3280,7 @@
   ],
   "ja": "草画像",
   "en": "grass-pic",
-  "category": "整活",
+  "category": "创作",
   "desc": "随机发一张草系梗图",
   "desc_ja": "草系ミーム画像",
   "desc_en": "Random grass meme",
@@ -3295,7 +3295,7 @@
   ],
   "reserved": false,
   "tw": "草圖",
-  "subcategory": "图片表情"
+  "subcategory": "图像视频"
  },
  {
   "cmd": "词云",
@@ -3304,7 +3304,7 @@
   ],
   "ja": "ワードクラウド",
   "en": "wordcloud",
-  "category": "整活",
+  "category": "群功能",
   "desc": "群公开记录生成词云图，可退出统计",
   "desc_ja": "グループのワードクラウド",
   "desc_en": "Group word cloud",
@@ -3318,8 +3318,7 @@
    "dc"
   ],
   "reserved": false,
-  "tw": "詞雲",
-  "subcategory": "图片表情"
+  "tw": "詞雲"
  },
  {
   "cmd": "发言榜",
@@ -3328,7 +3327,7 @@
   ],
   "ja": "発言ランキング",
   "en": "speaker-rank",
-  "category": "整活",
+  "category": "群功能",
   "desc": "群发言量排行图",
   "desc_ja": "発言数ランキング",
   "desc_en": "Speaker ranking",
@@ -3342,8 +3341,7 @@
    "dc"
   ],
   "reserved": false,
-  "tw": "發言榜",
-  "subcategory": "图片表情"
+  "tw": "發言榜"
  },
  {
   "cmd": "拍一拍",
@@ -3368,7 +3366,7 @@
   ],
   "reserved": false,
   "tw": "拍一拍",
-  "subcategory": "互动整活",
+  "subcategory": "互动关系",
   "example_ja": "/ぽんぽん 鋭にゃん"
  },
  {
@@ -4259,7 +4257,7 @@
   "tw": "暗号膠囊",
   "script": "batch3_econ.py",
   "sub": "capsule",
-  "subcategory": "互动整活",
+  "subcategory": "互动关系",
   "example_ja": "/暗号カプセル リスト"
  },
  {
@@ -5457,7 +5455,7 @@
    "dc"
   ],
   "reserved": false,
-  "subcategory": "互动整活",
+  "subcategory": "闷砖",
   "example_ja": "/レンガ送り @メンバー"
  },
  {
@@ -5483,7 +5481,7 @@
    "dc"
   ],
   "reserved": false,
-  "subcategory": "互动整活",
+  "subcategory": "闷砖",
   "example_ja": "/レンガ盗み @メンバー"
  },
  {
@@ -5509,7 +5507,7 @@
    "dc"
   ],
   "reserved": false,
-  "subcategory": "互动整活",
+  "subcategory": "闷砖",
   "example_ja": "/レンガ奪い @メンバー"
  },
  {
@@ -5535,7 +5533,7 @@
    "dc"
   ],
   "reserved": false,
-  "subcategory": "互动整活"
+  "subcategory": "闷砖"
  },
  {
   "cmd": "埋闷砖",
@@ -5560,7 +5558,7 @@
    "dc"
   ],
   "reserved": false,
-  "subcategory": "互动整活"
+  "subcategory": "闷砖"
  },
  {
   "cmd": "我的闷砖",
@@ -5586,7 +5584,7 @@
    "dc"
   ],
   "reserved": false,
-  "subcategory": "互动整活"
+  "subcategory": "闷砖"
  },
  {
   "cmd": "B站订阅",
