@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """原神/星铁自动兑换 + 邮箱 cookie 登记（默认关、自愿登记）。
 
-口径（2026-12-22 项目口径）：
-- cookie 登记三路：邮箱最推荐（群友发到使用者邮箱，本地脚本读信登记、
+口径（2026-12-22 锐锐定）：
+- cookie 登记三路：邮箱最推荐（群友发到主人邮箱，本地脚本读信登记、
   处理后删信）；私信也可以发（正常 QQ 临时会话/好友私信、官方私聊都行，
   带绑定码校验，提示平台可见风险）；群里千万别发（发了作废、提醒撤回
   换新 cookie，不登记）。
@@ -51,8 +51,7 @@ import urllib.parse
 from email.header import decode_header
 from email.message import EmailMessage
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "data")
 CONFIG = os.environ.get("MYS_REDEEM_CONFIG") or os.path.join(
     DATA, "mys_redeem_config.json")
@@ -68,6 +67,9 @@ GAMES = {
 }
 LUNA_SALT = "DlOUwIupfU6YespEUWDJmXtutuXV6owG"
 PENDING = os.path.join(DATA, "mys_signin_pending.json")
+GEETEST_STATE = os.path.join(DATA, "mys_geetest_link.json")
+GEETEST_ADDR = os.path.join(DATA, "mys_geetest_addr.txt")
+GEETEST_TTL = 1800  # 一次性链接 30 分钟过期
 BIND_CODES = os.path.join(DATA, "mys_bind_codes.json")
 GAME_ALIASES = {"原神": "genshin", "genshin": "genshin", "hk4e": "genshin",
                 "星铁": "starrail", "崩坏星穹铁道": "starrail",
@@ -576,7 +578,7 @@ def cmd_status(platform, uid, raw_hash):
 
 def register_help(cfg=None):
     cfg = cfg or config()
-    mail = cfg.get("register_email") or "（登记邮箱未配，问管理员）"
+    mail = cfg.get("register_email") or "（登记邮箱未配，问主人）"
     kw = cfg.get("subject_keyword") or "自动兑换登记"
     return (f"登记办法（邮箱最推荐）：把 cookie 发邮件到 {mail}，"
             f"主题写「{kw} 原神」（或星铁），正文写 UID、QQ昵称、来源群和 cookie；"
@@ -798,8 +800,12 @@ def _captcha_remind(cfg, e, kind):
     if kind == "image":
         text = (f"给 {who} 的签到验证码图片发你登记邮箱了，"
                 "看图把字符回邮件里就能继续签到。")
+    elif kind == "geetest_link":
+        text = (f"给 {who} 的签到遇到滑动/点选验证码，验证链接发你登记邮箱了，"
+                "点开滑一下就行，滑完自动继续签到不用再提交；"
+                "链接一次性、30分钟过期。")
     else:
-        text = (f"给 {who} 的签到遇到滑动/点选验证码，邮件回字符过不了，"
+        text = (f"给 {who} 的签到遇到滑动/点选验证码，验证链接没开起来，"
                 "今天跳过签到；想签的话去米游社手动签一下。")
     with open(WAKE_QUEUE, "a", encoding="utf-8") as f:
         f.write(json.dumps(
@@ -810,6 +816,185 @@ def _captcha_remind(cfg, e, kind):
              "at": int(time.time())}, ensure_ascii=False) + "\n")
     return text
 
+
+
+# ---------- 极验滑动/点选：临时链接页 ----------
+def geetest_page(gt, challenge, token):
+    """嵌极验官方 JS 的临时页；滑完自动回调本地接口，不用再提交。"""
+    cfg = json.dumps({"gt": gt, "challenge": challenge, "token": token})
+    return """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>签到验证</title></head><body style="font-family:sans-serif;text-align:center;padding:40px 16px">
+<h3>米游社签到验证</h3><p id="tip">点下面按钮完成滑动/点选验证，滑完自动继续签到。</p>
+<button id="btn" style="font-size:18px;padding:12px 28px">开始验证</button>
+<script src="https://static.geetest.com/static/tools/gt.js"></script>
+<script>
+var C = __CFG__;
+initGeetest({gt:C.gt, challenge:C.challenge, offline:false, new_captcha:true,
+  product:"bind", width:"100%"}, function(captcha){
+  captcha.onReady(function(){
+    document.getElementById("btn").onclick = function(){ captcha.verify(); };
+  });
+  captcha.onSuccess(function(){
+    var v = captcha.getValidate();
+    document.getElementById("tip").textContent = "验证通过，正在继续签到…";
+    fetch("/c/" + C.token + "/result", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({challenge:v.geetest_challenge,
+        validate:v.geetest_validate, seccode:v.geetest_seccode})})
+    .then(function(r){ return r.text(); })
+    .then(function(t){ document.getElementById("tip").textContent = t; })
+    .catch(function(){ document.getElementById("tip").textContent =
+      "回调失败，稍后看群里/邮箱结果。"; });
+  });
+  captcha.onError(function(){
+    document.getElementById("tip").textContent = "验证组件出错，刷新页面再试。";
+  });
+});
+</script></body></html>""".replace("__CFG__", cfg)
+
+
+def parse_geetest_result(body):
+    """回调解析：只认 challenge/validate/seccode 三件套齐全。"""
+    try:
+        d = json.loads(body or "{}")
+    except Exception:
+        return None
+    out = {k: str(d.get(k) or "") for k in ("challenge", "validate", "seccode")}
+    return out if all(out.values()) else None
+
+
+def geetest_link_expired(state, now=None):
+    return (now or int(time.time())) > int(state.get("expires") or 0)
+
+
+def start_geetest_link(e, cap):
+    """起临时服务+pinggy 隧道，返回一次性链接；失败返回 ''（调用方跳过）。
+    常驻零负担：只在遇极验时拉起，滑完/过期自关。"""
+    import secrets, subprocess
+    token = secrets.token_urlsafe(24)
+    state = {"token": token, "gt": cap.get("gt", ""),
+             "challenge": cap.get("challenge", ""), "game": e["game"],
+             "player_id": str(e.get("player_id") or ""),
+             "expires": int(time.time()) + GEETEST_TTL, "used": False}
+    save_private(GEETEST_STATE, state)
+    try:
+        os.unlink(GEETEST_ADDR)
+    except OSError:
+        pass
+    subprocess.Popen([sys.executable, os.path.abspath(__file__),
+                      "geetest-serve"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    for _ in range(60):  # 等隧道地址，最多约30秒
+        time.sleep(0.5)
+        try:
+            addr = open(GEETEST_ADDR, encoding="utf-8").read().strip()
+        except OSError:
+            addr = ""
+        if addr:
+            return f"{addr}/c/{token}"
+    return ""
+
+
+def cmd_geetest_serve():
+    """临时页服务：绑 localhost、pinggy 隧道暴露，滑完回调签到后自关。"""
+    import subprocess, threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    state = load_json(GEETEST_STATE, {}) or {}
+    if not state.get("token") or geetest_link_expired(state):
+        return
+    done = threading.Event()
+    result_text = [""]
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, text, ctype="text/plain; charset=utf-8"):
+            b = text.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            if self.path == f"/c/{state['token']}" and \
+                    not state.get("used") and not geetest_link_expired(state):
+                self._send(200, geetest_page(state["gt"], state["challenge"],
+                                             state["token"]),
+                           "text/html; charset=utf-8")
+            else:
+                self._send(410, "链接已过期或已使用。")
+
+        def do_POST(self):
+            if self.path != f"/c/{state['token']}/result":
+                return self._send(404, "not found")
+            if state.get("used") or geetest_link_expired(state):
+                return self._send(410, "链接已过期或已使用，今天签到跳过。")
+            body = self.rfile.read(
+                int(self.headers.get("Content-Length") or 0)).decode(
+                    "utf-8", "replace")
+            validate = parse_geetest_result(body)
+            if not validate:
+                return self._send(400, "验证结果不完整，再滑一次。")
+            state["used"] = True  # 一次性，先作废再签到
+            save_private(GEETEST_STATE, state)
+            entry = next((x for x in load_registry()
+                          if x.get("game") == state["game"] and
+                          str(x.get("player_id")) == state["player_id"]), None)
+            if not entry:
+                result_text[0] = "找不到登记，今天签到跳过。"
+            else:
+                try:
+                    st, det = signin_one(entry, state["game"], validate)
+                except Exception as ex:
+                    st, det = "failed", type(ex).__name__
+                result_text[0] = ("签到成功啦，可以关掉页面了。"
+                                  if st in ("success", "already")
+                                  else f"签到结果：{st} {det}，如实报未签。")
+                with open(WAKE_QUEUE, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(
+                        {"type": "mys_signin_geetest_result",
+                         "game": state["game"],
+                         "uid_masked": mask(state["player_id"]),
+                         "status": st, "text": result_text[0],
+                         "at": int(time.time())}, ensure_ascii=False) + "\n")
+            self._send(200, result_text[0])
+            done.set()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    # 复用现有 pinggy 隧道方式（代理命令与夺舍那套一致）
+    proxy = os.path.join(BASE, "tunnel", "connect_proxy.py")
+    cmd = ["ssh", "-tt", "-p", "443", "-o", "StrictHostKeyChecking=no",
+           "-o", "UserKnownHostsFile=/tmp/pinggy_known_hosts",
+           "-o", "ServerAliveInterval=30", "-o", "ConnectTimeout=15"]
+    if os.path.exists(proxy):
+        cmd += ["-o", f"ProxyCommand=python3 {proxy} %h %p"]
+    cmd += [f"-R0:127.0.0.1:{port}", "tcp@free.pinggy.io"]
+    tunnel = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+
+    def read_addr():
+        for line in tunnel.stdout:
+            m = re.search(r"tcp://[A-Za-z0-9.-]+:\d+", line)
+            if m:
+                with open(GEETEST_ADDR, "w", encoding="utf-8") as f:
+                    f.write("http://" + m.group(0)[6:])
+                return
+    threading.Thread(target=read_addr, daemon=True).start()
+    # 等滑完或过期；超时未滑当天跳过（如实报在调用方提醒文案里）
+    done.wait(timeout=max(1, state["expires"] - int(time.time())))
+    tunnel.terminate()
+    srv.shutdown()
+    for f in (GEETEST_ADDR,):
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
 
 
 def cmd_signin(game=None):
@@ -868,12 +1053,24 @@ def cmd_signin(game=None):
                 print("[mys-signin] 验证码图片已发登记邮箱，等待回字符",
                       flush=True)
             else:
-                # 滑动/点选识别不了，不接打码平台：当天跳过+提醒
-                remind = _captcha_remind(cfg, e, "geetest")
-                if to:
-                    _smtp_reply(cfg, to, "签到验证码提醒", remind)
-                print("[mys-signin] 滑动/点选验证码，今天跳过签到已提醒",
-                      flush=True)
+                # 滑动/点选：临时链接页嵌极验，滑完自动回调继续签到；
+                # 链接只发登记邮箱，群里只@提醒不带链接。开不起来才跳过。
+                url = start_geetest_link(e, cap) if cap.get("gt") else ""
+                if url:
+                    remind = _captcha_remind(cfg, e, "geetest_link")
+                    if to:
+                        _smtp_reply(cfg, to, "签到滑动验证链接",
+                                    remind + f"\n验证链接（一次性，30分钟过期）：{url}"
+                                    "\n滑完自动继续签到，不用再提交；"
+                                    "超时没滑就放弃今天签到，如实报未签。")
+                    print("[mys-signin] 滑动验证链接已发登记邮箱",
+                          flush=True)
+                else:
+                    remind = _captcha_remind(cfg, e, "geetest")
+                    if to:
+                        _smtp_reply(cfg, to, "签到验证码提醒", remind)
+                    print("[mys-signin] 滑动验证链接没开起来，今天跳过已提醒",
+                          flush=True)
 
 
 def cmd_signin_toggle(platform, uid, raw_hash, on, game=None):
@@ -887,7 +1084,7 @@ def cmd_signin_toggle(platform, uid, raw_hash, on, game=None):
     for e in mine:
         e["signin_enabled"] = on
     save_private(REGISTRY, reg)
-    print("米游社签到已" + ("开启，每天自动签；字符验证码先本地识别，识别不到把图片发你登记邮箱看图回字符，滑动验证码当天跳过并提醒。" if on
+    print("米游社签到已" + ("开启，每天自动签；字符验证码先本地识别，识别不到把图片发你登记邮箱看图回字符，滑动验证码发一次性链接到登记邮箱，滑完自动继续签。" if on
                             else "关闭。"))
 
 
@@ -1034,6 +1231,16 @@ def cmd_selftest():
         assert got == "Ab3K9", f"ocr got {got!r}"
     except ImportError:
         pass
+    page = geetest_page("gt123", "ch456", "tok789")
+    assert "gt123" in page and "ch456" in page and "tok789" in page and "/result" in page
+    assert "static.geetest.com" in page
+    assert parse_geetest_result(
+        '{"challenge":"a","validate":"b","seccode":"c"}') == {
+        "challenge": "a", "validate": "b", "seccode": "c"}
+    assert parse_geetest_result('{"challenge":"a"}') is None
+    assert parse_geetest_result("junk") is None
+    assert geetest_link_expired({"expires": 100}, now=101)
+    assert not geetest_link_expired({"expires": 100}, now=99)
     print("selftest ok")
 
 
@@ -1075,6 +1282,7 @@ def main():
     sub.add_parser("register-dm")
     sub.add_parser("enable-owner")
     sub.add_parser("check")
+    sub.add_parser("geetest-serve")
     sub.add_parser("selftest")
     a = ap.parse_args()
     if a.cmd == "redeem":
@@ -1104,6 +1312,8 @@ def main():
         cmd_enable_owner()
     elif a.cmd == "check":
         cmd_check()
+    elif a.cmd == "geetest-serve":
+        cmd_geetest_serve()
     elif a.cmd == "selftest":
         cmd_selftest()
 
