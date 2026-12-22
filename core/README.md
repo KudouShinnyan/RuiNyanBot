@@ -3,7 +3,7 @@
 本地数据 + 本地状态，纯标准库为主（面板卡图渲染需要 Pillow，
 唱歌/编曲需要本地引擎，见 `music.md`）。通用入口是
 `ruimiao_plugin.py`：先走 `batch1_dispatch.py` 全量调度
-（菜单目录 250 条，四语别名等价），调度不认识时退回内置子集。
+（菜单目录 261 条，四语别名等价），调度不认识时退回内置子集。
 其余脚本按功能拆分，也可以单独跑（每个脚本头部有用法）。
 
 ```bash
@@ -21,7 +21,7 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | 文件 | 功能 |
 |---|---|
 | `ruimiao_plugin.py` | 通用入口：全量调度、粘连参数拆分、单次/常驻调用 |
-| `batch1_dispatch.py` | 全量指令调度（菜单目录 `data/batch1/menu_catalog.json`，250 条） |
+| `batch1_dispatch.py` | 全量指令调度（菜单目录 `data/batch1/menu_catalog.json`，261 条） |
 | `batch1_foundation.py` / `batch1_fun.py` / `batch1_games.py` / `batch1_act.py` / `batch1_ext.py` | batch1 玩法：基础/菜单、娱乐、游戏、行动、扩展（含 B站解析默认关口径） |
 | `batch2_*.py` | batch2 玩法：核心、经济、娱乐、游戏、订阅、工具、按钮 |
 | `batch3_*.py` | batch3 玩法：棋牌、经济、派对、平台、工具 |
@@ -36,6 +36,7 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | `wos_player.py` / `wos_bear.py` / `wos_events.py` / `wos_furnace.py` / `wos_gallery.py` | 寒霜玩家/联盟查询（API key 本地自备）、熊坑配比、活动日历、熔炉估算、寒霜图库 |
 | `gallery.py` | 图库索引与按角色随机（只带逻辑，素材自备见 `data/gallery/`） |
 | `sing.py` / `arrange.py` / `local_sing.py` / `desc_title.py` / `phoneme_map.py` / `voice_cmd.py` / `voice_silk.py` | 本地唱歌+编曲、标题凝练、跨语种音素映射、朗读/语音回、QQ 语音条转码；口径与音源获取见 `music.md` |
+| `image_tools.py` / `image-tools.md` | 像素画/ASCII、图片滤镜、表情包加字拼图、GIF 文字弹跳（Pillow 本地秒回） |
 | `diss.py` / `diss.md` | 怼人模板化（目标/骂词/形式比例全配置、认账号哈希防冒充） |
 | `generation_gate.py` / `generation-settings.md` | 生成设置检查（唱歌/生视频/生图限谁/冷却/每日上限，指定的人默认不受限） |
 | `image_reuse.py` | 改图结果复用缓存（原图哈希+规范化要求、public/private 隔离、私聊成品不进群） |

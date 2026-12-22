@@ -1742,6 +1742,125 @@
   "reserved": false
  },
  {
+  "cmd": "像素画",
+  "aliases": [
+   "像素风",
+   "字符画",
+   "ascii"
+  ],
+  "ja": "ドット絵",
+  "en": "pixel",
+  "tw": "像素畫",
+  "icon": "🎨",
+  "category": "创作",
+  "desc": "头像/图片转像素风（带图或引用图发，存过头像的群友可带名字，TG/DC可@人；粗/细可选，ascii出字符画，本地Pillow秒回）",
+  "desc_ja": "アイコン/画像をドット絵に（画像付き・引用・保存済み名前・@指定可、粗い/細かい、asciiで文字絵、ローカルPillow）",
+  "desc_en": "Pixelate an avatar/image (attach/quote it, stored name, or @ someone; coarse/fine, ascii for ASCII art, local Pillow)",
+  "desc_tw": "頭像/圖片轉像素風（帶圖或引用圖發，存過頭像的群友可帶名字，TG/DC可@人；粗/細可選，ascii出字符畫，本地Pillow秒回）",
+  "example": "/像素画",
+  "example_ja": "/ドット絵",
+  "example_en": "/pixel",
+  "example_tw": "/像素畫",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "滤镜",
+  "aliases": [
+   "图片滤镜"
+  ],
+  "ja": "フィルター",
+  "en": "filter",
+  "tw": "濾鏡",
+  "icon": "🎞️",
+  "category": "创作",
+  "desc": "图片滤镜：胶片/漫画网点/故障/老照片/随机（带图发，或先发指令再发图，本地Pillow秒回）",
+  "desc_ja": "画像フィルター：フィルム/漫画ドット/グリッチ/古い写真/ランダム（画像付き、または先にコマンドしてから画像送信、ローカルPillow）",
+  "desc_en": "Image filters: film/halftone/glitch/old photo/random (attach image, or command first then image, local Pillow)",
+  "desc_tw": "圖片濾鏡：膠片/漫畫網點/故障/老照片/隨機（帶圖發，或先發指令再發圖，本地Pillow秒回）",
+  "example": "/滤镜 胶片",
+  "example_ja": "/フィルター フィルム",
+  "example_en": "/filter film",
+  "example_tw": "/濾鏡 膠片",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "表情包",
+  "aliases": [
+   "加字",
+   "拼图",
+   "九宫格"
+  ],
+  "ja": "スタンプ作成",
+  "en": "meme",
+  "tw": "表情包",
+  "icon": "🖼️",
+  "category": "创作",
+  "desc": "表情包制作：图片加字（上/下/中间）、没图做文字卡、多图拼图、单图九宫格（本地Pillow秒回；摸头等头像动图发 /petpet）",
+  "desc_ja": "スタンプ作成：画像に文字入れ（上/下/真ん中）、画像なしは文字カード、複数画像コラージュ、1枚で9分割（ローカルPillow；なでなで等は /petpet）",
+  "desc_en": "Meme maker: caption an image (top/bottom/middle), text card without image, collage, nine-grid (local Pillow; petpet GIFs via /petpet)",
+  "desc_tw": "表情包製作：圖片加字（上/下/中間）、沒圖做文字卡、多圖拼圖、單圖九宮格（本地Pillow秒回；摸頭等頭像動圖發 /petpet）",
+  "example": "/表情包 今天也要加油",
+  "example_ja": "/スタンプ作成 今日もがんばろう",
+  "example_en": "/meme keep going today",
+  "example_tw": "/表情包 今天也要加油",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "动图",
+  "aliases": [
+   "弹跳字",
+   "GIF表情",
+   "文字弹跳",
+   "bounce_text"
+  ],
+  "ja": "文字アニメ",
+  "en": "bounce",
+  "tw": "動圖",
+  "icon": "🎞️",
+  "category": "创作",
+  "desc": "GIF文字弹跳表情（/动图 文字；抖动/彩虹版加前缀，本地Pillow秒回）",
+  "desc_ja": "GIF文字アニメ（/文字アニメ 文字；震える/虹版は前置き指定、ローカルPillow）",
+  "desc_en": "Bouncing-text GIF ( /bounce <text>; shake/rainbow prefixes, local Pillow)",
+  "desc_tw": "GIF文字彈跳表情（/動圖 文字；抖動/彩虹版加前綴，本地Pillow秒回）",
+  "example": "/动图 加油",
+  "example_ja": "/文字アニメ がんばれ",
+  "example_en": "/bounce go go",
+  "example_tw": "/動圖 加油",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
   "cmd": "唱歌编曲",
   "aliases": [
    "音乐菜单"
@@ -3392,7 +3511,6 @@
  {
   "cmd": "petpet",
   "aliases": [
-   "表情包",
    "摸头表情"
   ],
   "ja": "petpet",

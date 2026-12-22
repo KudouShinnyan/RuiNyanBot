@@ -18,7 +18,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 CATALOG = os.path.join(BASE, "data", "batch1", "menu_catalog.json")
 STATE_PATH = os.environ.get("BATCH1_DISPATCH_STATE_PATH") or os.path.join(BASE, "data", "batch1_dispatch_state.json")
 TZ = ZoneInfo("Asia/Shanghai")
-TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢轉壓縮錄聽寫圖")
+TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢轉壓縮錄聽寫圖畫濾膠彈")
 
 CURRENT_CTX = {}
 CURRENT_CMD = ""
@@ -2279,6 +2279,22 @@ def main():
         emit(run("media_tools.py", "subtitle", ctx, arg))
     if cmd == "压缩视频":
         emit(run("media_tools.py", "compress", ctx, arg))
+    if cmd in ("像素画", "滤镜", "表情包", "动图"):
+        # 本地轻量第三批(2026-12-22): Pillow 秒回, 同步出图回 image_path。
+        # /表情包 原是 petpet 别名: 摸头/爬/贴贴等头像动图词仍转 petpet,
+        # 其余走加字/拼图/九宫格。ascii/拼图/九宫格别名补模式参数。
+        if cmd == "表情包" and arg.strip() in (
+                "摸头", "摸摸头", "爬", "贴贴", "看扁", "抱抱", "戳戳",
+                "举高高", "揉脸", "なでなで", "すりすり"):
+            emit(run("batch2_fun.py", "petpet", ctx, arg))
+        _sub = {"像素画": "pixel", "滤镜": "filter",
+                "表情包": "meme", "动图": "bounce"}[cmd]
+        _arg = arg
+        if raw_cmd in ("字符画", "ascii") and "ascii" not in _arg.lower():
+            _arg = ("ascii " + _arg).strip()
+        if raw_cmd in ("拼图", "九宫格") and not _arg.startswith(raw_cmd):
+            _arg = (raw_cmd + " " + _arg).strip()
+        emit(run("image_tools.py", _sub, ctx, _arg, timeout=60))
     if cmd == "唱歌编曲":
         # /唱歌编曲 子菜单(2026-12-22主人定): 无参发子菜单+追问,
         # 带参转发唱歌/编曲; 跨语种映射带明确参数(日语音源/中文音源)
