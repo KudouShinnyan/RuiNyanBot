@@ -6724,7 +6724,8 @@
   "aliases": [
    "扫码",
    "识码",
-   "识别二维码"
+   "识别二维码",
+   "qr読み取り"
   ],
   "ja": "QR読み取り",
   "en": "qr-decode",
@@ -7030,6 +7031,35 @@
   "example_ja": "/ラジオドラマ 深夜食堂",
   "example_en": "/radio-drama 深夜食堂",
   "example_tw": "/電台劇 深夜食堂",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "漫剧",
+  "aliases": [
+   "动态漫",
+   "漫剧短剧"
+  ],
+  "ja": "モーションコミック",
+  "en": "manju",
+  "tw": "漫劇",
+  "icon": "🎬",
+  "category": "创作",
+  "desc": "漫剧：分镜工程+立绘分层+镜头推拉+配音字幕音效，/漫剧 日常（墨镜小哥/校园或自拟主题，30秒内）；/漫剧 工程 导出可改分镜文件",
+  "desc_ja": "モーションコミック：絵コンテ+立ち絵+カメラワーク+ボイス字幕、/モーションコミック 日常（30秒以内）；工程でJSON出力",
+  "desc_en": "Motion comic: storyboard project + layered sprites + camera moves + voiced subtitles, /manju daily (under 30s); /manju project exports editable JSON",
+  "desc_tw": "漫劇：分鏡工程+立繪分層+鏡頭推拉+配音字幕音效，/漫劇 日常（30秒內）；/漫劇 工程 匯出可改分鏡檔案",
+  "example": "/漫剧 日常",
+  "example_ja": "/モーションコミック 日常",
+  "example_en": "/manju daily",
+  "example_tw": "/漫劇 日常",
   "groups": [
    "all"
   ],

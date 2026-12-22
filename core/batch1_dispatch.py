@@ -2311,6 +2311,10 @@ def main():
         emit(run("light_tools.py", _LIGHT_TOOLS[cmd], ctx, arg, timeout=60))
     if cmd in _LIGHT_MEDIA:
         emit(run("light_media.py", _LIGHT_MEDIA[cmd], ctx, arg, timeout=85))
+    if cmd == "漫剧":
+        # 本地漫剧流水线: 分镜工程+立绘分层+镜头推拉+TTS字幕音效对齐,
+        # 异步渲染好了另发 (manju.py 自带队列)
+        emit(run("manju.py", "manju", ctx, arg, timeout=60))
     if cmd == "猜歌" and (arg or "").strip().startswith(
             ("听音", "聽音", "音频", "音頻")):
         emit(run("light_tools.py", "songguess", ctx, arg, timeout=60))
