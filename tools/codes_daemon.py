@@ -34,10 +34,10 @@ from datetime import datetime, timezone
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_WATCH = os.path.join(BASE, "core", "codes_watch.py")
 STATE = os.path.join(BASE, "data", "codes_state.json")
-WAKE_QUEUE = os.path.join(BASE, "data", "codes_wake_queue.jsonl")
-LOG = os.path.join(BASE, "data", "codes_daemon.log")
-NEW_MARKERS = ("新兑换码", "老码复活", "ギフトコード配布", "ギフトコード再配布",
-               "pushed", "推送")
+WAKE_QUEUE = os.environ.get("CODES_WAKE_QUEUE") or os.path.join(BASE, "data", "codes_wake_queue.jsonl")
+LOG = os.environ.get("CODES_DAEMON_LOG") or os.path.join(BASE, "data", "codes_daemon.log")
+NEW_MARKERS = ("[dry-run qq send-group", "[dry-run discord send-channel",
+               "[deferred pushed]")
 
 
 def log(msg):
@@ -71,11 +71,23 @@ def in_preview_window(state_path=STATE, now=None):
     return False
 
 
-def run_once(watch, live, timeout=600):
+def _pushed_count(state_path):
+    try:
+        return len(json.load(open(state_path, encoding="utf-8")).get("pushed") or {})
+    except Exception:
+        return None
+
+
+def run_once(watch, live, timeout=600, state_path=STATE):
+    before = _pushed_count(state_path)
     cmd = [sys.executable, watch] + (["--live"] if live else [])
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     out = (p.stdout or "") + (p.stderr or "")
-    has_new = any(m in out for m in NEW_MARKERS) and "无新码" not in out
+    after = _pushed_count(state_path)
+    # 真新码判定：已推记录增长（live），或 dry-run 真发标记；
+    # dedup silent / seen unconfirmed 都不算，不唤醒智能体。
+    has_new = (before is not None and after is not None and after > before) \
+        or any(m in out for m in NEW_MARKERS)
     return p.returncode, out.strip(), has_new
 
 
@@ -108,7 +120,7 @@ def main():
     failures = 0
     while True:
         try:
-            rc, out, has_new = run_once(a.codes_watch, live)
+            rc, out, has_new = run_once(a.codes_watch, live, state_path=a.state)
         except Exception as e:
             rc, out, has_new = 1, f"run failed: {e}", False
         if rc != 0:
