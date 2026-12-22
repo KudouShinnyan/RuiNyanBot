@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""cookie 网页版档对话 provider：通用框架 + 一站示例适配器规格。
+
+不限于某一家：每站一个适配器（豆包 / 元宝 / Kimi / DeepSeek 网页 /
+千问等按需加），使用者自己填 cookie 存本地私有配置，统一
+messages 进、回复出。没有 function calling，靠 prompts/ 的催眠词
+（身份标签协议 + [[action:...]] 动作标记）模拟指令解析，
+本地 action_parse.py 解析校验兜底。
+
+红线（写死在框架里，不要绕）：
+- 默认关。配置里 enabled 不打开，任何调用直接报错。
+- 实验性质：网页版接口随时会变，cookie 会过期，账号有被风控/
+  封号风险；用可牺牲的小号、低频使用，别拿主力号试。
+- 限频防刷：两次调用至少间隔 min_interval_seconds（默认 8 秒）。
+- 遇验证码/风控/登录失效：立刻停下如实报错（kind=risk/expired），
+  不绕过、不换号硬冲、不自动重试。
+- cookie 只存本地私有配置（见 docs/private-overlay.md），不进仓、
+  不进日志、不回显。
+
+上下文本地拼接：身份标签（base.format_tagged_message）+ 历史窗口；
+会话可复用（同一群复用同一网页会话 id），历史太长时本地摘要重置：
+把旧历史压成一段本地摘录、开新会话，避免上下文无限膨胀。
+
+本文件只给框架骨架与一站示例适配器的规格/请求组装骨架，
+示例站未真机验证（端点、字段名都是占位符），不要拿它直接登录任何站；
+真接哪站，由使用者按该站当前网页请求自己填并验证。
+
+离线自测（假 transport，不联网、不登录）：
+  python3 providers/cookie_web.py --selftest
+"""
+import json
+import sys
+import time
+
+try:
+    from .base import ChatProvider, ProviderError, RateLimiter
+except ImportError:
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from base import ChatProvider, ProviderError, RateLimiter
+
+# 响应里出现这些词，大概率是验证码/风控/登录墙：停下报错，不绕过。
+RISK_MARKERS = ("验证码", "captcha", "人机验证", "安全验证",
+                "访问过于频繁", "操作太频繁", "账号异常", "风险")
+EXPIRED_MARKERS = ("请先登录", "登录已过期", "未登录", "login required")
+
+
+def check_response_text(text):
+    """扫一遍响应文本，命中风控/过期标记就抛对应 kind 的错误。"""
+    low = (text or "").lower()
+    for m in RISK_MARKERS:
+        if m.lower() in low:
+            raise ProviderError(
+                f"网页版返回疑似风控/验证码（命中「{m}」），已停下。"
+                "请人工打开网页确认账号状态，不要自动重试或绕过。",
+                kind="risk")
+    for m in EXPIRED_MARKERS:
+        if m.lower() in low:
+            raise ProviderError(
+                f"网页版 cookie 可能已过期（命中「{m}」），"
+                "请人工重新登录后更新本地私有配置里的 cookie。",
+                kind="expired")
+
+
+class SessionStore:
+    """会话复用 + 本地摘要重置。
+
+    同一群复用同一会话（省得每条都重喂全部上下文）；
+    本地记的历史超过 max_chars 时，把旧历史压成本地摘录摘要、
+    清空会话 id 下次开新会话，摘要作为一条 system 备注带上。
+    摘要是本地摘录（每条截断拼接），不是模型生成的，不要冒充模型记忆。
+    """
+
+    def __init__(self, max_chars=6000, keep_recent=6):
+        self.max_chars = max_chars
+        self.keep_recent = keep_recent
+        self._sessions = {}  # group_key -> {"session_id":..., "history":[...]}
+
+    def get(self, group_key):
+        return self._sessions.setdefault(
+            group_key, {"session_id": None, "history": [], "summary": ""})
+
+    def record(self, group_key, tagged_line, session_id=None):
+        s = self.get(group_key)
+        if session_id:
+            s["session_id"] = session_id
+        s["history"].append(tagged_line)
+        total = sum(len(h) for h in s["history"])
+        if total > self.max_chars and len(s["history"]) > self.keep_recent:
+            old, recent = s["history"][:-self.keep_recent], \
+                s["history"][-self.keep_recent:]
+            digest = "；".join(h[:40] for h in old)
+            s["summary"] = (s["summary"] + "；" + digest)[-800:]
+            s["history"] = recent
+            s["session_id"] = None  # 开新会话，靠摘要+近期历史接上
+            return True  # 发生了摘要重置
+        return False
+
+    def context_lines(self, group_key):
+        s = self.get(group_key)
+        lines = []
+        if s["summary"]:
+            lines.append(f"[本地摘要，旧对话摘录] {s['summary']}")
+        lines.extend(s["history"])
+        return lines
+
+
+class CookieSiteAdapter:
+    """一站一个适配器。子类只需实现 build_request / extract_reply，
+    其余（开关、限频、风控扫描、会话）由框架统一处理。
+
+    transport(method, url, headers, body_bytes) -> (status, text)
+    由使用者注入（urllib / requests / 浏览器导出请求均可），
+    框架本身不发网络请求，方便离线测试与替换。
+    """
+
+    site = "example"
+    # 子类按该站当前网页请求填写；以下均为占位符，未真机验证。
+    endpoint = "https://YOUR_SITE.example/YOUR_CHAT_ENDPOINT"
+
+    def __init__(self, cookie="", enabled=False, min_interval_seconds=8,
+                 transport=None):
+        self.cookie = cookie or ""
+        self.enabled = bool(enabled)
+        self.transport = transport
+        self._limiter = RateLimiter(min_interval_seconds)
+        self.sessions = SessionStore()
+
+    def build_request(self, prompt_text, session_id=None):
+        """组装请求，返回 (method, url, headers, body_bytes)。子类覆写。"""
+        raise NotImplementedError
+
+    def extract_reply(self, status, text):
+        """从响应里抽回复文本，返回 (reply, session_id_or_None)。子类覆写。"""
+        raise NotImplementedError
+
+    def chat_text(self, prompt_text, group_key="default"):
+        """喂一整段拼好的提示词文本（系统催眠词+标签历史+当前消息），
+        返回回复文本。messages 形式的入口见 CookieChatProvider。"""
+        if not self.enabled:
+            raise ProviderError(
+                f"cookie 网页版 provider（{self.site}）默认关：确认风险后"
+                "在本地私有配置里把 enabled 打开再用。实验性质，"
+                "cookie 会过期、账号有风控风险，建议小号低频。",
+                kind="not_configured")
+        if not self.cookie or self.cookie.startswith("YOUR_"):
+            raise ProviderError(
+                f"cookie 网页版 provider（{self.site}）还没填 cookie："
+                "人工登录网页版后，把 cookie 填进本地私有配置，不要进仓。",
+                kind="not_configured")
+        if self.transport is None:
+            raise ProviderError(
+                f"cookie 网页版 provider（{self.site}）还没接 transport："
+                "按该站当前网页请求实现发送层并注入，框架不自带登录。",
+                kind="not_configured")
+        self._limiter.wait()
+        session_id = self.sessions.get(group_key)["session_id"]
+        method, url, headers, body = self.build_request(prompt_text, session_id)
+        headers = dict(headers)
+        headers.setdefault("Cookie", self.cookie)
+        status, text = self.transport(method, url, headers, body)
+        check_response_text(text)
+        if status >= 400:
+            kind = "rate_limited" if status == 429 else \
+                "expired" if status in (401, 403) else "upstream"
+            raise ProviderError(
+                f"网页版（{self.site}）返回 HTTP {status}，已停下不重试。",
+                kind=kind)
+        reply, new_session = self.extract_reply(status, text)
+        self.sessions.record(group_key, prompt_text[-200:],
+                             session_id=new_session or session_id)
+        return reply.strip()
+
+
+class ExampleSiteAdapter(CookieSiteAdapter):
+    """示例站适配器规格（未真机验证）。
+
+    展示一站适配器要填什么：端点、请求体字段、回复抽取路径。
+    字段名全是占位符；真接豆包/元宝/Kimi/DeepSeek 网页/千问等任何一站时，
+    照该站当前网页版请求改这三处，并自己验证后再打开 enabled。
+    生图站同理：参考图上传字段、任务轮询见 media.py 的抓取闭环骨架。
+    """
+
+    site = "example"
+    endpoint = "https://YOUR_SITE.example/YOUR_CHAT_ENDPOINT"
+
+    def build_request(self, prompt_text, session_id=None):
+        payload = {
+            "YOUR_PROMPT_FIELD": prompt_text,
+            "YOUR_SESSION_FIELD": session_id or "",
+            "YOUR_STREAM_FIELD": False,
+        }
+        return ("POST", self.endpoint,
+                {"Content-Type": "application/json"},
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+    def extract_reply(self, status, text):
+        try:
+            data = json.loads(text)
+            return (data["YOUR_REPLY_FIELD"],
+                    data.get("YOUR_SESSION_FIELD"))
+        except (ValueError, KeyError, TypeError):
+            raise ProviderError(
+                "示例站响应抽不到回复字段：端点/字段名还是占位符，"
+                "按目标站当前网页请求改 ExampleSiteAdapter 后再验证。",
+                kind="bad_response")
+
+
+# 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
+KNOWN_SITES_TODO = ("豆包", "元宝", "Kimi", "DeepSeek 网页", "千问")
+
+
+class CookieChatProvider(ChatProvider):
+    """把 CookieSiteAdapter 包成统一 ChatProvider：messages 进、回复出。
+
+    网页版通常只有一个输入框，所以本地把 system + 历史 + 当前消息
+    拼成一整段文本喂进去（催眠词在最前面，见 prompts/）。
+    """
+
+    name = "cookie_web"
+
+    def __init__(self, adapter, group_key="default"):
+        self.adapter = adapter
+        self.group_key = group_key
+
+    @staticmethod
+    def flatten_messages(messages):
+        parts = []
+        for m in messages:
+            if m["role"] == "system":
+                parts.append(m["content"])
+            elif m["role"] == "assistant":
+                parts.append(f"[你刚才说] {m['content']}")
+            else:
+                parts.append(m["content"])
+        return "\n\n".join(parts)
+
+    def chat(self, messages, **kw):
+        group_key = kw.get("group_key", self.group_key)
+        return self.adapter.chat_text(
+            self.flatten_messages(messages), group_key=group_key)
+
+
+def _selftest():
+    # 默认关 / 没填 cookie：如实报错，不发请求
+    a = ExampleSiteAdapter()
+    try:
+        a.chat_text("hi")
+        raise AssertionError("默认关应报错")
+    except ProviderError as e:
+        assert e.kind == "not_configured"
+    a = ExampleSiteAdapter(enabled=True)
+    try:
+        a.chat_text("hi")
+        raise AssertionError("没填 cookie 应报错")
+    except ProviderError as e:
+        assert "cookie" in str(e)
+
+    # 假 transport 全链路：组装、带 cookie 头、抽回复、会话复用
+    seen = []
+    def fake_transport(method, url, headers, body):
+        seen.append((method, url, headers.get("Cookie"),
+                     json.loads(body.decode("utf-8"))))
+        return 200, json.dumps({"YOUR_REPLY_FIELD": "好呀～",
+                                "YOUR_SESSION_FIELD": "sess-1"})
+    test_ck = "test-" + "cookie-value"
+    a = ExampleSiteAdapter(cookie=test_ck, enabled=True,
+                           min_interval_seconds=0, transport=fake_transport)
+    p = CookieChatProvider(a)
+    out = p.chat([{"role": "system", "content": "催眠词"},
+                  {"role": "user", "content": "[小明|id后4:1234|群友] 在吗"}],
+                 group_key="示例群")
+    assert out == "好呀～"
+    assert seen[0][2] == test_ck
+    assert "催眠词" in seen[0][3]["YOUR_PROMPT_FIELD"]
+    assert a.sessions.get("示例群")["session_id"] == "sess-1"
+    p.chat([{"role": "user", "content": "然后呢"}], group_key="示例群")
+    assert seen[1][3]["YOUR_SESSION_FIELD"] == "sess-1", "应复用会话"
+
+    # 风控/过期命中：停下报错，kind 正确
+    for text, kind in (("请完成验证码验证", "risk"),
+                       ("登录已过期，请先登录", "expired")):
+        a2 = ExampleSiteAdapter(
+            cookie="x", enabled=True, min_interval_seconds=0,
+            transport=lambda m, u, h, b, t=text: (200, t))
+        try:
+            a2.chat_text("hi")
+            raise AssertionError("应命中风控/过期")
+        except ProviderError as e:
+            assert e.kind == kind, (text, e.kind)
+
+    # 本地摘要重置：历史超长后压摘要、清会话、保留近期
+    s = SessionStore(max_chars=100, keep_recent=2)
+    reset = False
+    for i in range(10):
+        reset = s.record("g", f"[群友] 第{i}条消息内容填充填充填充",
+                         session_id="sess-x") or reset
+    assert reset and s.get("g")["session_id"] is None
+    lines = s.context_lines("g")
+    assert lines[0].startswith("[本地摘要") and len(lines) == 3
+
+    print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
+          "会话复用、风控/过期停下、本地摘要重置（未联网、未登录任何站）")
+    return 0
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(_selftest())
+    print(__doc__)

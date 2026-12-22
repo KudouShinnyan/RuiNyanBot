@@ -1,0 +1,6 @@
+{
+  "_说明": "生成设置：唱歌/生视频/生图分别限谁能用、冷却、每日上限；指定的人默认不受限。口径见 core/generation-settings.md。",
+  "sing":  {"who": "all", "cooldown_min": 3,  "daily_limit": 0, "daily_scope": "user"},
+  "video": {"who": "all", "cooldown_min": 30, "daily_limit": 5, "daily_scope": "group"},
+  "image": {"who": "all", "cooldown_min": 0,  "daily_limit": 0, "daily_scope": "user"}
+}

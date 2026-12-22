@@ -1,0 +1,10 @@
+{
+  "_说明": "provider 按能力分档选择，格式见 providers/config.example.json。key/cookie 真值只填部署机器本地文件（0600），私有仓里永远留占位符。",
+  "mode": "semi",
+  "capabilities": {
+    "chat":  {"provider": "openai_compat", "base_url": "https://api.deepseek.com", "api_key": "YOUR_API_KEY", "model": "deepseek-chat"},
+    "image": {"provider": "none"},
+    "video": {"provider": "none"},
+    "voice": {"provider": "local"}
+  }
+}

@@ -1,0 +1,76 @@
+# providers：三套模式与 provider 接口层
+
+现场生成、需要「大脑」的功能（聊天、生图、生视频、语音）抽象成
+provider 接口层：本地实现 / 智能体实现 / API（或 cookie 网页版）实现
+三选一，菜单指令不变。**按能力分档、可混搭**：对话、生图、生视频、
+语音各选各的（比如对话走官方 API、生图走 cookie 站点、语音走本地）；
+生图走单独的生图 provider，不走语言 API，cookie 站点生图可带参考图。
+
+## 架构口径（别反过来）
+
+本地掌握身份、记忆、群规矩、账本、权限，负责执行与拍板；
+模型只是被本地标签喂上下文、出主意的可替换大脑。换模型不换本体：
+认人靠本地稳定身份打的标签（`base.format_tagged_message`），
+动作靠本地解析校验（`action_parse.py`），账本和权限永远在本地。
+key / cookie 只存本地私有配置，不进仓（见
+[docs/private-overlay.md](../docs/private-overlay.md)）。
+
+## 三套模式能力对比
+
+半智能体分 API 档与 cookie 档两列写，模式本身是三套。
+
+| 能力 | 智能体 | 半智能体（官方 API） | 半智能体（cookie 网页版） | 纯本地 |
+|---|---|---|---|---|
+| 聊天 | 完整，上下文理解最强 | 强，靠催眠词+身份标签 | 强，靠催眠词+身份标签 | 模板/规则接话（core/templates.py），不闲聊 |
+| 认人 | 本地标签+记忆 | 本地标签（id后4+角色） | 本地标签（同左） | 本地身份种子/账本，认人不靠模型 |
+| 无@插话 | 本地预筛后临场判断 | 本地预筛收紧后喂模型 | 同左，且限频更严防吵防刷 | 本地规则：喊名字/@/短跟问才回模板 |
+| 唱歌 | 现编歌词+逐字音符，本地渲染 | 动作标记带逐字音符表，本地解析渲染 | 同左（催眠词规格见 prompts/sing-spec.md） | 本地风格模板旋律+本地音源渲染 |
+| 编曲 | 现编音轨表，本地渲染 | 动作标记带音轨表 | 同左（prompts/arrange-spec.md） | 本地风格模板编曲 |
+| 生图 | 自身能力，可贴参考图临场判断 | 单独生图 provider（API） | cookie 站点生图，可带参考图上传 | 外接 API 兜底（自填 key）或不开 |
+| 点唱还原 | 找谱/凭记忆还原原旋律并明说 | 靠模型记忆写原旋律音符，还原不了明说模板版 | 同左 | 模板旋律整活版，明说不冒充原曲 |
+| 工具 | 可调用本地工具链 | 无 function calling，靠动作标记模拟 | 同左 | 本地指令全套（core/ 秒回核心） |
+| 成本 | 智能体额度 | 按 token 计费，自选服务商 | 网页版额度，通常免费但限频 | 零外部成本（外接 API 除外） |
+| 稳定性 | 高 | 高（官方接口） | 低：接口会变、cookie 过期、风控/封号风险，默认关 | 最高，离线可跑 |
+
+智能体模式也可按需**手动**切 cookie/API provider（如生视频额度紧
+切网页版、对话省额度切另一家），默认不切；切了之后失败要回退并
+如实说明（`base.FallbackChatProvider`），风控类失败停下不硬冲。
+
+## 文件
+
+| 文件 | 内容 |
+|---|---|
+| `base.py` | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
+| `openai_compat.py` | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
+| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 一站示例适配器规格（占位符，未真机验证） |
+| `media.py` | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
+| `action_parse.py` | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天） |
+| `ambient.py` | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
+| `prompts/` | 催眠词模板：身份标签/动作标记协议、唱歌逐字音符表、编曲音轨表、生图 prompt 规格（带正反例与自检） |
+| `config.example.json` | 按能力分档的配置模板，复制为本地 `config.json` 改占位符 |
+
+## 费用、限流与风险（如实说清）
+
+- 官方 API：按所选服务商计价（token/次），429 以
+  `kind=rate_limited` 抛出，上层退避或回退，不要猛重试。
+- cookie 网页版：实验性质，默认关。接口随时变、cookie 会过期、
+  账号有风控/封号风险；用可牺牲小号、低频（框架默认间隔 8 秒），
+  遇验证码/风控立刻停下人工确认，不绕过。
+- 生图/生视频外接：通常按次或额度计费，生成设置（谁能用/冷却/
+  每日上限）由上层统一管（core/generation-settings.md），
+  本层只管抓取闭环；成品先下载转存本地再发群，链接过期重试
+  拿新链接，实在不行如实报错不装成功。
+- 全部骨架离线可测、未绑死任何一家；真接哪家，按该家当前接口
+  改字段映射后自行验证，再打开 enabled。
+
+## 自测（全部离线，不联网、不登录任何站）
+
+```bash
+python3 providers/base.py --selftest
+python3 providers/openai_compat.py --selftest
+python3 providers/cookie_web.py --selftest
+python3 providers/media.py --selftest
+python3 providers/action_parse.py --selftest
+python3 providers/ambient.py --selftest
+python3 core/templates.py --selftest
+```
