@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""兑换码巡检本地守护进程（零 token 空转样板）。
+
+平时每 5 分钟一轮跑 core/codes_watch.py 抓取去重比对，前瞻直播
+时段（状态文件 schedule 窗口内）每 1 分钟蹲守；各源错开/缓存/
+失败退避在 codes_watch 内部按源间隔处理，本守护只负责节奏与
+失败退避。没新码只写日志、不唤醒智能体；有新码才往唤醒队列
+（data/codes_wake_queue.jsonl）写一条，智能体被唤醒润色文案
+推送，或由 codes_watch 脚本模板直发兜底（--live 时脚本已直发，
+队列条目只作通知/复核）。看门狗盯本进程，挂了自动拉起
+（systemd 单元见 tools/systemd/codes-daemon.service.example，
+或并入 tools/watchdog 配置）。
+
+这也是纯本地模式「定期抓取」三类的实装样板：
+- 数据同步（如角色数据周更）：低频、失败退避、成功才通知；
+- 时效巡检（如兑换码）：中频、前瞻加密、没变化只写日志；
+- 实时查询（如面板/天气）：不预抓，指令触发时现查。
+三类频率与开关可配（--interval/--preview-interval/--enabled），
+全关就只剩本地数据秒回。
+
+用法：
+  python3 tools/codes_daemon.py --once --dry-run   # 单轮干跑验证
+  python3 tools/codes_daemon.py --live             # 常驻真发
+  python3 tools/codes_daemon.py --live --codes-watch /path/to/codes_watch.py
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_WATCH = os.path.join(BASE, "core", "codes_watch.py")
+STATE = os.path.join(BASE, "data", "codes_state.json")
+WAKE_QUEUE = os.path.join(BASE, "data", "codes_wake_queue.jsonl")
+LOG = os.path.join(BASE, "data", "codes_daemon.log")
+NEW_MARKERS = ("新兑换码", "老码复活", "ギフトコード配布", "ギフトコード再配布",
+               "pushed", "推送")
+
+
+def log(msg):
+    line = f"{datetime.now(timezone.utc).isoformat()} {msg}"
+    print(line, flush=True)
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def in_preview_window(state_path=STATE, now=None):
+    """状态文件 schedule 里有未结束的前瞻排期窗口 -> 加密蹲守。"""
+    try:
+        d = json.load(open(state_path, encoding="utf-8"))
+    except Exception:
+        return False
+    now = now or time.time()
+    for item in d.get("schedule") or []:
+        if not isinstance(item, dict):
+            continue
+        start = item.get("start_ts") or item.get("live_start_ts")
+        end = item.get("end_ts") or item.get("live_end_ts")
+        try:
+            if start and float(start) - 600 <= now <= float(end or float(start) + 5400):
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def run_once(watch, live, timeout=600):
+    cmd = [sys.executable, watch] + (["--live"] if live else [])
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    out = (p.stdout or "") + (p.stderr or "")
+    has_new = any(m in out for m in NEW_MARKERS) and "无新码" not in out
+    return p.returncode, out.strip(), has_new
+
+
+def wake_agent(summary):
+    os.makedirs(os.path.dirname(WAKE_QUEUE), exist_ok=True)
+    with open(WAKE_QUEUE, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": time.time(), "kind": "codes_new",
+                            "summary": summary[:2000]},
+                           ensure_ascii=False) + "\n")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="兑换码巡检本地守护进程")
+    ap.add_argument("--live", action="store_true", help="真发（默认 dry-run）")
+    ap.add_argument("--dry-run", action="store_true", help="干跑（默认）")
+    ap.add_argument("--once", action="store_true", help="只跑一轮就退出")
+    ap.add_argument("--interval", type=int, default=300, help="平时轮次间隔秒（默认300）")
+    ap.add_argument("--preview-interval", type=int, default=60,
+                    help="前瞻时段间隔秒（默认60）")
+    ap.add_argument("--codes-watch", default=DEFAULT_WATCH,
+                    help="codes_watch.py 路径（默认仓库 core/）")
+    ap.add_argument("--state", default=STATE, help="codes_state.json 路径")
+    ap.add_argument("--enabled", type=int, default=1,
+                    help="0=全关只剩本地（直接退出并说明）")
+    a = ap.parse_args()
+    if not a.enabled:
+        log("codes_daemon disabled（定期抓取全关，只剩本地数据秒回）")
+        return 0
+    live = a.live and not a.dry_run
+    failures = 0
+    while True:
+        try:
+            rc, out, has_new = run_once(a.codes_watch, live)
+        except Exception as e:
+            rc, out, has_new = 1, f"run failed: {e}", False
+        if rc != 0:
+            failures += 1
+            log(f"round failed rc={rc} failures={failures} tail={out[-300:]}")
+        else:
+            failures = 0
+            if has_new:
+                log(f"new codes detected, wake agent: {out[-500:]}")
+                wake_agent(out[-2000:])
+            else:
+                log("round ok, no new codes")
+        if a.once:
+            return 0 if rc == 0 else 1
+        interval = (a.preview_interval if in_preview_window(a.state)
+                    else a.interval)
+        if failures:  # 失败退避，封顶 30 分钟，防限频
+            interval = min(interval * (2 ** min(failures, 4)), 1800)
+        time.sleep(interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

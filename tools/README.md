@@ -1,4 +1,4 @@
-# tools：数据同步、自检与看门狗
+# tools：安装自检、数据同步、守护进程与看门狗
 
 ## sync_data.py —— 角色数据同步
 
@@ -39,3 +39,35 @@ python3 tools/scan_secrets.py
 每分钟巡检各桥接连接状态、掉线自动重启、QQ 沙箱回落恢复、
 systemd unit 自愈，主+备双层防停摆。见
 [`watchdog/README.md`](watchdog/README.md)。
+
+## codes_daemon.py —— 兑换码巡检本地守护（零 token 空转）
+
+本地守护进程跑 `core/codes_watch.py` 抓取去重比对：平时每
+5 分钟一轮、前瞻直播时段每 1 分钟蹲守，各源错开带缓存失败
+退避防限频；没新码只写日志不唤醒智能体，有新码才写唤醒队列
+`data/codes_wake_queue.jsonl`（智能体润色推送，或脚本模板直发
+兜底）。看门狗盯进程挂了自动拉起，systemd 单元模板见
+`tools/systemd/codes-daemon.service.example`。推送失败自动
+暂停、旧码复活、按群路由等规则都在 codes_watch 里不变。
+
+```bash
+python3 tools/codes_daemon.py --once --dry-run  # 单轮干跑验证
+python3 tools/codes_daemon.py --live            # 常驻真发
+```
+
+这也是纯本地模式定期抓取三类的样板：数据同步（低频）、时效
+巡检（中频、前瞻加密）、实时查询（指令触发现查，不预抓）；
+频率开关可配，全关（`--enabled 0`）只剩本地数据秒回。
+
+
+## install.py / selfcheck.py —— 纯本地安装与自检
+
+```bash
+python3 tools/install.py --dry-run   # 只看将装什么与手动清单
+python3 tools/install.py             # 自动装能自动的（pip 包进 vendor/、素材 .b64 解码）
+python3 tools/selfcheck.py           # 装完自检，缺什么如实列明
+```
+
+授权受限或体积大的（音源/音色库）不硬塞：安装脚本给获取链接、
+目标目录与授权标注，手动放好即可；自检认文件不认来源，链接
+过期手动补齐不用改代码。
