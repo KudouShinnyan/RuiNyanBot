@@ -570,7 +570,7 @@ def _chatlog_texts(target, since):
                          os.path.join("data", "discord_chatlog.jsonl"))
         out = []
         try:
-            lines = open(path, encoding="utf-8").read().splitlines()[-2000:]
+            lines = open(path, encoding="utf-8").read().splitlines()[-20000:]
         except Exception:
             return []
         for line in lines:
@@ -595,7 +595,7 @@ def _chatlog_texts(target, since):
                      os.path.join("data", "chatlog.jsonl"))
     out = []
     try:
-        lines = open(path, encoding="utf-8").read().splitlines()[-2000:]
+        lines = open(path, encoding="utf-8").read().splitlines()[-20000:]
     except Exception:
         return []
     for line in lines:
@@ -616,10 +616,45 @@ def _chatlog_texts(target, since):
     return out
 
 
+def _target_key(target):
+    return f"{target.get('channel')}:{target.get('channel_id') or target.get('group_openid') or target.get('name')}"
+
+
+def _manual_posted():
+    try:
+        d=json.load(open(os.path.join(DATA,"manual_posted.json")))
+        return d if isinstance(d,dict) else {}
+    except Exception:
+        return {}
+
+
+def _record_manual_posted(game, code, target):
+    """手动已发登记: 扫描时落盘, 后续源推送按频道去重不重发
+    (不依赖 chatlog 是否还在尾部窗口内)。"""
+    d=_manual_posted(); key=f"{game}|{normalize_code(code)}"
+    d.setdefault(key,{})[_target_key(target)]=time.time()
+    d={k:{t:v for t,v in vv.items() if time.time()-float(v or 0)<7*86400}
+       for k,vv in d.items()}
+    d={k:vv for k,vv in d.items() if vv}
+    try:
+        os.makedirs(DATA,exist_ok=True)
+        tmp=os.path.join(DATA,"manual_posted.json.tmp")
+        with open(tmp,"w") as f: json.dump(d,f)
+        os.chmod(tmp,0o600); os.replace(tmp,os.path.join(DATA,"manual_posted.json"))
+    except Exception:
+        pass
+
+
 def group_already_posted(target, codes, since, detailed=False):
     """群里是否已有人发过这些码。detailed=True 时要求同一条消息
     含全部码且带国际服/兑换/有效期等详情(汇总级)。"""
     want = [normalize_code(c) for c in codes]
+    if not detailed:
+        posted=_manual_posted()
+        tk=_target_key(target)
+        for k,vv in posted.items():
+            if k.split("|")[-1] in want and float(vv.get(tk) or 0)>=since:
+                return True
     for text in _chatlog_texts(target, since):
         norm = normalize_code(text)
         if detailed:
@@ -1377,6 +1412,9 @@ def run_daily(live, state, cands_by_game=None, force=False):
     state.setdefault("taptap_seen", [])
     pushed = state["pushed"]
     now = time.time()
+    # 手动码最先扫: 群友先发就先兑+登记已发频道, 不等源抓到,
+    # 后续推送/补推按频道去重不重发; 同码24h只兑一轮防重复
+    scan_manual_codes(state, live)
     _flush_deferred(live, state, now)
     # 先并行抓所有到期来源
     fetched = {}
@@ -1488,7 +1526,6 @@ def run_daily(live, state, cands_by_game=None, force=False):
                     entry["revive_count"] = entry.get("revive_count", 0) + 1
                 if game in REDEEM_REGISTRY:
                     auto_redeem(c["code"], live, game)
-    scan_manual_codes(state, live)
     check_expiry(state, live)
     if cands_by_game is None and live:
         save_state(state)
@@ -1545,6 +1582,7 @@ def scan_manual_codes(state, live):
         for text in _chatlog_texts(g, since):
             for game, code in extract_manual_codes(text, g.get("games", [])):
                 key = f"{game}|{normalize_code(code)}"
+                _record_manual_posted(game, code, g)
                 if normalize_code(code) in known or key in seen:
                     continue
                 seen[key] = time.time()
