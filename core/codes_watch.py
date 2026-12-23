@@ -563,7 +563,15 @@ def _chatlog_texts(target, since):
                 d = json.loads(line)
             except Exception:
                 continue
-            if d.get("role") == "user" and d.get("at", 0) >= since:
+            # 按频道过滤：一个 Discord 频道有人手动发过码，只跳过该频道，
+            # 不能误伤其他服务器/频道的推送（如 JRX 已发不跳过 1548）。
+            if str(d.get("channel_id") or "") != str(target.get("channel_id") or ""):
+                continue
+            try:
+                at = float(d.get("at") or 0)
+            except (TypeError, ValueError):
+                continue
+            if d.get("role") == "user" and at >= since:
                 out.append(d.get("text", ""))
         return out
     if target.get("channel") != "qq":
@@ -584,7 +592,10 @@ def _chatlog_texts(target, since):
             continue
         if d.get("group_openid") != target.get("group_openid"):
             continue
-        if d.get("at", 0) < since:
+        try:
+            if float(d.get("at") or 0) < since:
+                continue
+        except (TypeError, ValueError):
             continue
         out.append(d.get("text", ""))
     return out
