@@ -840,7 +840,7 @@ def _uid_flow(ctx, arg, game):
     if parts and parts[0] in ("绑定", "bind"):
         uid = parts[1] if len(parts) > 1 else ""
         if not re.fullmatch(r"\d{9,10}", uid):
-            return None, None, "", "绑定要带9位UID，比如 /面板 绑定 100000001。"
+            return None, None, "", "绑定要带9位UID，比如 /面板 绑定 123456789。"
         _save_binding(bindings, game, ctx, uid)
         return uid, None, "已绑定这个UID，下次直接查。", None
     uid, who = None, None
@@ -942,9 +942,9 @@ def native_cmd(cmd, ctx, arg):
             return {"ok": True, "text": prompt}
         if not uid:
             return {"ok": True, "prompt_cmd": "面板",
-                    "text": ("发我星铁UID就行，比如 /面板 星铁 100000001；报过一次我就记住了。"
+                    "text": ("发我星铁UID就行，比如 /面板 星铁 123456789；报过一次我就记住了。"
                              if game == "starrail" else
-                             "发我UID就行，比如 /面板 100000001；报过一次我就记住了，下次直接查。")}
+                             "发我UID就行，比如 /面板 123456789；报过一次我就记住了，下次直接查。")}
         script = "starrail_panel.py" if game == "starrail" else "genshin_panel.py"
         r = run_args(script, [uid] + ([who] if who else []))
         if r.get("ok"):
@@ -959,7 +959,7 @@ def native_cmd(cmd, ctx, arg):
             return {"ok": True, "text": prompt}
         if not uid:
             return {"ok": True, "prompt_cmd": cmd,
-                    "text": f"发我UID就行，比如 /{cmd} 100000001；报过一次我就记住了。"}
+                    "text": f"发我UID就行，比如 /{cmd} 123456789；报过一次我就记住了。"}
         r = run_args("mys_master.py", ["abyss" if cmd == "深渊" else "query", uid])
         if r.get("ok") and r.get("text"):
             if note:
@@ -2109,8 +2109,8 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
     if not m:
         if re.search(r"\d", t) and len(t) <= 40:
             hint = ("形式が違います。「プレイヤーID 鯖番号」で送ってください"
-                    "（例：12345678 340）。終わるときは「完了」。" if ja else
-                    f"格式对不上，直接回「玩家ID {g['kid_word']}」就行，比如 12345678 340。"
+                    "（例：12345678 123）。終わるときは「完了」。" if ja else
+                    f"格式对不上，直接回「玩家ID {g['kid_word']}」就行，比如 12345678 123。"
                     "不想加了发「完成」退出。")
             r = {"ok": True, "text": hint}
             if platform == "qq":
