@@ -359,6 +359,31 @@ def display_name(src):
     return orig
 
 
+GH_MODES = ("releases", "push", "both")
+GH_MODE_ALIASES = {
+    "releases": "releases", "release": "releases", "发布": "releases",
+    "發布": "releases", "リリース": "releases",
+    "push": "push", "提交": "push", "推送": "push", "プッシュ": "push",
+    "both": "both", "都推": "both", "全部": "both", "両方": "both",
+    "两者": "both", "兩者": "both",
+}
+
+
+def gh_mode(src):
+    """GitHub 源更新类型：默认 releases（只推发布，含 prerelease）；
+    push=只推默认分支新提交；both=两边都推、各自去重。"""
+    m = str(src.get("gh_mode") or "releases").lower()
+    return m if m in GH_MODES else "releases"
+
+
+def gh_mode_suffix(src):
+    """列表标注非默认类型，默认 releases 不标不占行。"""
+    if src.get("type") != "github_releases":
+        return ""
+    m = gh_mode(src)
+    return "" if m == "releases" else f"[{m}]"
+
+
 def _norm_src_name(s):
     # 备注括号写法统一: 全/半角括号、空格都不影响认源
     return (str(s or "").replace("（", "(").replace("）", ")")
@@ -545,28 +570,80 @@ def fetch_youtube(src):
         f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", "video")
 
 
+def _fetch_gh_releases(target):
+    # 主路走 GitHub REST API（免登录，JSON 稳定）；atom 偶发断连/非 feed 只作兜底。
+    # releases 列表含 prerelease（标题标注），纯 tag（没发 release）不在内。
+    try:
+        data = http_json(f"https://api.github.com/repos/{target}/releases?per_page=10",
+                         {"Accept": "application/vnd.github+json"})
+        if isinstance(data, list):
+            return [{"id": hashlib.sha1(str(r.get("id")).encode()).hexdigest()[:20],
+                     "raw_id": str(r.get("id")), "gh_kind": "release",
+                     "title": ((r.get("name") or r.get("tag_name") or "新发布")
+                               + ("（预发布）" if r.get("prerelease") else ""))[:200],
+                     "link": (r.get("html_url") or "")[:500], "kind": "news",
+                     "published": r.get("published_at") or r.get("created_at") or ""}
+                    for r in data if isinstance(r, dict)]
+    except FetchError:
+        pass
+    items = fetch_feed_url(f"https://github.com/{target}/releases.atom", "news")
+    for it in items:
+        it["gh_kind"] = "release"
+    return items
+
+
+def _fetch_gh_commits(target):
+    # push 只跟默认分支新提交（commits API 默认分支）；免登录，断连重试在 http_get。
+    try:
+        data = http_json(f"https://api.github.com/repos/{target}/commits?per_page=10",
+                         {"Accept": "application/vnd.github+json"})
+        if isinstance(data, list):
+            out = []
+            for c in data:
+                if not isinstance(c, dict) or not c.get("sha"):
+                    continue
+                msg = ((c.get("commit") or {}).get("message") or "").strip()
+                summary = msg.splitlines()[0][:200] if msg else "新提交"
+                out.append({
+                    "id": hashlib.sha1(("commit:" + c["sha"]).encode()).hexdigest()[:20],
+                    "raw_id": c["sha"], "gh_kind": "push", "title": summary,
+                    "link": (c.get("html_url") or "")[:500], "kind": "news",
+                    "published": ((c.get("commit") or {}).get("author") or {}).get("date") or ""})
+            return out
+    except FetchError as e:
+        if "409" in str(e):  # 空仓库没有提交，不是故障
+            return []
+    items = fetch_feed_url(f"https://github.com/{target}/commits.atom", "news")
+    for it in items:
+        it["gh_kind"] = "push"
+        it["id"] = hashlib.sha1(("commit:" + it["raw_id"]).encode()).hexdigest()[:20]
+    return items
+
+
 def fetch_github(src):
     target = src["target"].strip()
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", target):
         raise FetchError("GitHub源格式应为 owner/repo")
-    # 主路走 GitHub REST API（免登录，JSON 稳定）；atom 偶发断连/非 feed 只作兜底。
-    try:
-        data = http_json(f"https://api.github.com/repos/{target}/releases?per_page=10",
-                         {"Accept": "application/vnd.github+json"})
-        if isinstance(data, list) and data:
-            return [{"id": hashlib.sha1(str(r.get("id")).encode()).hexdigest()[:20],
-                     "raw_id": str(r.get("id")),
-                     "title": (r.get("name") or r.get("tag_name") or "新发布")[:200],
-                     "link": (r.get("html_url") or "")[:500], "kind": "news",
-                     "published": r.get("published_at") or r.get("created_at") or ""}
-                    for r in data if isinstance(r, dict)]
-        if isinstance(data, list):
-            return [{"id": "github-none", "raw_id": "none", "title": "",
-                     "link": f"https://github.com/{target}/releases",
-                     "kind": "news", "published": "", "empty": True}]
-    except FetchError:
-        pass
-    return fetch_feed_url(f"https://github.com/{target}/releases.atom", "news")
+    mode = gh_mode(src)
+    items, errors = [], []
+    # both 两边都抓、各自去重（release id 与 commit id 不撞）；一边挂不吞另一边。
+    if mode in ("releases", "both"):
+        try:
+            items += _fetch_gh_releases(target)
+        except FetchError as e:
+            errors.append(e)
+    if mode in ("push", "both"):
+        try:
+            items += _fetch_gh_commits(target)
+        except FetchError as e:
+            errors.append(e)
+    if not items and errors:
+        raise errors[0]
+    if not items:
+        return [{"id": "github-none", "raw_id": "none", "title": "",
+                 "link": f"https://github.com/{target}/releases",
+                 "kind": "news", "published": "", "empty": True}]
+    return items
 
 
 def fetch_note(src):
@@ -913,16 +990,16 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <备注名> <owner/repo>，同一个人多个仓库各加各的。改仓库显示名：/订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名）」，开关用任一段名字都行。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <备注名> <owner/repo>，同一个人多个仓库各加各的。改仓库显示名：/订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名）」，开关用任一段名字都行。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
-               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <あだ名> <owner/repo> でも可、同一人物の複数リポジトリは個別に。表示名変更：/購読 表示名 <あだ名またはowner/repo> <表示名>、一覧は「あだ名（表示名）」、どちらでもオン/オフ可。メンバーは許可済み源のオン/オフのみ。"),
+               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <あだ名> <owner/repo> でも可、同一人物の複数リポジトリは個別に。表示名変更：/購読 表示名 <あだ名またはowner/repo> <表示名>、一覧は「あだ名（表示名）」、どちらでもオン/オフ可。GitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）、/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。メンバーは許可済み源のオン/オフのみ。"),
     "en": dict(title="Addable source types (admin adds, members toggle)",
                target="target", addable="addable",
-               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>; GitHub shorthand /subscribe <alias> <owner/repo>, multiple repos per owner are separate. Repo display name: /subscribe label <alias or owner/repo> <label>, listed as alias (label), either name toggles. Members can only toggle approved sources."),
+               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>; GitHub shorthand /subscribe <alias> <owner/repo>, multiple repos per owner are separate. Repo display name: /subscribe label <alias or owner/repo> <label>, listed as alias (label), either name toggles. GitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <alias> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin). Members can only toggle approved sources."),
     "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
                target="目標", addable="可加",
-               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]；GitHub 簡寫 /訂閱 <備註名> <owner/repo>，同一人多個倉庫各加各的。改倉庫顯示名：/訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名）」，開關用任一段都行。群友只能開關已批准源。"),
+               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]；GitHub 簡寫 /訂閱 <備註名> <owner/repo>，同一人多個倉庫各加各的。改倉庫顯示名：/訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名）」，開關用任一段都行。GitHub 預設只推 Releases（含預發布、純 tag 不推），可切類型：/訂閱 類型 <備註名> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）。群友只能開關已批准源。"),
 }
 
 def addable_types(ctx, st, lang):
@@ -1134,7 +1211,7 @@ def cmd_list(ctx, arg):
                 greyed.append(f"{display_name(src)}（{_grey_keyword(grey, lang)}）")
             else:
                 on = bool((g["subs"].get(src["id"]) or {}).get("on"))
-                rows.append(f"· {display_name(src)}　{s['on'] if on else s['off']}")
+                rows.append(f"· {display_name(src)}{gh_mode_suffix(src)}　{s['on'] if on else s['off']}")
         if rows:
             lines.append(f"【{t['avail']}】\n" + "\n".join(rows))
         elif not greyed:
@@ -1734,6 +1811,52 @@ def cmd_label(ctx, arg):
     return with_state(work)
 
 
+def cmd_ghtype(ctx, arg):
+    """GitHub 更新类型：/订阅 类型 <备注名或owner/repo> push|releases|both（管理员）。
+    默认 releases 只推发布（含预发布）；push 只推默认分支新提交；
+    both 两边都推、各自去重不互相吞。切换后新加的那边先建基线不推历史。"""
+    if not is_admin(ctx):
+        return ok("改订阅类型" + admin_hint(ctx))
+    parts = (arg or "").strip().split()
+    usage = ("用法：/订阅 类型 <备注名或owner/repo> push|releases|both"
+             "（如 /订阅 类型 叶萝莉 both；默认 releases 只推发布含预发布，"
+             "push 只推默认分支新提交，both 两边都推）")
+    if len(parts) < 2:
+        return ok(usage)
+    if parts[-1].lower() in GH_MODE_ALIASES:
+        name, mode = " ".join(parts[:-1]), GH_MODE_ALIASES[parts[-1].lower()]
+    elif parts[0].lower() in GH_MODE_ALIASES:
+        name, mode = " ".join(parts[1:]), GH_MODE_ALIASES[parts[0].lower()]
+    else:
+        return ok(usage)
+
+    def work(st):
+        src = find_source(st, ctx, name)
+        if not src:
+            return ok(_ambig_hint(st, ctx, name)
+                      or f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+        if src.get("type") != "github_releases":
+            return ok(f"「{display_name(src)}」不是 GitHub 源，没有 releases/push 类型可切。")
+        old = gh_mode(src)
+        if old == mode:
+            return ok(f"「{display_name(src)}」本来就是 {mode} 类型，没改。")
+        src["gh_mode"] = mode
+        # 新加的那边（旧模式没抓过的）先建基线，免得一开推一串历史
+        add = {"release"} if mode in ("releases", "both") else set()
+        add |= {"push"} if mode in ("push", "both") else set()
+        had = {"release"} if old in ("releases", "both") else set()
+        had |= {"push"} if old in ("push", "both") else set()
+        fresh = sorted(add - had)
+        if fresh:
+            src["gh_baseline_kinds"] = fresh
+        desc = {"releases": "只推 Releases 发布（含预发布）",
+                "push": "只推默认分支新提交",
+                "both": "Releases 和新提交都推，各自去重"}[mode]
+        return ok(f"已把「{display_name(src)}」切到 {mode}：{desc}。"
+                  + ("新加的那边先建基线，只推之后的更新。" if fresh else ""))
+    return with_state(work)
+
+
 def cmd_status(ctx, arg):
     def work(st):
         gk, g = group_state(st, ctx)
@@ -1748,7 +1871,7 @@ def cmd_status(ctx, arg):
             h = st["health"].get(src["id"]) or {}
             health = {"ok": "源正常", "grey": "源降级",
                       "down": "源挂了"}.get(h.get("status"), "未检查")
-            lines.append(f"· {display_name(src)}：{'已订' if sub.get('on') else '未订'}"
+            lines.append(f"· {display_name(src)}{gh_mode_suffix(src)}：{'已订' if sub.get('on') else '未订'}"
                          f"｜{health}" + (f"（{grey}）" if grey else ""))
         digest_n = len(g.get("digest") or [])
         if digest_n:
@@ -1875,6 +1998,7 @@ SUB_ACTIONS = {
     "状态": "status", "状態": "status", "status": "status", "狀態": "status",
     "可加": "addable", "可加源": "addable", "追加可能": "addable",
     "显示名": "label", "顯示名": "label", "表示名": "label", "label": "label",
+    "类型": "ghtype", "類型": "ghtype", "種類": "ghtype", "type": "ghtype",
     "タイプ": "addable", "addable": "addable", "types": "addable",
     "可加類型": "addable",
 }
@@ -1929,7 +2053,7 @@ def cmd_subs(ctx, arg):
     if action is None:
         return cmd_list(ctx, arg)
     return {"list": cmd_list, "status": cmd_status, "add": cmd_add,
-            "addable": cmd_addable, "label": cmd_label,
+            "addable": cmd_addable, "label": cmd_label, "ghtype": cmd_ghtype,
             "del": cmd_del,
             "on": lambda c, a: _toggle(c, a, True),
             "off": lambda c, a: _toggle(c, a, False)}[action](ctx, rest)

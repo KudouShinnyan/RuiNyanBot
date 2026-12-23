@@ -186,6 +186,9 @@ def poll(args):
                         h["live_pushed_at"] = time.time()
                 elif it.get("kind") == "live":
                     h["live"] = bool(it.get("live"))
+            # GitHub 切类型后新加的那边先建基线（只写 seen 不推历史），
+            # both 时另一边照常推、各自去重不互相吞；抓取成功后清标记。
+            baseline_kinds = set(src.get("gh_baseline_kinds") or [])
             for gk in group_keys:
                 g = st["groups"][gk]
                 gsub = (g.get("subs") or {}).get(sid) or {}
@@ -196,7 +199,13 @@ def poll(args):
                                      ).strftime("%Y-%m-%d")
                 hour_key = f"{sid}:{int(time.time()) // 3600}"
                 for it in items:
-                    if it.get("empty") or not it.get("title"):
+                    if it.get("empty"):
+                        seen[it["id"]] = time.time()  # 空源也记基线, 首个更新才推
+                        continue
+                    if not it.get("title"):
+                        continue
+                    if it.get("gh_kind") in baseline_kinds:
+                        seen[it["id"]] = time.time()
                         continue
                     if it["id"] in seen:
                         continue
@@ -237,6 +246,9 @@ def poll(args):
                     entries.append(make_entry(gk, g, src, it))
                 if first_run:
                     log.append(f"{sid}->{gk}: 首次抓取建基线不推历史")
+            if baseline_kinds:
+                src.pop("gh_baseline_kinds", None)
+                log.append(f"{sid}: 新类型 {'/'.join(sorted(baseline_kinds))} 已建基线")
             for g in st["groups"].values():
                 hourly = g.get("hourly") or {}
                 for k in [k for k in hourly
