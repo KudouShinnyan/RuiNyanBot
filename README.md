@@ -192,7 +192,9 @@ cookie 只存本地 0600 不进群不进仓，随时注销删除。
 `providers/config.example.json`）：对话/生图/生视频/语音按能力
 分档选 provider，可混搭；官方 API 档自填 base_url+key+模型名，
 cookie 网页版档默认关、标实验与封号/过期风险。key/cookie 只存
-本地私有配置不进仓。细节见 [`providers/README.md`](providers/README.md)。
+本地私有配置不进仓。cookie 档填完可先一发真测再接整套：
+`python3 providers/cookie_web.py --probe "你好"`（只发一条、
+cookie 不回显，填法见 [`providers/README.md`](providers/README.md)）。
 
 ### 路线 C：智能体模式
 

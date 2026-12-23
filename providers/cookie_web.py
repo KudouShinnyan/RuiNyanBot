@@ -1032,6 +1032,70 @@ def make_qwen_adapter(cfg):
 # 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
 KNOWN_SITES_TODO = ()  # 豆包/元宝/Kimi/DeepSeek/千问已加适配器（实验/默认关，未真 cookie 验证）
 
+SITE_FACTORIES = {
+    "doubao": make_doubao_adapter,
+    "yuanbao": make_yuanbao_adapter,
+    "kimi": make_kimi_adapter,
+    "deepseek": make_deepseek_adapter,
+    "qwen": make_qwen_adapter,
+}
+
+
+def load_chat_config(path):
+    """读本地私有配置，返回 capabilities.chat 那一段 dict。
+
+    只读文件、不回显任何字段值；文件不存在或 JSON 坏了如实报错，
+    并指出该复制哪份模板。cookie 本身不在这里校验，交给适配器
+    的默认关/占位符拦截（enabled 没开连请求都不会发）。
+    """
+    import os
+    if not os.path.exists(path):
+        raise ProviderError(
+            f"找不到本地配置 {path}：先复制 providers/config.example.json"
+            " 为 providers/config.json，再在 capabilities.chat 里填"
+            " provider=cookie_web、site、cookie，并把 enabled 打开。",
+            kind="not_configured")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ProviderError(f"本地配置 {path} 读不了（{e}），"
+                            "检查是不是合法 JSON。", kind="not_configured")
+    cfg = ((data.get("capabilities") or {}).get("chat") or {})
+    if not isinstance(cfg, dict) or not cfg:
+        raise ProviderError(
+            f"本地配置 {path} 里没有 capabilities.chat 段，"
+            "照 providers/config.example.json 的结构补齐。",
+            kind="not_configured")
+    return cfg
+
+
+def probe_once(cfg, prompt_text, transport=None):
+    """按本地配置真发一发：建对应站适配器、发一条、返回回复文本。
+
+    这是给使用者自己验证 cookie 适配器的一次性入口：enabled 没开、
+    cookie 没填或还是占位符、site 不认识，都在发请求前报错；
+    遇风控/过期按框架口径停下不重试。transport 仅供离线自测注入
+    假发送层，正常使用不传、走 urllib 真发。绝不打印 cookie。
+    """
+    cfg = dict(cfg or {})
+    provider = cfg.get("provider", "cookie_web")
+    if provider != "cookie_web":
+        raise ProviderError(
+            f"capabilities.chat.provider 现在是 {provider!r}，"
+            "一发测试只测 cookie 档：改成 \"cookie_web\" 再试"
+            "（官方 API 档不用这个入口）。", kind="not_configured")
+    site = (cfg.get("site") or "").strip().lower()
+    factory = SITE_FACTORIES.get(site)
+    if factory is None:
+        raise ProviderError(
+            f"site {site!r} 不认识，可选：{'/'.join(SITE_FACTORIES)}。",
+            kind="not_configured")
+    adapter = factory(cfg)
+    if transport is not None:
+        adapter.transport = transport
+    return adapter.chat_text(prompt_text or "你好，请只回一句：收到")
+
 
 class CookieChatProvider(ChatProvider):
     """把 CookieSiteAdapter 包成统一 ChatProvider：messages 进、回复出。
@@ -1268,12 +1332,72 @@ def _selftest():
     q.chat_text("然后呢")
     assert len(seen6) == 3 and seen6[2][2]["parent_id"] == "r1"
 
+    # 一发测试入口：配置校验在发请求前拦下，假 transport 能走通
+    for bad_cfg, needle in (
+            ({"provider": "openai_compat", "site": "doubao"}, "cookie_web"),
+            ({"provider": "cookie_web", "site": "nope"}, "不认识"),
+            ({"provider": "cookie_web", "site": "doubao",
+              "enabled": False, "cookie": test_ck}, "默认关"),
+            ({"provider": "cookie_web", "site": "doubao",
+              "enabled": True, "cookie": "YOUR_COOKIE"}, "cookie")):
+        try:
+            probe_once(bad_cfg, "hi",
+                       transport=lambda *a: (_ for _ in ()).throw(
+                           AssertionError("校验没过不许发请求")))
+            raise AssertionError(f"坏配置应报错：{bad_cfg}")
+        except ProviderError as e:
+            assert needle in str(e), (needle, e)
+    probe_seen = []
+    def fake_probe(method, url, headers, body):
+        probe_seen.append(url)
+        return 200, sse  # 复用上面豆包适配器自测的假 SSE 形状
+    out = probe_once(
+        {"provider": "cookie_web", "site": "doubao", "enabled": True,
+         "cookie": test_ck, "min_interval_seconds": 0},
+        "你好", transport=fake_probe)
+    assert out == "好呀～" and len(probe_seen) == 1
+    try:
+        load_chat_config("/nonexistent/providers/config.json")
+        raise AssertionError("配置不存在应报错")
+    except ProviderError as e:
+        assert "config.example.json" in str(e)
+
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
-          "会话复用、风控/过期停下、本地摘要重置（未联网、未登录任何站）")
+          "会话复用、风控/过期停下、本地摘要重置、一发测试入口校验"
+          "（未联网、未登录任何站）")
     return 0
 
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(_selftest())
+    if "--probe" in sys.argv:
+        # 一发真测（使用者本地填好 cookie 后自己跑，只发一条）：
+        #   python3 providers/cookie_web.py --probe "你好"
+        #   python3 providers/cookie_web.py --probe "你好" --config 路径
+        # 默认读本文件同目录 config.json；回复打到 stdout，
+        # cookie 不回显；失败退出码 1 并说明停在哪一步。
+        import os
+        args = sys.argv[1:]
+        cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "config.json")
+        prompt_parts = []
+        i = 0
+        while i < len(args):
+            if args[i] == "--probe":
+                i += 1
+            elif args[i] == "--config" and i + 1 < len(args):
+                cfg_path = args[i + 1]
+                i += 2
+            else:
+                prompt_parts.append(args[i])
+                i += 1
+        try:
+            reply = probe_once(load_chat_config(cfg_path),
+                               " ".join(prompt_parts).strip())
+        except ProviderError as e:
+            print(f"没测成（{e.kind}）：{e}", file=sys.stderr)
+            sys.exit(1)
+        print(reply)
+        sys.exit(0)
     print(__doc__)

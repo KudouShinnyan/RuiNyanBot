@@ -78,6 +78,38 @@ key / cookie 只存本地私有配置，不进仓（见
 - 全部骨架离线可测、未绑死任何一家；真接哪家，按该家当前接口
   改字段映射后自行验证，再打开 enabled。
 
+## cookie 档一发真测（填完 cookie 只发一条验证）
+
+适配器默认关、未真 cookie 验证。想自己验一站通不通，不用先把
+整套半智能体接起来，三步：
+
+1. 复制模板为本地私有配置（不进仓）：
+
+   ```bash
+   cp providers/config.example.json providers/config.json
+   ```
+
+2. 改 `capabilities.chat` 段：`provider` 改 `"cookie_web"`，
+   `site` 填 `doubao` / `yuanbao` / `kimi` / `deepseek` / `qwen`
+   之一，`cookie` 填你自己登录该站网页版后的 cookie，
+   `enabled` 改 `true`。各站多填的：豆包签名参数填 `extra_query`
+   （`a_bogus`/`msToken` 等，缺了大概率被拒）；元宝 QIMEI 签名头、
+   DeepSeek 的 PoW 头、千问 WAF 头填 `extra_headers`，DeepSeek
+   另填 `auth_token`。这些签名头会过期，填的是当前值、过期重填，
+   本仓不生成也不绕过。
+3. 只发一发看回复（cookie 不回显；enabled 没开、没填 cookie、
+   site 写错都在发请求前报错，不会乱发）：
+
+   ```bash
+   python3 providers/cookie_web.py --probe "你好，请只回一句：收到"
+   # 配置不在默认位置时：--config 路径
+   ```
+
+   回复打出来就是这站当前能通；报错会写停在哪一步（没配置 /
+   默认关 / 风控 / 过期 / 抽不到回复），遇风控或过期停下人工确认，
+   不要连发重试。测完把 `enabled` 改回 `false`，真要用再开，
+   建议可牺牲小号、低频。
+
 ## 自测（全部离线，不联网、不登录任何站）
 
 ```bash
