@@ -345,10 +345,17 @@ def display_name(src):
     """备注名优先：有 alias 显示「备注名（原名）」，没有就原名。
     GitHub 源括注 owner/repo 全名：同一人多个仓库、同名仓库靠它区分。"""
     alias = str(src.get("alias") or "").strip()
+    label = str(src.get("repo_label") or "").strip()
     orig = src["target"] if src.get("type") == "github_releases" \
         and src.get("target") else src["name"]
+    # 两段显示名：人备注（仓库显示名），如 叶萝莉（MC启动器）；
+    # 没设仓库显示名时括注 owner/repo 全名区分多仓库。
+    if alias and label:
+        return f"{alias}（{label}）"
     if alias and alias != src["name"]:
         return f"{alias}（{orig}）"
+    if label and label != orig:
+        return f"{label}（{orig}）"
     return orig
 
 
@@ -360,11 +367,12 @@ def _norm_src_name(s):
 
 def _src_cands(src):
     alias = str(src.get("alias") or "").strip()
-    cands = [src["id"], src["name"], alias, display_name(src),
+    label = str(src.get("repo_label") or "").strip()
+    cands = [src["id"], src["name"], alias, label, display_name(src),
              str(src.get("target") or "")]
-    if alias and alias != src["name"]:
-        cands += [f"{alias}({src['name']})", f"{src['name']}({alias})",
-                  f"{alias}（{src['name']}）", f"{src['name']}（{alias}）"]
+    for a, b in ((alias, src["name"]), (alias, label), (label, src["name"])):
+        if a and b and a != b:
+            cands += [f"{a}({b})", f"{b}({a})", f"{a}（{b}）", f"{b}（{a}）"]
     return [c for c in cands if c]
 
 
@@ -383,7 +391,8 @@ def find_source(st, ctx, name):
         return None
     hits = [s for s, _ in visible_sources(ctx, st)
             if nn in _norm_src_name(s["name"]) or nn in _norm_src_name(s["id"])
-            or (s.get("alias") and nn in _norm_src_name(s["alias"]))]
+            or (s.get("alias") and nn in _norm_src_name(s["alias"]))
+            or (s.get("repo_label") and nn in _norm_src_name(s["repo_label"]))]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -398,7 +407,8 @@ def ambiguous_sources(st, ctx, name):
         return exact
     hits = [s for s, _ in visible_sources(ctx, st)
             if nn in _norm_src_name(s["name"]) or nn in _norm_src_name(s["id"])
-            or (s.get("alias") and nn in _norm_src_name(s["alias"]))]
+            or (s.get("alias") and nn in _norm_src_name(s["alias"]))
+            or (s.get("repo_label") and nn in _norm_src_name(s["repo_label"]))]
     return hits if len(hits) > 1 else []
 
 
@@ -903,16 +913,16 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <备注名> <owner/repo>，同一个人多个仓库各加各的。改仓库显示名：/订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名）」，开关用任一段名字都行。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
-               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。メンバーは許可済み源のオン/オフのみ。"),
+               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <あだ名> <owner/repo> でも可、同一人物の複数リポジトリは個別に。表示名変更：/購読 表示名 <あだ名またはowner/repo> <表示名>、一覧は「あだ名（表示名）」、どちらでもオン/オフ可。メンバーは許可済み源のオン/オフのみ。"),
     "en": dict(title="Addable source types (admin adds, members toggle)",
                target="target", addable="addable",
-               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>. Members can only toggle approved sources."),
+               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>; GitHub shorthand /subscribe <alias> <owner/repo>, multiple repos per owner are separate. Repo display name: /subscribe label <alias or owner/repo> <label>, listed as alias (label), either name toggles. Members can only toggle approved sources."),
     "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
                target="目標", addable="可加",
-               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。群友只能開關已批准源。"),
+               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]；GitHub 簡寫 /訂閱 <備註名> <owner/repo>，同一人多個倉庫各加各的。改倉庫顯示名：/訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名）」，開關用任一段都行。群友只能開關已批准源。"),
 }
 
 def addable_types(ctx, st, lang):
@@ -1593,7 +1603,7 @@ def cmd_add(ctx, arg):
             src = st["sources"][sid]
             if alias and alias != src.get("alias"):
                 for other in st["sources"].values():
-                    if other["id"] != sid and alias in (other["name"], str(other.get("alias") or "").strip()):
+                    if other["id"] != sid and alias in (other["name"], str(other.get("alias") or "").strip(), str(other.get("repo_label") or "").strip()):
                         return ok(f"备注名「{alias}」和另一个源撞了，换一个。")
                 src["alias"] = alias
                 return ok(f"源已在白名单「{src['name']}」，已备注为「{alias}」，不重复添加。推送会写「🔔 {alias} 更新了」。")
@@ -1601,7 +1611,8 @@ def cmd_add(ctx, arg):
         if alias:
             for other in st["sources"].values():
                 if alias in (other["name"],
-                             str(other.get("alias") or "").strip()):
+                             str(other.get("alias") or "").strip(),
+                             str(other.get("repo_label") or "").strip()):
                     return ok(f"备注名「{alias}」和另一个源撞了，换一个。")
         st["sources"][sid] = {
             "id": sid, "name": name[:40], "type": stype, "target": target,
@@ -1675,7 +1686,8 @@ def cmd_rename(ctx, arg):
             if other["id"] == src["id"]:
                 continue
             if alias in (other["name"],
-                         str(other.get("alias") or "").strip()):
+                         str(other.get("alias") or "").strip(),
+                         str(other.get("repo_label") or "").strip()):
                 return ok(f"「{alias}」は別の源と重なります。別の名前にして。"
                           if ja else
                           f"备注名「{alias}」和另一个源撞了，换一个。")
@@ -1684,6 +1696,41 @@ def cmd_rename(ctx, arg):
                   "通知は「🔔 " + alias + " 更新されました」で出ます。" if ja
                   else f"已把「{src['name']}」备注为「{alias}」，"
                        f"推送会写「🔔 {alias} 更新了」，列表也显示备注名。")
+    return with_state(work)
+
+
+def cmd_label(ctx, arg):
+    """改仓库显示名：/订阅 显示名 <备注名或owner/repo或源名> <显示名>（管理员）。
+    显示名分两段：人备注（仓库显示名），如 叶萝莉（MC启动器）；
+    开关用备注名、显示名、原名、owner/repo 任一都能认。清除：显示名写「清除」。"""
+    if not is_admin(ctx):
+        return ok("改显示名" + admin_hint(ctx))
+    parts = (arg or "").strip().split()
+    usage = ("用法：/订阅 显示名 <备注名或owner/repo> <显示名>"
+             "（如 /订阅 显示名 叶萝莉 MC启动器，列表显示「叶萝莉（MC启动器）」；"
+             "取消：/订阅 显示名 叶萝莉 清除）")
+    if len(parts) < 2:
+        return ok(usage)
+    name, label = parts[0], "".join(parts[1:])[:20]
+
+    def work(st):
+        src = find_source(st, ctx, name)
+        if not src:
+            return ok(_ambig_hint(st, ctx, name)
+                      or f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+        if label in ("清除", "删除", "无", "クリア", "clear", "none"):
+            src.pop("repo_label", None)
+            return ok(f"已清除「{display_name(src)}」的仓库显示名。")
+        for other in st["sources"].values():
+            if other["id"] == src["id"]:
+                continue
+            if label in (other["name"],
+                         str(other.get("alias") or "").strip(),
+                         str(other.get("repo_label") or "").strip()):
+                return ok(f"显示名「{label}」和另一个源撞了，换一个。")
+        src["repo_label"] = label
+        return ok(f"已设显示名「{display_name(src)}」，"
+                  "开关用备注名或显示名都行。")
     return with_state(work)
 
 
@@ -1827,6 +1874,7 @@ SUB_ACTIONS = {
     "删源": "del", "削除": "del", "del": "del", "删除": "del",
     "状态": "status", "状態": "status", "status": "status", "狀態": "status",
     "可加": "addable", "可加源": "addable", "追加可能": "addable",
+    "显示名": "label", "顯示名": "label", "表示名": "label", "label": "label",
     "タイプ": "addable", "addable": "addable", "types": "addable",
     "可加類型": "addable",
 }
@@ -1881,7 +1929,7 @@ def cmd_subs(ctx, arg):
     if action is None:
         return cmd_list(ctx, arg)
     return {"list": cmd_list, "status": cmd_status, "add": cmd_add,
-            "addable": cmd_addable,
+            "addable": cmd_addable, "label": cmd_label,
             "del": cmd_del,
             "on": lambda c, a: _toggle(c, a, True),
             "off": lambda c, a: _toggle(c, a, False)}[action](ctx, rest)

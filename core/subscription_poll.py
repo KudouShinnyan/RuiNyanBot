@@ -85,8 +85,10 @@ def fmt_text(src, item, lang):
     kind = item.get("kind") or "news"
     alias = str(src.get("alias") or "").strip()
     # GitHub 标题带 owner/repo 全名：同一人多仓库、同名仓库一眼分清
-    orig = src["target"] if src.get("type") == "github_releases" \
-        and src.get("target") else src["name"]
+    # 设了仓库显示名就用它括注（叶萝莉 更新了（MC启动器）），没设用 owner/repo
+    orig = str(src.get("repo_label") or "").strip() or (
+        src["target"] if src.get("type") == "github_releases"
+        and src.get("target") else src["name"])
     if lang == "ja":
         label = sub.KIND_LABEL_JA.get(kind, kind)
         head = f"🔔 {orig}（{label}）"
