@@ -603,6 +603,22 @@ def mute_unavailable(ctx):
     return caps.get("mute") is False
 
 
+def entry_lines(entry, lang, extra=""):
+    """菜单行排版(2026-12-23审计): 描述以指令名开头的不重复念一遍;
+    长描述换行缩进, 短描述同行, 免得音乐/查询这类长菜单挤成一团。"""
+    desc = entry_desc(entry, lang)
+    for name in (entry.get("cmd"), entry.get("ja"), entry.get("en"), entry.get("tw")):
+        if name and desc.startswith(name):
+            rest = desc[len(name):].lstrip()
+            if rest[:1] in ("：", ":"):
+                desc = rest[1:].lstrip()
+            break
+    cmd = cmd_display(entry, lang)
+    if len(desc) > 34:
+        return [cmd, f"　{desc}{extra}"]
+    return [f"{cmd}　{desc}{extra}"]
+
+
 def menu_main(ctx, catalog):
     lang = menu_lang(ctx)
     title, intro, footer = MENU_INTRO[lang]
@@ -705,11 +721,13 @@ def menu_category(ctx, catalog, cat):
                 continue
             examples = " ".join(cmd_display(e, lang) for e in sub_entries[:3])
             direct = sub_label(sub, lang)
-            hint = f"/{direct}　" if direct in SUB_DIRECT_SAFE else ""
+            # 子分类名只出现一次(2026-12-23): 能直达的写 /音乐（9）,
+            # 不再「音乐（9）/音乐」重复; 不能直达的只写名字。
+            head = f"/{direct}" if direct in SUB_DIRECT_SAFE else direct
             if lang == "en":
-                lines.append(f"📁 {direct} ({len(sub_entries)}) {hint}: {examples} …")
+                lines.append(f"📁 {head} ({len(sub_entries)}): {examples} …")
             else:
-                lines.append(f"📁 {direct}（{len(sub_entries)}）{hint}：{examples} …")
+                lines.append(f"📁 {head}（{len(sub_entries)}）：{examples} …")
         lines.append({"ja": "詳しくは上の /コマンド を直接送るか、/メニュー <カテゴリ> <サブカテゴリ>",
                       "en": "Send the /command above directly, or /menu <category> <subcategory>",
                       "zh-tw": "直接發上面的 /指令，或 /菜單 <分類> <子分類>"}.get(
@@ -720,11 +738,11 @@ def menu_category(ctx, catalog, cat):
     example_cmds = {"玩家查询", "联盟查询", "区排行榜"} if cat == "寒霜" else set()
     ex_label = {"ja": "例", "en": "e.g."}.get(lang, "例")
     for e in entries:
-        line = f"{cmd_display(e, lang)}　{entry_desc(e, lang)}"
+        extra = ""
         if e.get("cmd") in example_cmds:
             ex = entry_example(e, lang)
-            line += f" ({ex_label}: {ex})" if lang == "en" else f"（{ex_label}：{ex}）"
-        lines.append(line)
+            extra = f" ({ex_label}: {ex})" if lang == "en" else f"（{ex_label}：{ex}）"
+        lines.extend(entry_lines(e, lang, extra))
     # 预留功能单独标灰分组(2026-12-22重构): 默认关, 正常QQ号才有,
     # 不和可用指令混排; 搜索里同样带预留标注。
     reserved = [e for e in catalog if e.get("category") == cat
@@ -736,7 +754,8 @@ def menu_category(ctx, catalog, cat):
             "zh-tw": "🌫 預留（默認關，正常QQ號才有）",
         }.get(lang, "🌫 预留（默认关，正常QQ号才有）"))
         for e in reserved:
-            lines.append(f"🌫 {cmd_display(e, lang)}　{entry_desc(e, lang)}")
+            lines.extend("🌫 " + ln if i == 0 else ln
+                         for i, ln in enumerate(entry_lines(e, lang)))
     return "\n".join(lines)
 
 
@@ -756,7 +775,7 @@ def menu_subcategory(ctx, catalog, cat, sub):
         return "\n".join(lines)
     lines.append(f"📂 {cat_label(cat, lang)}・{sub_label(sub, lang)}")
     for e in entries:
-        lines.append(f"{cmd_display(e, lang)}　{entry_desc(e, lang)}")
+        lines.extend(entry_lines(e, lang))
     return "\n".join(lines)
 
 
@@ -806,12 +825,10 @@ def menu_search(ctx, catalog, keyword):
             note = {"ja": "（予約：通常QQアカウント用）",
                     "en": " (reserved: normal QQ account only)"}.get(
                         lang, "（预留：正常QQ号才有）")
-        if lang == "en":
-            lines.append(f"{cmd_display(e, lang)}  {entry_desc(e, lang)}"
-                         f" ({ex_label}: {entry_example(e, lang)}){note}")
-        else:
-            lines.append(f"{cmd_display(e, lang)}　{entry_desc(e, lang)}"
-                         f"（{ex_label}：{entry_example(e, lang)}）{note}")
+        extra = (f" ({ex_label}: {entry_example(e, lang)}){note}"
+                 if lang == "en" else
+                 f"（{ex_label}：{entry_example(e, lang)}）{note}")
+        lines.extend(entry_lines(e, lang, extra))
     return "\n".join(lines)
 
 

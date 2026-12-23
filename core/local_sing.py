@@ -921,6 +921,8 @@ def render(job, notes=None):
             "render_lyrics": job.get("render_lyrics") or "",
             "pron_map": job.get("pron_map") or {}, "voice": voice_key,
             "voice_name": voice["name"], "credit": voice["credit"],
+            "commercial": bool(voice.get("commercial")),
+            "voice_explicit": bool(job.get("voice_explicit")),
             "style": style_key,
             "style_name": (STYLES.get(style_key) or {}).get("name", "原旋律还原"),
             "bpm": bpm, "lang": lang, "target_lang": target_lang,
@@ -1055,37 +1057,90 @@ def render_reuse(job, src_meta):
 
 
 # ---------------- 非商用回退 (2026-12-23 主人定) ----------------
-# 旧存档浅律 CC BY-NC-SA 非商用已移除; 旧歌有人索取
-# 音频文件/工程文件时自动回退可商用 CHiAKi。工程只改音源名(+休止
-# SP->R, 不然 CHiAKi 唱不出)不重渲; 音频才用 CHiAKi 重渲人声,
-# 伴奏轨本身无音源问题直接复用。回退产物缓存进存档目录。
-FALLBACK_VOICE = "chiaki"
+# 默认音源可商用时索取直接发原文件、不回退; 只有非商用音源唱的旧歌
+# (浅律旧存档, 或以后默认换成非商用时没点名音源唱的)索取音频/工程
+# 才回退。显式点名的非商用音源保留原样标 credit, 不擅自换。
+# 回退音源可在 data/sing_config.json 指定 {"fallback_voice": "chiaki",
+# "fallback_pick_seconds": 60} (或环境变量 SING_FALLBACK_VOICE 覆盖);
+# 校验必须可商用: 填了非商用/不存在的, 自动改用第一个可商用音源并
+# 在提示里说明, 不随机。索取音频时给 fallback_pick_seconds 秒挑选
+# 可商用音源, 超时按配置走(sing.py 实现)。工程只改音源名不重渲;
+# 音频才重渲人声, 伴奏轨无音源问题直接复用。产物按音源分文件缓存。
+FALLBACK_VOICE = "chiaki"  # 配置没写时的默认回退
+SING_CONFIG_PATH = os.path.join(DATA, "sing_config.json")
+
+def sing_config():
+    cfg = {}
+    try:
+        with open(SING_CONFIG_PATH, encoding="utf-8") as f:
+            cfg = json.load(f) or {}
+    except Exception:
+        cfg = {}
+    if os.environ.get("SING_FALLBACK_VOICE"):
+        cfg["fallback_voice"] = os.environ["SING_FALLBACK_VOICE"]
+    return cfg
+
+def commercial_voices():
+    return [k for k, v in VOICES.items() if v.get("commercial")]
+
+def resolve_fallback_voice(requested=None):
+    """回退音源解析: requested(索取时挑的) > 配置 > 默认。
+    返回 (voice_key, invalid) invalid=填的那个不可用被纠正了。
+    校验可商用, 不合格改用第一个可商用音源(确定性, 不随机)。"""
+    cfg = sing_config()
+    want = (requested or cfg.get("fallback_voice") or FALLBACK_VOICE)
+    want = str(want).strip().lower()
+    # 配置里也允许写显示名/别名
+    if want not in VOICES:
+        for k, v in VOICES.items():
+            if re.fullmatch(v["aliases"], want, re.I) or want == v["name"].lower():
+                want = k; break
+    if want in VOICES and VOICES[want].get("commercial"):
+        return want, False
+    pool = commercial_voices()
+    return (pool[0] if pool else FALLBACK_VOICE), True
+
+def fallback_pick_seconds():
+    try:
+        n = int(os.environ.get("SING_FALLBACK_PICK_SECONDS")
+                or sing_config().get("fallback_pick_seconds", 60))
+    except Exception:
+        n = 60
+    return max(10, min(300, n))
 
 def needs_fallback(meta):
-    """只有旧存档浅律走自动回退; 显式选的三色家是用户点名要的音源,
-    索取文件时保留原音源并在文案标 credit, 不擅自换掉。"""
-    return (meta or {}).get("voice") == "asaritsu"
+    meta = meta or {}
+    if meta.get("voice") == "asaritsu":
+        return True
+    # 新存档带 commercial/voice_explicit: 非商用且没点名(走的默认)才回退
+    return meta.get("commercial") is False and not meta.get("voice_explicit")
 
 def _archive_dir(meta):
     return os.path.join(ARCHIVE_DIR, meta["id"])
 
-def fallback_project(meta, src_path):
-    """工程文件回退: 复制 .ustx 改 singer 为 Chiaki、休止 SP->R。"""
+def fallback_project(meta, src_path, voice_key=None):
+    """工程文件回退: 复制 .ustx 改 singer 为回退音源、休止符按音源换。"""
+    voice_key, _ = resolve_fallback_voice(voice_key)
+    voice = VOICES[voice_key]
     adir = _archive_dir(meta)
     base = os.path.splitext(os.path.basename(src_path))[0]
-    out = os.path.join(adir, f"{base}-chiaki.ustx")
+    out = os.path.join(adir, f"{base}-{voice_key}.ustx")
     if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(src_path):
         return out
     text = open(src_path, encoding="utf-8-sig").read()
-    text = re.sub(r"(?m)^(-\s*singer:\s*)\S+", r"\g<1>Chiaki", text)
-    text = re.sub(r"(?m)^(\s*lyric:\s*)SP\s*$", r"\g<1>R", text)
+    singer_name = os.path.basename(voice["singer"].rstrip("/"))
+    text = re.sub(r"(?m)^(-\s*singer:\s*)\S+", r"\g<1>" + singer_name, text)
+    rest = voice.get("rest_lyric") or "R"
+    text = re.sub(r"(?m)^(\s*lyric:\s*)(?:SP|R)\s*$", r"\g<1>" + rest, text)
     with open(out, "w", encoding="utf-8") as f:
         f.write(text)
     os.chmod(out, 0o600)
     return out
 
-def fallback_audio_path(meta, form):
-    name = {"vocal": "vocal-chiaki.mp3", "mix": "mix-chiaki.mp3"}.get(form)
+def fallback_audio_path(meta, form, voice_key=None):
+    voice_key, _ = resolve_fallback_voice(voice_key)
+    name = {"vocal": f"vocal-{voice_key}.mp3",
+            "mix": f"mix-{voice_key}.mp3"}.get(form)
     if not name:
         return None
     p = os.path.join(_archive_dir(meta), name)
@@ -1105,31 +1160,32 @@ def render_fallback_audio(meta, form):
     score_name = f"score-{target}.json" if target and os.path.exists(
         os.path.join(adir, f"score-{target}.json")) else "score.json"
     score = json.load(open(os.path.join(adir, score_name), encoding="utf-8"))
-    notes = [["R" if n[0] == "SP" else n[0], n[1], n[2]]
+    rest = voice.get("rest_lyric") or "R"
+    notes = [[rest if n[0] in ("SP", "R") else n[0], n[1], n[2]]
              for n in score["notes"]]
     bpm = int(meta.get("bpm") or score.get("bpm") or BPM)
     lang = target or meta.get("lang") or "zh"
     phonemizer = (voice.get("phonemizers") or {}).get(lang) or voice["phonemizer"]
-    fb_score = os.path.join(adir, "score-chiaki.json")
+    fb_score = os.path.join(adir, f"score-{voice_key}.json")
     with open(fb_score, "w", encoding="utf-8") as f:
         json.dump({"bpm": bpm, "singer": voice["singer"],
                    "phonemizer": phonemizer, "notes": notes}, f,
                   ensure_ascii=False)
     os.chmod(fb_score, 0o600)
-    ustx = os.path.join(adir, "song-chiaki.ustx")
+    ustx = os.path.join(adir, f"song-{voice_key}.ustx")
     _run([cli, "ustx", fb_score, "--out", ustx], timeout=120)
     os.chmod(ustx, 0o600)
-    vocal = os.path.join(adir, "vocal-chiaki.wav")
-    trimmed = os.path.join(adir, "vocal-chiaki-trim.wav")
+    vocal = os.path.join(adir, f"vocal-{voice_key}.wav")
+    trimmed = os.path.join(adir, f"vocal-{voice_key}-trim.wav")
     if not (os.path.exists(trimmed) and os.path.exists(
-            os.path.join(adir, "vocal-chiaki.mp3"))):
+            os.path.join(adir, f"vocal-{voice_key}.mp3"))):
         # 干声没回退渲过才重渲; 渲过混音直接复用 trimmed
         _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal)
         _run(["ffmpeg", "-y", "-i", vocal, "-af",
               "silenceremove=start_periods=1:start_threshold=-45dB,"
               "areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse",
               trimmed], timeout=120)
-    vocal_mp3 = os.path.join(adir, "vocal-chiaki.mp3")
+    vocal_mp3 = os.path.join(adir, f"vocal-{voice_key}.mp3")
     _run(["ffmpeg", "-y", "-i", trimmed, "-af", "alimiter=limit=0.95",
           "-codec:a", "libmp3lame", "-b:a", "192k", vocal_mp3], timeout=180)
     for p in (vocal, trimmed, vocal_mp3):
@@ -1138,7 +1194,7 @@ def render_fallback_audio(meta, form):
     if form == "vocal":
         return vocal_mp3
     acc = os.path.join(adir, "accompaniment.wav")
-    mix = os.path.join(adir, "mix-chiaki.mp3")
+    mix = os.path.join(adir, f"mix-{voice_key}.mp3")
     if not os.path.exists(acc):
         return vocal_mp3
     bar_ms = int(4 * 60 * 1000 / bpm)

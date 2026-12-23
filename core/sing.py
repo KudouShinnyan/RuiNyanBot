@@ -305,6 +305,36 @@ _AUDIO_FORMS = [
     ("mix", r"混音|完整版|成品|ミックス|mix|full"),
 ]
 
+def parse_audio_request(arg):
+    """音频索取: 返回 (form, picked_voice, pick_invalid) 或 False。
+    picked_voice=索取时挑的回退音源(可商用才有效, 挑了非商用标
+    pick_invalid 后按配置/第一个可商用走, 不随机)。"""
+    a = (arg or "").strip()
+    if not re.search(_AUDIO_WORDS, a, re.I):
+        return False
+    rest = re.sub(_AUDIO_WORDS, " ", a, flags=re.I)
+    import local_sing
+    picked, invalid = None, False
+    for key, v in local_sing.VOICES.items():
+        m = re.search(r"(?:用|换)?\s*(?:" + v["aliases"] + r")\s*(?:音源|唱|版)?",
+                      rest, re.I)
+        if m:
+            picked, invalid = key, not v.get("commercial")
+            rest = (rest[:m.start()] + " " + rest[m.end():])
+            break
+    if picked is None and re.search(r"浅律|淺律|asaritsu", rest, re.I):
+        picked, invalid = "asaritsu", True
+        rest = re.sub(r"(?:用|换)?\s*(?:浅律|淺律|asaritsu)\s*(?:音源|唱|版)?",
+                      " ", rest, flags=re.I)
+    rest = re.sub(r"^(?:发|發|给我|給我|要|send)\s*", "", rest.strip(), flags=re.I)
+    rest = rest.strip(" ，,、的了啊呀吧版个来再")
+    if not rest:
+        return None, picked, invalid
+    for form, pat in _AUDIO_FORMS:
+        if re.fullmatch(pat, rest, re.I):
+            return form, picked, invalid
+    return False
+
 def parse_audio_arg(arg):
     """音频索取参数: 返回 form(vocal/accompaniment/mix/None=没说形态)
     或 False(不是音频索取)。认 音频 [形态] / [形态] 音频 / 音频文件。"""
@@ -323,23 +353,35 @@ def parse_audio_arg(arg):
 
 AUDIO_TEXTS = {
     "zh": {"ask": "这首带伴奏，要哪种音频？直接回我就行：干声 / 伴奏 / 混音（10分钟内有效）",
-           "fallback": "这首旧歌的音源浅律是非商用的，索取音频我自动换可商用音源 CHiAKi 重渲了，稍等一下，好了发文件~",
-           "fallback_done": "（旧歌浅律非商用，已自动换可商用音源 CHiAKi 重渲）",
+           "fallback": "这首歌的音源是非商用的，索取音频我换可商用音源 {voice} 重渲，稍等一下，好了发文件~",
+           "fallback_done": "（原音源非商用，已换可商用音源 {voice} 重渲）",
+           "pick": "这首歌的音源是非商用的，索取音频要换可商用音源重渲。{secs}秒内回我音源名挑选（{options}），不回就按配置用 {config_voice}。",
+           "pick_invalid": "你挑的那个音源非商用/不可用，不能拿来回退，我按可商用的 {voice} 走了。\n",
+           "config_invalid": "配置里写的回退音源非商用/不可用，我改用可商用的 {voice}。\n",
            "vocal": "干声", "accompaniment": "伴奏", "mix": "混音",
            "no_acc": "这首没带伴奏，只有干声，先发干声给你。"},
     "zh-tw": {"ask": "這首帶伴奏，要哪種音頻？直接回我就行：乾聲 / 伴奏 / 混音（10分鐘內有效）",
-              "fallback": "這首舊歌的音源淺律是非商用的，索取音頻我自動換可商用音源 CHiAKi 重渲了，稍等一下，好了發檔案~",
-              "fallback_done": "（舊歌淺律非商用，已自動換可商用音源 CHiAKi 重渲）",
+              "fallback": "這首歌的音源是非商用的，索取音頻我換可商用音源 {voice} 重渲，稍等一下，好了發檔案~",
+              "fallback_done": "（原音源非商用，已換可商用音源 {voice} 重渲）",
+              "pick": "這首歌的音源是非商用的，索取音頻要換可商用音源重渲。{secs}秒內回我音源名挑選（{options}），不回就按配置用 {config_voice}。",
+              "pick_invalid": "你挑的那個音源非商用/不可用，我按可商用的 {voice} 走了。\n",
+              "config_invalid": "配置裡的回退音源非商用/不可用，我改用可商用的 {voice}。\n",
               "vocal": "乾聲", "accompaniment": "伴奏", "mix": "混音",
               "no_acc": "這首沒帶伴奏，只有乾聲，先發乾聲給你。"},
     "ja": {"ask": "伴奏付きの曲だよ。どの音声ファイルがいい？そのまま返信してね：ボーカル / 伴奏 / ミックス（10分以内有効）",
-           "fallback": "この旧曲の音源・浅律は非商用だから、音声ファイルは商用可の CHiAKi で歌い直してるよ。できたらファイルで送るね~",
-           "fallback_done": "（浅律は非商用なので商用可の CHiAKi で歌い直したよ）",
+           "fallback": "この曲の音源は非商用だから、音声ファイルは商用可の {voice} で歌い直してるよ。できたらファイルで送るね~",
+           "fallback_done": "（原音源は非商用なので商用可の {voice} で歌い直したよ）",
+           "pick": "この曲の音源は非商用だから商用可の音源で歌い直すよ。{secs}秒以内に音源名を返信して選んでね（{options}）。返信がなければ設定の {config_voice} でいくよ。",
+           "pick_invalid": "選んだ音源は非商用/使えないから、商用可の {voice} でいくね。\n",
+           "config_invalid": "設定のフォールバック音源は非商用/使えないから、商用可の {voice} に変えたよ。\n",
            "vocal": "ボーカル", "accompaniment": "伴奏", "mix": "ミックス",
            "no_acc": "伴奏なしの曲だからボーカルだけ送るね。"},
     "en": {"ask": "That song has accompaniment — which audio do you want? Just reply: vocal / instrumental / mix (valid 10 min)",
-           "fallback": "This older song used the non-commercial Asaritsu, so I am re-rendering the audio with the commercial-use CHiAKi. File coming when ready~",
-           "fallback_done": "(Asaritsu is non-commercial, re-rendered with commercial-use CHiAKi)",
+           "fallback": "This song used a non-commercial voicebank, so I am re-rendering the audio with commercial-use {voice}. File coming when ready~",
+           "fallback_done": "(non-commercial original, re-rendered with commercial-use {voice})",
+           "pick": "This song used a non-commercial voicebank. Reply with a commercial voicebank within {secs}s to pick ({options}); no reply means the configured {config_voice}.",
+           "pick_invalid": "That pick is non-commercial/unavailable, using commercial {voice} instead.\n",
+           "config_invalid": "Configured fallback voice is non-commercial/unavailable, using commercial {voice}.\n",
            "vocal": "vocal", "accompaniment": "instrumental", "mix": "mix",
            "no_acc": "No accompaniment on that one, sending the vocal."},
 }
@@ -369,7 +411,21 @@ def _send_file_to_ctx(ctx, path, text, title=""):
     queue_entry(job, text, None, file_path=path)
     return {"ok": True, "text": ""}
 
-def send_audio(ctx, form, lang):
+def _fallback_pending_path(ctx, meta, form):
+    raw = "|".join([str(ctx.get("platform") or "qq"),
+                    str(ctx.get("group_key") or ""),
+                    str(ctx.get("uid") or ctx.get("raw_id") or "anon"),
+                    str(meta.get("id") or ""), form])
+    key = hashlib.sha256(raw.encode()).hexdigest()[:24]
+    return os.path.join(DATA, "sing_fallback_pending", key + ".json")
+
+def _set_pending(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.chmod(path, 0o600)
+
+def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False):
     """发最近一首的音频文件。form=None 且带伴奏 -> 追问三形态。"""
     import local_sing
     A = AUDIO_TEXTS.get(lang, AUDIO_TEXTS["zh"])
@@ -388,17 +444,69 @@ def send_audio(ctx, form, lang):
             note = A["no_acc"] + "\n"
         form = "vocal"
     title = meta.get("title") or ""
-    # 旧存档浅律非商用: 人声/混音回退 CHiAKi 重渲(异步,好了发文件)+提示
+    # 非商用回退(2026-12-23): 配置可指定回退音源并校验可商用;
+    # 索取时给60秒(配置 fallback_pick_seconds)挑选, 超时按配置走。
     if form in ("vocal", "mix") and local_sing.needs_fallback(meta):
-        cached = local_sing.fallback_audio_path(meta, form)
-        text = f"🎵《{title}》{A[form]}音频，Vocal: CHiAKi (DiffSinger)。{A['fallback_done']}"
+        cfg_voice, cfg_invalid = local_sing.resolve_fallback_voice()
+        options = local_sing.commercial_voices()
+        if picked_voice is None and len(options) > 1:
+            secs = local_sing.fallback_pick_seconds()
+            ppath = _fallback_pending_path(ctx, meta, form)
+            _set_pending(ppath, {"status": "pending",
+                                 "deadline": time.time() + secs,
+                                 "voice": cfg_voice})
+            opt_names = "/".join(local_sing.VOICES[k]["name"] for k in options)
+            text = note + A["pick"].format(
+                secs=secs, options=opt_names,
+                config_voice=local_sing.VOICES[cfg_voice]["name"])
+            if cfg_invalid:
+                text = A["config_invalid"].format(
+                    voice=local_sing.VOICES[cfg_voice]["name"]) + text
+            form_zh = {"vocal": "干声", "mix": "混音"}[form]
+            if os.environ.get("SING_NO_SPAWN"):
+                return {"ok": True, "text": text,
+                        "prompt_cmd": f"唱歌 音频 {form_zh}",
+                        "audio_fallback_pick_pending": True, "form": form,
+                        "meta_id": meta["id"], "pick_seconds": secs,
+                        "config_voice": cfg_voice, "options": options}
+            req = {"ctx": ctx, "meta_id": meta["id"], "form": form,
+                   "lang": lang, "voice": cfg_voice,
+                   "pending_path": ppath, "delay_until": time.time() + secs}
+            os.makedirs(JOBS_DIR, exist_ok=True)
+            req_path = os.path.join(JOBS_DIR, f"audio-fb-{uuid.uuid4().hex[:12]}.json")
+            with open(req_path, "w", encoding="utf-8") as f:
+                json.dump(req, f, ensure_ascii=False)
+            os.chmod(req_path, 0o600)
+            logf = open(os.path.join(DATA, "sing_worker.log"), "a", encoding="utf-8")
+            subprocess.Popen([sys.executable, os.path.abspath(__file__),
+                              "audio-fallback", req_path],
+                             stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
+                             start_new_session=True, cwd=BASE)
+            return {"ok": True, "text": text,
+                    "prompt_cmd": f"唱歌 音频 {form_zh}"}
+        # 已挑选(或只有一个可商用): 取消待挑选, 立刻按挑的/配置走
+        ppath = _fallback_pending_path(ctx, meta, form)
+        if os.path.exists(ppath):
+            _set_pending(ppath, {"status": "picked", "voice": picked_voice})
+        voice_key, resolved_invalid = local_sing.resolve_fallback_voice(picked_voice)
+        voice = local_sing.VOICES[voice_key]
+        warn = ""
+        if pick_invalid or (picked_voice and resolved_invalid):
+            warn = A["pick_invalid"].format(voice=voice["name"])
+        elif cfg_invalid and not picked_voice:
+            warn = A["config_invalid"].format(voice=voice["name"])
+        cached = local_sing.fallback_audio_path(meta, form, voice_key)
+        text = (f"🎵《{title}》{A[form]}音频，{voice['credit']}。"
+                f"{A['fallback_done'].format(voice=voice['name'])}")
         if cached:
-            return _send_file_to_ctx(ctx, cached, note + text, title)
+            return _send_file_to_ctx(ctx, cached, note + warn + text, title)
         if os.environ.get("SING_NO_SPAWN"):
-            return {"ok": True, "text": note + A["fallback"],
+            return {"ok": True,
+                    "text": note + warn + A["fallback"].format(voice=voice["name"]),
                     "audio_fallback_pending": True, "form": form,
-                    "meta_id": meta["id"]}
-        req = {"ctx": ctx, "meta_id": meta["id"], "form": form, "lang": lang}
+                    "meta_id": meta["id"], "voice": voice_key}
+        req = {"ctx": ctx, "meta_id": meta["id"], "form": form,
+               "lang": lang, "voice": voice_key}
         os.makedirs(JOBS_DIR, exist_ok=True)
         req_path = os.path.join(JOBS_DIR, f"audio-fb-{uuid.uuid4().hex[:12]}.json")
         with open(req_path, "w", encoding="utf-8") as f:
@@ -409,7 +517,8 @@ def send_audio(ctx, form, lang):
                           "audio-fallback", req_path],
                          stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
                          start_new_session=True, cwd=BASE)
-        return {"ok": True, "text": note + A["fallback"]}
+        return {"ok": True,
+                "text": note + warn + A["fallback"].format(voice=voice["name"])}
     # 原音源直接发: 干声/伴奏 wav 转 mp3 缓存, 混音用存档 mp3
     adir = os.path.dirname((meta.get("files") or {}).get("mp3") or "")
     if form == "mix":
@@ -444,15 +553,29 @@ def audio_fallback_worker(req_path):
     import local_sing
     ctx, form, lang = req["ctx"], req["form"], req.get("lang") or "zh"
     A = AUDIO_TEXTS.get(lang, AUDIO_TEXTS["zh"])
+    # 挑选窗口: 等到 deadline, 期间被挑走就安静退出(挑选侧已投递)
+    delay_until = float(req.get("delay_until") or 0)
+    if delay_until > time.time():
+        time.sleep(delay_until - time.time())
+        ppath = req.get("pending_path") or ""
+        try:
+            st = json.load(open(ppath, encoding="utf-8"))
+        except Exception:
+            st = {}
+        if st.get("status") != "pending":
+            return
+        _set_pending(ppath, {"status": "timeout", "voice": req.get("voice")})
     meta = json.load(open(os.path.join(
         local_sing.ARCHIVE_DIR, req["meta_id"], "meta.json"), encoding="utf-8"))
     try:
-        path = local_sing.render_fallback_audio(meta, form)
+        path = local_sing.render_fallback_audio(meta, form, req.get("voice"))
     except Exception as e:
         log("audio fallback fail", req["meta_id"], type(e).__name__, str(e)[:160])
         return
+    voice_key, _ = local_sing.resolve_fallback_voice(req.get("voice"))
+    voice = local_sing.VOICES[voice_key]
     text = (f"🎵《{meta.get('title')}》{A[form]}音频好了，"
-            f"Vocal: CHiAKi (DiffSinger)。{A['fallback_done']}")
+            f"{voice['credit']}。{A['fallback_done'].format(voice=voice['name'])}")
     _send_file_to_ctx(ctx, path, text, meta.get("title") or "")
 
 def parse_arg(arg, strip_style=True):
@@ -596,9 +719,11 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     group_key = str(ctx.get("group_key") or "")
     # 工程/MIDI 按需发送: /唱歌 工程|MIDI [日语|中文] (不吃冷却不入队;
     # 带语种=导出对应语种近音映射工程, 本地生成不走 AI)
-    _audio_form = parse_audio_arg(arg)
-    if _audio_form is not False:
-        return send_audio(ctx, _audio_form, lang)
+    _audio_req = parse_audio_request(arg)
+    if _audio_req is not False:
+        return send_audio(ctx, _audio_req[0], lang,
+                          picked_voice=_audio_req[1],
+                          pick_invalid=_audio_req[2])
     _arch = parse_archive_arg(arg)
     if _arch:
         return send_archive(ctx, _arch[0], lang, target_lang=_arch[1])
@@ -774,7 +899,8 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
            "render_lyrics": render_lyrics_of(lyrics, lang, pron_map),
            "pron_map": pron_map or {}, "style": style[:50],
            "gender": gender, "name": ctx.get("name") or "", "at": now,
-           "engine": engine, "voice": voice, "notes": notes,
+           "engine": engine, "voice": voice, "voice_explicit": _voice_explicit,
+           "notes": notes,
            "theme": theme, "desc": desc, "moods": moods,
            "bpm_delta": bpm_delta if not notes else 0,
            "local_style": local_style, "bpm": (ctx.get("bpm") or None),
@@ -909,14 +1035,19 @@ def send_archive(ctx, kind, lang, target_lang=None):
     # 工程回退(2026-12-23): 旧存档浅律非商用, 索取 .ustx 只改音源名为
     # CHiAKi(+休止 SP->R)直接发, 不重渲; MIDI 无音源不回退。
     fb_note = ""
+    fb_voice = None
     if kind == "ustx" and path.endswith(".ustx") and local_sing.needs_fallback(meta):
         try:
-            path = local_sing.fallback_project(meta, path)
-            fb_note = "（旧歌浅律非商用，工程音源已改成可商用 CHiAKi）"
+            fb_key, fb_invalid = local_sing.resolve_fallback_voice()
+            fb_voice = local_sing.VOICES[fb_key]
+            path = local_sing.fallback_project(meta, path, fb_key)
+            fb_note = f"（原音源非商用，工程音源已改成可商用 {fb_voice['name']}）"
+            if fb_invalid:
+                fb_note += "（配置的回退音源不可用，已改用第一个可商用）"
         except Exception:
-            pass
-    if fb_note:
-        text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 CHiAKi。Vocal: CHiAKi (DiffSinger)。{fb_note}"
+            fb_voice = None
+    if fb_note and fb_voice:
+        text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 {fb_voice['name']}。{fb_voice['credit']}。{fb_note}"
     else:
         text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 {meta.get('voice_name')}。{meta.get('credit')}"
     r = _send_file_to_ctx(ctx, path, text, meta.get("title") or "")

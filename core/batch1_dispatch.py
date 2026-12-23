@@ -2349,47 +2349,32 @@ def main():
         _sm_arg = (arg or "").strip()
         if not _sm_arg or _sm_arg.lower() in (
                 "帮助", "說明", "说明", "help", "ヘルプ", "菜单", "選單"):
+            # 子菜单精简(2026-12-23): 只留入口+关键参数, 细节在 /菜单 创作 音乐
             _sm_texts = {
-                "zh": ("🎤🎹 唱歌编曲子菜单（直接回我就行，10分钟内有效）\n"
-                       "· 唱歌：回主题/歌名/「歌词:xxx」，比如「生日快乐」「东风破」\n"
+                "zh": ("🎤🎹 唱歌编曲（直接回我就行，10分钟内有效）\n"
+                       "· 唱歌：回主题/歌名/「歌词:xxx」，可带风格（中国风/儿歌/抒情/摇滚/古风/流行）\n"
                        "· 编曲：回「编曲 电子 夜店」，纯音乐可选风格/主音色\n"
-                       "· 带伴奏：「带伴奏 古风 江南」，默认纯干声\n"
-                       "· 换音源：CHiAKi/三色零歌/三色彩歌，不写默认绮萱\n"
-                       "· 风格：唱歌 中国风/儿歌/抒情/摇滚/古风/流行；编曲 中国风/抒情/摇滚/电子/爵士/8bit\n"
-                       "· 工程导出：唱完回「工程」拿 .ustx、回「MIDI」拿 MIDI、回「音频」拿音频文件（带伴奏会问干声/伴奏/混音）；编曲 MIDI 回「编曲 MIDI」\n"
-                       "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
-                       "· 小区别：斜杠指令是模板填词、出得快；@我自由发挥更对梗图/上下文\n"
-                       "直接 @我喊唱歌/编曲也行，那我就随意发挥啦"),
-                "zh-tw": ("🎤🎹 唱歌編曲子選單（直接回我就行，10分鐘內有效）\n"
-                          "· 唱歌：回主題/歌名/「歌詞:xxx」，比如「生日快樂」\n"
+                       "· 带伴奏/换音源：「带伴奏 古风 江南」「CHiAKi 生日快乐」，不写默认纯干声绮萱\n"
+                       "· 拿文件：唱完回「工程」/「MIDI」/「音频」（带伴奏问干声/伴奏/混音）\n"
+                       "斜杠是模板填词出得快；直接 @我喊唱歌/编曲，我就自由发挥更对梗"),
+                "zh-tw": ("🎤🎹 唱歌編曲（直接回我就行，10分鐘內有效）\n"
+                          "· 唱歌：回主題/歌名/「歌詞:xxx」，可帶風格\n"
                           "· 編曲：回「編曲 電子 夜店」，純音樂可選風格/主音色\n"
-                          "· 帶伴奏：「帶伴奏 古風 江南」，預設純乾聲\n"
-                          "· 換音源：CHiAKi/三色零歌/三色彩歌，不寫預設綺萱\n"
-                          "· 風格：唱歌 中國風/兒歌/抒情/搖滾/古風/流行；編曲 中國風/抒情/搖滾/電子/爵士/8bit\n"
-                          "· 工程匯出：唱完回「工程」拿 .ustx、回「MIDI」拿 MIDI、回「音頻」拿音頻檔案（帶伴奏會問乾聲/伴奏/混音）；編曲 MIDI 回「編曲 MIDI」\n"
-                          "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
-                          "· 小區別：斜線指令是模板填詞、出得快；@我自由發揮更對梗圖/上下文\n"
-                          "直接 @我喊唱歌/編曲也行，那我就隨意發揮啦"),
-                "ja": ("🎤🎹 歌と編曲サブメニュー（そのまま返信してね、10分以内有効）\n"
-                       "· 歌う：テーマ/曲名/「歌詞:〜」を送ってね\n"
+                          "· 帶伴奏/換音源：「帶伴奏 古風 江南」「CHiAKi 生日快樂」，不寫預設純乾聲綺萱\n"
+                          "· 拿檔案：唱完回「工程」/「MIDI」/「音頻」（帶伴奏問乾聲/伴奏/混音）\n"
+                          "斜線是模板填詞出得快；直接 @我喊唱歌/編曲，我就自由發揮"),
+                "ja": ("🎤🎹 歌と編曲（そのまま返信してね、10分以内有効）\n"
+                       "· 歌う：テーマ/曲名/「歌詞:〜」、スタイル指定可\n"
                        "· 編曲：「編曲 エレクトロ クラブ」、インストのスタイル/音色指定可\n"
-                       "· 伴奏付き：「伴奏付き 古風」、書かなければアカペラ\n"
-                       "· 音源切替：CHiAKi/三色零歌/三色彩歌、書かなければ绮萱Qixuan\n"
-                       "· スタイル：歌 中国風/童謡/バラード/ロック/古風/ポップ；編曲 中国風/バラード/ロック/エレクトロ/ジャズ/8bit\n"
-                       "· プロジェクト出力：歌ったあと「工程」で.ustx、「MIDI」でMIDI、「音声ファイル」で音声ファイル（伴奏付きはボーカル/伴奏/ミックスを確認）；編曲MIDIは「編曲 MIDI」\n"
-                       "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
-                       "· 違い：スラッシュはテンプレートで速い、@で頼むとネタ/文脈に寄せて自由にやるよ\n"
-                       "そのまま@して頼んでもOK、そのときは自由にやるよ"),
-                "en": ("🎤🎹 Sing & Arrange submenu (just reply, valid 10 min)\n"
-                       "· Sing: a theme / song title / \"lyrics:xxx\"\n"
+                       "· 伴奏/音源：「伴奏付き 古風」「CHiAKi 誕生日」、書かなければアカペラで绮萱Qixuan\n"
+                       "· ファイル：歌ったあと「工程」/「MIDI」/「音声ファイル」\n"
+                       "スラッシュはテンプレートで速い；@で頼むとネタ/文脈に寄せて自由にやるよ"),
+                "en": ("🎤🎹 Sing & Arrange (just reply, valid 10 min)\n"
+                       "· Sing: a theme / song title / \"lyrics:xxx\", style optional\n"
                        "· Arrange: \"arrange electronic club\" — instrumental, style/lead optional\n"
-                       "· With accompaniment: \"with accompaniment gufeng\" (default a cappella)\n"
-                       "· Voicebank: CHiAKi/Reika/Ayaka — omit for Qixuan\n"
-                       "· Styles: sing chinese/kids/ballad/rock/gufeng/pop; arrange chinese/ballad/rock/electronic/jazz/8bit\n"
-                       "· Export: after singing reply \"project\" for .ustx, \"midi\" for MIDI, \"audio\" for the audio file (vocal/instrumental/mix if accompanied); arrange MIDI via \"arrange midi\"\n"
-                       "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
-                       "· Difference: slash commands are fast template fill-ins; @ me to improvise around memes/context\n"
-                       "Or just @ me — then I'll improvise freely"),
+                       "· Accompaniment/voice: \"with accompaniment gufeng\", \"CHiAKi birthday\" (default a cappella Qixuan)\n"
+                       "· Files: after singing reply \"project\" / \"midi\" / \"audio\"\n"
+                       "Slash commands are fast templates; @ me and I improvise around context"),
             }
             emit({"ok": True,
                   "text": _sm_texts.get(_sm_lang, _sm_texts["zh"]),

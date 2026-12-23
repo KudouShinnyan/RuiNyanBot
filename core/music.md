@@ -77,7 +77,7 @@ data/
   `vocoder:` 改成 `chiaki_vocoder_2026.12.2`（参数同为
   44.1k/hop512/128bin，已实测中/日/英可渲）。这种改版只本地用、
   不要再分发。原默认浅律 Asaritsu 非商用已移除，点名浅律自动
-  用绮萱；旧存档浅律歌索取音频/工程仍自动回退 CHiAKi。
+  用绮萱；旧存档浅律歌索取音频/工程仍回退：回退音源在 `data/sing_config.json` 指定（默认 chiaki，示例 `examples/sing_config.example.json`）并校验可商用，填非商用自动改用第一个可商用不随机；索取音频时给60秒挑选可商用音源，超时按配置重渲；工程只改音源名不重渲。
   默认音源未装时脚本自动退 CHiAKi，不装成功也不整首失败。
 - **CHiAKi（可选音源，DiffSinger）**：OpenUtau-Chiaki CLI 包内含。
   GitHub `chiakich/OpenUtau-chiaki` releases 下
