@@ -13,7 +13,7 @@
       image_mode.py render-menu --ctx '<json>' --arg ''
       image_mode.py render-menu-page --ctx '<json>' --arg '<子菜单文本>'
       image_mode.py render-panel --ctx '<json>' --arg '<面板文本>'
-菜单图片显示覆盖主菜单与子菜单(分类/子分类/搜索/AI助手页, 2026-12-24):
+菜单图片显示覆盖主菜单与子菜单(分类/子分类/搜索/AI助手/专属功能/设置页/生图子菜单, 2026-12-24):
 子菜单图直接按文本菜单的真实内容渲染, 可见性/语言/权限与文本版一致,
 不另维护一份目录逻辑。
 输出一行 JSON {ok, text, image_path?, mode?}。
@@ -240,32 +240,105 @@ def render_card(title, subtitle, sections, footer, out_name):
     return out
 
 
-def _cat_label(cat, ctx):
-    """图片主菜单分类名与文本菜单一致: 攻略要带原神/星铁, 寒霜带无尽。
+_CAT_LABELS = {
+    "zh": {"AI助手": "AI助手", "创作": "创作", "游戏": "游戏", "整活": "整活",
+           "经济": "经济", "收集": "收集", "查询": "查询", "活动": "活动",
+           "攻略": "原神/星铁", "寒霜": "寒霜/无尽", "订阅": "订阅",
+           "群功能": "群功能", "群管": "群管", "平台独占": "平台独占"},
+    "zh-tw": {"AI助手": "AI助手", "创作": "創作", "游戏": "遊戲", "整活": "整活",
+              "经济": "經濟", "收集": "收集", "查询": "查詢", "活动": "活動",
+              "攻略": "原神/星鐵", "寒霜": "寒霜/無盡", "订阅": "訂閱",
+              "群功能": "群功能", "群管": "群管", "平台独占": "平台獨佔"},
+    "ja": {"AI助手": "AIアシスタント", "创作": "クリエイティブ",
+           "游戏": "ゲーム", "整活": "ネタ", "经济": "経済",
+           "收集": "コレクション", "查询": "調べもの", "活动": "イベント",
+           "攻略": "原神/スターレイル", "寒霜": "ホワサバ",
+           "订阅": "購読", "群功能": "グループ機能",
+           "群管": "モデレーション", "平台独占": "プラットフォーム限定"},
+    "en": {"AI助手": "AI Assistant", "创作": "Creation", "游戏": "Games",
+           "整活": "Fun", "经济": "Economy", "收集": "Collection",
+           "查询": "Lookup", "活动": "Events",
+           "攻略": "Genshin/Star Rail", "寒霜": "Whiteout",
+           "订阅": "Subscribe", "群功能": "Group",
+           "群管": "Moderation", "平台独占": "Platform"},
+}
 
-    只写「攻略/寒霜」时私聊里看着像只显示寒霜、没有原神
-    (2026-12-24 锐锐指出), 故标签口径与 batch1_foundation.cat_label 对齐。
-    """
+
+def _menu_lang(ctx):
     lang = ctx.get("menu_lang") or ctx.get("trigger_lang") or \
         ("ja" if ctx.get("platform") == "dc" else "zh")
-    labels = {
-        "zh": {"攻略": "攻略（原神/星铁）", "寒霜": "寒霜/无尽"},
-        "zh-tw": {"攻略": "攻略（原神/星鐵）", "寒霜": "寒霜/無盡"},
-        "ja": {"攻略": "攻略（原神/スターレイル）", "寒霜": "ホワサバ"},
-        "en": {"攻略": "Guides (Genshin/Star Rail)", "寒霜": "Whiteout"},
-    }
-    return (labels.get(lang) or labels["zh"]).get(cat, cat)
+    return lang if lang in _CAT_LABELS else "zh"
+
+
+def _cat_label(cat, ctx):
+    """图片主菜单分类名与文本菜单一致(2026-12-24): 攻略类显示
+    「原神/星铁」(与 /攻略 指令分开), 四语标签全对齐文本版。"""
+    return _CAT_LABELS[_menu_lang(ctx)].get(cat, cat)
+
+
+def _entry_visible(entry, ctx):
+    """与 batch1_foundation.entry_visible 同口径: 图片主菜单按
+    群类型/平台/权限显隐, 不另维护一份宽松逻辑。"""
+    if entry.get("hidden") or entry.get("reserved"):
+        return False
+    if entry.get("perm") == "owner_or_trusted" and not is_designated(ctx):
+        return False
+    if entry.get("perm") == "owner_private" and not (
+            (ctx.get("group_kind") or "") == "c2c" and is_designated(ctx)):
+        return False
+    platform = ctx.get("platform") or "qq"
+    if platform not in (entry.get("platforms") or []):
+        return False
+    kind = ctx.get("group_kind") or "unknown"
+    if kind == "c2c":
+        return True
+    groups = entry.get("groups") or ["all"]
+    if "opt-in" in groups:
+        try:
+            with open(os.path.join(DATA_DIR, "batch3", "tools_state.json"),
+                      encoding="utf-8") as f:
+                tools = json.load(f)
+            switches = ((tools.get("niche") or {}).get("groups") or {}).get(
+                str(ctx.get("group_key") or ""), {})
+            return any(switches.values())
+        except Exception:
+            return False
+    return "all" in groups or kind in groups or (
+        kind == "mixed" and ("acg" in groups or "wos" in groups))
+
+
+def _cmd_display(entry, lang):
+    if lang == "ja" and entry.get("ja"):
+        return "/" + entry["ja"]
+    if lang == "en" and entry.get("en"):
+        return "/" + entry["en"]
+    if lang == "zh-tw" and entry.get("tw"):
+        return "/" + entry["tw"]
+    return "/" + entry["cmd"]
 
 
 def render_menu(ctx):
-    """按目录真实分类渲染主菜单图(分类一类一色, 指令胶囊)。"""
+    """按目录真实分类渲染主菜单图(分类一类一色, 指令胶囊)。
+
+    显隐与文本菜单一致: acg 群不露寒霜/无尽, wos 群不露原神/星铁,
+    unknown 两类都不露, mixed/c2c 都露; 平台/权限/预留同样过滤。
+    """
     catalog_path = os.path.join(_ROOT, "data", "batch1", "menu_catalog.json")
     with open(catalog_path, encoding="utf-8") as f:
         catalog = json.load(f)
     kind = ctx.get("group_kind") or "unknown"
+    lang = _menu_lang(ctx)
     sections = []
     order = ["AI助手", "创作", "游戏", "整活", "经济", "收集", "查询",
              "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]
+    ai_items = {
+        "zh": ["聊天答疑", "查攻略", "翻译润色", "生图", "改图", "看图"],
+        "zh-tw": ["聊天答疑", "查攻略", "翻譯潤色", "生圖", "改圖", "看圖"],
+        "ja": ["雑談・質問", "攻略調べ", "翻訳・推敲", "画像生成",
+               "画像編集", "画像を見る"],
+        "en": ["Chat & Q&A", "Game guides", "Translate", "Image gen",
+               "Image edit", "Look at images"],
+    }[lang]
     for cat in order:
         if kind == "acg" and cat == "寒霜":
             continue
@@ -274,22 +347,37 @@ def render_menu(ctx):
         if kind == "unknown" and cat in ("攻略", "寒霜"):
             continue
         if cat == "AI助手":
-            items = ["聊天答疑", "查攻略", "翻译润色", "生图", "改图", "看图"]
+            items = ai_items
         else:
-            items = ["/" + e["cmd"] for e in catalog
-                     if e.get("category") == cat and not e.get("hidden")
-                     and not e.get("reserved")
-                     and not (e.get("perm") in ("owner_or_trusted",
-                                                "owner_private")
-                              and not is_designated(ctx))][:8]
+            items = [_cmd_display(e, lang) for e in catalog
+                     if e.get("category") == cat
+                     and _entry_visible(e, ctx)][:8]
         if items:
             sections.append((_cat_label(cat, ctx),
                              CAT_COLORS.get(cat, (100, 116, 139)), items))
+    # 专属功能预览: 只对指定的人私聊展示, 与文本菜单同口径
+    if kind == "c2c" and is_designated(ctx):
+        ex = ["/怼人设置"]
+        if ctx.get("from_owner") and (ctx.get("platform") or "qq") == "qq":
+            ex.append("/夺舍")
+        ex += ["/生成设置", "/音源设置", "/显示模式"]
+        sections.append(({"ja": "専用機能", "en": "Exclusive",
+                          "zh-tw": "專屬功能"}.get(lang, "专属功能"),
+                         (124, 58, 237), ex))
+    title, subtitle, footer = {
+        "ja": ("锐喵メニュー", "コマンドを覚えなくても、@して聞いてね",
+               "詳しくは /ゲーム　検索：/メニュー 探す <キーワード>"),
+        "en": ("RuiNyan Menu", "No need to memorize, just @ me and ask",
+               "Details: /games   Search: /menu search <keyword>"),
+        "zh-tw": ("銳喵菜單", "記不住指令沒關係，@我問就行",
+                  "看某類詳情：/遊戲　搜指令：/菜單 搜 <關鍵字>"),
+    }.get(lang, ("锐喵菜单", "记不住指令没关系，@我问就行",
+                 "看某类详情：/游戏　搜指令：/菜单 搜 <关键词>"))
     digest = hashlib.sha256(json.dumps(
-        [kind, is_designated(ctx), [s[0] for s in sections]],
+        [kind, ctx.get("platform"), lang, is_designated(ctx),
+         [(s[0], s[2]) for s in sections]],
         ensure_ascii=False).encode()).hexdigest()[:12]
-    return render_card("锐喵菜单", "记不住指令没关系，@我问就行",
-                       sections, "看某类详情：/游戏　搜指令：/菜单 搜 <关键词>",
+    return render_card(title, subtitle, sections, footer,
                        f"menu-{digest}.png")
 
 
@@ -304,7 +392,9 @@ _PAGE_COLOR_ALIASES = {
     "Economy": "经济", "コレクション": "收集", "Collection": "收集",
     "調べもの": "查询", "查詢": "查询", "Query": "查询",
     "イベント": "活动", "活動": "活动", "Events": "活动",
-    "ホワサバ": "寒霜", "購読": "订阅", "訂閱": "订阅",
+    "ホワサバ": "寒霜", "原神": "攻略", "星鐵": "攻略",
+    "スターレイル": "攻略", "Genshin": "攻略",
+    "購読": "订阅", "訂閱": "订阅",
     "Subscription": "订阅", "グループ機能": "群功能",
     "モデレーション": "群管", "プラットフォーム限定": "平台独占",
     "AIアシスタント": "AI助手", "AI Assistant": "AI助手",
@@ -337,8 +427,8 @@ def _parse_menu_page(text):
         if not raw.strip():
             continue
         clean = _clean_line(raw)
-        if not clean:
-            continue
+        if not clean or set(clean) <= set("━─—-=_"):
+            continue  # 分隔线不进图
         # 描述续行(全角空格缩进): 并回上一条指令, 不单独成行
         if raw[:1] in ("\u3000", "\t") and rows and \
                 rows[-1][0] in ("entry", "reserved"):
@@ -362,6 +452,11 @@ def _parse_menu_page(text):
             continue
         kind = "reserved" if raw.startswith("\U0001F32B") else "entry"
         body_text = clean[1:].strip() if clean.startswith("·") else clean
+        # 全角空格分隔: /唱歌 suno 主题　说明 这种带空格指令头也拆得开
+        _fw = re.match(r"^(.+?)\u3000+(.+)$", body_text)
+        if _fw and (_fw.group(1).startswith("/") or clean.startswith("·")):
+            rows.append((kind, _fw.group(1).strip(), _fw.group(2).strip()))
+            continue
         m = re.match(r"^(\S+?)(?:\u3000+|\s{2,})(.+)$", body_text)
         if m and (m.group(1).startswith("/") or clean.startswith("·")):
             rows.append((kind, m.group(1), m.group(2).strip()))

@@ -179,6 +179,32 @@ def menu_image_result(ctx, arg, text):
         pass
     return None
 
+def page_image_result(ctx, result):
+    """菜单类页面(专属功能/设置页/生图子菜单等)图片显示补全(2026-12-24)。
+
+    显示模式=图片时按文本页真实内容渲染, 只发图不带额外文字;
+    prompt_cmd/mode 等字段保留(追问状态不断); 渲染不了退回文本。
+    改设置确认/带地址类结果由调用方决定不走这里, 免得没法复制。
+    """
+    try:
+        if not isinstance(result, dict) or not result.get("ok") \
+                or not result.get("text") or result.get("needs_ai") \
+                or result.get("image_path"):
+            return result
+        import image_mode as _im
+        if _im.load_config().get("menu") != "image":
+            return result
+        r = run("image_mode.py", "render-menu-page", ctx,
+                str(result["text"]), timeout=30)
+        if r.get("image_path"):
+            out = dict(result)
+            out["image_path"] = r["image_path"]
+            out["text"] = ""
+            return out
+    except Exception:
+        pass
+    return result
+
 def run_args(script, args):
     try:
         out = subprocess.run(["python3", os.path.join(BASE, "core", script)] + args,
@@ -1854,7 +1880,8 @@ def gate_check(cmd, ctx):
     groups = entry.get("groups") or ["all"]
     gk = ctx.get("group_kind")
     if gk not in (None, "c2c", "unknown") and "all" not in groups and "opt-in" not in groups \
-            and gk not in groups:
+            and gk not in groups \
+            and not (gk == "mixed" and ("acg" in groups or "wos" in groups)):
         return f"「/{cmd}」不是这个群玩的功能，去对应的群里用吧。"
     return None
 
@@ -1915,6 +1942,7 @@ def main():
     CAT_DIRECT = {"AI助手":"AI助手","AI":"AI助手","ai":"AI助手","AIアシスタント":"AI助手","aiアシスタント":"AI助手",
                   "创作":"创作","游戏":"游戏","经济":"经济","查询":"查询","整活":"整活","活动":"活动",
                   "寒霜":"寒霜","无尽":"寒霜","群功能":"群功能","平台独占":"平台独占",
+                  "原神":"原神/星铁","星铁":"原神/星铁","原神星铁":"原神/星铁","星鐵":"原神/星铁","スターレイル":"原神/星铁","genshin":"原神/星铁","starrail":"原神/星铁",
                   "クリエイティブ":"创作","ゲーム":"游戏","経済":"经济","調べもの":"查询","ネタ":"整活","イベント":"活动",
                   "ホワサバ":"寒霜","グループ機能":"群功能","プラットフォーム限定":"平台独占",
                   "creation":"创作","games":"游戏","economy":"经济","query":"查询","fun":"整活","events":"活动",
@@ -1924,6 +1952,14 @@ def main():
     if raw_cmd in CAT_DIRECT and not (a.arg or "").strip():
         cmd = "菜单"
         a.arg = CAT_DIRECT[raw_cmd]
+    # /原神 芙宁娜、/星铁 黄泉: 带参按查攻略走(/攻略 本身仍是查攻略指令,
+    # 分类旧名只在 /菜单 攻略 里保留, 不抢指令)。
+    if cmd is None and raw_cmd in ("原神", "星铁", "星鐵", "スターレイル",
+                                   "genshin", "starrail") \
+            and (a.arg or "").strip():
+        cmd = "攻略"
+        if raw_cmd in ("星铁", "星鐵", "スターレイル", "starrail"):
+            a.arg = "星铁 " + (a.arg or "").strip()
     # 三级菜单子分类直达: /棋牌 等价 /菜单 游戏 棋牌长局。
     # 与真指令同名的(异世界/群活动/占い/fortune/signup)不抢, resolve 命中就跳过。
     SUB_DIRECT = {"小游戏": "游戏 小游戏", "棋牌": "游戏 棋牌长局",
@@ -2246,7 +2282,8 @@ def main():
             emit({"ok": True, "text": "这个在私聊里设置，群里不聊这个。"})
         if not (ctx.get("is_owner") or ctx.get("rule_break")):
             emit({"ok": True, "text": "这个暂时只给指定的人用哦。"})
-        emit(run("diss.py", "show" if cmd == "怼人设置" else "exclusive", ctx, arg))
+        _ex = run("diss.py", "show" if cmd == "怼人设置" else "exclusive", ctx, arg)
+        emit(_ex if (cmd == "怼人设置" and arg) else page_image_result(ctx, _ex))
     if cmd == "夺舍":
         # 夺舍子菜单(2026-12-20): 只认主人本人 QQ 私聊, 指定的人/普通人/
         # 群里不露不执行. 身份核 allow.json owner_openids, 不只信 ctx.
@@ -2261,7 +2298,8 @@ def main():
         if not ctx.get("from_owner") or \
                 ctx.get("raw_id") not in (_allow.get("owner_openids") or []):
             emit({"ok": True, "text": "这个暂时只给指定的人用哦。"})
-        emit(run("possession.py", "cmd", ctx, arg, timeout=90))
+        _pos = run("possession.py", "cmd", ctx, arg, timeout=90)
+        emit(_pos if arg else page_image_result(ctx, _pos))  # 带参结果含地址要能复制, 不走图片
     if cmd in ("生图", "生视频"):
         # /生图 /生视频 真指令(2026-12-22): 无参二级子菜单+10分钟追问,
         # 带参直接做; 四语别名在 menu_catalog 等价映射到这两个规范名。
@@ -2319,9 +2357,9 @@ def main():
                            "A bit slow — sent when ready"),
                 },
             }
-            emit({"ok": True,
+            emit(page_image_result(ctx, {"ok": True,
                   "text": _gen_texts[cmd].get(_gen_lang, _gen_texts[cmd]["zh"]),
-                  "prompt_cmd": cmd})
+                  "prompt_cmd": cmd}))
         emit({"ok": True, "needs_ai": True,
               "text": "好，正在生成，慢一点，好了另发。",
               "ai_text": (f"【{cmd}】{ctx.get('name','群友')} 的请求：{_gen_arg}\n"
@@ -2335,15 +2373,17 @@ def main():
         _arg = ((_item + " " + arg).strip() if _item else arg)
         emit(run("watch_status.py", "cmd", ctx, _arg))
     if cmd in ("显示模式", "图片模式"):
-        emit(run("image_mode.py", "show", ctx, arg))
+        emit(page_image_result(ctx, run("image_mode.py", "show", ctx, arg)))
     if cmd == "生成设置":
         # 生成设置(2026-12-20): 指定的人私聊可看, 只有主人能改,
         # 群里/普通人不露。权限判断在 generation_gate.py show 内。
-        emit(run("generation_gate.py", "show", ctx, arg))
+        _gs = run("generation_gate.py", "show", ctx, arg)
+        emit(_gs if arg else page_image_result(ctx, _gs))
     if cmd == "音源设置":
         # 音源设置(2026-12-23): 默认音源/默认回退音源, 专属私聊入口,
         # 指定的人可看、只有主人能改。权限判断在 voice_settings.py show 内。
-        emit(run("voice_settings.py", "show", ctx, arg))
+        _vs = run("voice_settings.py", "show", ctx, arg)
+        emit(_vs if arg else page_image_result(ctx, _vs))
     if cmd == "唱歌":
         emit(run("sing.py", "cmd", ctx, arg))
     if cmd == "编曲":
