@@ -342,11 +342,14 @@ def group_state(st, ctx):
 
 
 def display_name(src):
-    """备注名优先：有 alias 显示「备注名（原名）」，没有就原名。"""
+    """备注名优先：有 alias 显示「备注名（原名）」，没有就原名。
+    GitHub 源括注 owner/repo 全名：同一人多个仓库、同名仓库靠它区分。"""
     alias = str(src.get("alias") or "").strip()
+    orig = src["target"] if src.get("type") == "github_releases" \
+        and src.get("target") else src["name"]
     if alias and alias != src["name"]:
-        return f"{alias}（{src['name']}）"
-    return src["name"]
+        return f"{alias}（{orig}）"
+    return orig
 
 
 def _norm_src_name(s):
@@ -355,23 +358,67 @@ def _norm_src_name(s):
             .replace(" ", "").replace("\u3000", "").strip().lower())
 
 
+def _src_cands(src):
+    alias = str(src.get("alias") or "").strip()
+    cands = [src["id"], src["name"], alias, display_name(src),
+             str(src.get("target") or "")]
+    if alias and alias != src["name"]:
+        cands += [f"{alias}({src['name']})", f"{src['name']}({alias})",
+                  f"{alias}（{src['name']}）", f"{src['name']}（{alias}）"]
+    return [c for c in cands if c]
+
+
 def find_source(st, ctx, name):
+    """按备注名/原名/owner/repo 认源；同名多仓库对上多个时不猜，返回 None
+    （调用方用 ambiguous_sources 列候选让用户用备注名或 owner/repo 指定）。"""
     name = (name or "").strip()
     if not name:
         return None
     nn = _norm_src_name(name)
-    for src, _ in visible_sources(ctx, st):
-        alias = str(src.get("alias") or "").strip()
-        cands = [src["id"], src["name"], alias, display_name(src)]
-        if alias and alias != src["name"]:
-            cands += [f"{alias}({src['name']})", f"{src['name']}({alias})",
-                      f"{alias}（{src['name']}）", f"{src['name']}（{alias}）"]
-        if nn in [_norm_src_name(c) for c in cands if c]:
-            return src
+    exact = [src for src, _ in visible_sources(ctx, st)
+             if nn in [_norm_src_name(c) for c in _src_cands(src)]]
+    if len(exact) == 1:
+        return exact[0]
+    if len(exact) > 1:
+        return None
     hits = [s for s, _ in visible_sources(ctx, st)
             if nn in _norm_src_name(s["name"]) or nn in _norm_src_name(s["id"])
             or (s.get("alias") and nn in _norm_src_name(s["alias"]))]
     return hits[0] if len(hits) == 1 else None
+
+
+def ambiguous_sources(st, ctx, name):
+    name = (name or "").strip()
+    if not name:
+        return []
+    nn = _norm_src_name(name)
+    exact = [src for src, _ in visible_sources(ctx, st)
+             if nn in [_norm_src_name(c) for c in _src_cands(src)]]
+    if len(exact) > 1:
+        return exact
+    hits = [s for s, _ in visible_sources(ctx, st)
+            if nn in _norm_src_name(s["name"]) or nn in _norm_src_name(s["id"])
+            or (s.get("alias") and nn in _norm_src_name(s["alias"]))]
+    return hits if len(hits) > 1 else []
+
+
+def _ambig_hint(st, ctx, name):
+    amb = ambiguous_sources(st, ctx, name)
+    if not amb:
+        return ""
+    lst = "、".join(display_name(x) for x in amb)
+    return (f"「{name}」对上多个源：{lst}。"
+            "用备注名或 owner/repo 全名指定，如 /订阅 开 <备注名>。")
+
+
+_GH_TARGET_RE = re.compile(r"^[\w-]+/[\w.-]+$")
+
+
+def _is_github_target(tok):
+    """owner/repo 简写（GitHub 用户名不带点，借此和链接/路径区分）。"""
+    t = (tok or "").strip()
+    return bool(_GH_TARGET_RE.match(t)) and \
+        t.split("/")[0].lower() not in _GITHUB_RESERVED
 
 
 # ---------------------------------------------------------------- HTTP/抓取
@@ -1124,7 +1171,8 @@ def _toggle(ctx, arg, on):
                 name, kind = name.strip(), kind.strip()
                 src = find_source(st, ctx, name)
         if not src:
-            return ok(f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+            return ok(_ambig_hint(st, ctx, name)
+                      or f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
         grey = source_grey_reason(st, src)
         if on and grey:
             return ok(f"「{display_name(src)}」现在订不了（标灰：{grey}），"
@@ -1480,7 +1528,8 @@ def cmd_add(ctx, arg):
     if not is_admin(ctx):
         return ok("加源" + admin_hint(ctx) + "（白名单防刷屏），群友可以开关已批准的源，想订谁 @锐喵 说一声。")
     parts = (arg or "").strip().split()
-    usage = ("用法：/订阅 <链接> [名字] [acg/wos/all]（贴页面链接自动识别，「加源」可省略）\n"
+    usage = ("用法：/订阅 <链接> [名字] [acg/wos/all]（贴页面链接自动识别，「加源」可省略；"
+             "GitHub 也可简写 /订阅 <备注名> <owner/repo>，同一个人多个仓库各加各的）\n"
              "或 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]\n"
              f"类型：{'、'.join(SOURCE_TYPES)}\n" + _LINK_USAGE)
     if not parts:
@@ -1500,6 +1549,18 @@ def cmd_add(ctx, arg):
             and parts[0] not in SOURCE_TYPES:
         # /订阅 <新名> <链接>：新名作备注，原名取链接解析名
         alias, link_tok = parts[0][:20], parts[1]
+    elif _is_github_target(parts[0]):
+        # /订阅 <owner/repo> [备注名]：GitHub 简写，按仓库分别记
+        stype, target = "github_releases", parts[0]
+        name = parts[0].split("/")[1]
+        if len(parts) > 1:
+            alias = parts[1][:20]
+    elif len(parts) >= 2 and _is_github_target(parts[1]) \
+            and parts[0] not in SOURCE_TYPES:
+        # /订阅 <备注名> <owner/repo>
+        alias = parts[0][:20]
+        stype, target = "github_releases", parts[1]
+        name = parts[1].split("/")[1]
     if link_tok:
         try:
             parsed = parse_source_link(link_tok)
@@ -1507,7 +1568,7 @@ def cmd_add(ctx, arg):
             return ok(f"链接没解析成：{e}")
         stype, target = parsed["type"], parsed["target"]
         name = parsed["name"].replace(" ", "")[:40]
-    else:
+    elif not stype:
         if len(parts) < 3:
             return ok(usage)
         stype, name, target = parts[0], parts[1], parts[2]
@@ -1537,6 +1598,11 @@ def cmd_add(ctx, arg):
                 src["alias"] = alias
                 return ok(f"源已在白名单「{src['name']}」，已备注为「{alias}」，不重复添加。推送会写「🔔 {alias} 更新了」。")
             return ok(f"这个源已经在白名单里了：{display_name(src)}")
+        if alias:
+            for other in st["sources"].values():
+                if alias in (other["name"],
+                             str(other.get("alias") or "").strip()):
+                    return ok(f"备注名「{alias}」和另一个源撞了，换一个。")
         st["sources"][sid] = {
             "id": sid, "name": name[:40], "type": stype, "target": target,
             "groups": groups or spec["groups"],
@@ -1545,7 +1611,13 @@ def cmd_add(ctx, arg):
             **({"alias": alias} if alias else {})}
         grey = source_grey_reason(st, st["sources"][sid])
         note = f"（当前标灰：{grey}）" if grey else ""
-        disp = f"{alias}（{name}）" if alias else name
+        same = [o for o in st["sources"].values()
+                if o["id"] != sid and o["name"] == name]
+        if same:
+            note += ("（已有同名源 "
+                     + "、".join(display_name(o) for o in same)
+                     + "，开关时用备注名或 owner/repo 区分）")
+        disp = display_name(st["sources"][sid])
         return ok(f"已加白名单源「{disp}」（{spec['label']}，目标 {target}）"
                   f"{note}。群里 /订阅 开 {alias or name} 就开始推。")
     return with_state(work)
@@ -1558,7 +1630,8 @@ def cmd_del(ctx, arg):
     def work(st):
         src = find_source(st, ctx, arg)
         if not src:
-            return ok(f"没找到叫「{(arg or '').strip()}」的源。")
+            return ok(_ambig_hint(st, ctx, (arg or "").strip())
+                      or f"没找到叫「{(arg or '').strip()}」的源。")
         st["sources"].pop(src["id"], None)
         st["seen"].pop(src["id"], None)
         st["health"].pop(src["id"], None)
@@ -1589,9 +1662,10 @@ def cmd_rename(ctx, arg):
     def work(st):
         src = find_source(st, ctx, name)
         if not src:
-            return ok(f"「{name}」という源が見つかりません。/購読 リスト で確認を。"
-                      if ja else
-                      f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+            return ok(_ambig_hint(st, ctx, name)
+                      or (f"「{name}」という源が見つかりません。/購読 リスト で確認を。"
+                          if ja else
+                          f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。"))
         if alias in ("清除", "删除", "无", "クリア", "clear", "none"):
             src.pop("alias", None)
             return ok(f"「{src['name']}」のあだ名を解除しました。" if ja
@@ -1787,8 +1861,11 @@ def cmd_subs(ctx, arg):
                     return _toggle(ctx, (_name + (" " + rest if rest else "")),
                                    _act == "on")
                 break
-    if action is None and head and (_is_url_token(head) or (rest and _is_url_token(rest.split()[0]))):
-        # /订阅 <链接> [新名] 或 /订阅 <新名> <链接>：加源（并备注）
+    if action is None and head and (_is_url_token(head)
+                                    or _is_github_target(head)
+                                    or (rest and (_is_url_token(rest.split()[0])
+                                                  or _is_github_target(rest.split()[0])))):
+        # /订阅 <链接> [新名]、/订阅 <新名> <链接>、/订阅 <备注名> <owner/repo>：加源（并备注）
         return cmd_add(ctx, arg)
     if action is None and head and rest:
         # 改备注不分前后：/订阅 <新名> <源名> 或 /订阅 <源名> <新名>；

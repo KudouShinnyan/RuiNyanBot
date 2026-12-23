@@ -84,20 +84,23 @@ def in_quiet(g, now_ts=None):
 def fmt_text(src, item, lang):
     kind = item.get("kind") or "news"
     alias = str(src.get("alias") or "").strip()
+    # GitHub 标题带 owner/repo 全名：同一人多仓库、同名仓库一眼分清
+    orig = src["target"] if src.get("type") == "github_releases" \
+        and src.get("target") else src["name"]
     if lang == "ja":
         label = sub.KIND_LABEL_JA.get(kind, kind)
-        head = f"🔔 {src['name']}（{label}）"
+        head = f"🔔 {orig}（{label}）"
         if kind == "live":
             head = f"🔴 {alias or src['name']} 配信開始"
         elif alias:  # 有备注的源：标题用备注名+更新，原名括注认源
-            head = f"🔔 {alias} 更新されました（{src['name']}）"
+            head = f"🔔 {alias} 更新されました（{orig}）"
     else:
         label = sub.KIND_LABEL.get(kind, kind)
-        head = f"🔔 {src['name']}（{label}）"
+        head = f"🔔 {orig}（{label}）"
         if kind == "live":
             head = f"🔴 {alias or src['name']} 开播了"
         elif alias:  # 有备注的源：标题用备注名+更新了，原名括注认源
-            head = f"🔔 {alias} 更新了（{src['name']}）"
+            head = f"🔔 {alias} 更新了（{orig}）"
     lines = [head, item.get("title") or ""]
     if item.get("link"):
         lines.append(item["link"])
