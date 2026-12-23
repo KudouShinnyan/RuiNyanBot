@@ -2,9 +2,8 @@
 
 动态漫/视觉小说路数的本地短剧制作：中间有结构化工程层（分镜 +
 图层 + 时间轴），哪镜不对改哪镜重渲，不整条重抽。定位与 AI 视频
-抽卡的取舍：动作幅度有限（立绘摆位、入场、点头/抖动/倾斜、镜头
-推拉），换来的是成片率、角色一致性和可再编辑；大动作场面靠 AI
-视频补镜头，两者可混剪。
+抽卡的取舍：动作走程序化模板（见下「动作层」），换来的是成片率、
+角色一致性和可再编辑；大动作场面靠 AI 视频补镜头，两者可混剪。
 
 ## 用法
 
@@ -23,7 +22,7 @@
 ```json
 {
   "version": 1, "kind": "manju-project", "title": "…",
-  "width": 540, "height": 960, "fps": 12,
+  "width": 540, "height": 960, "fps": 24,
   "assets": {"characters": {"ruimiao": {
       "poses": {"front": {"path": "…"}, "side": {"path": "…"},
                 "back": {"path": "…"}},
@@ -45,7 +44,22 @@
 ```
 
 - `layers.x/scale` 为相对坐标（scale = 占画布高比例），`enter`：
-  fade/slide_left/slide_right；`flip` 表朝向。
+  fade/slide_left/slide_right/hop_in/spin_in/drop_in/none；
+  `flip` 表朝向，`depth` 视差深度（0 远 1 近），`idle` 待机
+  呼吸/眨眼/飘动开关（默认开）。
+- 动作层：`layers.action` 单个动作名，或 `layers.actions`
+  时间轴表 `[{"name":"walk","at":0,"dur":3,"from_x":0.18,
+  "to_x":0.58},{"name":"wave","at":3.2}]`。模板：walk/run
+  （位移+步频起伏+摆动+影子）、wave、nod、shake_head、turn
+  （横向压缩翻面）、spin、jump（抛物线+挤压拉伸）、bow、
+  bounce、sway、dance、crouch、stretch、recoil、peek、float、
+  look_around、tiptoe、clap。常开待机：呼吸缩放、重心微晃、
+  头发/裙摆切片飘动（脚钉地）、眨眼、口型随配音 RMS 波形
+  张合（脸部锚点按资产文件名标定，未标定立绘只做身体动作）。
+- 视差：远景放大微糊慢移、人物/道具按 depth、前景地面带
+  快移，镜头摇移时三层错速；`camera.shake` 镜头震动。
+- 粒子 `effect`：petals/sparkles/hearts/stars/rain/snow/
+  leaves/bubbles/confetti/fireflies/speedlines/dust。
 - `camera.from/to` 为推拉摇移起止（scale>1 推近，x/y 为裁切窗
   中心相对坐标），smoothstep 插值。
 - `dialogue.pitch` 变调分角色；每句配音实测时长决定分镜时长与
@@ -74,9 +88,9 @@
 
 ## 合成层与依赖
 
-- Pillow 逐帧分层合成（背景 → 立绘 → 表情 → 字幕）管道喂 ffmpeg
-  libx264，CPU 串行单渲；540×960/12fps 约 17 秒成片本机渲染
-  约 25 秒（含 TTS）。
+- Pillow 逐帧分层合成（远景 → 立绘动作 → 道具 → 前景 →
+  粒子 → 字幕）管道喂 ffmpeg libx264，CPU 串行单渲；
+  540×960/24fps，42 秒成片本机渲染约 2 分 44 秒（含 TTS）。
 - 配音走本地 TTS 命令：环境变量 `TTS_CMD`（默认 `tts`，
   `speak --voice <id> --language zh --text-stdin --output <file>`
   接口）+ `TTS_VOICE` 声线 ID（私有配置填，不入仓）。TTS 缺失时

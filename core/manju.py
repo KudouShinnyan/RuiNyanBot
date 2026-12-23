@@ -17,7 +17,9 @@ dialogue,sfx}]} —— 剧本/分镜/图层/时间轴全在文件里, 可手改�
         变调分角色, 时长实测对齐字幕; 音效走 sfx.py 本地合成,
         环境音低音量垫底。TTS 缺失时静音+字幕, 时长按字数估,
         成片说明里明说 (纯本地模式诚实降级)。
-定位动态漫/视觉小说: 动作幅度有限, 大动作场面靠 AI 视频补镜头;
+定位动态漫/视觉小说: 呼吸/眨眼/口型随配音波形/发摆裙摆飘动/
+视差多层背景/行走挥手点头转身跳跃等动作模板全程序化; 大动作
+场面仍可靠 AI 视频补镜头;
 成片率与可控性换抽卡随机性。所有人可用, 冷却+单渲队列防刷屏。
 """
 import argparse, fcntl, hashlib, json, math, os, random, re, shutil
@@ -360,10 +362,22 @@ def _prop(name, x=0.72, y=0.86, scale=0.22, at=0.0, anim="bob",
 
 
 def _layer(pose="front", x=0.5, scale=0.86, flip=False, enter="fade",
-           emotion="neutral", character="ruimiao"):
+           emotion="neutral", character="ruimiao", action=None,
+           actions=None, idle=True, depth=0.5):
+    """action: 单个动作名或 dict; actions: [{name,at,dur,from_x,to_x}]
+    时间轴动作表。idle=呼吸/眨眼/飘动常开; depth 视差深度 0远1近。"""
     return {"character": character, "pose": pose, "x": x,
             "scale": scale, "flip": flip, "enter": enter,
-            "emotion": emotion}
+            "emotion": emotion, "action": action,
+            "actions": actions or [], "idle": idle, "depth": depth}
+
+
+def _act(name, at=0.0, dur=None, **kw):
+    d = {"name": name, "at": at}
+    if dur:
+        d["dur"] = dur
+    d.update(kw)
+    return d
 
 
 def _line(speaker, text, emotion="neutral", pitch=1.0):
@@ -389,13 +403,15 @@ SCRIPTS = {
               [_line("锐喵", "等等……这道题，好像昨天讲过？", "thinking")]),
         _shot("classroom", {"from": {"scale": 1.3, "x": 0.5, "y": 0.44},
                             "to": {"scale": 1.12, "x": 0.5, "y": 0.48}},
-              [_layer("front", 0.5, 0.9, enter="slide_right",
-                      emotion="surprised")],
+              [_layer("front", 0.5, 0.9, enter="hop_in",
+                      emotion="surprised", action="jump")],
               [_line("锐喵", "想起来了！原来是这么解的！", "surprised")],
               sfx=[{"name": "levelup", "at": 0.15}]),
         _shot("sunset", {"from": {"scale": 1.0, "x": 0.5, "y": 0.5},
                          "to": {"scale": 1.15, "x": 0.5, "y": 0.47}},
-              [_layer("back", 0.5, 0.82, emotion="love")],
+              [_layer("back", 0.5, 0.82, emotion="love",
+                      actions=[_act("walk", 0.0, from_x=0.35,
+                                    to_x=0.62)])],
               [_line("锐喵", "回家啦，明天见。", "love")],
               ambient="crickets"),
     ]),
@@ -452,22 +468,26 @@ SCRIPTS = {
               transition="fade_black"),
         _shot("classroom", {"from": {"scale": 1.1, "x": 0.5, "y": 0.46},
                             "to": {"scale": 1.24, "x": 0.5, "y": 0.44}},
-              [_layer("front", 0.46, 0.84, enter="slide_left",
-                      emotion="happy")],
+              [_layer("front", 0.46, 0.84, enter="hop_in",
+                      emotion="happy",
+                      actions=[_act("wave", 0.5), _act("jump", 1.6)])],
               [_line("锐喵", "放学啦！作业在学校就写完了，回家！",
                      "happy")],
               sfx=[{"name": "ding", "at": 0.1}], effect="sparkles"),
         _shot("street", {"from": {"scale": 1.02, "x": 0.4, "y": 0.48},
                          "to": {"scale": 1.16, "x": 0.5, "y": 0.46}},
-              [_layer("front", 0.44, 0.84, enter="slide_left",
-                      emotion="thinking")],
+              [_layer("walk", 0.44, 0.84, enter="none",
+                      emotion="thinking",
+                      actions=[_act("walk", 0.0, from_x=0.18,
+                                    to_x=0.58)])],
               [_line("锐喵", "晚饭吃什么呢……拉面？还是咖喱饭？",
                      "thinking")],
               ambient="wind", effect="petals",
               transition="fade_white"),
         _shot("street", {"from": {"scale": 1.18, "x": 0.5, "y": 0.46},
                          "to": {"scale": 1.3, "x": 0.54, "y": 0.45}},
-              [_layer("front", 0.4, 0.86, emotion="surprised")],
+              [_layer("front", 0.4, 0.86, emotion="surprised",
+                      actions=[_act("recoil", 0.5), _act("jump", 0.55)])],
               [_line("锐喵", "咦？等一下，草丛里好像有声音！",
                      "surprised")],
               sfx=[{"name": "knock", "at": 0.55}],
@@ -475,15 +495,16 @@ SCRIPTS = {
               effect="petals"),
         _shot("street", {"from": {"scale": 1.24, "x": 0.52, "y": 0.46},
                          "to": {"scale": 1.14, "x": 0.5, "y": 0.47}},
-              [_layer("front", 0.38, 0.84, emotion="shy")],
+              [_layer("front", 0.38, 0.84, emotion="shy",
+                      actions=[_act("crouch", 0.4), _act("nod", 1.4)])],
               [_line("锐喵", "是只小猫呀。你也饿了吗，小家伙？",
                      "shy")],
               props=[_prop("cat", 0.74, 0.78, 0.26)],
               effect="hearts"),
         _shot("riverside", {"from": {"scale": 1.0, "x": 0.44, "y": 0.47},
                             "to": {"scale": 1.15, "x": 0.5, "y": 0.45}},
-              [_layer("front", 0.4, 0.84, enter="slide_left",
-                      emotion="proud")],
+              [_layer("front", 0.4, 0.84, enter="spin_in",
+                      emotion="proud", action="bounce")],
               [_line("锐喵", "小鱼干分你一半，剩下的归我，公平吧？",
                      "proud")],
               sfx=[{"name": "coin", "at": 0.3}], ambient="stream",
@@ -492,7 +513,8 @@ SCRIPTS = {
               effect="sparkles", transition="fade_white"),
         _shot("riverside", {"from": {"scale": 1.16, "x": 0.5, "y": 0.45},
                             "to": {"scale": 1.26, "x": 0.5, "y": 0.44}},
-              [_layer("front", 0.42, 0.86, emotion="happy")],
+              [_layer("front", 0.42, 0.86, emotion="happy",
+                      actions=[_act("nod", 0.3), _act("wave", 1.5)])],
               [_line("锐喵", "吃饱啦？那我也回家吃饭了，明天还来。",
                      "happy")],
               props=[_prop("cat", 0.76, 0.78, 0.25),
@@ -500,15 +522,19 @@ SCRIPTS = {
               effect="hearts"),
         _shot("street", {"from": {"scale": 1.05, "x": 0.55, "y": 0.47},
                          "to": {"scale": 1.18, "x": 0.45, "y": 0.46}},
-              [_layer("walk", 0.5, 0.84, enter="slide_left",
-                      emotion="happy")],
+              [_layer("walk", 0.5, 0.84, enter="none", flip=True,
+                      emotion="happy",
+                      actions=[_act("walk", 0.0, from_x=0.72,
+                                    to_x=0.24)])],
               [_line("锐喵", "明天见啦，小家伙，不许乱跑哦。", "happy")],
               ambient="crickets", effect="petals",
               transition="fade_white"),
         _shot("bedroom", {"from": {"scale": 1.02, "x": 0.46, "y": 0.46},
                           "to": {"scale": 1.16, "x": 0.5, "y": 0.45}},
-              [_layer("front", 0.42, 0.84, enter="fade",
-                      emotion="happy")],
+              [_layer("front", 0.42, 0.84, enter="drop_in",
+                      emotion="happy",
+                      actions=[_act("stretch", 0.5),
+                               _act("dance", 1.6)])],
               [_line("锐喵", "今天交到一只小猫朋友，记录完毕！",
                      "happy")],
               sfx=[{"name": "ding", "at": 0.4}],
@@ -517,7 +543,8 @@ SCRIPTS = {
               effect="stars", transition="fade_black"),
         _shot("bedroom", {"from": {"scale": 1.16, "x": 0.5, "y": 0.45},
                           "to": {"scale": 1.04, "x": 0.5, "y": 0.47}},
-              [_layer("front", 0.5, 0.82, emotion="shy")],
+              [_layer("front", 0.5, 0.82, emotion="shy",
+                      actions=[_act("bow", 0.6), _act("sway", 1.8)])],
               [_line("锐喵", "晚安。明天，也要元气满满的。", "shy")],
               ambient="crickets", effect="stars", card="— 完 —"),
     ]),
@@ -550,7 +577,7 @@ def build_project(theme, seed_text=""):
         poses["walk"] = {"path": lib["walk"]}
     project = {
         "version": 1, "kind": "manju-project", "title": title,
-        "width": 540, "height": 960, "fps": 12,
+        "width": 540, "height": 960, "fps": 24,
         "assets": {
             "characters": {"ruimiao": {
                 "name": "锐喵",
@@ -569,7 +596,9 @@ def build_project(theme, seed_text=""):
         "shots": json.loads(json.dumps(shots, ensure_ascii=False)),
         "notes": ("改 shots 里的 background/camera/layers/dialogue/sfx "
                   "后用 /漫剧 渲染 带回本文件即可重渲; layers.x/scale "
-                  "为相对坐标, camera.from/to 为推拉起止。"),
+                  "为相对坐标, camera.from/to 为推拉起止; layers.action/"
+                  "actions 动作模板见 MOTION_ACTIONS, idle 呼吸眨眼飘动"
+                  "默认开, depth 视差深度。"),
     }
     return project
 
@@ -725,8 +754,8 @@ def draw_emotion(d, emotion, cx, cy, s, t):
 
 
 def draw_effect(canvas, effect, t, seed=0):
-    """粒子特效层: petals 花瓣飘落 / sparkles 光尘 / hearts 爱心上浮 /
-    stars 星光闪烁。确定性伪随机, 同一镜每帧连续。"""
+    """粒子特效层: petals/sparkles/hearts/stars/rain/snow/leaves/
+    bubbles/confetti/fireflies/speedlines/dust。确定性伪随机。"""
     from PIL import ImageDraw
     if not effect:
         return
@@ -772,6 +801,65 @@ def draw_effect(canvas, effect, t, seed=0):
                        (x, y + r * 2), (x - r * 0.5, y + r * 0.5),
                        (x - r * 2, y), (x - r * 0.5, y - r * 0.5)],
                       fill=(255, 240, 190, a))
+        elif effect == "rain":
+            y = ((by + t * 0.55 * sp) % 1.05) * h
+            x = bx * w + y * 0.08
+            d.line([x, y, x - 6, y + 26], fill=(170, 205, 240, 170),
+                   width=2)
+        elif effect == "snow":
+            y = ((by + t * 0.05 * sp) % 1.05) * h
+            x = bx * w + math.sin(t * 1.4 + ph) * 30
+            r = 2.5 + sp * 3.5
+            d.ellipse([x - r, y - r, x + r, y + r],
+                      fill=(255, 255, 255, 215))
+        elif effect == "leaves":
+            y = ((by + t * 0.09 * sp) % 1.05) * h
+            x = bx * w + math.sin(t * 2.0 + ph) * 42
+            r = 6 + sp * 6
+            col = (232, 150, 70, 205) if i % 2 else (120, 180, 90, 205)
+            d.ellipse([x - r, y - r * 0.45, x + r, y + r * 0.45],
+                      fill=col)
+        elif effect == "bubbles":
+            y = h * (1.02 - ((by + t * 0.11 * sp) % 1.05))
+            x = bx * w + math.sin(t * 2.4 + ph) * 16
+            r = 5 + sp * 11
+            d.ellipse([x - r, y - r, x + r, y + r],
+                      outline=(190, 230, 250, 200), width=2)
+            d.ellipse([x - r * 0.45, y - r * 0.55, x - r * 0.1,
+                       y - r * 0.2], fill=(255, 255, 255, 190))
+        elif effect == "confetti":
+            y = ((by + t * 0.16 * sp) % 1.05) * h
+            x = bx * w + math.sin(t * 3 + ph) * 24
+            cols = [(240, 100, 120), (90, 170, 240), (250, 200, 80),
+                    (120, 210, 140)]
+            col = cols[i % 4] + (220,)
+            r = 4 + sp * 4
+            a2 = t * 6 * sp + ph
+            d.polygon([(x + r * math.cos(a2), y + r * math.sin(a2)),
+                       (x + r * math.cos(a2 + 2.1),
+                        y + r * math.sin(a2 + 2.1)),
+                       (x + r * math.cos(a2 + 4.2),
+                        y + r * math.sin(a2 + 4.2))], fill=col)
+        elif effect == "fireflies":
+            x = bx * w + math.sin(t * 0.9 * sp + ph) * 46
+            y = h * (0.35 + by * 0.55) + math.cos(t * 1.2 * sp + ph) * 30
+            a = int(40 + 190 * max(0.0, math.sin(t * 1.6 * sp + ph)))
+            r = 3 + sp * 3
+            d.ellipse([x - r * 2.2, y - r * 2.2, x + r * 2.2,
+                       y + r * 2.2], fill=(220, 255, 150, a // 4))
+            d.ellipse([x - r, y - r, x + r, y + r],
+                      fill=(240, 255, 180, a))
+        elif effect == "speedlines":
+            y = by * h
+            x = ((bx + t * 0.9 * sp) % 1.3 - 0.15) * w
+            d.line([x, y, x + 90 + sp * 70, y],
+                   fill=(255, 255, 255, 150), width=3)
+        elif effect == "dust":
+            x = bx * w + math.sin(t * 0.7 + ph) * 34
+            y = by * h + math.cos(t * 0.5 * sp + ph) * 22
+            r = 2 + sp * 4
+            d.ellipse([x - r, y - r, x + r, y + r],
+                      fill=(255, 240, 210, 110))
 
 
 def _wrap(text, font, max_w, draw):
@@ -807,6 +895,273 @@ def draw_subtitle(img, speaker, text):
         d.text((int(w * 0.06), y), line, font=body_font,
                fill=(255, 255, 255, 255))
         y += int(w * 0.068)
+
+
+# ---------------- 动作引擎: 模板/待机/口型/眨眼/飘动 ----------------
+# 脸部锚点 (相对立绘宽高): cx 脸中心x, eye_y, mouth_y, eye_dx 半眼距。
+# 按资产库文件名标定; 未标定的立绘不画眨眼/口型, 只做身体动作。
+FACE_ANCHORS = {
+    "ruimiao_front": (0.42, 0.142, 0.168, 0.090),
+    "expr_happy": (0.52, 0.164, 0.188, 0.068),
+    "expr_thinking": (0.475, 0.134, 0.160, 0.082),
+    "expr_surprised": (0.50, 0.148, 0.178, 0.096),
+    "expr_proud": (0.46, 0.141, 0.164, 0.078),
+    "expr_shy": (0.45, 0.164, 0.190, 0.088),
+}
+MOTION_ACTIONS = (
+    "walk", "run", "wave", "nod", "shake_head", "turn", "jump",
+    "bow", "spin", "bounce", "sway", "dance", "crouch", "stretch",
+    "recoil", "peek", "float", "look_around", "tiptoe", "clap",
+)
+
+
+def _ease_io(p):
+    p = max(0.0, min(1.0, p))
+    return p * p * (3 - 2 * p)
+
+
+def _action_list(layer):
+    acts = list(layer.get("actions") or [])
+    a = layer.get("action")
+    if a:
+        acts.insert(0, {"name": a} if isinstance(a, str) else dict(a))
+    return [x for x in acts if isinstance(x, dict) and x.get("name")]
+
+
+def motion_transform(layer, t, shot_dur, speaking=False):
+    """一帧的身体变换: dx/dy 相对画布宽/高, sx/sy 缩放, rot 度,
+    flip_now 是否本帧翻面, ground 阴影强度(离地越远越淡)。
+    待机呼吸+说话律动常开 (idle=False 关), 动作模板叠加。"""
+    tr = {"dx": 0.0, "dy": 0.0, "sx": 1.0, "sy": 1.0, "rot": 0.0,
+          "flip_now": False, "ground": 1.0, "x_override": None,
+          "head_dx": 0.0}
+    if layer.get("idle", True):
+        br = math.sin(t * 2.1)               # 呼吸 ~0.33Hz
+        tr["sy"] *= 1 + 0.009 * br
+        tr["sx"] *= 1 + 0.004 * br
+        tr["dy"] += -0.0018 * br
+        tr["rot"] += 0.35 * math.sin(t * 0.9)  # 重心微晃
+        tr["head_dx"] += 0.6 * math.sin(t * 1.3)
+    if speaking:
+        tr["dy"] += -0.0035 * abs(math.sin(t * 7.5))
+        tr["rot"] += 0.5 * math.sin(t * 7.5)
+    for act in _action_list(layer):
+        name = str(act["name"])
+        at = float(act.get("at") or 0)
+        default_dur = {"walk": shot_dur, "run": shot_dur,
+                       "turn": 0.7, "jump": 0.65, "bow": 1.2,
+                       "spin": 0.9, "recoil": 0.6, "crouch": 1.4,
+                       "stretch": 1.2, "peek": shot_dur}.get(
+                           name, max(0.8, shot_dur - at))
+        dur = float(act.get("dur") or default_dur)
+        lt = t - at
+        if lt < 0 or lt > dur:
+            # walk/run 结束停在终点, 不弹回
+            if name in ("walk", "run") and lt > dur \
+                    and act.get("to_x") is not None:
+                tr["x_override"] = float(act["to_x"])
+            continue
+        p = lt / max(0.01, dur)
+        amp = float(act.get("amp") or 1.0)
+        if name in ("walk", "run"):
+            fast = name == "run"
+            fx = float(act.get("from_x", layer.get("x") or 0.5))
+            tx = float(act.get("to_x", fx))
+            tr["x_override"] = fx + (tx - fx) * _ease_io(p) \
+                if act.get("ease") else fx + (tx - fx) * p
+            freq = 11.0 if fast else 7.6     # 步频 rad/s
+            step = math.sin(lt * freq)
+            tr["dy"] += -(0.016 if fast else 0.009) * abs(step) * amp
+            tr["rot"] += (3.2 if fast else 2.0) * step * amp
+            tr["sx"] *= 1 + 0.012 * math.cos(lt * freq * 2)
+            tr["sy"] *= 1 - 0.012 * math.cos(lt * freq * 2)
+            tr["head_dx"] += 2.2 * step
+            if fast:
+                tr["rot"] += 4.0 * (1 if tx >= fx else -1)
+        elif name == "wave":
+            tr["rot"] += 3.0 * math.sin(lt * 9) * amp
+            tr["dy"] += -0.006 * abs(math.sin(lt * 4.5)) * amp
+            tr["head_dx"] += 2.0 * math.sin(lt * 9)
+        elif name == "nod":
+            n = math.sin(min(1.0, p * 1.6) * math.pi * 2)
+            tr["dy"] += 0.008 * max(0.0, n) * amp
+            tr["sy"] *= 1 - 0.02 * max(0.0, n)
+            tr["head_dx"] += 1.0 * n
+        elif name == "shake_head":
+            tr["dx"] += 0.008 * math.sin(lt * 14) * (1 - p) * amp
+            tr["rot"] += 2.5 * math.sin(lt * 14) * (1 - p)
+            tr["head_dx"] += 3.0 * math.sin(lt * 14) * (1 - p)
+        elif name == "turn":
+            c = math.cos(p * math.pi)
+            tr["sx"] *= max(0.08, abs(c))
+            tr["flip_now"] = c < 0
+            tr["dy"] += -0.01 * math.sin(p * math.pi)
+        elif name == "spin":
+            c = math.cos(p * math.pi * 2)
+            tr["sx"] *= max(0.08, abs(c))
+            tr["flip_now"] = c < 0
+            tr["dy"] += -0.02 * math.sin(p * math.pi)
+            tr["ground"] *= 1 - 0.4 * math.sin(p * math.pi)
+        elif name == "jump":
+            h = math.sin(p * math.pi)
+            tr["dy"] += -0.085 * h * amp
+            sq = math.cos(p * math.pi * 2)
+            tr["sy"] *= 1 + 0.05 * sq * (1 - h)
+            tr["sx"] *= 1 - 0.03 * sq * (1 - h)
+            tr["ground"] *= 1 - 0.55 * h
+        elif name == "bow":
+            b = math.sin(min(1.0, p * 1.25) * math.pi)
+            tr["sy"] *= 1 - 0.13 * b * amp
+            tr["dy"] += 0.012 * b
+            tr["rot"] += 2.0 * b
+        elif name == "bounce":
+            tr["dy"] += -0.014 * abs(math.sin(lt * 6.5)) * amp
+            tr["sy"] *= 1 + 0.02 * math.sin(lt * 13)
+            tr["rot"] += 1.6 * math.sin(lt * 6.5)
+        elif name == "sway":
+            tr["dx"] += 0.012 * math.sin(lt * 2.2) * amp
+            tr["rot"] += 2.2 * math.sin(lt * 2.2)
+            tr["head_dx"] += 1.6 * math.sin(lt * 2.2 + 0.6)
+        elif name == "dance":
+            tr["dy"] += -0.016 * abs(math.sin(lt * 7)) * amp
+            tr["dx"] += 0.014 * math.sin(lt * 3.5)
+            tr["rot"] += 3.4 * math.sin(lt * 7)
+            tr["sx"] *= 1 + 0.02 * math.cos(lt * 14)
+            tr["head_dx"] += 2.4 * math.sin(lt * 7 + 0.8)
+        elif name == "crouch":
+            b = math.sin(min(1.0, p * 1.15) * math.pi)
+            tr["sy"] *= 1 - 0.16 * b * amp
+            tr["sx"] *= 1 + 0.05 * b
+            tr["dy"] += 0.004 * b
+        elif name == "stretch":
+            b = math.sin(min(1.0, p * 1.2) * math.pi)
+            tr["sy"] *= 1 + 0.07 * b * amp
+            tr["sx"] *= 1 - 0.03 * b
+            tr["dy"] += -0.012 * b
+            tr["rot"] += 1.8 * math.sin(p * math.pi * 2) * b
+        elif name == "recoil":
+            b = math.sin(p * math.pi)
+            tr["dx"] += -0.03 * b * amp
+            tr["rot"] += -3.5 * b
+            tr["sx"] *= 1 + 0.03 * b
+            tr["sy"] *= 1 + 0.03 * b
+        elif name == "peek":
+            tr["dx"] += 0.02 * math.sin(lt * 1.8) * amp
+            tr["rot"] += 3.0 * math.sin(lt * 1.8)
+            tr["head_dx"] += 2.6 * math.sin(lt * 1.8)
+        elif name == "float":
+            tr["dy"] += -0.02 - 0.012 * math.sin(lt * 2.4) * amp
+            tr["rot"] += 1.5 * math.sin(lt * 1.7)
+            tr["ground"] *= 0.45
+        elif name == "look_around":
+            tr["head_dx"] += 4.0 * math.sin(lt * 2.6) * amp
+            tr["dx"] += 0.006 * math.sin(lt * 2.6)
+            tr["rot"] += 1.4 * math.sin(lt * 2.6)
+        elif name == "tiptoe":
+            tr["dy"] += -0.012 * abs(math.sin(lt * 5.5)) * amp
+            tr["rot"] += 1.8 * math.sin(lt * 5.5)
+            tr["sy"] *= 1.02
+        elif name == "clap":
+            tr["dy"] += -0.008 * abs(math.sin(lt * 10)) * amp
+            tr["sx"] *= 1 + 0.025 * math.sin(lt * 20)
+            tr["rot"] += 1.2 * math.sin(lt * 10)
+    return tr
+
+
+def warp_sway(im, t, head_dx=0.0, wind=1.0):
+    """头发/裙摆飘动: 横向切片网格扭曲。偏移剖面: 头顶马尾区与
+    裙摆区最大, 腰/腿近零 (脚钉地)。head_dx 头部附加偏移(像素)。"""
+    from PIL import Image
+    w, h = im.size
+    rows = 14
+    cols = 3
+    mesh = []
+    for r in range(rows):
+        y0 = int(h * r / rows)
+        y1 = int(h * (r + 1) / rows)
+        fy = (r + 0.5) / rows
+        # 剖面: 0-0.25 头发, 0.55-0.72 裙摆, 其余衰减
+        prof = (math.exp(-((fy - 0.10) / 0.13) ** 2) * 1.0
+                + math.exp(-((fy - 0.63) / 0.09) ** 2) * 0.85
+                + math.exp(-((fy - 0.38) / 0.16) ** 2) * 0.25)
+        off = (math.sin(t * 2.6 + fy * 5.0) * 3.2
+               + math.sin(t * 4.1 + fy * 9.0) * 1.4) * prof * wind
+        if fy < 0.30:
+            off += head_dx * (1 - fy / 0.30)
+        quad = []
+        for c in range(cols):
+            x0 = int(w * c / cols)
+            x1 = int(w * (c + 1) / cols)
+            # 边缘列偏移减半, 防轮廓撕裂
+            k = 0.55 if c in (0, cols - 1) else 1.0
+            quad.append(((x0, y0, x1, y1),
+                         (x0 - off * k, y0, x0 - off * k, y1,
+                          x1 - off * k, y1, x1 - off * k, y0)))
+        mesh.extend(quad)
+    return im.transform((w, h), Image.MESH, mesh, Image.BILINEAR)
+
+
+def draw_face(canvas, anchor, x, y, w, h, t, mouth_open, flip,
+              seed=0):
+    """眨眼 + 口型。anchor=(cx,eye_y,mouth_y,eye_dx) 相对坐标;
+    mouth_open 0..1 来自配音波形包络。"""
+    from PIL import ImageDraw
+    if not anchor:
+        return
+    cxr, eye_yr, mouth_yr, dxr = anchor
+    if flip:
+        cxr = 1 - cxr
+    cx, ey, my = x + w * cxr, y + h * eye_yr, y + h * mouth_yr
+    dx = w * dxr
+    d = ImageDraw.Draw(canvas, "RGBA")
+    # 眨眼: 每 ~3.4s 闭 0.13s (相位按 seed 错开)
+    ph = (t + seed * 1.37) % 3.4
+    if ph < 0.13:
+        k = math.sin(ph / 0.13 * math.pi)
+        ew, eh = max(5, w * 0.044), max(4, h * 0.013) * k
+        for sgn in (-1, 1):
+            ex = cx + sgn * dx
+            d.ellipse([ex - ew, ey - eh, ex + ew, ey + eh],
+                      fill=(250, 226, 205, int(235 * k)))
+            d.arc([ex - ew, ey - eh * 0.4, ex + ew, ey + eh * 1.2],
+                  15, 165, fill=(70, 45, 35, int(255 * k)),
+                  width=max(2, int(w * 0.008)))
+    # 口型: 说话时按波形张合, 盖住原嘴
+    if mouth_open > 0.04:
+        mw = max(3, w * 0.028)
+        mh = max(2, h * 0.014 * mouth_open)
+        d.ellipse([cx - mw, my - mh * 0.4, cx + mw, my + mh],
+                  fill=(146, 62, 66, 245))
+        d.ellipse([cx - mw * 0.6, my + mh * 0.25,
+                   cx + mw * 0.6, my + mh * 0.95],
+                  fill=(232, 130, 138, 235))
+
+
+def audio_envelope(wav_path, fps=24):
+    """配音 RMS 包络 (每帧一值 0..1), 口型跟读; 失败返回 []。"""
+    try:
+        import array, wave
+        with wave.open(wav_path, "rb") as wf:
+            n, ch, sw, fr = (wf.getnframes(), wf.getnchannels(),
+                             wf.getsampwidth(), wf.getframerate())
+            raw = wf.readframes(n)
+        if sw != 2 or not raw:
+            return []
+        a = array.array("h")
+        a.frombytes(raw[:len(raw) // 2 * 2])
+        if ch > 1:
+            a = a[::ch]
+        step = max(1, int(fr / fps))
+        env = []
+        for i in range(0, len(a), step):
+            seg = a[i:i + step]
+            rms = math.sqrt(sum(v * v for v in seg) / max(1, len(seg)))
+            env.append(min(1.0, rms / 9000.0))
+        # 平滑防抖
+        return [sum(env[max(0, i - 1):i + 2]) /
+                len(env[max(0, i - 1):i + 2]) for i in range(len(env))]
+    except Exception:
+        return []
 
 
 # ---------------- 配音/音效对齐 ----------------
@@ -890,10 +1245,12 @@ def render_project(project, work):
                                  float(d.get("pitch") or 1.0),
                                  work, line_idx)
             line_idx += 1
+            env = []
             if wav:
                 has_tts = True
                 audio_parts.append((wav, cursor + t))
-            entries.append((d, t, dur))
+                env = audio_envelope(wav, project["fps"])
+            entries.append((d, t, dur, env))
             t += dur + 0.3
         shot_dur = max(float(shot.get("min_duration") or 2.2), t + 0.25)
         timeline.append((shot, entries, shot_dur, cursor))
@@ -976,7 +1333,7 @@ def render_project(project, work):
             path = ((char.get("poses") or {}).get(pose) or {}).get("path") \
                 or assets.get(pose) or assets.get("front") or ""
         if not path or not os.path.isfile(path):
-            return None, False
+            return None, False, None
         target_h = int(canvas_h * float(layer.get("scale") or 0.86))
         key = (path, target_h, bool(layer.get("flip")))
         if key not in sprite_cache:
@@ -986,7 +1343,8 @@ def render_project(project, work):
             if layer.get("flip"):
                 im = im.transpose(Image.FLIP_LEFT_RIGHT)
             sprite_cache[key] = im
-        return sprite_cache[key], used_expr
+        stem = os.path.splitext(os.path.basename(path))[0]
+        return sprite_cache[key], used_expr, FACE_ANCHORS.get(stem)
 
     prop_assets = ((project.get("assets") or {}).get("props") or {})
 
@@ -1021,10 +1379,25 @@ def render_project(project, work):
     try:
         for shot_idx, (shot, entries, shot_dur, _start) in \
                 enumerate(timeline):
-            # 画布放大 1.35x 供镜头裁切推拉
+            # 画布放大 1.35x 供镜头裁切推拉; 视差三层: 远景(放大
+            # 微糊慢移)/人物道具(按 depth)/前景地面带(快移)
             cw, ch = int(W * 1.35), int(H * 1.35)
-            bg = render_background(shot.get("background") or "plain",
-                                   cw, ch, project)
+            from PIL import ImageFilter as _IF
+            bg_big = render_background(
+                shot.get("background") or "plain",
+                cw + 110, ch + 56, project)
+            bg_far = bg_big.filter(_IF.GaussianBlur(1.6))
+            _fg_h = int(ch * 0.34)
+            fg_strip = bg_big.crop(
+                (0, bg_big.height - _fg_h, bg_big.width,
+                 bg_big.height)).resize(
+                     (int(cw * 1.22), _fg_h)).filter(
+                         _IF.GaussianBlur(2.2)).convert("RGBA")
+            _grad = Image.new("L", (1, _fg_h))
+            for _gy in range(_fg_h):
+                _grad.putpixel((0, _gy),
+                               int(215 * min(1.0, _gy / (_fg_h * 0.45))))
+            fg_strip.putalpha(_grad.resize(fg_strip.size))
             cam = shot.get("camera") or {}
             cam_from = cam.get("from") or {"scale": 1.0, "x": 0.5, "y": 0.5}
             cam_to = cam.get("to") or cam_from
@@ -1033,12 +1406,16 @@ def render_project(project, work):
                 t = fi / FPS
                 prog = fi / max(1, frames - 1)
                 ease = prog * prog * (3 - 2 * prog)
-                canvas = bg.copy()
+                cam_dx = (float(cam_to.get("x") or 0.5)
+                          - float(cam_from.get("x") or 0.5))
+                par = ease * cam_dx * cw
+                canvas = Image.new("RGB", (cw, ch))
+                canvas.paste(bg_far, (-55 - int(par * 0.18), -28))
                 # 当前台词决定说话者情绪/动作与字幕
                 cur = None
-                for d, ds, dd in entries:
+                for d, ds, dd, env in entries:
                     if ds <= t < ds + dd + 0.3:
-                        cur = (d, ds, dd)
+                        cur = (d, ds, dd, env)
                         break
                 for layer in shot.get("layers") or []:
                     emotion = layer.get("emotion") or "neutral"
@@ -1046,52 +1423,106 @@ def render_project(project, work):
                         cur[0].get("speaker") in ("锐喵", layer.get("name"))
                     if cur and (speaking or len(shot.get("layers") or []) == 1):
                         emotion = cur[0].get("emotion") or emotion
-                    sp, used_expr = sprite(layer, emotion, ch)
+                    sp, used_expr, anchor = sprite(layer, emotion, ch)
                     if sp is None:
                         continue
-                    # 入场动画 (前 0.45s)
+                    # 入场动画: fade/slide/hop_in/spin_in/drop_in/none
                     enter = layer.get("enter") or "fade"
-                    ep = min(1.0, t / 0.45)
-                    alpha = 1.0
-                    dx = 0
+                    ep = min(1.0, t / 0.55)
+                    alpha, edx, edy, erot = 1.0, 0.0, 0.0, 0.0
                     if enter == "fade":
                         alpha = ep
                     elif enter == "slide_left":
-                        dx = int((1 - ep) * -cw * 0.35)
+                        edx = (1 - _ease_io(ep)) * -0.35
                     elif enter == "slide_right":
-                        dx = int((1 - ep) * cw * 0.35)
-                    bob = int(math.sin(t * 2.4) * 4)
-                    if speaking:
-                        bob += int(abs(math.sin(t * 9)) * -6)
+                        edx = (1 - _ease_io(ep)) * 0.35
+                    elif enter == "hop_in":
+                        edx = (1 - _ease_io(ep)) * -0.30
+                        edy = -0.05 * abs(math.sin(ep * math.pi * 2)) \
+                            * (1 - ep)
+                    elif enter == "spin_in":
+                        erot = (1 - _ease_io(ep)) * 14
+                        alpha = min(1.0, ep * 2)
+                    elif enter == "drop_in":
+                        edy = -(1 - _ease_io(ep)) ** 2 * 0.45
+                    # 动作模板 + 待机呼吸/说话律动
+                    tr = motion_transform(layer, t, shot_dur, speaking)
                     if emotion == "angry":
-                        dx += int(math.sin(t * 40) * 3)
-                    x = int(cw * float(layer.get("x") or 0.5)
-                            - sp.width / 2) + dx
-                    y = ch - sp.height - int(ch * 0.02) + bob
-                    layer_im = sp
+                        tr["dx"] += 0.004 * math.sin(t * 40)
                     if emotion in ("thinking", "shy", "sad"):
-                        ang = {"thinking": 2.5, "shy": -2.0,
-                               "sad": 1.5}[emotion] * \
+                        tr["rot"] += {"thinking": 2.5, "shy": -2.0,
+                                      "sad": 1.5}[emotion] * \
                             math.sin(min(1.0, t) * math.pi / 2)
-                        layer_im = sp.rotate(ang, resample=Image.BICUBIC,
-                                             expand=False)
+                    depth = float(layer.get("depth", 0.5))
+                    par_x = -par * (0.10 + depth * 0.22)
+                    base_x = tr["x_override"]
+                    if base_x is None:
+                        base_x = float(layer.get("x") or 0.5)
+                    # 缩放/翻面/飘动 (脚底锚定)
+                    layer_im = sp
+                    if tr["flip_now"]:
+                        layer_im = layer_im.transpose(
+                            Image.FLIP_LEFT_RIGHT)
+                    nw = max(8, int(sp.width * tr["sx"]))
+                    nh = max(8, int(sp.height * tr["sy"]))
+                    if (nw, nh) != layer_im.size:
+                        layer_im = layer_im.resize((nw, nh),
+                                                   Image.BILINEAR)
+                    if layer.get("idle", True):
+                        layer_im = warp_sway(
+                            layer_im, t,
+                            head_dx=tr["head_dx"] * (nw / 300.0))
+                    rot = tr["rot"] + erot
+                    if abs(rot) > 0.05:
+                        layer_im = layer_im.rotate(
+                            rot, resample=Image.BILINEAR, expand=False)
                     if alpha < 1.0:
                         layer_im = layer_im.copy()
-                        a = layer_im.getchannel("A").point(
-                            lambda v: int(v * alpha))
-                        layer_im.putalpha(a)
+                        layer_im.putalpha(
+                            layer_im.getchannel("A").point(
+                                lambda v: int(v * alpha)))
+                    x = int(cw * (base_x + tr["dx"] + edx)
+                            - layer_im.width / 2 + par_x)
+                    ground_y = ch - int(ch * 0.02)
+                    y = int(ground_y - layer_im.height
+                            + ch * (tr["dy"] + edy))
+                    # 地面影子 (跳跃/漂浮时变淡变小)
+                    sh = ImageDraw.Draw(canvas, "RGBA")
+                    sw2 = layer_im.width * 0.42 * (0.7 + 0.3
+                                                   * tr["ground"])
+                    sh.ellipse([x + layer_im.width / 2 - sw2,
+                                ground_y - 12,
+                                x + layer_im.width / 2 + sw2,
+                                ground_y + 12],
+                               fill=(30, 26, 34,
+                                     int(95 * tr["ground"] * alpha)))
                     canvas.paste(layer_im, (x, y), layer_im)
-                    # 有表情差分图就不叠符号层 (脸已经在演了),
-                    # love 的爱心保留作氛围
+                    # 眨眼 + 口型随配音波形
+                    mouth = 0.0
+                    if speaking and cur:
+                        _d, _ds, _dd, _env = cur
+                        _fi = int((t - _ds) * FPS)
+                        if 0 <= _fi < len(_env):
+                            mouth = _env[_fi]
+                        elif t - _ds < _dd:
+                            mouth = 0.35 + 0.3 * abs(
+                                math.sin(t * 11))
+                    if layer.get("idle", True) and anchor:
+                        draw_face(canvas, anchor, x, y,
+                                  layer_im.width, layer_im.height,
+                                  t + _start, mouth,
+                                  bool(layer.get("flip"))
+                                  != tr["flip_now"],
+                                  seed=shot_idx)
                     if emotion != "neutral" and \
                             layer.get("pose") not in ("walk", "side",
                                                       "back") and \
                             (not used_expr or emotion == "love"):
                         d = ImageDraw.Draw(canvas, "RGBA")
                         draw_emotion(d, emotion,
-                                     x + sp.width * 0.82,
-                                     y + sp.height * 0.13,
-                                     max(44, sp.width * 0.34), t)
+                                     x + layer_im.width * 0.82,
+                                     y + layer_im.height * 0.13,
+                                     max(44, layer_im.width * 0.34), t)
                 # 道具层 (小猫/手机/小鱼干等, 入场淡入+轻浮动)
                 for prop in shot.get("props") or []:
                     at = float(prop.get("at") or 0)
@@ -1108,10 +1539,15 @@ def render_project(project, work):
                     bob = int(math.sin(t * 3.2 + at * 7) * 5) \
                         if prop.get("anim") == "bob" else 0
                     px = int(cw * float(prop.get("x") or 0.72)
-                             - pim.width / 2)
+                             - pim.width / 2
+                             - par * (0.10 + float(
+                                 prop.get("depth", 0.7)) * 0.22))
                     py = int(ch * float(prop.get("y") or 0.86)
                              - pim.height / 2) + bob
                     canvas.paste(pim, (px, py), pim)
+                canvas.paste(fg_strip,
+                             (int(-cw * 0.11 - par * 0.55),
+                              ch - fg_strip.height), fg_strip)
                 draw_effect(canvas, shot.get("effect"), t, shot_idx)
                 # 镜头裁切窗插值 (推拉/摇移)
                 scale = float(cam_from.get("scale") or 1.0) + (
@@ -1128,8 +1564,15 @@ def render_project(project, work):
                 if win_h > ch:
                     win_h = ch
                     win_w = int(win_h * W / H)
-                x0 = max(0, min(cw - win_w, int(cw * cx - win_w / 2)))
-                y0 = max(0, min(ch - win_h, int(ch * cy - win_h / 2)))
+                shake = float(cam.get("shake") or 0)
+                shx = int(shake * cw * 0.01 * math.sin(t * 47)) \
+                    if shake else 0
+                shy = int(shake * ch * 0.008 * math.cos(t * 39)) \
+                    if shake else 0
+                x0 = max(0, min(cw - win_w,
+                                int(cw * cx - win_w / 2) + shx))
+                y0 = max(0, min(ch - win_h,
+                                int(ch * cy - win_h / 2) + shy))
                 frame = canvas.crop((x0, y0, x0 + win_w, y0 + win_h))
                 frame = frame.resize((W, H), Image.BILINEAR)
                 # 标题卡 (首镜前 1.2s)
