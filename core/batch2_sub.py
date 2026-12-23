@@ -1037,16 +1037,16 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <备注名> <owner/repo>，同一个人多个仓库各加各的。改名：/订阅 改名 <旧名> <新名>，旧名写用户名/现备注名改备注、写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」，开关用任一段名字都行。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <备注名> <owner/repo或链接> <仓库显示名>（两段名可只写一段：目标前=备注名、目标后=仓库显示名），同一个人多个仓库各加各的。改名：/订阅 改名 <旧名> <新名>，旧名写用户名/现备注名改备注、写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」，开关用任一段名字都行。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
-               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <あだ名> <owner/repo> でも可、同一人物の複数リポジトリは個別に。名前変更：/購読 名前変更 <旧名> <新名>、旧名がユーザー名/現あだ名ならあだ名、リポジトリ名/現表示名なら表示名を変更（重複は拒否、同名複数は候補表示）。/購読 表示名 <あだ名またはowner/repo> <表示名> でも可、一覧は「あだ名（表示名 · リポジトリ名）」、どちらでもオン/オフ可。GitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）、/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。メンバーは許可済み源のオン/オフのみ。"),
+               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <あだ名> <owner/repoかリンク> <表示名> でも可（名前は片方だけでも可：対象の前=あだ名、後=表示名）、同一人物の複数リポジトリは個別に。名前変更：/購読 名前変更 <旧名> <新名>、旧名がユーザー名/現あだ名ならあだ名、リポジトリ名/現表示名なら表示名を変更（重複は拒否、同名複数は候補表示）。/購読 表示名 <あだ名またはowner/repo> <表示名> でも可、一覧は「あだ名（表示名 · リポジトリ名）」、どちらでもオン/オフ可。GitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）、/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。メンバーは許可済み源のオン/オフのみ。"),
     "en": dict(title="Addable source types (admin adds, members toggle)",
                target="target", addable="addable",
-               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>; GitHub shorthand /subscribe <alias> <owner/repo>, multiple repos per owner are separate. Rename: /subscribe rename <old> <new>, old = username/current alias renames the alias, old = repo name/current label renames the repo label (collisions rejected, same-name repos list candidates); or /subscribe label <alias or owner/repo> <label>, listed as alias (label · repo), either name toggles. GitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <alias> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin). Members can only toggle approved sources."),
+               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>; GitHub shorthand /subscribe <alias> <owner/repo or link> <repo label> (either name alone works: before target = alias, after = repo label), multiple repos per owner are separate. Rename: /subscribe rename <old> <new>, old = username/current alias renames the alias, old = repo name/current label renames the repo label (collisions rejected, same-name repos list candidates); or /subscribe label <alias or owner/repo> <label>, listed as alias (label · repo), either name toggles. GitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <alias> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin). Members can only toggle approved sources."),
     "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
                target="目標", addable="可加",
-               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]；GitHub 簡寫 /訂閱 <備註名> <owner/repo>，同一人多個倉庫各加各的。改名：/訂閱 改名 <舊名> <新名>，舊名寫用戶名/現備註名改備註、寫倉庫原名/現顯示名改倉庫顯示名（撞名攔截，同名多倉列候選）；也可 /訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名 · 倉庫原名）」，開關用任一段都行。GitHub 預設只推 Releases（含預發布、純 tag 不推），可切類型：/訂閱 類型 <備註名> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）。群友只能開關已批准源。"),
+               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]；GitHub 簡寫 /訂閱 <備註名> <owner/repo或連結> <倉庫顯示名>（兩段名可只寫一段：目標前=備註名、目標後=倉庫顯示名），同一人多個倉庫各加各的。改名：/訂閱 改名 <舊名> <新名>，舊名寫用戶名/現備註名改備註、寫倉庫原名/現顯示名改倉庫顯示名（撞名攔截，同名多倉列候選）；也可 /訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名 · 倉庫原名）」，開關用任一段都行。GitHub 預設只推 Releases（含預發布、純 tag 不推），可切類型：/訂閱 類型 <備註名> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）。群友只能開關已批准源。"),
 }
 
 def addable_types(ctx, st, lang):
@@ -1640,7 +1640,7 @@ def cmd_add(ctx, arg):
         return ok("加源" + admin_hint(ctx) + "（白名单防刷屏），群友可以开关已批准的源，想订谁 @锐喵 说一声。")
     parts = (arg or "").strip().split()
     usage = ("用法：/订阅 <链接> [名字] [acg/wos/all]（贴页面链接自动识别，「加源」可省略；"
-             "GitHub 也可简写 /订阅 <备注名> <owner/repo>，同一个人多个仓库各加各的）\n"
+             "GitHub 也可简写 /订阅 <备注名> <owner/repo或链接> <仓库显示名>，两段名可只写一段（目标前=备注名、目标后=仓库显示名），同一个人多个仓库各加各的）\n"
              "或 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]\n"
              f"类型：{'、'.join(SOURCE_TYPES)}\n" + _LINK_USAGE)
     if not parts:
@@ -1652,26 +1652,31 @@ def cmd_add(ctx, arg):
     stype = name = target = None
     link_tok = None
     alias = None
+    repo_label = None
     if _is_url_token(parts[0]):
         link_tok = parts[0]
         if len(parts) > 1:
-            alias = parts[1][:20]
+            repo_label = parts[1][:20]  # 目标后一段: GitHub=仓库显示名, 其他源解析后转备注
     elif len(parts) >= 2 and _is_url_token(parts[1]) \
             and parts[0] not in SOURCE_TYPES:
-        # /订阅 <新名> <链接>：新名作备注，原名取链接解析名
+        # /订阅 <备注名> <链接> [仓库显示名]
         alias, link_tok = parts[0][:20], parts[1]
+        if len(parts) > 2:
+            repo_label = parts[2][:20]
     elif _is_github_target(parts[0]):
-        # /订阅 <owner/repo> [备注名]：GitHub 简写，按仓库分别记
+        # /订阅 <owner/repo> [仓库显示名]：目标后一段按位置认显示名
         stype, target = "github_releases", _github_target_of(parts[0])
         name = target.split("/")[1]
         if len(parts) > 1:
-            alias = parts[1][:20]
+            repo_label = parts[1][:20]
     elif len(parts) >= 2 and _is_github_target(parts[1]) \
             and parts[0] not in SOURCE_TYPES:
-        # /订阅 <备注名> <owner/repo>
+        # /订阅 <备注名> <owner/repo> [仓库显示名]：两段名一并指定
         alias = parts[0][:20]
         stype, target = "github_releases", _github_target_of(parts[1])
         name = target.split("/")[1]
+        if len(parts) > 2:
+            repo_label = parts[2][:20]
     if link_tok:
         try:
             parsed = parse_source_link(link_tok)
@@ -1679,6 +1684,8 @@ def cmd_add(ctx, arg):
             return ok(f"链接没解析成：{e}")
         stype, target = parsed["type"], parsed["target"]
         name = parsed["name"].replace(" ", "")[:40]
+        if stype != "github_releases" and repo_label and not alias:
+            alias, repo_label = repo_label, None  # 非GitHub源目标后一段仍作备注
     elif not stype:
         if len(parts) < 3:
             return ok(usage)
@@ -1710,6 +1717,15 @@ def cmd_add(ctx, arg):
                     break
         if sid in st["sources"]:
             src = st["sources"][sid]
+            if repo_label and stype == "github_releases" \
+                    and repo_label != src.get("repo_label"):
+                for other in st["sources"].values():
+                    if other["id"] != sid and repo_label in (other["name"], str(other.get("alias") or "").strip(), str(other.get("repo_label") or "").strip()):
+                        return ok(f"仓库显示名「{repo_label}」和另一个源撞了，换一个。")
+                src["repo_label"] = repo_label
+                if alias and alias != src.get("alias"):
+                    src["alias"] = alias
+                return ok(f"源已在白名单，已设为「{display_name(src)}」，不重复添加。")
             if alias and alias != src.get("alias"):
                 for other in st["sources"].values():
                     if other["id"] != sid and alias in (other["name"], str(other.get("alias") or "").strip(), str(other.get("repo_label") or "").strip()):
@@ -1717,18 +1733,20 @@ def cmd_add(ctx, arg):
                 src["alias"] = alias
                 return ok(f"源已在白名单「{src['name']}」，已备注为「{alias}」，不重复添加。推送会写「🔔 {alias} 更新了」。")
             return ok(f"这个源已经在白名单里了：{display_name(src)}")
-        if alias:
-            for other in st["sources"].values():
-                if alias in (other["name"],
-                             str(other.get("alias") or "").strip(),
-                             str(other.get("repo_label") or "").strip()):
-                    return ok(f"备注名「{alias}」和另一个源撞了，换一个。")
+        for _nm, _what in ((alias, "备注名"), (repo_label, "仓库显示名")):
+            if _nm:
+                for other in st["sources"].values():
+                    if _nm in (other["name"],
+                               str(other.get("alias") or "").strip(),
+                               str(other.get("repo_label") or "").strip()):
+                        return ok(f"{_what}「{_nm}」和另一个源撞了，换一个。")
         st["sources"][sid] = {
             "id": sid, "name": name[:40], "type": stype, "target": target,
             "groups": groups or spec["groups"],
             "added_by": str(ctx.get("uid") or ""),
             "created": int(time.time()),
-            **({"alias": alias} if alias else {})}
+            **({"alias": alias} if alias else {}),
+            **({"repo_label": repo_label} if repo_label else {})}
         grey = source_grey_reason(st, st["sources"][sid])
         note = f"（当前标灰：{grey}）" if grey else ""
         same = [o for o in st["sources"].values()
