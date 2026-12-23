@@ -240,6 +240,23 @@ def render_card(title, subtitle, sections, footer, out_name):
     return out
 
 
+def _cat_label(cat, ctx):
+    """图片主菜单分类名与文本菜单一致: 攻略要带原神/星铁, 寒霜带无尽。
+
+    只写「攻略/寒霜」时私聊里看着像只显示寒霜、没有原神
+    (2026-12-24 锐锐指出), 故标签口径与 batch1_foundation.cat_label 对齐。
+    """
+    lang = ctx.get("menu_lang") or ctx.get("trigger_lang") or \
+        ("ja" if ctx.get("platform") == "dc" else "zh")
+    labels = {
+        "zh": {"攻略": "攻略（原神/星铁）", "寒霜": "寒霜/无尽"},
+        "zh-tw": {"攻略": "攻略（原神/星鐵）", "寒霜": "寒霜/無盡"},
+        "ja": {"攻略": "攻略（原神/スターレイル）", "寒霜": "ホワサバ"},
+        "en": {"攻略": "Guides (Genshin/Star Rail)", "寒霜": "Whiteout"},
+    }
+    return (labels.get(lang) or labels["zh"]).get(cat, cat)
+
+
 def render_menu(ctx):
     """按目录真实分类渲染主菜单图(分类一类一色, 指令胶囊)。"""
     catalog_path = os.path.join(_ROOT, "data", "batch1", "menu_catalog.json")
@@ -266,7 +283,8 @@ def render_menu(ctx):
                                                 "owner_private")
                               and not is_designated(ctx))][:8]
         if items:
-            sections.append((cat, CAT_COLORS.get(cat, (100, 116, 139)), items))
+            sections.append((_cat_label(cat, ctx),
+                             CAT_COLORS.get(cat, (100, 116, 139)), items))
     digest = hashlib.sha256(json.dumps(
         [kind, is_designated(ctx), [s[0] for s in sections]],
         ensure_ascii=False).encode()).hexdigest()[:12]
