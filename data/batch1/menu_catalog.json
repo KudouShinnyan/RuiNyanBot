@@ -1563,7 +1563,8 @@
    "dc"
   ],
   "reserved": false,
-  "icon": "🎤"
+  "icon": "🎤",
+  "subcategory": "音乐"
  },
  {
   "cmd": "编曲",
@@ -1590,7 +1591,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "音乐"
  },
  {
   "cmd": "音效",
@@ -1619,7 +1621,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "音乐"
  },
  {
   "cmd": "环境音",
@@ -1648,7 +1651,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "音乐"
  },
  {
   "cmd": "转文字",
@@ -1678,7 +1682,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "处理工具"
  },
  {
   "cmd": "字幕",
@@ -1708,7 +1713,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "处理工具"
  },
  {
   "cmd": "压缩视频",
@@ -1740,7 +1746,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "处理工具"
  },
  {
   "cmd": "像素画",
@@ -1770,7 +1777,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "图像视频"
  },
  {
   "cmd": "滤镜",
@@ -1798,7 +1806,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "图像视频"
  },
  {
   "cmd": "表情包",
@@ -1828,7 +1837,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "图像视频"
  },
  {
   "cmd": "动图",
@@ -1859,7 +1869,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "图像视频"
  },
  {
   "cmd": "唱歌编曲",
@@ -1885,7 +1896,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "音乐"
  },
  {
   "cmd": "生图",
@@ -1911,7 +1923,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "图像视频"
  },
  {
   "cmd": "生视频",
@@ -1936,7 +1949,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "图像视频"
  },
  {
   "cmd": "生成设置",
@@ -1960,7 +1974,8 @@
    "dc"
   ],
   "reserved": false,
-  "perm": "owner_or_trusted"
+  "perm": "owner_or_trusted",
+  "subcategory": "处理工具"
  },
  {
   "cmd": "语音回",
@@ -1985,7 +2000,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "语音"
  },
  {
   "cmd": "说",
@@ -2013,7 +2029,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "语音"
  },
  {
   "cmd": "报名",
@@ -3531,7 +3548,8 @@
   ],
   "reserved": false,
   "tw": "petpet",
-  "example_ja": "/petpet なでなで"
+  "example_ja": "/petpet なでなで",
+  "subcategory": "图像视频"
  },
  {
   "cmd": "草图",
@@ -3555,7 +3573,8 @@
    "dc"
   ],
   "reserved": false,
-  "tw": "草圖"
+  "tw": "草圖",
+  "subcategory": "图像视频"
  },
  {
   "cmd": "词云",
@@ -6717,7 +6736,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "处理工具"
  },
  {
   "cmd": "二维码识别",
@@ -6924,7 +6944,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "语音"
  },
  {
   "cmd": "鼓机",
@@ -6953,7 +6974,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "音乐"
  },
  {
   "cmd": "节拍器",
@@ -6981,7 +7003,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "音乐"
  },
  {
   "cmd": "合唱",
@@ -7010,7 +7033,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "音乐"
  },
  {
   "cmd": "电台剧",
@@ -7039,7 +7063,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "语音"
  },
  {
   "cmd": "动态漫",
@@ -7068,7 +7093,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "图像视频"
  },
  {
   "cmd": "变声",
@@ -7097,7 +7123,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "语音"
  },
  {
   "cmd": "调音器",
@@ -7126,7 +7153,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "subcategory": "音乐"
  },
  {
   "cmd": "对联",
