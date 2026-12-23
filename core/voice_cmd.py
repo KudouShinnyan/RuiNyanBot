@@ -300,7 +300,7 @@ def log(*a):
 
 def queue_entry(job, text, audio_path=None):
     entry = {"id": job["id"], "platform": job["platform"], "group_key": job["group_key"],
-             "kind": "voice",
+             "group_kind": job.get("group_kind") or "group", "kind": "voice",
              "text": text, "audio_path": audio_path, "title": "锐喵说话",
              "status": "pending", "at": time.time()}
     fd = os.open(QUEUE_PATH + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)

@@ -865,6 +865,7 @@ def download(url, dest):
 
 def queue_entry(job, text, audio_path=None, file_path=None):
     entry = {"id": job["id"], "platform": job["platform"], "group_key": job["group_key"],
+             "group_kind": job.get("group_kind") or "group",
              "text": text, "audio_path": audio_path, "file_path": file_path,
              "kind": "file" if file_path else "sing",
              "title": job["title"], "status": "pending", "at": time.time()}

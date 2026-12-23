@@ -33,6 +33,14 @@ QQ 官方 / Telegram / Discord / OneBot（http、ws、reverse-ws）适配器
   不编造没在做的事；不确定就只说手头这件。忙完自然接上
   原话题，不反复道歉。私事类忙碌只含糊说「在处理别的事」，
   不透露细节。
+- 私信唱歌/语音投递：`sing_queue` 条目必须带 `group_kind`
+  （群 `group`/`wos`、私信 `c2c`），各桥消费时批准频道照常
+  白名单校验，`c2c` 私信放行发回原私信频道，不要只按批准
+  频道过滤把私信条目永远卡在队列。Discord 原生斜杠要在私信
+  可见须注册**全局**命令且 `contexts: [0, 1]`（服务器+私信），
+  guild 命令私信里不出现；全局注册后清掉 guild 同名命令防重复，
+  handler 对无 `guild_id` 的私信按 `group_kind: "c2c"` 放行，
+  未批准服务器频道仍拦截。
 - 慢任务队列清理：claim-release 标 slow 的条目，投递走主动发送
   （不带 reply id）时发送路径不会自动清条目，结案后必须显式
   dismiss 标记完成（唱歌 finish_job 已按 msg_id 清）。dismiss 须
