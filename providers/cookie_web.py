@@ -211,17 +211,21 @@ class ExampleSiteAdapter(CookieSiteAdapter):
 
 
 class DoubaoAdapter(CookieSiteAdapter):
-    """豆包网页版适配器（实验，默认关，未永久启用）。
+    """豆包网页版主聊天适配器（实验，默认关，未永久启用）。
 
-    端点为公开逆向资料中的 POST /samantha/chat/completion，响应 SSE。
+    按主聊天形状：POST https://www.doubao.com/chat/completion
+    （不是旧 /samantha/chat/completion），query 带 aid/device 等
+    设备参数，body 为 client_meta + messages[].content_block[]
+    （block_type=10000，content.text_block.text）+ option，响应 SSE。
     cookie 由使用者填本地私有配置（至少 sessionid，建议完整 cookie 链），
-    本类不提取、不回显、不落日志。msToken/a_bogus 等前端签名参数无法
-    纯本地可靠生成：如站点要求，只能由使用者在私有配置 extra_query 里
-    临时填当前值；命中风控/限流立刻停，不绕过、不重试。
-    临时测试：enabled 临时打开、低频发一条，试完关掉并删私有配置。
+    本类不提取、不回显、不落日志。device_id/web_id/msToken/a_bogus
+    等设备/签名参数无法纯本地可靠生成：如站点要求，只能由使用者在
+    私有配置 extra_query 里临时填当前值；bot_id 同理填私有配置。
+    命中风控/限流立刻停，不绕过、不重试。临时测试：enabled 临时
+    打开、低频发一条，试完关掉并删私有配置。未联网真 cookie 验证。
     """
     site = "doubao"
-    endpoint = "https://www.doubao.com/samantha/chat/completion"
+    endpoint = "https://www.doubao.com/chat/completion"
 
     def __init__(self, *a, extra_query=None, bot_id="", **kw):
         super().__init__(*a, **kw)
@@ -230,33 +234,60 @@ class DoubaoAdapter(CookieSiteAdapter):
 
     def build_request(self, prompt_text, session_id=None):
         q = {"aid": "497858", "device_platform": "web",
-             "samantha_web": "1", "use-olympus-account": "1"}
+             "language": "zh", "pc_version": "3.13.0",
+             "real_aid": "497858", "samantha_web": "1",
+             "version_code": "20800", "use-olympus-account": "1"}
         q.update({k: str(v) for k, v in self.extra_query.items()
                   if v not in (None, "")})
         url = self.endpoint + "?" + urllib.parse.urlencode(q)
+        local_id = "local_" + str(int(time.time() * 1000))
         payload = {
-            "messages": [{
-                "content": json.dumps({"text": prompt_text},
-                                      ensure_ascii=False),
-                "content_type": 2001,
-                "attachments": [],
-            }],
-            "completion_option": {
-                "is_regen": False,
-                "with_suggest": False,
-                "need_create_conversation": not bool(session_id),
-                "launch_stage": 1,
-                "is_replace": False,
-                "is_delete": False,
-                "message_from": 0,
-                "event_id": "0",
+            "client_meta": {
+                "local_conversation_id": local_id,
+                "conversation_id": session_id or "",
+                "bot_id": self.bot_id,
+                "last_section_id": "",
+                "last_message_index": None,
             },
-            "conversation_id": session_id or "0",
-            "local_conversation_id": session_id or str(uuid.uuid4()),
-            "local_message_id": str(uuid.uuid4()),
+            "messages": [{
+                "local_message_id": local_id,
+                "content_block": [{
+                    "block_type": 10000,
+                    "content": {
+                        "text_block": {"text": prompt_text},
+                        "pc_event_block": "",
+                    },
+                    "block_id": str(uuid.uuid4()),
+                }],
+                "message_status": 0,
+            }],
+            "option": {
+                "send_message_scene": "",
+                "create_time_ms": int(time.time() * 1000),
+                "collect_id": "",
+                "is_audio": False,
+                "answer_with_suggest": False,
+                "tts_switch": False,
+                "need_deep_think": 0,
+                "click_clear_context": False,
+                "from_suggest": False,
+                "is_regen": False,
+                "is_replace": False,
+                "disable_sse_cache": False,
+                "select_text_action": "",
+                "is_select_text": False,
+                "resend_for_regen": False,
+                "scene_type": 0,
+                "unique_key": str(uuid.uuid4()),
+                "start_seq": 0,
+                "need_create_conversation": not bool(session_id),
+                "conversation_init_option": {
+                    "need_ack_conversation": True},
+                "regen_query_id": [],
+                "edit_query_id": [],
+                "regen_instruction": "",
+            },
         }
-        if self.bot_id:
-            payload["bot_id"] = self.bot_id
         headers = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
@@ -281,32 +312,40 @@ class DoubaoAdapter(CookieSiteAdapter):
 
     def extract_reply(self, status, text):
         deltas, snapshots, session_id = [], [], None
+
+        def walk(o):
+            nonlocal session_id
+            if isinstance(o, dict):
+                for k in ("conversation_id", "thread_id"):
+                    if o.get(k) and str(o[k]) not in ("0", ""):
+                        session_id = str(o[k])
+                tb = o.get("text_block")
+                if isinstance(tb, dict) and isinstance(tb.get("text"), str):
+                    snapshots.append(tb["text"])
+                # event_data 有时是 JSON 字符串，展开再走
+                ed = o.get("event_data")
+                if isinstance(ed, str) and ed.strip().startswith("{"):
+                    try:
+                        walk(json.loads(ed))
+                    except ValueError:
+                        pass
+                for v in o.values():
+                    walk(v)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v)
+
         for line in (text or "").splitlines():
             line = line.strip()
             if line.startswith("data:"):
                 line = line[5:].strip()
-            if not line or line == "[DONE]":
+            if not line or line == "[DONE]" or line.startswith("event:"):
                 continue
             try:
                 data = json.loads(line)
             except ValueError:
                 continue
             self._texts(data, deltas)
-            # 累计快照兜底：content_block[].content.text_block.text
-            def walk(o):
-                nonlocal session_id
-                if isinstance(o, dict):
-                    for k in ("conversation_id", "thread_id"):
-                        if o.get(k) and str(o[k]) != "0":
-                            session_id = str(o[k])
-                    tb = o.get("text_block")
-                    if isinstance(tb, dict) and isinstance(tb.get("text"), str):
-                        snapshots.append(tb["text"])
-                    for v in o.values():
-                        walk(v)
-                elif isinstance(o, list):
-                    for v in o:
-                        walk(v)
             walk(data)
         reply = "".join(deltas).strip()
         if not reply and snapshots:
@@ -442,8 +481,14 @@ def _selftest():
         d.chat_text("hi"); raise AssertionError("豆包默认关应报错")
     except ProviderError as e:
         assert e.kind == "not_configured"
-    sse = ("data: " + json.dumps({"conversation_id": "c1", "delta": "好呀"}) +
-           "\ndata: " + json.dumps({"delta": "～"}) + "\ndata: [DONE]\n")
+    # 主聊天 SSE：content_block 累计快照 + event_data JSON 字符串
+    snap = lambda t: {"conversation_id": "c1", "message": {
+        "content_block": [{"block_type": 10000, "content": {
+            "text_block": {"text": t}}}]}}
+    sse = ("event: message\ndata: " + json.dumps(snap("好")) +
+           "\ndata: " + json.dumps(
+               {"event_data": json.dumps(snap("好呀～"))}) +
+           "\ndata: [DONE]\n")
     seen2 = []
     def fake2(m, u, h, b):
         seen2.append((m, u, h.get("Cookie"), json.loads(b.decode())))
@@ -451,8 +496,12 @@ def _selftest():
     d = DoubaoAdapter(cookie=test_ck, enabled=True,
                       min_interval_seconds=0, transport=fake2)
     assert d.chat_text("唱一句") == "好呀～"
-    assert "/samantha/chat/completion" in seen2[0][1]
-    assert seen2[0][3]["messages"][0]["content_type"] == 2001
+    assert "/chat/completion?" in seen2[0][1] and "/samantha/" not in seen2[0][1]
+    assert seen2[0][3]["client_meta"]["conversation_id"] == ""
+    _cb = seen2[0][3]["messages"][0]["content_block"][0]
+    assert _cb["block_type"] == 10000
+    assert _cb["content"]["text_block"]["text"] == "唱一句"
+    assert seen2[0][3]["option"]["need_create_conversation"] is True
     assert d.sessions.get("default")["session_id"] == "c1"
 
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
