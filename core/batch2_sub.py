@@ -143,9 +143,9 @@ SEED_SOURCES = [
     dict(id="x-official", name="X官方号", type="x_api",
          target="", groups=["all"]),
     # 公开仓自带：锐喵仓库订阅种子，默认关（群里 /订阅 开 锐喵 才推），
-    # 类型 push 只推新提交，推送标题「锐喵更新仓库了」。
+    # 类型 push 只推新提交，列表「锐喵（RuiNyanBot）·push」，推送标题「锐喵更新了」。
     dict(id="ruinyanbot-repo", name="RuiNyanBot", type="github_releases",
-         target="KudouShinnyan/RuiNyanBot", alias="锐喵", repo_label="仓库",
+         target="KudouShinnyan/RuiNyanBot", alias="锐喵",
          gh_mode="push", groups=["all"]),
 ]
 KIND_LABEL = {"dynamic": "动态", "live": "直播", "video": "新作",
