@@ -583,32 +583,62 @@ def render_menu_page(ctx, text):
     # 太远): 宽度=本页最长命令实测宽+8, 说明紧贴; 超过440的超长
     # 命令头不硬撑列宽, 该行改上下排(命令一行说明一行)不截断不重叠。
     _head_font = _font(30, True)
+    # 状态行(订阅已开/未开这类短状态): 状态靠右同行, 不参与命令列宽
+    # 计算, 也不因名字长于命令列就上下排——右边明明够(2026-12-24
+    # 锐锐截图)。只有名字+状态真超内宽才折名字, 状态仍靠右首行。
+    _status_re = re.compile(
+        r"^[✓✔]?\s*(已开|未开|已開|未開|オン|オフ|on|off)$", re.I)
+
+    def _is_status(body):
+        return bool(_status_re.match((body or "").strip()))
+
     _fitting = [probe.textlength(head, font=_head_font)
                 for kind, head, body in rows
                 if kind in ("entry", "reserved", "sub") and body
+                and not _is_status(body)
                 and probe.textlength(head, font=_head_font) <= 440]
     head_w = int(max(_fitting)) + 8 if _fitting else 0
     # 先量高: 每行(指令列/说明列取高者) + 行距
+    # laid=(kind, head, body_lines, height, mode, head_lines)
+    # mode: two_col 固定列 / inline 同行(状态靠右, 短说明紧跟) /
+    #       stacked 上下排(真超宽才用)
     laid = []
     for kind, head, body in rows:
         if kind == "section":
-            laid.append((kind, head, [], 64))
+            laid.append((kind, head, [], 64, "section", [head]))
             continue
         if kind == "note":
             body_lines = _wrap(probe, body, _font(27), inner_w)
-            laid.append((kind, "", body_lines, len(body_lines) * 38 + 14))
+            laid.append((kind, "", body_lines, len(body_lines) * 38 + 14,
+                         "note", []))
             continue
-        two_col = bool(body) and \
-            probe.textlength(head, font=_font(30, True)) <= head_w
+        head_px = probe.textlength(head, font=_head_font)
+        body_px = probe.textlength(body, font=_font(28)) if body else 0
+        if _is_status(body):
+            # 状态靠右: 名字可用宽=内宽-状态宽-间距, 超了才折名字
+            head_lines = _wrap(probe, head, _head_font,
+                               inner_w - body_px - 24)
+            height = max(44, len(head_lines) * 44) + 16
+            laid.append((kind, head, [body.strip()], height, "status",
+                         head_lines))
+            continue
+        two_col = bool(body) and head_px <= head_w
         if two_col:
             body_lines = _wrap(probe, body, _font(28),
                                inner_w - head_w - 24)
             height = max(44, len(body_lines) * 40) + 16
+            laid.append((kind, head, body_lines, height, "two_col", [head]))
+        elif body and head_px + 24 + body_px <= inner_w:
+            # 长命令头+短说明同行放得下就同行, 不上下排
+            laid.append((kind, head, [body], 60, "inline", [head]))
         else:
             body_lines = _wrap(probe, body, _font(28), inner_w) if body else []
-            height = 44 + (len(body_lines) * 40 + 6 if body_lines else 0) + 16
-        laid.append((kind, head, body_lines, height))
-    H = 44 + 196 + 24 + 28 + sum(h for *_, h in laid) + 24 + 84 + 44
+            head_lines = _wrap(probe, head, _head_font, inner_w)
+            height = len(head_lines) * 44 + \
+                (len(body_lines) * 40 + 6 if body_lines else 0) + 16
+            laid.append((kind, head, body_lines, height, "stacked",
+                         head_lines))
+    H = 44 + 196 + 24 + 28 + sum(r[3] for r in laid) + 24 + 84 + 44
     img = Image.new("RGB", (W, H), (38, 32, 84))
     d = ImageDraw.Draw(img)
     for y in range(H):  # 与主菜单同款深紫渐变底
@@ -635,13 +665,14 @@ def render_menu_page(ctx, text):
     d.text((pad + 198, 166), subtitle, font=_font(30),
            fill=(100, 116, 139))
     card_top = 264
-    card_bottom = card_top + 28 + sum(h for *_, h in laid) + 10
+    card_bottom = card_top + 28 + sum(r[3] for r in laid) + 10
     _rounded(d, (pad, card_top, W - pad, card_bottom), 28,
              fill=(255, 255, 255))
     d.rounded_rectangle((pad, card_top, pad + 14, card_bottom), radius=7,
                         fill=color)
     y = card_top + 28
-    for i, (kind, head, body_lines, height) in enumerate(laid):
+    for i, (kind, head, body_lines, height, mode, head_lines) in \
+            enumerate(laid):
         if i:
             d.line([(inner_x, y - 8), (W - pad - 28, y - 8)],
                    fill=(241, 245, 249), width=2)
@@ -659,14 +690,26 @@ def render_menu_page(ctx, text):
             head_color = (148, 163, 184) if kind == "reserved" else color
             body_color = (148, 163, 184) if kind == "reserved" \
                 else (51, 65, 85)
-            two_col = bool(body_lines) and d.textlength(
-                head, font=_font(30, True)) <= head_w
-            d.text((inner_x, y), head, font=_font(30, True), fill=head_color)
-            bx = inner_x + head_w + 24 if two_col else inner_x
-            by = y + 2 if two_col else y + 50
-            for j, ln in enumerate(body_lines):
-                d.text((bx, by + j * 40), ln, font=_font(28),
+            for j, ln in enumerate(head_lines):
+                d.text((inner_x, y + j * 44), ln, font=_font(30, True),
+                       fill=head_color)
+            if mode == "status":
+                # 状态靠右同行(名字折行时贴首行右侧)
+                d.text((W - pad - 28, y + 2), body_lines[0],
+                       font=_font(28), fill=body_color, anchor="ra")
+            elif mode == "two_col":
+                for j, ln in enumerate(body_lines):
+                    d.text((inner_x + head_w + 24, y + 2 + j * 40), ln,
+                           font=_font(28), fill=body_color)
+            elif mode == "inline":
+                bx = inner_x + d.textlength(head, font=_font(30, True)) + 24
+                d.text((bx, y + 2), body_lines[0], font=_font(28),
                        fill=body_color)
+            else:  # stacked: 说明在折行后的名字下方
+                by = y + len(head_lines) * 44 + 6
+                for j, ln in enumerate(body_lines):
+                    d.text((inner_x, by + j * 40), ln, font=_font(28),
+                           fill=body_color)
         y += height
     _rounded(d, (pad, card_bottom + 24, W - pad, card_bottom + 108), 24,
              fill=(15, 23, 42))
