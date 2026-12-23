@@ -395,7 +395,8 @@ def gh_mode_suffix(src):
     if src.get("type") != "github_releases":
         return ""
     m = gh_mode(src)
-    return "" if m == "releases" else f"[{m}]"
+    return {"releases": "", "push": "·push",
+            "both": "·push+Releases"}[m]
 
 
 def _norm_src_name(s):
