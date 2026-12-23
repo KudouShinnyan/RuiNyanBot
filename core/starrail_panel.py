@@ -277,7 +277,7 @@ def overview_text(uid, player, parsed):
         lc = c["light_cone"]["name"] if c["light_cone"] else "无光锥"
         lines.append(f"· {c['name']} Lv{c['level']} {c['rank']}魂 行迹{'/'.join(map(str, c['skills']))}"
                      f" {lc} 双爆{c['stats']['暴击率']}/{c['stats']['暴击伤害']}")
-    lines.append("想看谁的详细面板，@我 发「UID 角色名」就行。")
+    lines.append("想看谁的详细面板，发 /面板 角色名 就行。")
     return "\n".join(lines)
 
 

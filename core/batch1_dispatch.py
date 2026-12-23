@@ -982,6 +982,74 @@ def _uid_flow(ctx, arg, game):
             note = "（已记住你的UID，下次直接查）"
     return uid, who, note, None
 
+# 最近面板上下文(2026-12-24): 同会话同人刚查过的 UID+游戏记 30 分钟,
+# 详细面板只发角色名就接着查; 私聊查的不会带进群(键含会话)。
+PANEL_RECENT_F = os.environ.get("PANEL_RECENT_PATH") or os.path.join(
+    BASE, "data", "panel_recent.json")
+_PANEL_HINT_ZH = "想看谁的详细面板，发 /面板 角色名 就行。"
+_PANEL_HINTS = {
+    "zh": _PANEL_HINT_ZH,
+    "zh-tw": "想看誰的詳細面板，發 /面板 角色名 就行。",
+    "ja": "誰の詳細ステータスを見る？ /パネル キャラ名 でOK。",
+    "en": "Want a detailed panel? Just send /panel <character name>.",
+}
+def _panel_recent_key(ctx):
+    return (f"{ctx.get('platform') or ''}:{ctx.get('group_key') or ''}"
+            f":{ctx.get('uid') or ''}")
+def _recent_panel(ctx):
+    try:
+        all_ = json.load(open(PANEL_RECENT_F, encoding="utf-8"))
+        rec = all_.get(_panel_recent_key(ctx)) or {}
+        if rec.get("uid") and rec.get("game") in ("genshin", "starrail") \
+                and time.time() - float(rec.get("at") or 0) < 1800:
+            return rec
+    except Exception:
+        pass
+    return None
+def _save_recent_panel(ctx, game, uid):
+    try:
+        try:
+            all_ = json.load(open(PANEL_RECENT_F, encoding="utf-8"))
+            if not isinstance(all_, dict):
+                all_ = {}
+        except Exception:
+            all_ = {}
+        now_ = time.time()
+        all_ = {k: v for k, v in all_.items()
+                if isinstance(v, dict) and now_ - float(v.get("at") or 0) < 1800}
+        all_[_panel_recent_key(ctx)] = {"game": game, "uid": str(uid),
+                                         "at": int(now_)}
+        os.makedirs(os.path.dirname(PANEL_RECENT_F), exist_ok=True)
+        tmp = f"{PANEL_RECENT_F}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(all_, f, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, PANEL_RECENT_F)
+    except Exception:
+        pass  # 记不住最近上下文不挡查询本身
+def _localize_panel_hint(text):
+    return text.replace(_PANEL_HINT_ZH,
+                        _PANEL_HINTS.get(_prompt_lang()) or _PANEL_HINT_ZH)
+def _panel_ask_uid_text(game, who=None):
+    lang = _prompt_lang()
+    if who:
+        return {"zh": f"还没记住你的UID，发我UID就行，比如 /面板 123456789；查完之后发 /面板 {who} 就能看详细面板。",
+                "zh-tw": f"還沒記住你的UID，發我UID就行，比如 /面板 123456789；查完之後發 /面板 {who} 就能看詳細面板。",
+                "ja": f"まだUIDを覚えてないよ。UIDを送ってね（例：/パネル 123456789）。調べた後は /パネル {who} で詳細が見れるよ。",
+                "en": f"I don't have your UID yet — send it like /panel 123456789, then /panel {who} shows the detailed panel.",
+                }.get(lang) or f"还没记住你的UID，发我UID就行，比如 /面板 123456789；查完之后发 /面板 {who} 就能看详细面板。"
+    if game == "starrail":
+        return {"zh": "发我星铁UID就行，比如 /面板 星铁 123456789；报过一次我就记住了。",
+                "zh-tw": "發我星鐵UID就行，比如 /面板 星鐵 123456789；報過一次我就記住了。",
+                "ja": "スターレイルのUIDを送ってね（例：/パネル スターレイル 123456789）。一度教えてくれれば覚えるよ。",
+                "en": "Send your Star Rail UID like /panel starrail 123456789 — I'll remember it.",
+                }.get(lang) or "发我星铁UID就行，比如 /面板 星铁 123456789；报过一次我就记住了。"
+    return {"zh": "发我UID就行，比如 /面板 123456789；报过一次我就记住了，下次直接查。",
+            "zh-tw": "發我UID就行，比如 /面板 123456789；報過一次我就記住了，下次直接查。",
+            "ja": "UIDを送ってね（例：/パネル 123456789）。一度教えてくれれば覚えて、次からすぐ調べるよ。",
+            "en": "Send your UID like /panel 123456789 — I'll remember it for next time.",
+            }.get(lang) or "发我UID就行，比如 /面板 123456789；报过一次我就记住了，下次直接查。"
+
 def _panel_avatar_candidates(ctx, native):
     """面板头像优先级: 游戏头像>米游社>本人QQ库存/TG·DC头像>展柜首角色
     (锐喵在渲染层兜底)。查别人UID时不用查询者头像。"""
@@ -1089,23 +1157,59 @@ def native_cmd(cmd, ctx, arg):
                                      if no_push else
                                      "暂时没有查到有效的兑换码，有新码我会主动推。")}
     if cmd == "面板":
-        game, rest = "genshin", arg
-        if re.match(r"^(星铁|崩铁)(\s+|$)", rest):
-            game, rest = "starrail", re.sub(r"^(星铁|崩铁)\s*", "", rest)
-        uid, who, note, prompt = _uid_flow(ctx, rest, game)
-        if prompt:
-            return {"ok": True, "text": prompt}
-        if not uid:
-            return {"ok": True, "prompt_cmd": "面板",
-                    "text": ("发我星铁UID就行，比如 /面板 星铁 123456789；报过一次我就记住了。"
-                             if game == "starrail" else
-                             "发我UID就行，比如 /面板 123456789；报过一次我就记住了，下次直接查。")}
+        # 详细面板自洽(2026-12-24): 刚查完面板 UID 已知, 只发角色名
+        # (/面板 胡桃 / @锐喵 胡桃详细面板)就按最近上下文查; 没上下文
+        # 用绑定 UID; 都没有才追问 UID。星铁同理(最近是星铁就查星铁)。
+        game, rest, explicit = "genshin", arg, False
+        if re.match(r"^(星铁|崩铁|スターレイル|starrail)(\s+|$)", rest, re.I):
+            game, explicit = "starrail", True
+            rest = re.sub(r"^(星铁|崩铁|スターレイル|starrail)\s*", "", rest, flags=re.I)
+        elif re.match(r"^(原神|genshin)(\s+|$)", rest, re.I):
+            explicit = True
+            rest = re.sub(r"^(原神|genshin)\s*", "", rest, flags=re.I)
+        parts = rest.split() if rest else []
+        recent = _recent_panel(ctx)
+        if parts and not parts[0].isdigit() and parts[0] not in ("绑定", "bind"):
+            who = parts[0]
+            if explicit:
+                uid, _w, note, prompt = _uid_flow(ctx, rest, game)
+                if prompt:
+                    return {"ok": True, "text": prompt}
+                if not uid and recent and recent.get("game") == game:
+                    uid, note = str(recent["uid"]), ""
+            elif recent:
+                game, uid, note = recent["game"], str(recent["uid"]), ""
+            else:
+                uid, _w, note, prompt = _uid_flow(ctx, rest, game)
+                if prompt:
+                    return {"ok": True, "text": prompt}
+                if not uid:  # 只绑了星铁: /面板 黄泉 直接查星铁
+                    uid, _w, note, prompt = _uid_flow(ctx, rest, "starrail")
+                    if uid:
+                        game = "starrail"
+            if not uid:
+                return {"ok": True, "prompt_cmd": "面板",
+                        "text": _panel_ask_uid_text(game, who)}
+        else:
+            uid, who, note, prompt = _uid_flow(ctx, rest, game)
+            if prompt:
+                return {"ok": True, "text": prompt}
+            if not uid and recent and (not explicit or recent.get("game") == game):
+                game, uid, who, note = recent["game"], str(recent["uid"]), None, ""
+            if not uid:
+                return {"ok": True, "prompt_cmd": "面板",
+                        "text": _panel_ask_uid_text(game)}
         script = "starrail_panel.py" if game == "starrail" else "genshin_panel.py"
         r = run_args(script, [uid] + ([who] if who else []))
         if r.get("ok"):
-            r = dict(r); r["panel_own"] = "另一个UID" not in (note or "")
+            _save_recent_panel(ctx, game, uid)
+            bindings = _load_bindings() or {}
+            r = dict(r)
+            r["panel_own"] = _bound_uid(bindings, game, ctx) == str(uid)
+            if r.get("text"):
+                r["text"] = _localize_panel_hint(str(r["text"]))
             if note:
-                r = dict(r); r["text"] = str(r.get("text") or "") + "\n" + note
+                r["text"] = str(r.get("text") or "") + "\n" + note
             return r
         return {"ok": True, "text": (f"面板没查到：{r.get('error')}" if r.get("error") else
                 f"你的UID {uid} 我记着呢，是面板接口刚才没响应，稍等一下再点一次。")}

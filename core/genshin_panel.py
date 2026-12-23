@@ -228,7 +228,7 @@ def overview_text(uid, player, chars_parsed, source):
         w = c["weapon"]["name"] if c["weapon"] else "无武器"
         lines.append(f"· {c['name']} Lv{c['level']} {c['constellation']}命 天赋{'/'.join(map(str, c['talents'])) or '-'}"
                      f" {w} 双爆{c['stats']['暴击率']}/{c['stats']['暴击伤害']}")
-    lines.append("想看谁的详细面板，@我 发「UID 角色名」就行。")
+    lines.append("想看谁的详细面板，发 /面板 角色名 就行。")
     return "\n".join(lines)
 
 
