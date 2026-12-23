@@ -20,18 +20,24 @@
 
 配置 data/mys_redeem_config.json（0600，私有，不进仓）：
   {"enabled": false,                 # 总开关，默认关
-   "register_email": "",             # 登记说明里展示的收件邮箱
+   "register_email": "",             # 留空=自动跟随实际扫信的 imap 账号
    "subject_keyword": "自动兑换登记",
    "imap": {"host": "imap.qq.com", "port": 993,
-            "config_file": "~/workspace/qq-mail/data/config.json"},
+            "config_file": "data/mail_config.json"},
+   "smtp": {"host": "smtp.qq.com", "port": 465},
    "smtp_reply": true,               # 登记结果回信通知（不回显 cookie）
    "interval_secs": 5}               # 逐个兑换间隔限频
-imap.config_file 指向含 email/auth_code 的私有配置（0600）；
-也可直接在 imap 里填 user + auth_code_env（环境变量名）。
+imap.config_file 指向含 email/auth_code 的私有配置（0600，相对路径按
+本脚本所在目录解析）；也可直接在 imap 里填 user + auth_code_env
+（环境变量名）。展示给群友的登记邮箱以实际扫信账号为准：
+register_email 留空自动跟随，填了但与扫信账号不一致时不展示、
+check-mail 报错——免得展示一个没人扫信的普通邮箱，cookie 发过去
+石沉大海。纯本地配置教程见 core/auto-redeem.md「纯本地邮箱登记」。
 
 用法：
   mys_redeem.py redeem --game genshin --code XXX
   mys_redeem.py scan-mail          # 读登记信、登记、删信、回信通知
+  mys_redeem.py check-mail [--online]  # 邮箱配置自洽自检（--online 真登录验）
   mys_redeem.py status --platform qq --uid <哈希> --raw-hash <哈希>
   mys_redeem.py unregister --platform qq --uid <哈希> --raw-hash <哈希> [--game genshin]
   mys_redeem.py enable-owner       # 主人用主 cookie 登记有角色的米哈游游戏
@@ -374,17 +380,102 @@ class _TunnelSMTP(smtplib.SMTP_SSL):
         return self.context.wrap_socket(raw, server_hostname=host)
 
 
-def _mail_creds(cfg):
+def _resolve_cfg_path(path):
+    """相对路径按本脚本所在目录解析，不看当前工作目录——纯本地从
+    哪里启动都指向同一份私有配置。"""
+    path = os.path.expandvars(os.path.expanduser(str(path)))
+    return path if os.path.isabs(path) else os.path.join(BASE, path)
+
+
+def _mail_creds_detail(cfg):
+    """返回 (imap, user, auth, problems)。problems 只写问题类别，
+    绝不带账号/授权码原值。"""
     imap = cfg.get("imap") or {}
-    user, auth = imap.get("user"), None
+    user, auth, problems = imap.get("user"), None, []
     if imap.get("auth_code_env"):
         auth = os.environ.get(imap["auth_code_env"])
+        if not auth:
+            problems.append(
+                f"imap.auth_code_env 指向的环境变量 "
+                f"{imap['auth_code_env']} 没值")
     if imap.get("config_file"):
-        path = os.path.expanduser(imap["config_file"])
-        mc = load_json(path, {}) or {}
-        user = user or mc.get("email")
-        auth = auth or mc.get("auth_code")
+        path = _resolve_cfg_path(imap["config_file"])
+        if not os.path.exists(path):
+            problems.append(f"imap.config_file 不存在：{path}")
+        else:
+            try:
+                mc = load_json(path, {}) or {}
+            except Exception:
+                mc = {}
+                problems.append(f"imap.config_file 不是合法 JSON：{path}")
+            if user and mc.get("email") and \
+                    user.lower() != str(mc["email"]).lower():
+                problems.append("imap.user 与 config_file 里的 email "
+                                "不一致，到底扫哪个邮箱说不清")
+            user = user or mc.get("email")
+            auth = auth or mc.get("auth_code")
+    return imap, user, auth, problems
+
+
+def _mail_creds(cfg):
+    imap, user, auth, _ = _mail_creds_detail(cfg)
     return imap, user, auth
+
+
+def mask_email(addr):
+    addr = str(addr or "")
+    if "@" not in addr:
+        return "***"
+    name, domain = addr.rsplit("@", 1)
+    return f"{name[:1]}***@{domain}"
+
+
+def mail_config_status(cfg=None):
+    """邮箱登记自洽校验：展示邮箱必须就是实际扫信的那个账号。
+
+    ok=True 才可以把 display_email 展示给群友发 cookie。任一不满足
+    （总开关关、扫信账号/授权码没配、register_email 与扫信账号
+    不一致）都不展示，免得 cookie 发进没人扫的邮箱。"""
+    cfg = cfg or config()
+    imap, user, auth, problems = _mail_creds_detail(cfg)
+    warnings = []
+    if not cfg.get("enabled"):
+        problems.append("总开关 enabled 还没开（scan-mail 会跳过扫信）")
+    if not user:
+        problems.append("扫信账号没配（imap.user 或 config_file 里的 "
+                        "email）")
+    if not auth:
+        problems.append("邮箱授权码没配（config_file 里的 auth_code "
+                        "或 auth_code_env 环境变量）")
+    shown = str(cfg.get("register_email") or "").strip()
+    if shown and user and shown.lower() != str(user).lower():
+        problems.append(
+            f"register_email（{mask_email(shown)}）与实际扫信账号"
+            f"（{mask_email(user)}）不一致：展示的邮箱没人扫信，"
+            "cookie 发过去没人处理。把 register_email 留空自动"
+            "跟随，或改成扫信账号本身")
+    if "subject_keyword" in cfg and \
+            not str(cfg.get("subject_keyword") or "").strip():
+        problems.append("subject_keyword 是空的，扫信没法认登记信")
+    for label, conf in (("imap", imap), ("smtp", cfg.get("smtp") or {})):
+        port = conf.get("port")
+        if port is not None:
+            try:
+                if not 1 <= int(port) <= 65535:
+                    raise ValueError
+            except (TypeError, ValueError):
+                problems.append(f"{label}.port 不是合法端口：{port!r}")
+    if cfg.get("smtp_reply", True) and not auth:
+        warnings.append("smtp_reply 开着但授权码没配，登记结果回不了信")
+    display = user if user and not problems else ""
+    return {"ok": not problems, "problems": problems,
+            "warnings": warnings, "display_email": display or "",
+            "imap_user": user or "", "has_auth": bool(auth)}
+
+
+def effective_register_email(cfg=None):
+    """能展示给群友的登记邮箱；配置不自洽时返回空串不展示。"""
+    return mail_config_status(cfg)["display_email"]
 
 
 def _decode(v):
@@ -551,6 +642,9 @@ def cmd_scan_mail():
     if not cfg.get("enabled"):
         print("[mys-redeem] 总开关关，跳过扫信")
         return
+    st = mail_config_status(cfg)
+    for prob in st["problems"]:
+        print(f"[mys-redeem] 邮箱配置问题：{prob}")
     imap_cfg, user, auth = _mail_creds(cfg)
     if not user or not auth:
         print("[mys-redeem] 邮箱凭证未配，跳过")
@@ -688,16 +782,23 @@ def cmd_status(platform, uid, raw_hash, brief=False):
 
 def register_help(cfg=None):
     cfg = cfg or config()
-    mail = cfg.get("register_email") or "（登记邮箱未配，问主人）"
     kw = cfg.get("subject_keyword") or "自动兑换登记"
+    mail = effective_register_email(cfg)
+    warn = ("⚠️ cookie 等于账号钥匙：自愿登记、只存本地只做兑换、"
+            "随时 /自动兑换 注销 删除。群里千万别发 cookie，发了作废。")
+    if not mail:
+        # 配置不自洽（没配扫信/展示邮箱与扫信账号不一致/总开关关）
+        # 就不展示任何邮箱，免得 cookie 发进没人扫的邮箱。
+        return ("登记办法：先发 /自动兑换 绑定码 生成绑定码，再私信"
+                "带绑定码发 cookie（私聊内容平台可见）；邮箱登记还没"
+                "配好（主人跑 mys_redeem.py check-mail 自检），配好"
+                "后这里会显示登记邮箱。\n" + warn)
     return (f"登记办法（邮箱最推荐）：先发 /自动兑换 绑定码 生成绑定码，"
             f"再把 cookie 发邮件到 {mail}，主题写「{kw}」，"
             "正文写绑定码和 cookie 就行，一套 cookie 有角色的都登记："
             "原神/星铁/绝区零/崩坏三四款正式兑换，没角色的跳过）；"
             "处理后原信删除、回信通知。"
-            "私信带绑定码发也可以，但私聊内容平台可见。\n"
-            "⚠️ cookie 等于账号钥匙：自愿登记、只存本地只做兑换、"
-            "随时 /自动兑换 注销 删除。群里千万别发 cookie，发了作废。")
+            "私信带绑定码发也可以，但私聊内容平台可见。\n" + warn)
 
 
 def cmd_unregister(platform, uid, raw_hash, game=None):
@@ -757,7 +858,7 @@ def cmd_enable_owner():
                     "nickname": r["nickname"], "master": True,
                     "enabled": True,
                     "signin_enabled": game in CORE_GAMES,
-                    "email": config().get("register_email", ""),
+                    "email": effective_register_email(),
                     "source": "owner_dm",
                     "source_group": "qq:c2c", "identities": [],
                     "updated_at": int(time.time())})
@@ -1264,10 +1365,14 @@ def cmd_bindcode_gen(platform, uid, raw_hash, nickname, source_group):
         "exp": now + 1800, "used": False}
     save_private(BIND_CODES, codes)
     cfg = config()
-    mail = cfg.get("register_email") or "（登记邮箱未配）"
+    mail = effective_register_email(cfg)
     kw = cfg.get("subject_keyword") or "自动兑换登记"
+    mail_line = (f"把 cookie 发邮件到 {mail}，主题「{kw}」，"
+                 if mail else
+                 "邮箱登记还没配好（主人跑 mys_redeem.py check-mail "
+                 "自检），先私信带这个码发 cookie，")
     print(f"绑定码 {code}（{nickname or '你'}专用、勿转发、30分钟过期作废）\n"
-          f"把 cookie 发邮件到 {mail}，主题「{kw}」，"
+          f"{mail_line}"
           f"正文写绑定码 {code} 和 cookie 就行，一套 cookie 有角色的都登记"
           "（原神/星铁/绝区零/崩坏三四款正式，没角色的跳过）；"
           "过期/已用会拒绝。也可以私信带这个码发 cookie"
@@ -1323,6 +1428,84 @@ def cmd_register_dm():
     parsed["bind_code"] = ""
     ok, note = register_entry(parsed, req.get("email", ""), source="dm")
     print(note)
+
+
+def cmd_check_mail(online=False):
+    """邮箱配置自洽自检。离线查配置对不对得上；--online 再真登录
+    IMAP（只读选收件箱）+ SMTP（只登录不发信）验授权码能不能用。
+    输出只露脱敏邮箱，绝不打印授权码。返回退出码。"""
+    cfg = config()
+    st = mail_config_status(cfg)
+    imap, user, auth, _ = _mail_creds_detail(cfg)
+    print(f"配置文件：{CONFIG}")
+    print(f"总开关 enabled：{'开' if cfg.get('enabled') else '关'}")
+    print(f"扫信账号：{mask_email(user) if user else '未配'}"
+          f"（{imap.get('host', 'imap.qq.com')}:"
+          f"{imap.get('port', 993)}）")
+    print(f"授权码：{'已配' if auth else '未配'}")
+    shown = str(cfg.get("register_email") or "").strip()
+    print("展示邮箱 register_email："
+          + (mask_email(shown) if shown else "留空（自动跟随扫信账号）"))
+    for path in (CONFIG, _resolve_cfg_path(imap["config_file"])
+                 if imap.get("config_file") else ""):
+        if path and os.path.exists(path):
+            mode = os.stat(path).st_mode & 0o777
+            if mode & 0o077:
+                st["warnings"].append(
+                    f"{path} 权限 {oct(mode)} 太宽，建议 chmod 600")
+    for prob in st["problems"]:
+        print(f"✗ {prob}")
+    for warn in st["warnings"]:
+        print(f"△ {warn}")
+    if st["ok"]:
+        print(f"✓ 配置自洽，展示给群友的登记邮箱就是扫信账号 "
+              f"{mask_email(st['display_email'])}")
+    if online:
+        if not user or not auth:
+            print("✗ 没账号/授权码，跳过在线登录验证")
+            return 1
+        try:
+            m = _TunnelIMAP(imap.get("host", "imap.qq.com"),
+                            int(imap.get("port", 993)),
+                            ssl_context=ssl.create_default_context(),
+                            timeout=30)
+            try:
+                m.login(user, auth)
+                try:
+                    m._simple_command(
+                        "ID", '("name" "ruimiao-mys-redeem" '
+                              '"version" "1.0" "vendor" "local")')
+                    m._untagged_response("OK", [None], "ID")
+                except Exception:
+                    pass
+                typ, _ = m.select("INBOX", readonly=True)
+                print(f"{'✓' if typ == 'OK' else '✗'} IMAP 登录"
+                      f"{'成功、收件箱可读' if typ == 'OK' else '后选收件箱失败'}")
+                if typ != "OK":
+                    return 1
+            finally:
+                try:
+                    m.logout()
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"✗ IMAP 登录失败（{type(e).__name__}）：查授权码"
+                  "是不是邮箱服务商给的 IMAP 授权码、服务有没有开")
+            return 1
+        if cfg.get("smtp_reply", True):
+            host = (cfg.get("smtp") or {}).get("host", "smtp.qq.com")
+            port = int((cfg.get("smtp") or {}).get("port", 465))
+            try:
+                with _TunnelSMTP(host, port, timeout=30,
+                                 context=ssl.create_default_context()) as sm:
+                    sm.login(user, auth)
+                print("✓ SMTP 登录成功（只登录没发信），回信能发")
+            except Exception as e:
+                print(f"✗ SMTP 登录失败（{type(e).__name__}）："
+                      "登记能扫但回不了信，查 smtp 主机/端口/授权码")
+                return 1
+    return 0 if st["ok"] else 1
+
 
 def cmd_selftest():
     assert parse_cookie("x; cookie_token=abc; ltuid=123; y") == {
@@ -1393,14 +1576,30 @@ def cmd_selftest():
                                    "cookie_token=tok; ltuid=1")
             ok, note = register_entry(q, "c@example.com")
             assert not ok and "查不到角色" in note, note
-            assert "不用写" not in register_help(
-                {"register_email": "x@example.com"})
-            assert "主题写「自动兑换登记」" in register_help(
-                {"register_email": "x@example.com"})
-            assert "四款正式兑换" in register_help(
-                {"register_email": "x@example.com"})
-            assert "预留" not in register_help(
-                {"register_email": "x@example.com"})
+            # 邮箱自洽：展示邮箱自动跟随扫信账号，对不上就不展示
+            os.environ["MYS_TEST_AUTH"] = "test-auth"
+            good = {"enabled": True, "register_email": "",
+                    "imap": {"user": "x@example.com",
+                             "auth_code_env": "MYS_TEST_AUTH"}}
+            assert mail_config_status(good)["ok"]
+            assert effective_register_email(good) == "x@example.com"
+            assert "不用写" not in register_help(good)
+            assert "主题写「自动兑换登记」" in register_help(good)
+            assert "x@example.com" in register_help(good)
+            assert "四款正式兑换" in register_help(good)
+            assert "预留" not in register_help(good)
+            # 手填了个没人扫的普通邮箱：不展示、校验报错
+            bad = {**good, "register_email": "other@example.com"}
+            assert not mail_config_status(bad)["ok"]
+            assert effective_register_email(bad) == ""
+            assert "other@example.com" not in register_help(bad)
+            assert "x@example.com" not in register_help(bad)
+            # 没配扫信账号/总开关关：同样不展示邮箱
+            assert effective_register_email(
+                {"enabled": True, "register_email": "x@example.com"}) == ""
+            assert effective_register_email(
+                {**good, "enabled": False}) == ""
+            del os.environ["MYS_TEST_AUTH"]
     finally:
         REGISTRY, BIND_CODES, fetch_roles = _reg, _bind, _fetch
     assert classify(0, "OK")[0] == "success"
@@ -1443,6 +1642,8 @@ def main():
     r.add_argument("--game", required=True, choices=list(GAMES))
     r.add_argument("--code", required=True)
     sub.add_parser("scan-mail")
+    cm = sub.add_parser("check-mail")
+    cm.add_argument("--online", action="store_true")
     for name in ("status", "unregister"):
         s = sub.add_parser(name)
         s.add_argument("--platform", default="qq")
@@ -1483,6 +1684,8 @@ def main():
         cmd_redeem(a.game, a.code)
     elif a.cmd == "scan-mail":
         cmd_scan_mail()
+    elif a.cmd == "check-mail":
+        raise SystemExit(cmd_check_mail(online=a.online))
     elif a.cmd == "status":
         cmd_status(a.platform, a.uid, a.raw_hash, brief=getattr(a, "brief", False))
     elif a.cmd == "unregister":

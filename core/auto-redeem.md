@@ -28,6 +28,58 @@
 
 登记三路：邮箱最推荐，私信也可以发（正常 QQ 临时会话/好友私信、官方私聊都行，带绑定码校验，提示平台可见风险），群里千万别发（发了作废、提醒撤回换新 cookie，不登记）。邮箱登记：群友把 cookie 发到管理员邮箱，主题「自动兑换登记」，正文写绑定码和 cookie（先 `/自动兑换 绑定码` 生成），一套 cookie 有角色的都登记：原神/星铁/绝区零/崩坏三四款正式兑换（登记时一并查角色存登记表，codes_watch 同规格巡查四款、新码推送后调 `redeem --game <游戏>` 自动兑；签到/便签仍只有原神/星铁），没角色的跳过（主题明确只写某几款时只登记那几款，旧格式兼容）；脚本每 10 分钟扫信、只读查角色验 cookie、存本地 0600 按人隔离、删原信、回信通知（带绑定码登记的已直接绑账号；没带码的回信给认领码，群里 `/自动兑换 绑定 <码>` 绑账号与来源群）。cookie 等于账号钥匙：自愿登记、只存本地只做兑换、`/自动兑换 注销` 即删；绝不进群、不进仓、不打日志、不回显。主人自己的账号可用扫码绑定的米游社主 cookie（`enable-owner`，登记表只存标记不复制 cookie，stoken 自动换 cookie_token）。
 
+### 纯本地邮箱登记怎么配（自洽口径）
+
+展示给群友的登记邮箱**不是手填的**：以实际扫信的 IMAP 账号为准。
+`register_email` 留空就自动跟随扫信账号；手填了另一个没开 IMAP、
+没人扫信的普通邮箱，校验会拦下——登记说明里不展示任何邮箱，
+`check-mail` 直接报错。免得 cookie 发进石沉大海的邮箱。配好前
+群友先走私信带绑定码登记，不会拿到假邮箱。
+
+以 QQ 邮箱为例（其他邮箱换 imap/smtp 主机端口，流程一样；
+建议用一个专门收登记信的邮箱，别拿主力邮箱）：
+
+1. 邮箱网页版设置里开启 IMAP/SMTP 服务，生成**授权码**
+   （不是 QQ 密码，脚本登录用的就是它）。
+2. 建私有配置 `core/data/mail_config.json`（0600，不进仓）：
+
+   ```json
+   {"email": "你的登记邮箱@qq.com", "auth_code": "上一步的授权码"}
+   ```
+
+3. 复制 `core/mys_redeem_config.example.json` 为
+   `core/data/mys_redeem_config.json`（0600），只改两处：
+   `"enabled": true`，`register_email` **留空**。
+   `imap.config_file` 默认 `data/mail_config.json`（相对路径按
+   `mys_redeem.py` 所在目录解析，从哪启动都一样）；不想落盘
+   授权码也可以删掉 config_file，改填 `imap.user` +
+   `imap.auth_code_env`（环境变量名，授权码放环境变量）。
+4. 自检（离线查配置对不对得上，`--online` 再真登录 IMAP 只读
+   选收件箱 + SMTP 只登录不发信，输出只露脱敏邮箱）：
+
+   ```bash
+   python3 core/mys_redeem.py check-mail
+   python3 core/mys_redeem.py check-mail --online
+   ```
+
+   两条都 ✓ 才算配好；有 ✗ 按提示改（最常见：register_email
+   填了别的邮箱、授权码填成了登录密码、IMAP 服务没开）。
+5. 挂巡查：登记信靠 `scan-mail` 扫，每 10 分钟一轮。cron 示例
+   （路径换成你的；flock 防两轮叠跑）：
+
+   ```cron
+   */10 * * * * flock -n /tmp/mys-redeem-scan.lock python3 /path/to/core/mys_redeem.py scan-mail >> /path/to/core/data/mys_redeem_scan.log 2>&1
+   ```
+
+   注意这和 `tools/mail_watch_daemon.py`（通用邮箱巡检、默认
+   每日查一次等工单回复）是两回事：cookie 登记信不能等一天，
+   必须单独挂 `scan-mail`。没挂巡查 = 邮箱配了也白配，
+   `check-mail` 查不出这一项，自己确认 cron/systemd timer 在跑。
+6. 验通：用另一个邮箱发一封主题「自动兑换登记」、正文随便写
+   （不带 cookie）的测试信，10 分钟内应收到「没解析出 cookie」
+   的回信且原信被删。收到回信说明扫信+回信全通，再让群友
+   带绑定码正式登记。
+
 ### CookieIntake 预留接口（临时会话/好友私信，默认关）
 
 正常 QQ 形态（非官方机器人）可用临时会话/好友私信收 cookie，规格：适配器实现 `intake(platform, sender_identity, text) -> {game, cookie, player_id, nickname, source_group}`，校验身份后调 `mys_redeem.register_entry(parsed, sender, source="dm")`，回执不回显 cookie、原始消息不落盘。默认关（配置 `dm_intake_enabled: false`），开启时文案提示私信内容平台可见、邮箱最推荐。
