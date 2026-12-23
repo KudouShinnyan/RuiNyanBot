@@ -104,9 +104,8 @@ SOURCE_TYPES = {
         kinds=["news"], groups=["all"], target_hint="可空（只提醒不领取）",
         fetch="fetch_epic"),
     "weather_alert": dict(label="天气预警", label_ja="気象警報",
-        kinds=["alert"], groups=["all"], env=["QWEATHER_API_KEY"],
-        env_grey="天气预警key未配（QWEATHER_API_KEY）",
-        target_hint="城市LocationID", fetch="fetch_weather_alert"),
+        kinds=["alert"], groups=["all"],
+        target_hint="城市名（免key走wttr.in；配QWEATHER_API_KEY时也可填LocationID）", fetch="fetch_weather_alert"),
     "quake_p2p": dict(label="地震速报", label_ja="地震速報",
         kinds=["alert"], groups=["all"],
         target_hint="震度阈值（默认4）", fetch="fetch_quake"),
@@ -139,15 +138,9 @@ SEED_SOURCES = [
          target="", groups=["all"]),
     dict(id="quake-p2p", name="地震速报", type="quake_p2p",
          target="4", groups=["all"]),
-    dict(id="weather-alert", name="天气预警", type="weather_alert",
-         target="", groups=["all"]),
     dict(id="discord-follow", name="Discord官方公告Follow",
          type="discord_follow", target="", groups=["wos", "all"]),
     dict(id="x-official", name="X官方号", type="x_api",
-         target="", groups=["all"]),
-    dict(id="niconico-rss", name="niconico投稿RSS", type="niconico_rss",
-         target="", groups=["acg", "all"]),
-    dict(id="weibo-lowfreq", name="微博(低频)", type="weibo_lowfreq",
          target="", groups=["all"]),
 ]
 KIND_LABEL = {"dynamic": "动态", "live": "直播", "video": "新作",
@@ -219,6 +212,13 @@ def with_state(fn, save=True):
 
 
 def seed_sources(st):
+    # 空目标占位源不占标灰列表：天气/niconico/微博没配城市/用户时只在「可加」露出，
+    # 管理员带目标加源后才成为可订源（旧种子占位迁移清掉，已配目标的不动）。
+    for sid in ("weather-alert", "niconico-rss", "weibo-lowfreq"):
+        src = st["sources"].get(sid) or {}
+        if src.get("added_by") == "seed" and not str(src.get("target") or "").strip():
+            st["sources"].pop(sid, None)
+            st.get("health", {}).pop(sid, None)
     for s in SEED_SOURCES:  # setdefault: 新批次种子源也能补进旧状态
         st["sources"].setdefault(s["id"], dict(
             s, added_by="seed", created=int(time.time())))
@@ -389,16 +389,23 @@ def http_get(url, headers=None, timeout=TIMEOUT):
     guard_url(url)
     req = urllib.request.Request(url, headers={
         "User-Agent": UA, "Accept": "*/*", **(headers or {})})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, r.read(2_000_000)
-    except urllib.error.HTTPError as e:
+    last = None
+    for attempt in range(3):  # 断连/IncompleteRead 瞬时失败重试，不一挂就标灰
         try:
-            return e.code, e.read(200_000)
-        except Exception:
-            return e.code, b""
-    except Exception as e:
-        raise FetchError(f"{type(e).__name__}: {e}")
+            req = urllib.request.Request(url, headers={
+                "User-Agent": UA, "Accept": "*/*", **(headers or {})})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read(2_000_000)
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, e.read(200_000)
+            except Exception:
+                return e.code, b""
+        except Exception as e:
+            last = e
+            if attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+    raise FetchError(f"{type(last).__name__}: {last}")
 
 
 def http_json(url, headers=None):
@@ -472,10 +479,27 @@ def fetch_youtube(src):
 
 
 def fetch_github(src):
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", src["target"].strip()):
+    target = src["target"].strip()
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", target):
         raise FetchError("GitHub源格式应为 owner/repo")
-    return fetch_feed_url(
-        f"https://github.com/{src['target'].strip()}/releases.atom", "news")
+    # 主路走 GitHub REST API（免登录，JSON 稳定）；atom 偶发断连/非 feed 只作兜底。
+    try:
+        data = http_json(f"https://api.github.com/repos/{target}/releases?per_page=10",
+                         {"Accept": "application/vnd.github+json"})
+        if isinstance(data, list) and data:
+            return [{"id": hashlib.sha1(str(r.get("id")).encode()).hexdigest()[:20],
+                     "raw_id": str(r.get("id")),
+                     "title": (r.get("name") or r.get("tag_name") or "新发布")[:200],
+                     "link": (r.get("html_url") or "")[:500], "kind": "news",
+                     "published": r.get("published_at") or r.get("created_at") or ""}
+                    for r in data if isinstance(r, dict)]
+        if isinstance(data, list):
+            return [{"id": "github-none", "raw_id": "none", "title": "",
+                     "link": f"https://github.com/{target}/releases",
+                     "kind": "news", "published": "", "empty": True}]
+    except FetchError:
+        pass
+    return fetch_feed_url(f"https://github.com/{target}/releases.atom", "news")
 
 
 def fetch_note(src):
@@ -634,24 +658,48 @@ def fetch_epic(src):
 
 
 def fetch_weather_alert(src):
-    key = os.environ.get("QWEATHER_API_KEY")
-    if not key:
-        raise FetchError("天气预警key未配（QWEATHER_API_KEY），降级标灰")
-    loc = src["target"].strip()
+    loc = str(src.get("target") or "").strip()
     if not loc:
-        raise FetchError("天气预警源需要城市LocationID")
-    data = http_json("https://devapi.qweather.com/v7/warning/now"
-                     f"?location={urllib.parse.quote(loc)}&key={key}")
-    warns = data.get("warning") or []
-    if not warns:
-        return [{"id": "weather-none", "raw_id": "none", "title": "",
-                 "link": "", "kind": "alert", "published": "",
-                 "empty": True}]
-    return [{"id": hashlib.sha1(str(w.get("id")).encode()).hexdigest()[:20],
-             "raw_id": str(w.get("id")),
-             "title": w.get("title") or "天气预警",
-             "link": w.get("fxLink") or "", "kind": "alert",
-             "published": w.get("pubTime") or ""} for w in warns]
+        raise FetchError("天气预警源需要城市名（管理员加源时带城市）")
+    key = os.environ.get("QWEATHER_API_KEY")
+    if key and re.fullmatch(r"\d+", loc):
+        data = http_json("https://devapi.qweather.com/v7/warning/now"
+                         f"?location={urllib.parse.quote(loc)}&key={key}")
+        warns = data.get("warning") or []
+        if warns:
+            return [{"id": hashlib.sha1(str(w.get("id")).encode()).hexdigest()[:20],
+                     "raw_id": str(w.get("id")), "title": w.get("title") or "天气预警",
+                     "link": w.get("fxLink") or "", "kind": "alert",
+                     "published": w.get("pubTime") or ""} for w in warns]
+        return [{"id": "weather-none", "raw_id": "none", "title": "", "link": "",
+                 "kind": "alert", "published": "", "empty": True}]
+    # 免key可行路：wttr.in 逐小时预报，按恶劣天气码/阵风/降水本地判提示，
+    # 不冒充官方预警原文，标题写明是预报提示。
+    data = http_json("https://wttr.in/" + urllib.parse.quote(loc) + "?format=j1")
+    severe = {200:"雷雨",386:"雷雨",389:"雷雨",392:"雷雪",395:"雷雪",
+              308:"大雨",311:"冻雨",314:"冻雨",359:"暴雨",338:"大雪",
+              332:"大雪",230:"暴风雪",227:"暴风雪",182:"雨夹雪"}
+    items = []
+    for day in (data.get("weather") or [])[:2]:
+        for h in day.get("hourly") or []:
+            code = int(h.get("weatherCode") or 0)
+            gust = float(h.get("WindGustKmph") or 0)
+            precip = float(h.get("precipMM") or 0)
+            label = severe.get(code) or ("大风" if gust >= 62 else
+                                         "强降水" if precip >= 10 else "")
+            if not label:
+                continue
+            when = f"{day.get('date','')} {str(h.get('time','')).zfill(4)[:2]}:00"
+            rid = f"{loc}-{when}-{label}"
+            items.append({"id": hashlib.sha1(rid.encode()).hexdigest()[:20],
+                          "raw_id": rid,
+                          "title": f"{loc}天气预报提示：{when} 可能{label}（阵风{gust:.0f}km/h，降水{precip:g}mm）",
+                          "link": "https://wttr.in/" + urllib.parse.quote(loc),
+                          "kind": "alert", "published": when})
+    if items:
+        return items[:5]
+    return [{"id": "weather-none", "raw_id": "none", "title": "", "link": "",
+             "kind": "alert", "published": "", "empty": True}]
 
 
 SCALE_LABEL = {10: "1", 20: "2", 30: "3", 40: "4", 45: "5弱", 50: "5強",
