@@ -365,7 +365,10 @@ def urllib_transport(timeout=60):
                                      headers=dict(headers))
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.status, r.read().decode("utf-8", "replace")
+                raw = r.read()
+                if "connect" in (r.headers.get("Content-Type") or ""):
+                    return r.status, raw.decode("latin-1")
+                return r.status, raw.decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode("utf-8", "replace")
     return send
@@ -539,8 +542,495 @@ def make_yuanbao_adapter(cfg):
         model=cfg.get("model", "deepseek-v3"),
         extra_headers=cfg.get("extra_headers") or {})
 
+
+class KimiAdapter(CookieSiteAdapter):
+    """Kimi 网页版适配器（实验，默认关，未真 cookie 验证）。
+
+    公开逆向形状：POST https://www.kimi.com/apiv2/
+    kimi.gateway.chat.v1.ChatService/Chat，Connect-RPC
+    （application/connect+json）：请求体是 5 字节信封
+    （1 字节 flags + 4 字节大端长度）包 JSON
+    {scenario, tools, message:{role, blocks:[{text:{content}}],
+    scenario}, options:{thinking, enable_plugin}}；响应是
+    Connect 分帧 JSON 事件，op=set/append + mask=block.text(.content)
+    为正文、block.think(.content) 为思考（不进正文）。
+    鉴权：cookie 里 kimi-auth=<JWT>，同时作 Authorization Bearer；
+    使用者把完整 cookie（或只 JWT）填本地私有配置，本类不提取
+    到日志、不回显。scenario 默认 SCENARIO_K2D5，可私有配置覆盖。
+    命中风控/限流停下不绕过。临时测试后关 enabled 删配置。
+    """
+    site = "kimi"
+    endpoint = ("https://www.kimi.com/apiv2/"
+                "kimi.gateway.chat.v1.ChatService/Chat")
+
+    def __init__(self, *a, scenario="SCENARIO_K2D5", thinking=False,
+                 extra_headers=None, **kw):
+        super().__init__(*a, **kw)
+        self.scenario = scenario or "SCENARIO_K2D5"
+        self.thinking = bool(thinking)
+        self.extra_headers = {str(k): str(v) for k, v in
+                              (extra_headers or {}).items()
+                              if v not in (None, "")}
+
+    def _jwt(self):
+        c = (self.cookie or "").strip()
+        for part in c.split(";"):
+            part = part.strip()
+            if part.startswith("kimi-auth="):
+                return part[len("kimi-auth="):].strip()
+        return c if c.count(".") == 2 and " " not in c else ""
+
+    def build_request(self, prompt_text, session_id=None):
+        payload = {
+            "scenario": self.scenario,
+            "tools": [{"type": "TOOL_TYPE_SEARCH", "search": {}},
+                      {"type": "TOOL_TYPE_CRON_JOB"}],
+            "message": {"role": "user",
+                        "blocks": [{"message_id": "",
+                                    "text": {"content": prompt_text}}],
+                        "scenario": self.scenario},
+            "options": {"thinking": self.thinking,
+                        "enable_plugin": True},
+        }
+        if session_id:
+            payload["chat_id"] = session_id
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        body = b"\x00" + len(raw).to_bytes(4, "big") + raw
+        headers = {"Content-Type": "application/connect+json",
+                   "Accept": "*/*",
+                   "Origin": "https://www.kimi.com",
+                   "Referer": "https://www.kimi.com/",
+                   "Connect-Protocol-Version": "1"}
+        jwt = self._jwt()
+        if jwt:
+            headers["Authorization"] = f"Bearer {jwt}"
+            if "kimi-auth=" not in (self.cookie or ""):
+                headers["Cookie"] = f"kimi-auth={jwt}"
+        headers.update(self.extra_headers)
+        return ("POST", self.endpoint, headers, body)
+
+    @staticmethod
+    def _events(text):
+        # transport 返回 str：Connect 二进制帧按 latin-1 一一映射回字节；
+        # 也兼容逐行 JSON（离线假 transport / 调试抓包文本）。
+        raw = (text or "").encode("latin-1", "ignore")
+        events, i = [], 0
+        while i + 5 <= len(raw):
+            ln = int.from_bytes(raw[i + 1:i + 5], "big")
+            if ln > 8 * 1024 * 1024 or i + 5 + ln > len(raw):
+                break
+            try:
+                events.append(json.loads(
+                    raw[i + 5:i + 5 + ln].decode("utf-8")))
+            except ValueError:
+                pass
+            i += 5 + ln
+        if events:
+            return events
+        for line in (text or "").splitlines():
+            line = line.strip().removeprefix("data:").strip()
+            if line:
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    pass
+        return events
+
+    def extract_reply(self, status, text):
+        parts, session_id = [], None
+        for ev in self._events(text):
+            if not isinstance(ev, dict):
+                continue
+            for k in ("chat_id", "chatId", "conversation_id"):
+                if ev.get(k):
+                    session_id = str(ev[k])
+            msg = ev.get("message") if isinstance(
+                ev.get("message"), dict) else {}
+            if msg.get("chat_id"):
+                session_id = str(msg["chat_id"])
+            op, mask = str(ev.get("op", "")), str(ev.get("mask", ""))
+            block = ev.get("block") if isinstance(
+                ev.get("block"), dict) else {}
+            txt = (block.get("text") or {}).get("content") \
+                if isinstance(block.get("text"), dict) else None
+            if op in ("set", "append") and mask in (
+                    "block.text", "block.text.content") \
+                    and isinstance(txt, str):
+                parts.append(txt)
+        reply = "".join(parts).strip()
+        if not reply:
+            raise ProviderError(
+                "Kimi 响应抽不到回复：可能 JWT 过期/接口已变/被限流，"
+                "已停下不重试；人工打开网页确认后再决定是否更新适配器。",
+                kind="bad_response")
+        return reply, session_id
+
+
+def make_kimi_adapter(cfg):
+    cfg = cfg or {}
+    return KimiAdapter(
+        cookie=cfg.get("cookie", ""), enabled=cfg.get("enabled", False),
+        min_interval_seconds=cfg.get("min_interval_seconds", 8),
+        transport=urllib_transport(cfg.get("timeout_seconds", 60)),
+        scenario=cfg.get("scenario", "SCENARIO_K2D5"),
+        thinking=cfg.get("thinking", False),
+        extra_headers=cfg.get("extra_headers") or {})
+
+
+class DeepSeekAdapter(CookieSiteAdapter):
+    """DeepSeek 网页版适配器（实验，默认关，未真 cookie 验证）。
+
+    公开逆向形状：先 POST /api/v0/chat_session/create {} 建会话
+    （id 在 data.biz_data.chat_session.id），再 POST
+    /api/v0/chat/completion {chat_session_id, parent_message_id,
+    model_type, prompt, ref_file_ids, thinking_enabled,
+    search_enabled, action}，响应 SSE JSON-patch fragments
+    （type=THINK 思考不进正文、RESPONSE 正文）。
+    鉴权不是纯 cookie：网页 userToken 作 Authorization Bearer，
+    cookie（ds_session_id 等）一并带上；两者都由使用者填本地
+    私有配置（auth_token + cookie），不提取不回显不落日志。
+    每条 completion 还要 PoW：先 create_pow_challenge 再解
+    DeepSeekHashV1，纯本地无可靠求解器——本类不实现求解、
+    不绕过，只能私有配置 extra_headers 临时填当前
+    X-Ds-Pow-Response；缺 PoW 被拒如实停下。临时测试后关
+    enabled 删配置。
+    """
+    site = "deepseek"
+    endpoint = "https://chat.deepseek.com/api/v0/chat/completion"
+    create_endpoint = ("https://chat.deepseek.com"
+                       "/api/v0/chat_session/create")
+
+    def __init__(self, *a, auth_token="", model_type="default",
+                 thinking=False, search=False, extra_headers=None, **kw):
+        super().__init__(*a, **kw)
+        self.auth_token = auth_token or ""
+        self.model_type = model_type or "default"
+        self.thinking = bool(thinking)
+        self.search = bool(search)
+        self.extra_headers = {str(k): str(v) for k, v in
+                              (extra_headers or {}).items()
+                              if v not in (None, "")}
+
+    def _headers(self):
+        h = {"Content-Type": "application/json",
+             "Accept": "text/event-stream",
+             "Origin": "https://chat.deepseek.com",
+             "Referer": "https://chat.deepseek.com/",
+             "X-Client-Platform": "web",
+             "X-Client-Version": "1.0.0",
+             "X-Client-Locale": "zh_CN",
+             "X-Client-Bundle-Id": "com.deepseek.chat"}
+        if self.auth_token:
+            h["Authorization"] = f"Bearer {self.auth_token}"
+        h.update(self.extra_headers)
+        return h
+
+    def build_create_request(self):
+        return ("POST", self.create_endpoint, self._headers(), b"{}")
+
+    def build_request(self, prompt_text, session_id=None):
+        if not session_id:
+            raise ProviderError(
+                "DeepSeek 还没建会话：先走 chat_session/create。",
+                kind="not_configured")
+        sid, _, parent = str(session_id).partition(":")
+        payload = {"chat_session_id": sid,
+                   "parent_message_id": int(parent) if parent.isdigit()
+                   else None,
+                   "model_type": self.model_type,
+                   "prompt": prompt_text, "ref_file_ids": [],
+                   "thinking_enabled": self.thinking,
+                   "search_enabled": self.search, "action": None}
+        return ("POST", self.endpoint, self._headers(),
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+    @staticmethod
+    def _find_session(obj):
+        if isinstance(obj, dict):
+            cs = obj.get("chat_session")
+            if isinstance(cs, dict) and cs.get("id"):
+                return str(cs["id"])
+            for v in obj.values():
+                r = DeepSeekAdapter._find_session(v)
+                if r:
+                    return r
+        elif isinstance(obj, list):
+            for v in obj:
+                r = DeepSeekAdapter._find_session(v)
+                if r:
+                    return r
+        return None
+
+    def extract_reply(self, status, text):
+        parts, session_id, msg_id = [], None, None
+        for line in (text or "").splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                line = line[5:].strip()
+            if not line or line == "[DONE]" or line.startswith("event:"):
+                continue
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            session_id = session_id or self._find_session(data)
+            resp = data.get("response") if isinstance(
+                data.get("response"), dict) else data
+            if resp.get("message_id"):
+                msg_id = resp["message_id"]
+            frags = resp.get("fragments") or data.get("fragments") or []
+            for f in frags if isinstance(frags, list) else []:
+                if isinstance(f, dict) and f.get("type") == "RESPONSE" \
+                        and isinstance(f.get("content"), str):
+                    parts.append(f["content"])
+            # JSON-patch 增量：{"p":"response/fragments/-1/content","v":".."}
+            v, pth = data.get("v"), str(data.get("p", ""))
+            if isinstance(v, str) and pth.endswith("/content") \
+                    and "fragments" in pth:
+                parts.append(v)
+            elif isinstance(v, list):
+                for f in v:
+                    if isinstance(f, dict) and \
+                            f.get("type") == "RESPONSE" and \
+                            isinstance(f.get("content"), str):
+                        parts.append(f["content"])
+        reply = "".join(parts).strip()
+        if not reply:
+            raise ProviderError(
+                "DeepSeek 响应抽不到回复：可能缺 PoW/userToken 过期/"
+                "接口已变，已停下不重试；人工打开网页确认后再决定。",
+                kind="bad_response")
+        if msg_id:
+            session_id = f"{session_id or ''}:{msg_id}"
+        return reply, session_id
+
+    def chat_text(self, prompt_text, group_key="default"):
+        if not self.enabled or not self.cookie or \
+                self.cookie.startswith("YOUR_") or self.transport is None:
+            return super().chat_text(prompt_text, group_key=group_key)
+        if not self.sessions.get(group_key)["session_id"]:
+            self._limiter.wait()
+            method, url, headers, body = self.build_create_request()
+            headers = dict(headers)
+            headers.setdefault("Cookie", self.cookie)
+            status, text = self.transport(method, url, headers, body)
+            check_response_text(text)
+            if status >= 400:
+                kind = "rate_limited" if status == 429 else \
+                    "expired" if status in (401, 403) else "upstream"
+                raise ProviderError(
+                    f"DeepSeek 建会话返回 HTTP {status}，已停下不重试。",
+                    kind=kind)
+            try:
+                sid = self._find_session(json.loads(text))
+            except ValueError:
+                sid = None
+            if not sid:
+                raise ProviderError(
+                    "DeepSeek 建会话抽不到会话 id：接口可能已变，已停下。",
+                    kind="bad_response")
+            self.sessions.get(group_key)["session_id"] = sid
+        before = self.sessions.get(group_key)["session_id"]
+        reply = super().chat_text(prompt_text, group_key=group_key)
+        cur = self.sessions.get(group_key)["session_id"] or ""
+        if cur.startswith(":") and before:
+            self.sessions.get(group_key)["session_id"] = \
+                before.split(":")[0] + cur
+        return reply
+
+
+def make_deepseek_adapter(cfg):
+    cfg = cfg or {}
+    return DeepSeekAdapter(
+        cookie=cfg.get("cookie", ""), enabled=cfg.get("enabled", False),
+        min_interval_seconds=cfg.get("min_interval_seconds", 8),
+        transport=urllib_transport(cfg.get("timeout_seconds", 60)),
+        auth_token=cfg.get("auth_token", ""),
+        model_type=cfg.get("model_type", "default"),
+        thinking=cfg.get("thinking", False),
+        search=cfg.get("search", False),
+        extra_headers=cfg.get("extra_headers") or {})
+
+
+class QwenAdapter(CookieSiteAdapter):
+    """千问网页版适配器（实验，默认关，未真 cookie 验证）。
+
+    公开逆向形状：先 POST https://chat.qwen.ai/api/v2/chats/new
+    {title, models, chat_mode, chat_type, timestamp} 拿 chat_id，
+    再 POST /api/v2/chat/completions?chat_id=... {stream, version
+    2.1, incremental_output, chat_id, chat_mode, model, parent_id,
+    messages:[{fid, parentId, childrenIds, role, content,
+    user_action, files, timestamp, models, chat_type,
+    feature_config:{thinking_enabled, output_schema}, sub_chat_type}],
+    timestamp}，响应 SSE choices[].delta.content（phase=think
+    不进正文），多轮用 response_id 作下轮 parent_id。
+    鉴权：完整 cookie（须含 cna/ssxmod_itna/token 等）填本地
+    私有配置，不提取不回显；阿里 WAF 还要 bx-ua 等签名头，
+    纯本地无法可靠生成，只能 extra_headers 临时填当前值，
+    缺签名被 WAF 拦如实停下不绕过。临时测试后关 enabled 删配置。
+    """
+    site = "qwen"
+    endpoint = "https://chat.qwen.ai/api/v2/chat/completions"
+    create_endpoint = "https://chat.qwen.ai/api/v2/chats/new"
+
+    def __init__(self, *a, model="qwen3.7-plus", thinking=False,
+                 extra_headers=None, **kw):
+        super().__init__(*a, **kw)
+        self.model = model or "qwen3.7-plus"
+        self.thinking = bool(thinking)
+        self.extra_headers = {str(k): str(v) for k, v in
+                              (extra_headers or {}).items()
+                              if v not in (None, "")}
+
+    def _headers(self):
+        h = {"Content-Type": "application/json",
+             "Accept": "text/event-stream",
+             "Origin": "https://chat.qwen.ai",
+             "Referer": "https://chat.qwen.ai/",
+             "Version": "0.2.66", "Source": "web"}
+        h.update(self.extra_headers)
+        return h
+
+    def build_create_request(self):
+        payload = {"title": "新对话", "models": [self.model],
+                   "chat_mode": "normal", "chat_type": "t2t",
+                   "timestamp": int(time.time() * 1000)}
+        return ("POST", self.create_endpoint, self._headers(),
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+    def build_request(self, prompt_text, session_id=None):
+        if not session_id:
+            raise ProviderError(
+                "千问还没建会话：先走 chats/new 拿 chat_id。",
+                kind="not_configured")
+        chat_id, _, parent = str(session_id).partition(":")
+        payload = {
+            "stream": True, "version": "2.1",
+            "incremental_output": True, "chat_id": chat_id,
+            "chat_mode": "normal", "model": self.model,
+            "parent_id": parent or None,
+            "messages": [{
+                "fid": str(uuid.uuid4()),
+                "parentId": parent or None, "childrenIds": [],
+                "role": "user", "content": prompt_text,
+                "user_action": "chat", "files": [],
+                "timestamp": int(time.time()),
+                "models": [self.model], "chat_type": "t2t",
+                "feature_config": {
+                    "thinking_enabled": self.thinking,
+                    "output_schema": "phase",
+                    "auto_thinking": self.thinking,
+                    "research_mode": "normal", "auto_search": False},
+                "extra": {"meta": {"subChatType": "t2t"}},
+                "sub_chat_type": "t2t"}],
+            "timestamp": int(time.time() * 1000)}
+        url = self.endpoint + "?chat_id=" + urllib.parse.quote(chat_id)
+        return ("POST", url, self._headers(),
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+    @staticmethod
+    def _find_chat_id(obj):
+        if isinstance(obj, dict):
+            for k in ("chat_id", "chatId", "id"):
+                if obj.get(k):
+                    return str(obj[k])
+            for v in obj.values():
+                r = QwenAdapter._find_chat_id(v)
+                if r:
+                    return r
+        elif isinstance(obj, list):
+            for v in obj:
+                r = QwenAdapter._find_chat_id(v)
+                if r:
+                    return r
+        return None
+
+    def extract_reply(self, status, text):
+        parts, chat_id, response_id = [], None, None
+        for line in (text or "").splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                line = line[5:].strip()
+            if not line or line == "[DONE]" or line.startswith("event:"):
+                continue
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            if data.get("chat_id"):
+                chat_id = str(data["chat_id"])
+            if data.get("response_id"):
+                response_id = str(data["response_id"])
+            for ch in data.get("choices") or []:
+                delta = (ch or {}).get("delta") or {}
+                if delta.get("phase") in ("think", "thinking"):
+                    continue
+                if isinstance(delta.get("content"), str):
+                    parts.append(delta["content"])
+                if delta.get("response_id"):
+                    response_id = str(delta["response_id"])
+        reply = "".join(parts).strip()
+        if not reply:
+            raise ProviderError(
+                "千问响应抽不到回复：可能 WAF 签名缺失/cookie 过期/"
+                "接口已变，已停下不重试；人工打开网页确认后再决定。",
+                kind="bad_response")
+        sid = None
+        if chat_id:
+            sid = f"{chat_id}:{response_id}" if response_id else chat_id
+        return reply, sid
+
+    def chat_text(self, prompt_text, group_key="default"):
+        if not self.enabled or not self.cookie or \
+                self.cookie.startswith("YOUR_") or self.transport is None:
+            return super().chat_text(prompt_text, group_key=group_key)
+        if not self.sessions.get(group_key)["session_id"]:
+            self._limiter.wait()
+            method, url, headers, body = self.build_create_request()
+            headers = dict(headers)
+            headers.setdefault("Cookie", self.cookie)
+            status, text = self.transport(method, url, headers, body)
+            check_response_text(text)
+            if status >= 400:
+                kind = "rate_limited" if status == 429 else \
+                    "expired" if status in (401, 403) else "upstream"
+                raise ProviderError(
+                    f"千问建会话返回 HTTP {status}，已停下不重试"
+                    "（可能缺 WAF 签名头）。", kind=kind)
+            try:
+                sid = self._find_chat_id(json.loads(text))
+            except ValueError:
+                sid = None
+            if not sid:
+                raise ProviderError(
+                    "千问建会话抽不到 chat_id：接口可能已变，已停下。",
+                    kind="bad_response")
+            self.sessions.get(group_key)["session_id"] = sid
+        # 保留 chat_id：extract 没带回时不丢会话
+        before = self.sessions.get(group_key)["session_id"]
+        reply = super().chat_text(prompt_text, group_key=group_key)
+        if not self.sessions.get(group_key)["session_id"]:
+            self.sessions.get(group_key)["session_id"] = before
+        return reply
+
+
+def make_qwen_adapter(cfg):
+    cfg = cfg or {}
+    return QwenAdapter(
+        cookie=cfg.get("cookie", ""), enabled=cfg.get("enabled", False),
+        min_interval_seconds=cfg.get("min_interval_seconds", 8),
+        transport=urllib_transport(cfg.get("timeout_seconds", 60)),
+        model=cfg.get("model", "qwen3.7-plus"),
+        thinking=cfg.get("thinking", False),
+        extra_headers=cfg.get("extra_headers") or {})
+
+
 # 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
-KNOWN_SITES_TODO = ("Kimi", "DeepSeek 网页", "千问")  # 豆包/元宝已加适配器（实验/默认关）
+KNOWN_SITES_TODO = ()  # 豆包/元宝/Kimi/DeepSeek/千问已加适配器（实验/默认关，未真 cookie 验证）
 
 
 class CookieChatProvider(ChatProvider):
@@ -692,6 +1182,91 @@ def _selftest():
     assert y.sessions.get("default")["session_id"] == "conv-1"
     y.chat_text("然后呢")
     assert len(seen3) == 3, "应复用会话不再建"
+
+
+    # Kimi：默认关 + Connect 分帧假 transport（think 不进正文）
+    k = KimiAdapter()
+    try:
+        k.chat_text("hi"); raise AssertionError("Kimi 默认关应报错")
+    except ProviderError as e:
+        assert e.kind == "not_configured"
+    def frame(obj):
+        raw = json.dumps(obj, ensure_ascii=False).encode()
+        return (b"\x00" + len(raw).to_bytes(4, "big") + raw).decode("latin-1")
+    kimi_sse = (frame({"op": "set", "mask": "block.think",
+                       "block": {"think": {"content": "想"}}}) +
+                frame({"op": "set", "mask": "block.text",
+                       "block": {"text": {"content": "好"}}}) +
+                frame({"op": "append", "mask": "block.text.content",
+                       "block": {"text": {"content": "呀～"}}}) +
+                frame({"message": {"role": "assistant",
+                       "status": "MESSAGE_STATUS_COMPLETED"}}))
+    seen4 = []
+    def fake4(m, u, h, b):
+        seen4.append((m, u, h.get("Authorization"), h.get("Cookie"), b))
+        return 200, kimi_sse
+    jwt = "aaa.bbb.ccc"
+    k = KimiAdapter(cookie=f"kimi-auth={jwt}", enabled=True,
+                    min_interval_seconds=0, transport=fake4)
+    assert k.chat_text("唱一句") == "好呀～"
+    assert seen4[0][1].endswith("ChatService/Chat")
+    assert seen4[0][2] == f"Bearer {jwt}"
+    assert int.from_bytes(seen4[0][4][1:5], "big") == len(seen4[0][4]) - 5
+    _kp = json.loads(seen4[0][4][5:].decode())
+    assert _kp["scenario"] == "SCENARIO_K2D5"
+    assert _kp["message"]["blocks"][0]["text"]["content"] == "唱一句"
+
+    # DeepSeek：默认关 + 建会话→fragments SSE（THINK 不进正文）
+    ds = DeepSeekAdapter()
+    try:
+        ds.chat_text("hi"); raise AssertionError("DeepSeek 默认关应报错")
+    except ProviderError as e:
+        assert e.kind == "not_configured"
+    seen5 = []
+    def fake5(m, u, h, b):
+        seen5.append((m, u, h.get("Authorization"), json.loads(b.decode())))
+        if u.endswith("/chat_session/create"):
+            return 200, json.dumps({"data": {"biz_data": {
+                "chat_session": {"id": "sess-ds"}}}})
+        return 200, ('data: {"response":{"message_id":7,"fragments":'
+                     '[{"type":"THINK","content":"想"},'
+                     '{"type":"RESPONSE","content":"好"}]}}\n'
+                     'data: {"p":"response/fragments/-1/content",'
+                     '"v":"呀～"}\n')
+    ds = DeepSeekAdapter(cookie=test_ck, auth_token="tok-"+"test",
+                         enabled=True, min_interval_seconds=0,
+                         transport=fake5)
+    assert ds.chat_text("唱一句") == "好呀～"
+    assert seen5[1][3]["chat_session_id"] == "sess-ds"
+    assert seen5[1][3]["prompt"] == "唱一句"
+    assert seen5[1][2] == "Bearer tok-"+"test"
+    ds.chat_text("然后呢")
+    assert len(seen5) == 3 and seen5[2][3]["parent_message_id"] == 7
+
+    # 千问：默认关 + 建会话→SSE（phase=think 不进正文、parent 链）
+    q = QwenAdapter()
+    try:
+        q.chat_text("hi"); raise AssertionError("千问默认关应报错")
+    except ProviderError as e:
+        assert e.kind == "not_configured"
+    seen6 = []
+    def fake6(m, u, h, b):
+        seen6.append((m, u, json.loads(b.decode())))
+        if u.endswith("/chats/new"):
+            return 200, json.dumps({"data": {"id": "chat-q"}})
+        return 200, ('data: {"chat_id":"chat-q","response_id":"r1",'
+                     '"choices":[{"delta":{"phase":"think",'
+                     '"content":"想"}}]}\n'
+                     'data: {"choices":[{"delta":{"phase":"answer",'
+                     '"content":"好呀～"}}]}\n')
+    q = QwenAdapter(cookie=test_ck, enabled=True,
+                    min_interval_seconds=0, transport=fake6)
+    assert q.chat_text("唱一句") == "好呀～"
+    assert "chat_id=chat-q" in seen6[1][1]
+    assert seen6[1][2]["messages"][0]["content"] == "唱一句"
+    assert seen6[1][2]["version"] == "2.1"
+    q.chat_text("然后呢")
+    assert len(seen6) == 3 and seen6[2][2]["parent_id"] == "r1"
 
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
           "会话复用、风控/过期停下、本地摘要重置（未联网、未登录任何站）")
