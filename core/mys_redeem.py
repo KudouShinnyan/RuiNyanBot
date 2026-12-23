@@ -604,11 +604,19 @@ def register_entry(parsed, sender, source="email"):
         note += "；" + "、".join(GAMES[g]["name"] for g in report_missed) \
             + "没查到角色，未登记"
     if ident:
-        return True, note + "，已绑到你的账号、结果发回登记处；" \
+        src = str(ident.get("source_group") or "")
+        if src.endswith(":c2c") or src == "c2c":
+            hint = ("通知默认固定私信；想跟随发 /自动兑换 跟随"
+                    "（开启后去群/频道查一次状态就跟过去）。")
+        else:
+            hint = ("通知默认跟随：之后在哪查自动兑换状态，结果就发哪；"
+                    "想钉在登记的群发 /自动兑换 固定。")
+        return True, note + "，已绑到你的账号。" + hint + \
                             "注销发 /自动兑换 注销。"
     return True, note + f"；在群里发 /自动兑换 绑定 {claim} " \
-                        "把登记绑到你的账号（结果发回那个群）；" \
-                        "注销发 /自动兑换 注销。"
+                        "把登记绑到你的账号（绑定后通知默认跟随：之后" \
+                        "在哪查自动兑换状态结果就发哪，想钉在那个群发 " \
+                        "/自动兑换 固定）；注销发 /自动兑换 注销。"
 
 
 def _smtp_reply(cfg, to_addr, subject, body, attachment=None):
@@ -832,7 +840,8 @@ def cmd_bind(platform, uid, raw_hash, nickname, source_group, claim):
         print("绑定成功：" + "、".join(
             f"{GAMES[e['game']]['name']}自动兑换 "
             f"UID {mask(e.get('player_id'))}" for e in bound)
-            + "，新码自动兑、结果发回本群。")
+            + "，新码自动兑。通知默认跟随：之后在哪查自动兑换状态，"
+              "结果就发哪；想钉在本群发 /自动兑换 固定。")
         return
     print("绑定码不对或已用过，看看登记回信里的码再发一次。")
 

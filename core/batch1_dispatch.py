@@ -1615,6 +1615,68 @@ def _notify_accounts(ctx, family):
                     "raw_source": str(e.get("source_group") or "")})
     return out
 
+def _dest_display_name(dest):
+    """通知地具体群/频道名(只私信查看本人时展示): 按 codes_routing
+    匹配 group_openid/channel_id/chat_id -> name; 微信 dest 本身带群名。"""
+    d = str(dest or "")
+    if d.startswith("wechat:") and len(d) > 7:
+        return d[7:]
+    suffix = d.split(":", 1)[1] if ":" in d else ""
+    if not suffix:
+        return ""
+    try:
+        path = os.environ.get("CODES_ROUTING_PATH") or os.path.join(
+            BASE, "data", "codes_routing.json")
+        routing = json.load(open(path, encoding="utf-8"))
+        for g in routing.get("groups") or []:
+            for k in ("group_openid", "channel_id", "chat_id"):
+                if str(g.get(k) or "") == suffix and g.get("name"):
+                    return str(g["name"])
+    except Exception:
+        pass
+    return ""
+
+def _notify_pref_label(ctx, pref, ja=False):
+    """状态通知地文案: 当前群跟随/固定写本群(频道), 私信固定写
+    私信; 其他群固定号: 私信查看显示具体群/频道名(本人的),
+    群里查看只写其他群/其他频道, 防泄群成员关系。"""
+    rn = _rn()
+    dest = str((pref or {}).get("dest") or "")
+    mode = (pref or {}).get("mode")
+    mode_zh = "跟随" if mode == "follow" else "固定"
+    mode_ja = "追従" if mode == "follow" else "固定"
+    if rn.is_private_dest(dest):
+        return f"DM（{mode_ja}）" if ja else f"私信（{mode_zh}）"
+    cur = _notify_dest(ctx)
+    is_dc = dest.startswith("dc:")
+    if dest == cur:
+        if mode == "follow":
+            return mode_ja if ja else mode_zh  # 跟随到当前地省略本群
+        if ja:
+            return f"{'このチャンネル' if is_dc else 'このグループ'}（固定）"
+        return f"{'本频道' if is_dc else '本群'}（固定）"
+    if ctx.get("group_kind") == "c2c":
+        name = _dest_display_name(dest)
+        if name:
+            return f"{name}（{mode_ja if ja else mode_zh}）"
+    if ja:
+        return f"{'他のチャンネル' if is_dc else '他のグループ'}（{mode_ja}）"
+    return f"{'其他频道' if is_dc else '其他群'}（{mode_zh}）"
+
+def _register_notify_hint(ctx, ja=False):
+    """登记成功通知口径一句: 群登记默认跟随/固定写法;
+    私信登记默认固定私信/跟随写法。"""
+    if ctx.get("group_kind") == "c2c":
+        return ("通知先はデフォルトでDMに固定です。追従したい場合は "
+                "/自動交換 追従。" if ja else
+                "通知默认固定私信；想跟随发 /自动兑换 跟随"
+                "（开启后去群/频道查一次状态就跟过去）。")
+    return ("通知先はデフォルトで追従します：今後 /自動交換 の状態を"
+            "確認した場所に結果が届きます。ここに固定したい場合は "
+            "/自動交換 固定。" if ja else
+            "通知默认跟随：之后在哪查自动兑换状态，结果就发哪；"
+            "想钉在本群发 /自动兑换 固定。")
+
 def _notify_line(ctx, family, ja=False):
     """查状态顺带更新跟随号通知地; 全跟随时通知地即查状态处, 整行省略;
     含固定号才显示: 各号一致一行, 不一致按号多行。"""
@@ -1631,7 +1693,7 @@ def _notify_line(ctx, family, ja=False):
     if all((pref or {}).get("mode") == "follow" for _, pref in got):
         return ""
     dest = _notify_dest(ctx)
-    labels = [_rn().pref_label(pref, dest, ja) for _, pref in got]
+    labels = [_notify_pref_label(ctx, pref, ja) for _, pref in got]
     if len(set(labels)) == 1:
         return f"通知：{labels[0]}" if not ja else f"通知先：{labels[0]}"
     return "\n".join(
@@ -1740,7 +1802,7 @@ def _handle_notify_cmd(ctx, arg):
                 _notify_identities(ctx), fam, dest, local, accounts)
             fixed_any = True
         name = _rn().FAMILY_NAMES.get(fam, fam)
-        label = _rn().pref_label(pref, dest, ja)
+        label = _notify_pref_label(ctx, pref, ja)
         lines.append(f"{name}通知：{label}" if not ja
                      else f"{name}通知先：{label}")
     if mode == "fixed_here" and not fixed_any:
@@ -2036,6 +2098,9 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
             text = f"自動交換の追加を終了しました。あなた名義の登録は{n}件です。"
         else:
             text = f"好，{g['name']}自动兑换添加结束。你名下共{n}条登记，新码出来会自动帮你兑。"
+        if n and _rn().hint_once(_notify_identities(ctx), game,
+                                 _notify_dest(ctx)):
+            text += "\n" + _register_notify_hint(ctx, ja)
         return {"ok": True, "text": text, "prompt_clear": True}
     # 只认 ID+区号/王国 格式(可带区/州/服/王国字样)
     m = re.fullmatch(r"(?:玩家ID|角色ID|ID|id)?\s*[:：]?\s*(\d{5,12})"
@@ -2123,7 +2188,11 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
         tail = (f"你名下{g['name']}共{n}条。继续发下一条「玩家ID {g['kid_word']}」就行，"
                 "不用再发 /自动兑换；发「完成」退出。" if platform == "qq" else
                 f"你名下{g['name']}共{n}条。再加就发 /自动兑换 {g['name']} 玩家ID {g['kid_word']}。")
-    r = {"ok": True, "text": head + tail}
+    text = head + tail
+    if not dup and _rn().hint_once(_notify_identities(ctx), game,
+                                   _notify_dest(ctx)):
+        text += "\n" + _register_notify_hint(ctx, ja)
+    r = {"ok": True, "text": text}
     if platform == "qq":
         r["prompt_cmd"] = g["prompt_cmd"]
     return r

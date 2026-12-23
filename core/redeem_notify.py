@@ -315,6 +315,22 @@ def set_accounts_fixed(identities, family, dest, subset, accounts=None):
     return _with_state(work)
 
 
+def hint_once(identities, family, dest, window=600):
+    """登记提示防刷屏: 同人同系同地 window 秒内只提示一次
+    (连续添加多号只首个提示, 完成汇总不重复)。True=这次该提示。"""
+    key = f"{family}|{dest}"
+    def work(state):
+        person = _ensure_person(state, identities)
+        hints = person.setdefault("hints", {})
+        now = int(time.time())
+        if now - int(hints.get(key) or 0) < window:
+            return False, True
+        hints[key] = now
+        return True, True
+    got = _with_state(work)
+    return True if got is None else got
+
+
 def dest_chain(identities, family, source_dest="", account_key=""):
     """某号结果发送兜底链: [通知地, 上一个地, 该号登记来源] 去重。
     私信号默认 fixed 私信, 链里不会出现别的群。"""
