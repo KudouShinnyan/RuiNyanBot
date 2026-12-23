@@ -476,7 +476,85 @@ def cat_label(cat, lang):
     return CATEGORY_LABEL.get(cat, cat)
 
 
-def entry_desc(entry, lang):
+# 菜单说明按群裁剪(2026-12-24锐锐指出露馅): 跨游戏系条目在单系群
+# 只写本系口径, mixed/私聊写全, unknown不写游戏名。key=cmd,
+# 内层 key=(lang, kind类): acg/wos/generic(unknown)/full(mixed/c2c)。
+DESC_BY_KIND = {
+    "兑换码": {
+        ("zh", "acg"): "查当前可用兑换码（米哈游四款，可带游戏名）",
+        ("zh", "wos"): "查当前可用兑换码（寒霜/无尽，可带游戏名）",
+        ("zh", "generic"): "查当前可用兑换码（可带游戏名）",
+        ("zh-tw", "acg"): "查目前可用兌換碼（米哈遊四款，可帶遊戲名）",
+        ("zh-tw", "wos"): "查目前可用兌換碼（寒霜/無盡，可帶遊戲名）",
+        ("zh-tw", "generic"): "查目前可用兌換碼（可帶遊戲名）",
+        ("zh-tw", "full"): "查目前可用兌換碼（米哈遊四款/寒霜/無盡，按群對應，可帶遊戲名）",
+        ("ja", "acg"): "使えるギフトコードを確認（miHoYo4作）",
+        ("ja", "wos"): "使えるギフトコードを確認（ホワサバ等）",
+        ("ja", "generic"): "使えるギフトコードを確認",
+        ("en", "acg"): "Check current redeem codes (4 miHoYo games)",
+        ("en", "wos"): "Check current redeem codes (WOS/WJDR)",
+        ("en", "generic"): "Check current redeem codes",
+    },
+    "自动兑换": {
+        ("zh", "acg"): "查/加自动兑换登记（米哈游四款邮箱登记cookie；通知可跟随/私信/固定）",
+        ("zh", "wos"): "查/加自动兑换登记（寒霜/无尽按群分；通知可跟随/私信/固定）",
+        ("zh", "generic"): "查/加自动兑换登记（通知可跟随/私信/固定）",
+        ("zh-tw", "acg"): "查/加自動兌換登記（米哈遊四款信箱登記cookie；通知可跟隨/私訊/固定）",
+        ("zh-tw", "wos"): "查/加自動兌換登記（寒霜/無盡按群分；通知可跟隨/私訊/固定）",
+        ("zh-tw", "generic"): "查/加自動兌換登記（通知可跟隨/私訊/固定）",
+        ("zh-tw", "full"): "查/加自動兌換登記（米哈遊四款信箱登記cookie、寒霜/無盡按群分；通知可跟隨/私訊/固定）",
+        ("ja", "acg"): "自動交換の登録確認・追加（miHoYo4作、通知は追従/DM/固定）",
+        ("ja", "wos"): "自動交換の登録確認・追加（ホワサバ等、通知は追従/DM/固定）",
+        ("en", "acg"): "Auto-redeem registration (4 miHoYo games; notify follow/DM/fixed)",
+        ("en", "wos"): "Auto-redeem registration (WOS/WJDR; notify follow/DM/fixed)",
+        ("en", "generic"): "Auto-redeem registration (notify follow/DM/fixed)",
+    },
+    "活动日历": {
+        ("zh", "acg"): "群内自设活动时间与开始前提醒（各群自排，不硬编码官方时间）",
+        ("zh", "generic"): "群内自设活动时间与开始前提醒（各群自排，不硬编码官方时间）",
+        ("zh-tw", "acg"): "群內自設活動時間與開始前提醒（各群自排，不硬編碼官方時間）",
+        ("zh-tw", "wos"): "群內自設活動時間與開始前提醒（寒霜各盟自排，不硬編碼官方時間）",
+        ("zh-tw", "generic"): "群內自設活動時間與開始前提醒（各群自排，不硬編碼官方時間）",
+        ("zh-tw", "full"): "群內自設活動時間與開始前提醒（寒霜各盟自排，不硬編碼官方時間）",
+    },
+    "周常看板": {
+        ("zh", "acg"): "个人周常清单勾选日周重置，群友自报汇总不排名（活动时间不硬编码）",
+        ("zh", "generic"): "个人周常清单勾选日周重置，群友自报汇总不排名（活动时间不硬编码）",
+    },
+    "提醒": {
+        ("zh", "acg"): "自然语言提醒：明晚八点提醒我上线",
+        ("zh", "generic"): "自然语言提醒：明晚八点提醒我上线",
+        ("zh-tw", "acg"): "自然語言提醒：明晚八點提醒我上線",
+        ("zh-tw", "wos"): "自然語言提醒：明晚八點提醒我打熊坑",
+        ("zh-tw", "generic"): "自然語言提醒：明晚八點提醒我上線",
+        ("zh-tw", "full"): "自然語言提醒：明晚八點提醒我打熊坑",
+    },
+}
+EXAMPLE_BY_KIND = {
+    "活动日历": {("zh", "acg"): "/活动日历 加 深渊 12-20 21:00",
+                 ("zh", "generic"): "/活动日历 加 活动 12-20 21:00",
+                 ("ja", "acg"): "/イベントカレンダー 追加 深境螺旋 12-20 21:00",
+                 ("ja", "generic"): "/イベントカレンダー 追加 イベント 12-20 21:00"},
+    "提醒": {("zh", "acg"): "/提醒 明晚八点上线",
+             ("zh", "generic"): "/提醒 明晚八点上线",
+             ("ja", "acg"): "/リマインダー 明日20時にログイン",
+             ("ja", "generic"): "/リマインダー 明日20時にログイン"},
+}
+
+
+def _kind_class(ctx):
+    kind = (ctx or {}).get("group_kind") or "unknown"
+    if kind in ("acg", "wos"):
+        return kind
+    if kind in ("mixed", "c2c"):
+        return "full"
+    return "generic"
+
+
+def entry_desc(entry, lang, ctx=None):
+    over = DESC_BY_KIND.get(entry.get("cmd"), {}).get((lang, _kind_class(ctx)))
+    if over:
+        return over
     if lang == "ja":
         return entry.get("desc_ja") or entry.get("desc", "")
     if lang == "en":
@@ -486,9 +564,12 @@ def entry_desc(entry, lang):
     return entry.get("desc", "")
 
 
-def entry_example(entry, lang):
+def entry_example(entry, lang, ctx=None):
     # 有该语言的专用示例就用它(参数也本地化); 没有才退回中文示例换指令名,
     # 保证示例原样能触发, 不拿没实测过的译法充数。
+    over = EXAMPLE_BY_KIND.get(entry.get("cmd"), {}).get((lang, _kind_class(ctx)))
+    if over:
+        return over
     localized = entry.get({"ja": "example_ja", "en": "example_en",
                            "zh-tw": "example_tw"}.get(lang, ""), "")
     if localized:
@@ -624,10 +705,10 @@ def mute_unavailable(ctx):
     return caps.get("mute") is False
 
 
-def entry_lines(entry, lang, extra=""):
+def entry_lines(entry, lang, extra="", ctx=None):
     """菜单行排版(2026-12-23审计): 描述以指令名开头的不重复念一遍;
     长描述换行缩进, 短描述同行, 免得音乐/查询这类长菜单挤成一团。"""
-    desc = entry_desc(entry, lang)
+    desc = entry_desc(entry, lang, ctx)
     for name in (entry.get("cmd"), entry.get("ja"), entry.get("en"), entry.get("tw")):
         if name and desc.startswith(name):
             rest = desc[len(name):].lstrip()
@@ -766,9 +847,9 @@ def menu_category(ctx, catalog, cat):
     for e in entries:
         extra = ""
         if e.get("cmd") in example_cmds:
-            ex = entry_example(e, lang)
+            ex = entry_example(e, lang, ctx)
             extra = f" ({ex_label}: {ex})" if lang == "en" else f"（{ex_label}：{ex}）"
-        lines.extend(entry_lines(e, lang, extra))
+        lines.extend(entry_lines(e, lang, extra, ctx))
     # 预留功能单独标灰分组(2026-12-22重构): 默认关, 正常QQ号才有,
     # 不和可用指令混排; 搜索里同样带预留标注。
     reserved = [e for e in catalog if in_category(e, cat)
@@ -781,7 +862,7 @@ def menu_category(ctx, catalog, cat):
         }.get(lang, "🌫 预留（默认关，正常QQ号才有）"))
         for e in reserved:
             lines.extend("🌫 " + ln if i == 0 else ln
-                         for i, ln in enumerate(entry_lines(e, lang)))
+                         for i, ln in enumerate(entry_lines(e, lang, ctx=ctx)))
     return "\n".join(lines)
 
 
@@ -801,7 +882,7 @@ def menu_subcategory(ctx, catalog, cat, sub):
         return "\n".join(lines)
     lines.append(f"📂 {cat_label(cat, lang)}・{sub_label(sub, lang)}")
     for e in entries:
-        lines.extend(entry_lines(e, lang))
+        lines.extend(entry_lines(e, lang, ctx=ctx))
     return "\n".join(lines)
 
 
@@ -851,10 +932,10 @@ def menu_search(ctx, catalog, keyword):
             note = {"ja": "（予約：通常QQアカウント用）",
                     "en": " (reserved: normal QQ account only)"}.get(
                         lang, "（预留：正常QQ号才有）")
-        extra = (f" ({ex_label}: {entry_example(e, lang)}){note}"
+        extra = (f" ({ex_label}: {entry_example(e, lang, ctx)}){note}"
                  if lang == "en" else
-                 f"（{ex_label}：{entry_example(e, lang)}）{note}")
-        lines.extend(entry_lines(e, lang, extra))
+                 f"（{ex_label}：{entry_example(e, lang, ctx)}）{note}")
+        lines.extend(entry_lines(e, lang, extra, ctx))
     return "\n".join(lines)
 
 
