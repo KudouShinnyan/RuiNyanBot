@@ -2284,6 +2284,10 @@ def main():
         # 生成设置(2026-12-20): 指定的人私聊可看, 只有主人能改,
         # 群里/普通人不露。权限判断在 generation_gate.py show 内。
         emit(run("generation_gate.py", "show", ctx, arg))
+    if cmd == "音源设置":
+        # 音源设置(2026-12-23): 默认音源/默认回退音源, 专属私聊入口,
+        # 指定的人可看、只有主人能改。权限判断在 voice_settings.py show 内。
+        emit(run("voice_settings.py", "show", ctx, arg))
     if cmd == "唱歌":
         emit(run("sing.py", "cmd", ctx, arg))
     if cmd == "编曲":

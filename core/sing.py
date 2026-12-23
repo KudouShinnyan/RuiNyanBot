@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """唱歌: 本地音源档(2026-12-22 项目口径对所有人开放) + Suno 档(指定的人)。
 
-本地档 local_sing.py: OpenUtau+CHiAKi 默认音源(可切三色零歌/三色彩歌),
+本地档 local_sing.py: OpenUtau+本地音源(默认/回退在专属 /音源设置, 出厂绮萱/CHiAKi),
 确定性编曲+简单伴奏, 工程 .ustx/MIDI 存档按需发(/唱歌 工程|MIDI)。
 Suno 档: 参数带 suno 才走 sunoai.cn 协议(积分有限, 只对指定的人,
 普通人婉拒并引导本地档)。AI 路径现编: sing.py ai --ctx --lyrics --notes。
@@ -56,7 +56,7 @@ TEXTS = {
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
-                  "· 可换音源：CHiAKi/三色零歌/三色彩歌，不写默认绮萱\n"
+                  "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
                   "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI，要音频文件发 /唱歌 音频（带伴奏的会问你要干声/伴奏/混音）\n"
                   "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
@@ -81,7 +81,7 @@ TEXTS = {
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
-                  "· 可換音源：CHiAKi/三色零歌/三色彩歌，不寫預設綺萱\n"
+                  "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
                   "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI，要音頻檔案發 /唱歌 音頻（帶伴奏的會問你要乾聲/伴奏/混音）\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
@@ -106,7 +106,7 @@ TEXTS = {
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
-                  "· 音源切替可：CHiAKi/三色零歌/三色彩歌、書かなければ绮萱Qixuan\n"
+                  "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
                   "プロジェクトは /歌う 工程、MIDIは /歌う MIDI、音声ファイルは /歌う 音声ファイル（伴奏付きはボーカル/伴奏/ミックスを聞くよ）\n"
                   "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
@@ -131,7 +131,7 @@ TEXTS = {
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
-                  "· Optional voicebank: CHiAKi/Reika/Ayaka — omit for Qixuan\n"
+                  "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice}\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
                   "Project file: /sing project, MIDI: /sing midi, audio file: /sing audio (with accompaniment I will ask vocal/instrumental/mix)\n"
                   "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
@@ -445,7 +445,7 @@ def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False):
         form = "vocal"
     title = meta.get("title") or ""
     # 非商用回退(2026-12-23): 配置可指定回退音源并校验可商用;
-    # 索取时给60秒(配置 fallback_pick_seconds)挑选, 超时按配置走。
+    # 索取时给30秒(配置 fallback_pick_seconds)挑选, 超时按配置走。
     if form in ("vocal", "mix") and local_sing.needs_fallback(meta):
         cfg_voice, cfg_invalid = local_sing.resolve_fallback_voice()
         options = local_sing.commercial_voices()
@@ -829,7 +829,11 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     else:
         info = None
     if not lyrics and info is None:
-        return {"ok": True, "text": T["usage"], "prompt_cmd": "唱歌"}
+        import local_sing as _ls_usage
+        return {"ok": True,
+                "text": T["usage"].format(
+                    default_voice=_ls_usage.VOICES[_ls_usage.default_voice()]["name"]),
+                "prompt_cmd": "唱歌"}
     desc = theme
     bpm_delta, moods = 0, []
     if info is not None:

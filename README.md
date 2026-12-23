@@ -97,7 +97,7 @@
 </details>
 
 <details>
-<summary><b>专属功能：生成设置（唱歌/生视频/生图限制）</b></summary>
+<summary><b>专属功能：生成设置 + 音源设置（限制/默认音源/回退音源）</b></summary>
 
 消耗型生成按需软限制：每样可配谁能用（指定的人/所有人/关）、
 每人冷却、每日上限（按人或按群）。默认本地唱歌所有人可用、每人冷却 3 分钟，
@@ -107,6 +107,14 @@
 配置模板见
 [`examples/generation_settings.example.json`](examples/generation_settings.example.json)，
 完整口径见 [`core/generation-settings.md`](core/generation-settings.md)。
+
+音源同理：私聊 `/音源设置` 看默认音源与默认回退音源
+（出厂默认绮萱、回退 CHiAKi、回退挑选 30 秒），主人自然语言改
+（「默认音源改成 CHiAKi」「回退音源设为绮萱」），信任名单只能看。
+默认可设非商用（没点名唱的歌索取音频/工程自动回退），回退只能选
+可商用、设非商用拒绝不落盘。配置模板见
+[`examples/sing_config.example.json`](examples/sing_config.example.json)，
+口径见 [`core/music.md`](core/music.md)。
 
 </details>
 

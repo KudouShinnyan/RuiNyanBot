@@ -1,4 +1,5 @@
 {
+  "default_voice": "qixuan",
   "fallback_voice": "chiaki",
-  "fallback_pick_seconds": 60
+  "fallback_pick_seconds": 30
 }

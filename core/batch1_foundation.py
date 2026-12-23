@@ -666,9 +666,9 @@ def menu_main(ctx, catalog):
             ctx.get("is_owner") or ctx.get("rule_break")):
         # 夺舍只给主人本人 (2026-12-20): 指定的人版不露 /夺舍
         if ctx.get("from_owner") and (ctx.get("platform") or "qq") == "qq":
-            lines.append("专属功能：/怼人设置 /夺舍 /生成设置")
+            lines.append("专属功能：/怼人设置 /夺舍 /生成设置 /音源设置")
         else:
-            lines.append("专属功能：/怼人设置 /生成设置")
+            lines.append("专属功能：/怼人设置 /生成设置 /音源设置")
     lines.append(footer)
     return "\n".join(lines)
 

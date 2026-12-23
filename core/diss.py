@@ -170,6 +170,17 @@ def render_exclusive(owner=False):
     if owner:  # 夺舍只给主人本人, 信任名单版不露
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
     lines.append("/生成设置　唱歌/生视频/生图的限制开关")
+    try:
+        _core = os.path.join(BASE, "core")
+        if _core not in sys.path:
+            sys.path.insert(0, _core)
+        import local_sing
+        _vs = local_sing.voice_settings()
+        lines.append(f"/音源设置　默认音源 {_vs['default_name']} / "
+                     f"默认回退 {_vs['fallback_name']}"
+                     f"（挑选 {_vs['fallback_pick_seconds']} 秒）")
+    except Exception:
+        lines.append("/音源设置　默认音源/默认回退音源")
     lines += [
         "━━━━━━━━",
         "这些只对指定的人开放，群里不点名。",

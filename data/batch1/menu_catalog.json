@@ -1978,6 +1978,33 @@
   "subcategory": "处理工具"
  },
  {
+  "cmd": "音源设置",
+  "aliases": [
+   "音源"
+  ],
+  "ja": "音源設定",
+  "en": "voicebank-settings",
+  "tw": "音源設定",
+  "category": "创作",
+  "desc": "默认音源/默认回退音源设置（指定的人私聊，主人改）",
+  "desc_ja": "デフォルト音源/フォールバック音源の設定（指定の人のみ）",
+  "desc_en": "Default/fallback voicebank settings (designated people, DM)",
+  "desc_tw": "預設音源/預設回退音源設定（指定的人私聊，主人改）",
+  "example": "/音源设置",
+  "example_ja": "/音源設定",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "perm": "owner_or_trusted",
+  "subcategory": "处理工具"
+ },
+ {
   "cmd": "语音回",
   "aliases": [
    "语音回复"

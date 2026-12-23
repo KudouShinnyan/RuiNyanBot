@@ -88,24 +88,148 @@ VOICES = {
         "aliases": r"三色彩歌|彩歌|ayaka|あやか",
     },
 }
-DEFAULT_VOICE = "qixuan"  # 2026-12-23 选定绮萱为默认; CHiAKi/三色家可切换
+DEFAULT_VOICE = "qixuan"  # 出厂默认(可商用); 主人可在专属 /音源设置 改默认音源
+FALLBACK_VOICE = "chiaki"  # 出厂默认回退(可商用); 主人可在专属 /音源设置 改
+SING_CONFIG_PATH = os.environ.get("SING_CONFIG_PATH") or os.path.join(
+    DATA, "sing_config.json")
+
+
+def sing_config():
+    cfg = {}
+    try:
+        with open(SING_CONFIG_PATH, encoding="utf-8") as f:
+            cfg = json.load(f) or {}
+    except Exception:
+        cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    if os.environ.get("SING_DEFAULT_VOICE"):
+        cfg["default_voice"] = os.environ["SING_DEFAULT_VOICE"]
+    if os.environ.get("SING_FALLBACK_VOICE"):
+        cfg["fallback_voice"] = os.environ["SING_FALLBACK_VOICE"]
+    return cfg
+
+
+def save_sing_config(cfg):
+    os.makedirs(os.path.dirname(SING_CONFIG_PATH), exist_ok=True)
+    tmp = f"{SING_CONFIG_PATH}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, SING_CONFIG_PATH)
+    os.chmod(SING_CONFIG_PATH, 0o600)
+
+
+def normalize_voice(value):
+    """音源 key/显示名/别名 -> key; 认不出返回 None。"""
+    want = str(value or "").strip().lower()
+    if want in VOICES:
+        return want
+    for key, v in VOICES.items():
+        if want == v["name"].lower() or re.fullmatch(v["aliases"], want, re.I):
+            return key
+    return None
+
+
+def default_voice():
+    """当前默认音源: 配置 default_voice 优先, 无效/没设用出厂绮萱。
+    默认允许设非商用(主人拍板); 那样没点名唱的歌索取音频/工程会走回退。"""
+    return normalize_voice(sing_config().get("default_voice")) or DEFAULT_VOICE
+
+
+def commercial_voices():
+    return [k for k, v in VOICES.items() if v.get("commercial")]
+
+
+def resolve_fallback_voice(requested=None):
+    """回退音源解析: requested(索取时挑的) > 配置 > 出厂默认。
+    返回 (voice_key, invalid) invalid=填的那个不可用被纠正了。
+    校验可商用, 不合格改用第一个可商用音源(确定性, 不随机)。"""
+    cfg = sing_config()
+    raw = requested if requested is not None else cfg.get("fallback_voice")
+    if raw is None or str(raw).strip() == "":
+        return FALLBACK_VOICE, False
+    want = normalize_voice(raw)
+    if want and VOICES[want].get("commercial"):
+        return want, False
+    pool = commercial_voices()
+    return (pool[0] if pool else FALLBACK_VOICE), True
+
+
+def fallback_pick_seconds():
+    try:
+        n = int(os.environ.get("SING_FALLBACK_PICK_SECONDS")
+                or sing_config().get("fallback_pick_seconds", 30))
+    except Exception:
+        n = 30
+    return max(10, min(300, n))
+
+
+def voice_settings():
+    """专属 /音源设置 展示与校验共用口径。"""
+    cfg = sing_config()
+    default = default_voice()
+    fallback, fallback_invalid = resolve_fallback_voice()
+    return {
+        "default_voice": default,
+        "default_name": VOICES[default]["name"],
+        "default_commercial": bool(VOICES[default].get("commercial")),
+        "fallback_voice": fallback,
+        "fallback_name": VOICES[fallback]["name"],
+        "fallback_configured": cfg.get("fallback_voice"),
+        "fallback_invalid": fallback_invalid,
+        "fallback_pick_seconds": fallback_pick_seconds(),
+        "voices": [{"key": k, "name": v["name"],
+                    "commercial": bool(v.get("commercial"))}
+                   for k, v in VOICES.items()],
+        "commercial_voices": commercial_voices(),
+    }
+
+
+def update_voice_settings(default=None, fallback=None):
+    """主人改默认/回退音源。默认可非商用; 回退必须可商用, 不合格拒绝不落盘。"""
+    cfg = sing_config()
+    # 环境变量覆盖只供测试/部署, 落盘时不把覆盖值写回真实配置
+    for env_key, cfg_key in (("SING_DEFAULT_VOICE", "default_voice"),
+                             ("SING_FALLBACK_VOICE", "fallback_voice")):
+        if os.environ.get(env_key):
+            cfg.pop(cfg_key, None)
+    if default is not None:
+        key = normalize_voice(default)
+        if not key:
+            return {"ok": False, "error": "没认出这个默认音源。"}
+        cfg["default_voice"] = key
+    if fallback is not None:
+        key = normalize_voice(fallback)
+        if not key:
+            return {"ok": False, "error": "没认出这个回退音源。"}
+        if not VOICES[key].get("commercial"):
+            return {"ok": False,
+                    "error": f"{VOICES[key]['name']} 是非商用音源，不能当回退音源。"}
+        cfg["fallback_voice"] = key
+    cfg.setdefault("default_voice", default_voice())
+    cfg.setdefault("fallback_voice", resolve_fallback_voice()[0])
+    cfg["fallback_pick_seconds"] = fallback_pick_seconds()
+    save_sing_config(cfg)
+    return {"ok": True, "settings": voice_settings()}
 
 
 def parse_voice(arg):
-    """从参数里摘音源名, 返回 (voice_key, 剩余参数)。"""
+    """从参数里摘音源名, 返回 (voice_key, 剩余参数)。没点名走当前默认音源。"""
     arg = arg or ""
-    # 浅律已移除(非商用): 点名浅律直接用默认绮萱, 不报错
+    # 浅律已移除(非商用): 点名浅律直接用当前默认音源, 不报错
     m_old = re.search(r"(?:用|换)?\s*(?:浅律|淺律|asaritsu)\s*(?:音源|唱|版)?", arg, re.I)
     if m_old:
         rest = (arg[:m_old.start()] + " " + arg[m_old.end():]).strip(" ，,、")
-        return DEFAULT_VOICE, re.sub(r"\s+", " ", rest)
+        return default_voice(), re.sub(r"\s+", " ", rest)
     for key, v in VOICES.items():
         m = re.search(r"(?:用|换)?\s*(?:" + v["aliases"] + r")\s*(?:音源|唱|版)?",
                       arg, re.I)
         if m:
             rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
             return key, re.sub(r"\s+", " ", rest)
-    return DEFAULT_VOICE, arg
+    return default_voice(), arg
 
 
 # ---------------- 风格模板 ----------------
@@ -775,13 +899,16 @@ def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
 def render(job, notes=None):
     """渲染一首并存档, 返回 (mp3_path, meta)。job 含 id/title/lyrics/voice,
     可选 style(风格 key)/bpm/accompaniment(默认 False 纯干声)。"""
-    voice_key = job.get("voice") or DEFAULT_VOICE
-    if voice_key not in VOICES:  # 旧队列点名已移除音源(浅律) -> 默认绮萱
-        voice_key = DEFAULT_VOICE
+    voice_key = job.get("voice") or default_voice()
+    if voice_key not in VOICES:  # 旧队列点名已移除音源(浅律) -> 当前默认
+        voice_key = default_voice()
     voice = VOICES[voice_key]
-    if not os.path.isdir(voice["singer"]) and voice_key == DEFAULT_VOICE \
-            and os.path.isdir(VOICES["chiaki"]["singer"]):
-        voice_key, voice = "chiaki", VOICES["chiaki"]  # 默认音源未装时退 CHiAKi
+    if not os.path.isdir(voice["singer"]) and not job.get("voice_explicit"):
+        # 默认音源未装时退第一个已装可商用音源, 不让整首唱不成
+        for cand in commercial_voices() + list(VOICES):
+            if os.path.isdir(VOICES[cand]["singer"]):
+                voice_key, voice = cand, VOICES[cand]
+                break
     cli = os.path.join(ENGINE_DIR, "ou", "OpenUtau.Cli")
     if not os.path.exists(cli) or not os.path.isdir(voice["singer"]):
         raise RuntimeError("本地音源引擎不在位: 配 SINGING_ENGINE_DIR 或把引擎/音源放到 engines/singing-prototype/ (见 core/music.md)")
@@ -823,7 +950,10 @@ def render(job, notes=None):
     if target_lang not in ("zh", "ja", "en") or target_lang == lang:
         target_lang = None
     if target_lang and not (voice.get("phonemizers") or {}).get(target_lang):
-        voice_key = DEFAULT_VOICE
+        cands = [default_voice()] + commercial_voices() + list(VOICES)
+        voice_key = next((k for k in cands
+                          if (VOICES[k].get("phonemizers") or {}).get(target_lang)),
+                         default_voice())
         voice = VOICES[voice_key]
     # score.json 存原歌词+原语种 phonemizer; 映射版 score-<dst>.json
     # 由 export_mapped 生成并带目标语种 phonemizer
@@ -1057,56 +1187,15 @@ def render_reuse(job, src_meta):
 
 
 # ---------------- 非商用回退 (2026-12-23 主人定) ----------------
-# 默认音源可商用时索取直接发原文件、不回退; 只有非商用音源唱的旧歌
-# (浅律旧存档, 或以后默认换成非商用时没点名音源唱的)索取音频/工程
-# 才回退。显式点名的非商用音源保留原样标 credit, 不擅自换。
-# 回退音源可在 data/sing_config.json 指定 {"fallback_voice": "chiaki",
-# "fallback_pick_seconds": 60} (或环境变量 SING_FALLBACK_VOICE 覆盖);
-# 校验必须可商用: 填了非商用/不存在的, 自动改用第一个可商用音源并
-# 在提示里说明, 不随机。索取音频时给 fallback_pick_seconds 秒挑选
-# 可商用音源, 超时按配置走(sing.py 实现)。工程只改音源名不重渲;
-# 音频才重渲人声, 伴奏轨无音源问题直接复用。产物按音源分文件缓存。
-FALLBACK_VOICE = "chiaki"  # 配置没写时的默认回退
-SING_CONFIG_PATH = os.path.join(DATA, "sing_config.json")
-
-def sing_config():
-    cfg = {}
-    try:
-        with open(SING_CONFIG_PATH, encoding="utf-8") as f:
-            cfg = json.load(f) or {}
-    except Exception:
-        cfg = {}
-    if os.environ.get("SING_FALLBACK_VOICE"):
-        cfg["fallback_voice"] = os.environ["SING_FALLBACK_VOICE"]
-    return cfg
-
-def commercial_voices():
-    return [k for k, v in VOICES.items() if v.get("commercial")]
-
-def resolve_fallback_voice(requested=None):
-    """回退音源解析: requested(索取时挑的) > 配置 > 默认。
-    返回 (voice_key, invalid) invalid=填的那个不可用被纠正了。
-    校验可商用, 不合格改用第一个可商用音源(确定性, 不随机)。"""
-    cfg = sing_config()
-    want = (requested or cfg.get("fallback_voice") or FALLBACK_VOICE)
-    want = str(want).strip().lower()
-    # 配置里也允许写显示名/别名
-    if want not in VOICES:
-        for k, v in VOICES.items():
-            if re.fullmatch(v["aliases"], want, re.I) or want == v["name"].lower():
-                want = k; break
-    if want in VOICES and VOICES[want].get("commercial"):
-        return want, False
-    pool = commercial_voices()
-    return (pool[0] if pool else FALLBACK_VOICE), True
-
-def fallback_pick_seconds():
-    try:
-        n = int(os.environ.get("SING_FALLBACK_PICK_SECONDS")
-                or sing_config().get("fallback_pick_seconds", 60))
-    except Exception:
-        n = 60
-    return max(10, min(300, n))
+# 默认音源可商用时索取直接发原文件、不回退; 默认是非商用且没点名音源
+# 唱的歌(或浅律旧存档)索取音频/工程才回退。显式点名的非商用音源
+# 保留原样标 credit, 不擅自换。默认/回退音源在 data/sing_config.json
+# (专属 /音源设置 维护, 主人改、指定的人看; 示例
+# examples/sing_config.example.json): 回退校验必须可商用, 手填
+# 非商用/不存在的自动改用第一个可商用并提示, 不随机。索取音频时
+# 给 30 秒(fallback_pick_seconds)挑选可商用音源, 超时按配置走
+# (sing.py 实现)。工程只改音源名不重渲; 音频才重渲人声, 伴奏轨
+# 无音源问题直接复用。产物按音源分文件缓存。
 
 def needs_fallback(meta):
     meta = meta or {}
