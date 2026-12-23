@@ -674,6 +674,45 @@ REDEEM_GAME_NAMES = {"hanshuang": "寒霜", "wujin": "无尽",
                      "genshin": "原神", "starrail": "星铁"}
 
 
+
+AUTO_REDEEM_DONE_F = os.path.join(DATA, "auto_redeem_done.json")
+
+
+def _auto_redeem_done(game, code, mark=False):
+    """同码24h内只自动兑一轮: 手动码先兑了, 源后抓到不再重复回报;
+    老码复活间隔远超24h不受影响。"""
+    key = f"{game}|{normalize_code(code)}"
+    try:
+        done = json.load(open(AUTO_REDEEM_DONE_F))
+    except Exception:
+        done = {}
+    if mark:
+        done[key] = time.time()
+        done = {k: v for k, v in done.items()
+                if time.time() - float(v or 0) < 30 * 86400}
+        try:
+            tmp = AUTO_REDEEM_DONE_F + f".tmp{os.getpid()}"
+            with open(tmp, "w") as f:
+                json.dump(done, f)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, AUTO_REDEEM_DONE_F)
+        except Exception:
+            pass
+        return False
+    return time.time() - float(done.get(key) or 0) < 24 * 3600
+
+
+def _mention_of(e, dest):
+    """登记身份里存的 mention_id -> 该平台 @ 语法。只 @ 与去向同平台的
+    身份; 没存 mention_id 的旧登记不 @, 只报游戏昵称。"""
+    plat = {"discord": ("discord", "dc"), "qq": ("qq",)}.get(dest[0], ())
+    for ident in e.get("identities") or []:
+        if isinstance(ident, dict) and ident.get("mention_id") and \
+                str(ident.get("platform") or "") in plat:
+            return f"<@{ident['mention_id']}>"
+    return ""
+
+
 def auto_redeem(code, live, game="hanshuang"):
     """新码/复活码推送成功后，给对应游戏登记表里公开报ID的人自动兑换，
     结果按登记来源分组发回各自群/频道。无登记跳过；dry-run 只打印不兑。"""
@@ -689,9 +728,13 @@ def auto_redeem(code, live, game="hanshuang"):
     if not reg:
         print("[auto-redeem] 登记表为空，跳过")
         return
+    if _auto_redeem_done(game, code):
+        print(f"[auto-redeem] {code} 24h内已兑过一轮，跳过不重复回报")
+        return
     if not live:
         print(f"[dry-run auto-redeem] {code} 登记{len(reg)}人（不真兑）")
         return
+    _auto_redeem_done(game, code, mark=True)
     try:
         cmd = [sys.executable, os.path.join(BASE, "core", script),
                "redeem", "--code", code]
@@ -869,7 +912,8 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
             nick = str(e.get("game_nickname") or e.get("nickname")
                        or nick or "").strip()
         reg_dirty = reg_dirty or e.get("game_nickname") != before
-        items.append((dest, lang, note, nick, tail, status, detail))
+        items.append((dest, lang, note, nick, tail, status, detail,
+                      _mention_of(e, dest)))
     if live and reg_dirty:
         try:
             reg_f = os.path.join(DATA, REDEEM_REGISTRY[game][0])
@@ -881,7 +925,12 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
         except Exception:
             pass
     groups = {}
-    for dest, lang, note, nick, tail, status, detail in items:
+    mentions = {}
+    for dest, lang, note, nick, tail, status, detail, mention in items:
+        if mention:
+            mentions.setdefault((dest, lang), [])
+            if mention not in mentions[(dest, lang)]:
+                mentions[(dest, lang)].append(mention)
         who = f"{nick} ...{tail}" if nick else f"...{tail}"
         if lang == "ja":
             st = DC_STATUS_JA.get(status, status)
@@ -900,7 +949,10 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
     for (dest, lang), lines in groups.items():
         head = (f"🤖 ホワサバ自動交換 {code}：" if lang == "ja"
                 else f"🤖 {REDEEM_GAME_NAMES.get(game, game)}自动兑换 {code}：")
-        text = head + "\n" + "\n".join(lines)
+        # 同一来源合并一条, 开头 @ 全组登记者(Discord/QQ 均支持一条
+        # @多人; 没存 mention_id 的旧登记只在正文报昵称)
+        at = " ".join(mentions.get((dest, lang), []))
+        text = head + (f" {at}" if at else "") + "\n" + "\n".join(lines)
         if dest[0] == "discord":
             send_discord_channel(text, live, dest[1],
                                  f"dc-zatsudan-{dest[1][-4:]}")
@@ -1392,9 +1444,72 @@ def run_daily(live, state, cands_by_game=None, force=False):
                     entry["revive_count"] = entry.get("revive_count", 0) + 1
                 if game in REDEEM_REGISTRY:
                     auto_redeem(c["code"], live, game)
+    scan_manual_codes(state, live)
     check_expiry(state, live)
     if cands_by_game is None and live:
         save_state(state)
+
+
+
+MANUAL_CODE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]{5,20})(?![A-Za-z0-9])")
+MANUAL_GAME_WORDS = {"hanshuang": ("寒霜", "ホワサバ", "whiteout"),
+                     "wujin": ("无尽",),
+                     "genshin": ("原神",), "starrail": ("星铁", "星穹")}
+
+
+def extract_manual_codes(text, games):
+    """群友手动发的码 -> [(game, code)]。只认短消息或带兑换语境的
+    字母+数字混合串(纯数字是玩家ID不认); 群推多款游戏时必须带游戏
+    名才认, 不猜。"""
+    t = (text or "").strip()
+    if not t or len(t) > 200:
+        return []
+    ctx = any(k in t for k in ("兑换", "gift", "code", "コード", "交換"))
+    if len(t) > 60 and not ctx:
+        return []
+    games = [g for g in games if g in REDEEM_REGISTRY]
+    if not games:
+        return []
+    if len(games) > 1:
+        games = [g for g in games
+                 if any(w in t.lower() for w in MANUAL_GAME_WORDS[g])]
+        if len(games) != 1:
+            return []
+    out = []
+    for tok in MANUAL_CODE_RE.findall(t):
+        if not (any(c.isalpha() for c in tok)
+                and any(c.isdigit() for c in tok)):
+            continue
+        if tok.lower() in ("giftcode",):
+            continue
+        out.append((games[0], tok))
+    return out
+
+
+def scan_manual_codes(state, live):
+    """有人在批准群/频道手动发兑换码(源还没抓到): 不补发码公告,
+    直接给登记者尝试自动兑换, 结果合并回报。已知的码/24h内兑过的
+    跳过; 每码只试一轮(state 记 manual_redeem)。"""
+    migrate_state(state)
+    seen = state.setdefault("manual_redeem", {})
+    known = {normalize_code(v.get("code_raw") or k.split("|")[-1])
+             for k, v in state["pushed"].items()}
+    since = time.time() - 24 * 3600
+    for g in load_routing():
+        if g.get("no_push") or g.get("channel") not in ("qq", "discord"):
+            continue
+        for text in _chatlog_texts(g, since):
+            for game, code in extract_manual_codes(text, g.get("games", [])):
+                key = f"{game}|{normalize_code(code)}"
+                if normalize_code(code) in known or key in seen:
+                    continue
+                seen[key] = time.time()
+                print(f"[manual-code] {g.get('name','')} 手动码 {code}"
+                      f"({game}), 尝试自动兑换")
+                auto_redeem(code, live, game)
+    # 只留30天记录
+    state["manual_redeem"] = {k: v for k, v in seen.items()
+                               if time.time() - float(v or 0) < 30 * 86400}
 
 
 def check_expiry(state, live):

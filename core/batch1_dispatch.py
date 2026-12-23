@@ -1686,7 +1686,12 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
             return {"ok": True,
                     "text": f"{g['name']}自动兑换登记表刚才读不出来，没敢乱改，稍后再试，或在群里 @我 说一声。"}
         ident = {"platform": platform, "uid": str(ctx.get("uid") or ""),
-                 "raw_hash": _raw_hash(ctx)}
+                 "raw_hash": _raw_hash(ctx),
+                 # mention_id 供自动兑换合并回报时一条消息 @多人
+                 # (Discord 用户ID/QQ member_openid, 本地0600登记表)
+                 **({"mention_id": str(ctx["raw_id"])}
+                    if ctx.get("raw_id") and ctx.get("group_kind") != "c2c"
+                    else {})}
         exist = next((e for e in reg if isinstance(e, dict)
                       and str(e.get("player_id")) == player_id), None)
         dup = exist is not None
@@ -1698,7 +1703,12 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
                 exist["game_nickname"] = game_name
                 exist["game_name_at"] = time.time()
             idents = exist.get("identities") or []
-            if ident not in idents:
+            same = next((i for i in idents if isinstance(i, dict)
+                         and i.get("platform") == ident["platform"]
+                         and i.get("uid") == ident["uid"]), None)
+            if same is not None:
+                same.update(ident)
+            elif ident not in idents:
                 idents.append(ident)
             exist["identities"] = idents
         else:
