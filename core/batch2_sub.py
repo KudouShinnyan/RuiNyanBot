@@ -1845,7 +1845,10 @@ def cmd_rename_alias(ctx, arg):
                 f"{display_name(s)}（{s['target']}，"
                 f"{'备注名' if k == 'alias' else '仓库显示名'}）"
                 for s, k in seg)
-            return ok(f"「{name}」对上多个：{lst}。改备注用 "
+            kinds = {k for _, k in seg}
+            ask = ("你要改哪边？" if len(kinds) > 1
+                   else "你要改哪个？")
+            return ok(f"「{name}」对上多个：{lst}。{ask}改备注用 "
                       "/订阅 改名 <owner/repo> <新备注名>，改仓库显示名用 "
                       "/订阅 显示名 <owner/repo> <新显示名> 指定。")
         if seg:
