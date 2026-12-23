@@ -507,8 +507,16 @@ def render_menu_page(ctx, text):
                   lang, "回主菜单：/菜单　搜指令：/菜单 搜 <关键词>")
     W, pad = 1080, 44
     inner_x, inner_w = pad + 28, W - 2 * pad - 56
-    head_w = 330
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    # 命令列按页自适应(2026-12-24 锐锐截图: 固定330太宽, 说明离命令
+    # 太远): 宽度=本页最长命令实测宽+8, 说明紧贴; 超过440的超长
+    # 命令头不硬撑列宽, 该行改上下排(命令一行说明一行)不截断不重叠。
+    _head_font = _font(30, True)
+    _fitting = [probe.textlength(head, font=_head_font)
+                for kind, head, body in rows
+                if kind in ("entry", "reserved", "sub") and body
+                and probe.textlength(head, font=_head_font) <= 440]
+    head_w = int(max(_fitting)) + 8 if _fitting else 0
     # 先量高: 每行(指令列/说明列取高者) + 行距
     laid = []
     for kind, head, body in rows:
