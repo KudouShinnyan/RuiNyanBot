@@ -576,8 +576,12 @@ def render_midi_wav(midi_path, wav_path):
     sf = find_soundfont()
     if not sf:
         raise RuntimeError("音色库没找到")
-    fluid = shutil.which("fluidsynth") or os.path.join(ENGINE_DIR, "bin", "fluidsynth")
-    if not (shutil.which("fluidsynth") or os.path.exists(fluid)):
+    # 优先引擎目录持久版 bin/fluidsynth(wrapper+解压的 deb 库):
+    # apt 装在 /usr 的随 VM/容器更换消失, 曾致 /编曲 间歇
+    # "fluidsynth 没装"必然失败。系统版只作兜底。
+    persist = os.path.join(ENGINE_DIR, "bin", "fluidsynth")
+    fluid = persist if os.path.exists(persist) else shutil.which("fluidsynth")
+    if not fluid:
         raise RuntimeError("fluidsynth 没装")
     r = subprocess.run([fluid, "-ni", "-F", wav_path, "-r", "44100", "-g", "0.9",
                         sf, midi_path], capture_output=True, text=True, timeout=300)

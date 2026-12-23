@@ -55,8 +55,13 @@ data/
 | `TTS_CMD` / `TTS_VOICE` | 朗读 TTS 命令 / 声线 ID（私有配置填，不入仓） | `tts` / 空（服务默认声线；注意有些服务 default 是男声，别默认串男声） |
 | `QQ_DATA_DIR` | 数据目录 | `data/` |
 
-系统依赖：`ffmpeg`/`ffprobe`（转码混音）、`fluidsynth`（编曲渲染，
-也可放引擎 `bin/fluidsynth`）、Node（Suno 档与 .mjs 桥接时）。
+系统依赖：`ffmpeg`/`ffprobe`（转码混音）、`fluidsynth`（编曲渲染）、
+Node（Suno 档与 .mjs 桥接时）。fluidsynth 优先用引擎
+`bin/fluidsynth`（持久版）：apt 装在 `/usr` 的随 VM/容器更换消失、
+会让 /编曲 间歇必然失败；持久版做法是 `apt-get download fluidsynth
+libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
+`fluidsynth-persist/`，再写 `bin/fluidsynth` wrapper 设
+`LD_LIBRARY_PATH` 指向解压的库目录后 exec 真二进制。系统版只作兜底。
 
 ## 音源/音色库获取与授权
 
