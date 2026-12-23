@@ -300,10 +300,15 @@ def split_lyrics(lyrics):
         tokens = re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?|.", part)
         tokens = [t for t in tokens if t.strip() and
                   not re.fullmatch(r"[\s\-—~·…]+", t)]
-        # 日语拗音/长音并入前一音符(きょ/にゃ/ー 不能单独成音)
+        # 日语拗音/长音并入前一音符(きょ/にゃ/ー 不能单独成音);
+        # 促音っ/ッ浅律日语 phonemizer 不认(ja/cl, 并入前后音节
+        # 也报 Unrecognized), 转休止保节奏。
         merged = []
         for t in tokens:
-            if merged and re.fullmatch(r"[ゃゅょぁぃぅぇぉャュョァィゥェォー]", t):
+            if t in ("っ", "ッ"):
+                merged.append("R")
+            elif merged and merged[-1] != "R" and re.fullmatch(
+                    r"[ゃゅょぁぃぅぇぉャュョァィゥェォー]", t):
                 merged[-1] += t
             else:
                 merged.append(t)

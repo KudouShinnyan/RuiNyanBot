@@ -1020,6 +1020,23 @@ def deliver_fail(job, kind):
                 "zh-tw": "這首沒唱成，生成出錯了，稍後再試。",
                 "ja": "この曲は歌えなかった、生成でエラーみたい。後でまた試してね。",
                 "en": "That one didn't work out — generation error. Try later."}[job["lang"]]
+    # 失败提示去重: 连着重试失败时同群同文案 10 分钟只发一次。
+    def _fail_dedupe(state):
+        seen = state.setdefault("fail_notice", {})
+        key = f"{job['platform']}:{job['group_key']}:{text}"
+        now = time.time()
+        if now - float(seen.get(key) or 0) < 600:
+            return True
+        seen[key] = now
+        for k in [k for k, v in seen.items() if now - float(v or 0) > 3600]:
+            del seen[k]
+        return False
+    try:
+        if with_state(_fail_dedupe):
+            log(job["id"], "fail notice deduped")
+            return
+    except Exception:
+        pass
     if job["platform"] == "qq":
         if job["group_kind"] == "c2c":
             if job["is_owner"]:
