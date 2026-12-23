@@ -3239,22 +3239,13 @@ def main():
     if cmd in ROUTES:
         script, sub, prefix = ROUTES[cmd]
         _r = run(script, sub, ctx, (prefix + arg).strip() if prefix else arg)
-        # 订阅回复图片覆盖(2026-12-24): 列表/状态/可加/开关确认
-        # (含开叶萝莉式粘连) 显示模式=图片时同走图片只发图,
-        # 渲染失败 page_image_result 自动退文本。加源/删源/改备注
-        # 等含链接或需复制的结果仍文本。
+        # 订阅图片覆盖(2026-12-24锐锐定): 图片模式只管成页内容,
+        # 订阅列表/状态/可加走图片; 开关这类短确认直接文本不走图片。
         _sub_head = (arg or "").strip().split(None, 1)[0] if (arg or "").strip() else ""
-        _sub_view = _sub_head in (
-            "", "列表", "list", "一覧", "清單", "清单", "状态", "status",
-            "状態", "狀態", "可加", "addable", "追加可能", "可加源",
-            "タイプ", "types", "可加類型", "开", "关", "開", "關",
-            "开启", "关闭", "開啟", "關閉", "on", "off", "オン", "オフ")
-        _sub_glued = any(_sub_head.lower().startswith(_w)
-                         and len(_sub_head) > len(_w)
-                         for _w in ("开启", "開啟", "关闭", "關閉", "オン",
-                                    "オフ", "开", "開", "关", "關",
-                                    "on", "off"))
-        if cmd in ("订阅", "B站订阅", "GitHub订阅") and (_sub_view or _sub_glued):
+        if cmd in ("订阅", "B站订阅", "GitHub订阅") and _sub_head in (
+                "", "列表", "list", "一覧", "清單", "清单", "状态", "status",
+                "状態", "狀態", "可加", "addable", "追加可能", "可加源",
+                "タイプ", "types", "可加類型"):
             _r = page_image_result(ctx, _r)
         finish(_r, cmd, ctx, arg)
     r = existing_fast(cmd, ctx, arg)

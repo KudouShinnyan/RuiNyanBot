@@ -569,6 +569,9 @@ def render_menu_page(ctx, text):
     lang = ctx.get("menu_lang") or ctx.get("trigger_lang") or "zh"
     subtitle = {"ja": "メニュー · 画像表示", "en": "Menu · image",
                 "zh-tw": "菜單 · 圖片顯示"}.get(lang, "菜单 · 图片显示")
+    if title in ("订阅", "訂閱", "購読", "Subscription"):
+        subtitle = {"ja": "購読 · 画像表示", "en": "Subscription · image",
+                    "zh-tw": "訂閱 · 圖片顯示"}.get(lang, "订阅 · 图片显示")
     footer = {"ja": "トップへ：/メニュー　検索：/メニュー 探す <キーワード>",
               "en": "Main menu: /menu   Search: /menu search <keyword>",
               "zh-tw": "回主菜單：/菜單　搜指令：/菜單 搜 <關鍵字>"}.get(
