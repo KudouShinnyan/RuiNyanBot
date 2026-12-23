@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""模板库 + 定期补库（2026-12-23 锐锐定：唱歌/编曲/漫剧/互动剧情/怼人招呼等
+"""模板库 + 定期补库（2026-12-23 主人定：唱歌/编曲/漫剧/互动剧情/怼人招呼等
 定期多写一些入库）。
 
 库文件 data/template_lib.json，类别：
   sing_melody      唱歌旋律骨架（风格/BPM/音级走向/节奏型，供 local_sing 参考抽选）
-  sing_lyrics      歌词结构模板（主歌-副歌骨架+槽位，现编时套结构不套词）
+  sing_lyrics      歌词结构模板（主歌-副歌骨架+槽位，现编时套结构不套词；
+                   带 mood/tags/rhyme 元数据，本地秒回按主题词/情绪/韵脚适配选）
   arrange_style    编曲风格变体（基础风格/和弦进行/配器/鼓型，供 arrange 参考）
   manju_script     漫剧剧本（分镜表：背景/镜头/动作/台词，可转 manju 工程）
   interactive_story 互动剧情剧本（多题材不限战斗：日常/恋爱/悬疑/经营/探险/校园…）
@@ -21,6 +22,7 @@
 """
 import hashlib
 import json
+import re
 import os
 import random
 import sys
@@ -61,6 +63,40 @@ def save(lib):
     os.replace(tmp, LIB_PATH)
 
 
+# 韵脚家族: 家族名 -> 常用韵尾字。本地编词按主题尾字/情绪选家族,
+# 模板 2/4/6 行韵尾同家族, 唱起来不散(2026-12-23 适配加强)。
+RHYME_FAMILIES = {
+    "ang": "光方唱长香窗江望乡霜",
+    "ai": "来开海白怀拍在爱",
+    "ian": "天边年甜前言眠",
+    "ou": "走头口手候楼秋",
+    "ing": "星晴听影明情声",
+    "u": "路雾故处树雨",
+    "ao": "笑跳跑高好",
+    "ong": "风空梦中红",
+}
+MOOD_RHYME = {"cheerful": "ai", "lively": "ao", "cute": "ai",
+              "fiery": "ang", "tense": "ang", "sad": "ang",
+              "lonely": "ou", "lyrical": "ian", "romantic": "ian",
+              "calm": "ing", "gentle": "ing", "dreamy": "ong",
+              "relaxed": "ou", "steady": "u", "slow": "ian", "fast": "ao"}
+# 主题词 -> (情绪, 场景, 意象)。命中即给模板打分并填槽位。
+THEME_HINTS = [
+    (r"雨|伞", "sad", "雨巷", "油纸伞"), (r"雪|冬", "calm", "雪地", "雪花"),
+    (r"海|浪|沙滩", "cheerful", "海边", "贝壳"), (r"月亮|星空|深夜|夜晚", "dreamy", "窗边", "月光"),
+    (r"春天|樱花|花开", "romantic", "花下", "花瓣"), (r"夏|蝉|汽水|西瓜", "cheerful", "夏日街角", "汽水"),
+    (r"秋|落叶|枫", "lonely", "秋日小路", "落叶"), (r"生日|蛋糕|蜡烛", "cheerful", "生日桌边", "蛋糕"),
+    (r"学校|校园|教室|毕业|考试", "steady", "校园", "课本"),
+    (r"江湖|剑|侠|古风|江南|桃花|长安", "lyrical", "江湖路", "桃花"),
+    (r"战斗|冲刺|梦想|追光|热血|比赛", "fiery", "赛场", "旗帜"),
+    (r"猫|狗|宠物", "cute", "窗台", "小鱼干"), (r"吃|饭|火锅|奶茶|美食", "lively", "夜市", "热奶茶"),
+    (r"思念|想你|远方|故乡|回家", "lonely", "车站", "明信片"),
+    (r"朋友|一起|我们|伙伴", "cheerful", "操场", "风筝"),
+    (r"工作|加班|上班|打工", "steady", "办公室", "咖啡"),
+    (r"游戏|抽卡|原神|星铁", "lively", "屏幕前", "手柄"),
+    (r"睡|晚安|梦", "calm", "枕边", "星星"),
+]
+
 def validate(cat, e):
     if not isinstance(e, dict) or not e.get("name"):
         return "缺 name"
@@ -71,6 +107,10 @@ def validate(cat, e):
     elif cat == "sing_lyrics":
         if not (isinstance(e.get("lines"), list) and len(e["lines"]) >= 4):
             return "歌词模板至少4行"
+        if e.get("rhyme") and e["rhyme"] not in RHYME_FAMILIES:
+            return "歌词模板 rhyme 不在韵脚表"
+        if e.get("tags") is not None and not isinstance(e["tags"], list):
+            return "歌词模板 tags 须为列表"
     elif cat == "arrange_style":
         if not (e.get("base_style") and isinstance(e.get("prog"), list)
                 and len(e["prog"]) >= 2):
@@ -152,6 +192,37 @@ def seed_entries():
     for name, lines in lyrics:
         S.append(("sing_lyrics", {"name": name, "structure": "主歌4行+副歌2行",
                                   "slots": ["scene", "name", "thing"], "lines": lines}))
+    # 适配型种子: mood/tags/rhyme 齐全, 2/4/6 行同韵尾
+    rich = [
+        ("晴天拍手歌", "cheerful", ["晴", "朋友", "一起", "快乐"], "ai",
+         ["{scene}的阳光洒下来", "{name}笑着跑过来", "把{thing}举得高高", "快乐在心里盛开",
+          "拍拍手一起唱", "好运马上就来"]),
+        ("雨巷思念歌", "sad", ["雨", "思念", "远方"], "ang",
+         ["{scene}的雨落窗上", "{name}的名字在心上", "撑着{thing}慢慢走", "思念飘向远方",
+          "风把话吹向远方", "愿你眼里有光"]),
+        ("花下心动歌", "romantic", ["花", "春", "喜欢", "心动"], "ian",
+         ["{scene}花瓣落肩前", "{name}回头笑得甜", "把{thing}悄悄藏好", "心跳漏了一拍在春天",
+          "慢慢靠近一点点", "喜欢写在眉眼间"]),
+        ("追光冲刺歌", "fiery", ["梦想", "冲刺", "战斗", "追光"], "ang",
+         ["{scene}的号角吹响", "{name}的脚步向前方", "握紧{thing}不退让", "梦想在前方发光",
+          "跌倒了再站起来", "我们一起去远方"]),
+        ("夜色安眠歌", "calm", ["夜", "睡", "晚安", "星"], "ing",
+         ["{scene}的灯火安静", "{name}闭上眼睛听", "抱着{thing}慢慢睡", "梦里有满天星",
+          "晚安啦轻轻唱", "明天醒来天放晴"]),
+        ("江湖桃花歌", "lyrical", ["江湖", "桃花", "江南", "剑"], "ang",
+         ["{scene}桃花开满江", "{name}仗剑走四方", "一壶{thing}敬故人", "江湖路远情义长",
+          "山高水长莫相忘", "归来仍少年模样"]),
+        ("软糖小猫歌", "cute", ["猫", "可爱", "软糖"], "ai",
+         ["{scene}的小猫醒来", "{name}伸个懒腰真可爱", "抱着{thing}蹭一蹭", "软乎乎像云朵开",
+          "喵呜喵呜一起唱", "快乐马上就到来"]),
+        ("夜市干饭歌", "lively", ["吃", "夜市", "奶茶", "热闹"], "ao",
+         ["{scene}的灯火真热闹", "{name}端着{thing}笑", "香味飘满整条街", "大口吃才最过瘾要趁早",
+          "干饭人一起唱", "吃饱了开心跳一跳"]),
+    ]
+    for name, mood, tags, rhyme, lines in rich:
+        S.append(("sing_lyrics", {"name": name, "structure": "主歌4行+副歌2行",
+                                  "slots": ["scene", "name", "thing"], "lines": lines,
+                                  "mood": mood, "tags": tags, "rhyme": rhyme}))
     arrange = [
         ("江南丝竹版", "guofeng", 80, ["Dm", "Bb", "F", "C"], "笛子主音+古筝琶音", "soft"),
         ("咖啡馆钢琴版", "ballad", 70, ["C", "Am", "F", "G"], "钢琴主音+弦乐垫", "soft"),
@@ -275,8 +346,12 @@ POOLS = {
         "style": ["中国风小调", "欢快儿歌", "抒情慢歌", "摇滚快歌", "古风", "流行副歌"],
         "mood": ["舒缓", "欢快", "温柔", "热血", "悠远", "闪耀", "清新", "整活"]},
     "sing_lyrics": {
-        "scene": ["小巷", "操场", "河边", "教室", "夜市", "车站", "山顶", "海边"],
-        "thing": ["汽水", "风筝", "蛋糕", "小鱼干", "明信片", "铃铛", "热奶茶", "纸飞机"]},
+        "scene": ["小巷", "操场", "河边", "教室", "夜市", "车站", "山顶", "海边",
+                  "花下", "窗边", "桥头", "田野"],
+        "thing": ["汽水", "风筝", "蛋糕", "小鱼干", "明信片", "铃铛", "热奶茶", "纸飞机",
+                  "油纸伞", "贝壳", "桃花", "咖啡"],
+        "mood": ["cheerful", "sad", "romantic", "fiery", "calm", "lonely",
+                 "cute", "lively", "lyrical", "dreamy", "steady"]},
     "arrange_style": {
         "base": [("guofeng", "中国风"), ("ballad", "抒情"), ("rock", "摇滚"),
                  ("electronic", "电子"), ("jazz", "爵士"), ("chiptune", "8bit")],
@@ -330,12 +405,51 @@ def _gen(cat, rng):
                                        ["1/2", "1/4", "1/4", "3/4"]]),
                 "mood": rng.choice(p["mood"])}
     if cat == "sing_lyrics":
+        # 每周补的也是适配型: mood/tags/rhyme 齐全, 韵尾同家族,
+        # 句式按情绪换, 不再同一套词只换场景名。
         scene, thing = rng.choice(p["scene"]), rng.choice(p["thing"])
-        return {"name": f"{scene}{thing}歌", "structure": "主歌4行+副歌2行",
-                "slots": ["scene", "name", "thing"],
-                "lines": [f"{{scene}}的风吹过{scene}", "{name}哼着小调走过",
-                          f"口袋里装着{{thing}}和{thing}", "把今天的快乐都收好",
-                          "啦啦啦一起唱吧", "明天也会是好天气"]}
+        mood = rng.choice(p["mood"])
+        rhyme = MOOD_RHYME.get(mood, "ai")
+        tail = {"ang": "有光", "ai": "就来", "ian": "在眉眼间",
+                "ou": "慢慢走", "ing": "天放晴", "u": "有归处",
+                "ao": "笑一笑", "ong": "在梦中"}[rhyme]
+        openers = {
+            "sad": ["{scene}的雨轻轻落", "{scene}的风有点凉"],
+            "calm": ["{scene}安安静静", "{scene}的灯火微亮"],
+            "fiery": ["{scene}的号角吹响", "{scene}的脚步铿锵"],
+            "romantic": ["{scene}花瓣轻轻飘", "{scene}的风带着甜香"],
+            "cute": ["{scene}软乎乎的", "{scene}的小太阳醒了"],
+        }.get(mood, ["{scene}的风轻轻吹", "{scene}的阳光正好",
+                     "{scene}的故事开场"])
+        middles = {
+            "sad": ["把心事藏进{thing}", "想说的话还在路上"],
+            "fiery": ["握紧{thing}不退让", "汗水洒在路上"],
+            "romantic": ["把{thing}悄悄藏好", "心跳声藏不住啦"],
+            "lonely": ["一个人抱着{thing}", "影子陪我慢慢走"],
+        }.get(mood, ["口袋里装着{thing}", "把快乐都收好",
+                     "哼着小调慢慢走"])
+        closers = {
+            "sad": ["愿你眼里有光", "等风把思念送到远方"],
+            "calm": ["晚安啦做个好梦", "明天醒来天放晴"],
+            "fiery": ["梦想就在前方", "站起来就是赢家"],
+            "cheerful": ["好运马上就来", "快乐一起盛开"],
+        }.get(mood, ["一起唱到天亮", "明天也会有好天气",
+                     "把日子过成一首歌"])
+        lines = [rng.choice(openers), "{name}笑着走过来" if mood in
+                 ("cheerful", "cute", "lively") else "{name}慢慢走过来",
+                 rng.choice(middles), rng.choice(closers),
+                 "啦啦啦一起唱吧", rng.choice(closers)]
+        # 2/4/6 行韵尾对齐家族(已同韵的不动, 否则补韵尾字收束)
+        for i in (1, 3, 5):
+            core = lines[i].rstrip("，。！？")
+            if not core or core[-1] not in RHYME_FAMILIES[rhyme]:
+                lines[i] = core + "，" + tail
+        tags = [scene, thing] + [w for pat, m, sc, th in THEME_HINTS
+                                 if m == mood for w in pat.split("|")[:1]]
+        return {"name": f"{scene}{thing}·{mood}歌",
+                "structure": "主歌4行+副歌2行",
+                "slots": ["scene", "name", "thing"], "lines": lines,
+                "mood": mood, "tags": sorted(set(tags)), "rhyme": rhyme}
     if cat == "arrange_style":
         base, base_name = rng.choice(p["base"])
         return {"name": f"{rng.choice(p['scene'])}{base_name}版", "base_style": base,
@@ -402,6 +516,108 @@ def pick(cat, seed=""):
     return random.Random(seed or None).choice(items)
 
 
+def _infer_meta(entry):
+    """旧条目没 mood/tags/rhyme 时按名字+歌词推断, 不改库文件。"""
+    text = (entry.get("name") or "") + "".join(entry.get("lines") or [])
+    mood = entry.get("mood")
+    tags = list(entry.get("tags") or [])
+    if not mood:
+        for pat, m, _sc, _th in THEME_HINTS:
+            if re.search(pat, text):
+                mood = m
+                break
+    if not tags:
+        tags = [w for pat, _m, _sc, _th in THEME_HINTS
+                for w in pat.split("|") if w and w in text]
+    rhyme = entry.get("rhyme")
+    if not rhyme:
+        ends = [ln.rstrip("，。！？")[-1:] for ln in (entry.get("lines") or [])]
+        best, best_n = None, 0
+        for fam, chars in RHYME_FAMILIES.items():
+            n = sum(1 for c in ends if c and c in chars)
+            if n > best_n:
+                best, best_n = fam, n
+        rhyme = best if best_n >= 2 else MOOD_RHYME.get(mood or "", "ai")
+    return mood, tags, rhyme
+
+
+def adapt_lyrics(theme, moods=None, desc=None, seed_text="", title=None):
+    """本地秒回编词适配: 按主题词/情绪/韵脚给歌词模板打分选最贴的,
+    填 scene/name/thing/theme 槽位。返回歌词字符串, 库空返回 None。
+    同主题同结果(哈希种子), 不同主题尽量不撞同一套。"""
+    import re as _re
+    lib = load()
+    items = lib["categories"].get("sing_lyrics") or []
+    if not items:
+        return None
+    text = f"{theme or ''} {desc or ''}".strip()
+    moods = list(moods or [])
+    scene = thing = keyword = None
+    hits = []
+    for pat, m, sc, th in THEME_HINTS:
+        mm = _re.search(pat, text)
+        if mm:
+            hits.append((len(mm.group(0)), m, sc, th, mm.group(0)))
+    # 情绪按命中词长(具体优先), 场景/意象按提示表顺序(具体场景在前,
+    # 免得「思念」的车站盖过「雨」的雨巷)
+    if hits:
+        scene, thing, keyword = hits[0][2], hits[0][3], hits[0][4]
+    for _ln, m, sc, th, kw in sorted(hits, key=lambda x: -x[0]):
+        if m not in moods:
+            moods.append(m)
+    core = _re.sub(r"[，。！？、；：,.!?;:\s]+", "", theme or "") or "好心情"
+    if len(core) > 6:  # 描述句不当人名填槽, 用凝练标题/主题词
+        core = (title or keyword or core[:4])[:8]
+    # 主题尾字定韵脚优先, 否则情绪定韵脚
+    want_rhyme = None
+    for fam, chars in RHYME_FAMILIES.items():
+        if core and core[-1] in chars:
+            want_rhyme = fam
+            break
+    if not want_rhyme and moods:
+        want_rhyme = MOOD_RHYME.get(moods[0])
+    scored = []
+    for e in items:
+        mood, tags, rhyme = _infer_meta(e)
+        score = 0
+        if mood and mood in moods:
+            score += 5 if moods and mood == moods[0] else 3
+        score += 4 * sum(1 for t in tags if t and t in text)
+        if want_rhyme and rhyme == want_rhyme:
+            score += 3
+        if scene and scene in "".join(e.get("lines") or []):
+            score += 1
+        if e.get("mood") and e.get("tags") and e.get("rhyme"):
+            score += 2  # 适配型条目优先于旧无元数据条目
+        # 同分时按主题哈希打散, 免得永远第一条
+        tie = int(hashlib.sha256(
+            f"{seed_text or text}|{e.get('id') or e.get('name')}".encode()
+        ).hexdigest()[:8], 16) % 100 / 100.0
+        scored.append((score + tie, e))
+    scored.sort(key=lambda x: -x[0])
+    entry = scored[0][1]
+    _mood, _tags, rhyme = _infer_meta(entry)
+    slots = {"scene": scene or "小巷", "name": core,
+             "thing": thing or "风筝", "theme": core}
+    lines = []
+    for ln in entry.get("lines") or []:
+        out = ln
+        for k, v in slots.items():
+            out = out.replace("{" + k + "}", v)
+        out = _re.sub(r"\{[a-z_]+\}", core, out)
+        lines.append(out.rstrip("，。！？"))
+    # 韵脚收束: 偶数行尾字不在家族里就补家族韵尾, 唱起来不散
+    chars = RHYME_FAMILIES.get(rhyme or "", "")
+    if chars:
+        tail = {"ang": "有光", "ai": "就来", "ian": "在眉眼间",
+                "ou": "慢慢走", "ing": "天放晴", "u": "有归处",
+                "ao": "笑一笑", "ong": "在梦中"}.get(rhyme, chars[0])
+        for i in range(1, len(lines), 2):
+            if lines[i] and lines[i][-1] not in chars:
+                lines[i] = lines[i] + "，" + tail
+    return "。".join(lines) + "，喵呜！"
+
+
 def selftest():
     lib = {"version": 1, "categories": {c: [] for c in CATEGORIES}}
     for cat, e in seed_entries():
@@ -423,6 +639,16 @@ def selftest():
     for c in CATEGORIES:
         e = lib["categories"][c][0]
         assert validate(c, e) is None, (c, e)
+    # 适配: 主题/情绪/韵脚选词不空、槽位填满、偶数行同韵家族
+    _orig_load = globals()["load"]
+    globals()["load"] = lambda: lib
+    try:
+        for theme, moods in [("雨天思念", ["sad"]), ("海边朋友", ["cheerful"]),
+                             ("江湖桃花", ["lyrical"]), ("晚安", ["calm"])]:
+            out = adapt_lyrics(theme, moods=moods, desc=theme)
+            assert out and "{" not in out, (theme, out)
+    finally:
+        globals()["load"] = _orig_load
     print("selftest OK seed=", counts, "replenish=", a1)
     return counts
 

@@ -384,6 +384,8 @@ def multilingual_hint(ctx, lang):
 
 
 def entry_visible(entry, ctx, include_reserved=False):
+    if entry.get("hidden"):
+        return False  # 隐藏指令: 能触发/转发, 不进菜单与搜索(与音乐菜单重复的唱歌编曲)
     # 权限条目: 只对 owner/rule_break 信任名单展示, 搜索也不露(唱歌2026-12-22已对所有人开放)
     if entry.get("perm") == "owner_or_trusted" and not (
             ctx.get("is_owner") or ctx.get("rule_break")):

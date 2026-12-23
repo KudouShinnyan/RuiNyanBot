@@ -599,12 +599,19 @@ def parse_arg(arg, strip_style=True):
         return m.group(1).strip(), "", style, gender  # 不截断: 长歌词照唱(Suno提交时再截)
     return None, arg.strip(" ，,、"), style, gender
 
-def make_lyrics(theme, lang, desc=None, title=None):
+def make_lyrics(theme, lang, desc=None, title=None, moods=None):
     """主题现编歌词: 主歌+副歌完整一段(约20-40秒), 不再四句打发。
     desc=描述原文(描述句时按画面写进歌词, 标题另行凝练)。"""
     t = theme.strip()
     if desc and len(desc.strip()) >= 7 and lang == "zh" \
             and not re.search(r"生日|birthday", desc, re.I):
+        try:
+            import template_lib as _tl
+            out = _tl.adapt_lyrics(t, moods=moods, desc=desc, title=title)
+            if out:
+                return out
+        except Exception:
+            pass
         d = desc.strip().rstrip("，。！？")
         name = (title or t).strip()
         return (f"{d}，风把心事吹远。{name}在心里，慢慢亮起来。"
@@ -621,6 +628,15 @@ def make_lyrics(theme, lang, desc=None, title=None):
     if lang == "en":
         return (f"Singing about {t}, la la la today. RuiMiao sings for you, smile and sway. "
                 f"Clap your hands and sing along, {t} in my song, all day long!")
+    # 本地秒回编词适配(2026-12-23): 按主题词/情绪/韵脚从模板库选最贴的
+    # 填槽, 每周补库的新模板自动参与; 库缺失才退回下面固定四套。
+    try:
+        import template_lib as _tl
+        out = _tl.adapt_lyrics(t, moods=moods, desc=desc, title=title)
+        if out:
+            return out
+    except Exception:
+        pass
     templates = [
         ("{t}呀{t}，今天真热闹。锐喵唱一首，烦恼都跑掉。"
          "风儿轻轻吹，云儿慢慢飘。跟着节奏摇，好运跟你走，喵呜喵呜！"),
@@ -865,8 +881,9 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     if not lyrics:
         lyrics = make_lyrics(theme, lang,
                              desc=desc if info and not info["explicit"]
-                             else None,
-                             title=info["title"] if info else None)
+                             else desc,
+                             title=info["title"] if info else None,
+                             moods=moods)
     # 生成设置门禁: 唱歌所有人/冷却3分钟(配置), 指定的人不受限,
     # internal=锐喵主动唱(怼人)不受拦。
     gate_res = None

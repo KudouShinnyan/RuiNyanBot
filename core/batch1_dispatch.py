@@ -2344,7 +2344,7 @@ def main():
             ("听音", "聽音", "音频", "音頻")):
         emit(run("light_tools.py", "songguess", ctx, arg, timeout=60))
     if cmd == "唱歌编曲":
-        # /唱歌编曲 子菜单(2026-12-22主人定): 无参发子菜单+追问,
+        # /唱歌编曲(2026-12-23撤重复子菜单): 无参直达音乐菜单,
         # 带参转发唱歌/编曲; 跨语种映射带明确参数(日语音源/中文音源)
         # 本地解析 target_lang, 不走 needs_ai (纯本地模式也能用)。
         _sm_lang = _prompt_lang()
@@ -2353,36 +2353,12 @@ def main():
         _sm_arg = (arg or "").strip()
         if not _sm_arg or _sm_arg.lower() in (
                 "帮助", "說明", "说明", "help", "ヘルプ", "菜单", "選單"):
-            # 子菜单精简(2026-12-23): 只留入口+关键参数, 细节在 /菜单 创作 音乐
-            _sm_texts = {
-                "zh": ("🎤🎹 唱歌编曲（直接回我就行，10分钟内有效）\n"
-                       "· 唱歌：回主题/歌名/「歌词:xxx」，可带风格（中国风/儿歌/抒情/摇滚/古风/流行）\n"
-                       "· 编曲：回「编曲 电子 夜店」，纯音乐可选风格/主音色\n"
-                       "· 带伴奏/换音源：「带伴奏 古风 江南」「CHiAKi 生日快乐」，不写默认纯干声绮萱\n"
-                       "· 拿文件：唱完回「工程」/「MIDI」/「音频」（带伴奏问干声/伴奏/混音）\n"
-                       "斜杠是模板填词出得快；直接 @我喊唱歌/编曲，我就自由发挥更对梗"),
-                "zh-tw": ("🎤🎹 唱歌編曲（直接回我就行，10分鐘內有效）\n"
-                          "· 唱歌：回主題/歌名/「歌詞:xxx」，可帶風格\n"
-                          "· 編曲：回「編曲 電子 夜店」，純音樂可選風格/主音色\n"
-                          "· 帶伴奏/換音源：「帶伴奏 古風 江南」「CHiAKi 生日快樂」，不寫預設純乾聲綺萱\n"
-                          "· 拿檔案：唱完回「工程」/「MIDI」/「音頻」（帶伴奏問乾聲/伴奏/混音）\n"
-                          "斜線是模板填詞出得快；直接 @我喊唱歌/編曲，我就自由發揮"),
-                "ja": ("🎤🎹 歌と編曲（そのまま返信してね、10分以内有効）\n"
-                       "· 歌う：テーマ/曲名/「歌詞:〜」、スタイル指定可\n"
-                       "· 編曲：「編曲 エレクトロ クラブ」、インストのスタイル/音色指定可\n"
-                       "· 伴奏/音源：「伴奏付き 古風」「CHiAKi 誕生日」、書かなければアカペラで绮萱Qixuan\n"
-                       "· ファイル：歌ったあと「工程」/「MIDI」/「音声ファイル」\n"
-                       "スラッシュはテンプレートで速い；@で頼むとネタ/文脈に寄せて自由にやるよ"),
-                "en": ("🎤🎹 Sing & Arrange (just reply, valid 10 min)\n"
-                       "· Sing: a theme / song title / \"lyrics:xxx\", style optional\n"
-                       "· Arrange: \"arrange electronic club\" — instrumental, style/lead optional\n"
-                       "· Accompaniment/voice: \"with accompaniment gufeng\", \"CHiAKi birthday\" (default a cappella Qixuan)\n"
-                       "· Files: after singing reply \"project\" / \"midi\" / \"audio\"\n"
-                       "Slash commands are fast templates; @ me and I improvise around context"),
-            }
-            emit({"ok": True,
-                  "text": _sm_texts.get(_sm_lang, _sm_texts["zh"]),
-                  "prompt_cmd": "唱歌编曲"})
+            # 撤重复子菜单(2026-12-23): 无参直接给音乐菜单(与 /音乐 同页),
+            # 不再自维护一份唱歌/编曲说明; 带参转发逻辑不变。
+            _mctx = dict(ctx)
+            if _sm_lang in ("ja", "en", "zh-tw"):
+                _mctx["menu_lang"] = _sm_lang
+            emit(run("batch1_foundation.py", "menu", _mctx, "创作 音乐"))
         _m = re.match(r"^(?:唱歌|唱首歌|点歌|歌う|sing)\s*[:：]?\s*(.*)$",
                       _sm_arg, re.I | re.S)
         if _m:

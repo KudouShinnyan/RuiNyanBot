@@ -1882,10 +1882,10 @@
   "tw": "唱歌編曲",
   "icon": "🎤",
   "category": "创作",
-  "desc": "唱歌/编曲子菜单（无参看玩法，带参直接转发唱歌或编曲）",
-  "desc_ja": "歌と編曲サブメニュー（引数なしで案内、引数付きはそのまま実行）",
-  "desc_en": "Sing & arrange submenu (no args for guide, args forwarded)",
-  "desc_tw": "唱歌編曲子選單（無參看唱歌/編曲/帶伴奏/換音源/風格/工程匯出/跨語種映射，帶參直接轉發）",
+  "desc": "隐藏转发指令（无参直达音乐菜单，带参转发唱歌或编曲；菜单里看 /音乐）",
+  "desc_ja": "隠し転送コマンド（引数なしで音楽メニュー、引数付きは歌う/編曲へ転送）",
+  "desc_en": "Hidden forwarding command (no args opens Music menu, args forwarded to sing/arrange)",
+  "desc_tw": "隱藏轉發指令（無參直達音樂菜單，帶參轉發唱歌或編曲）",
   "example": "/唱歌编曲",
   "example_ja": "/歌と編曲",
   "groups": [
@@ -1897,7 +1897,8 @@
    "dc"
   ],
   "reserved": false,
-  "subcategory": "音乐"
+  "subcategory": "音乐",
+  "hidden": true
  },
  {
   "cmd": "生图",

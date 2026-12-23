@@ -696,6 +696,228 @@
     "id": "a587f5637e7e9002",
     "source": "weekly-2026-W51",
     "added": "2026-12-23"
+   },
+   {
+    "name": "晴天拍手歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的阳光洒下来",
+     "{name}笑着跑过来",
+     "把{thing}举得高高",
+     "快乐在心里盛开",
+     "拍拍手一起唱",
+     "好运马上就来"
+    ],
+    "mood": "cheerful",
+    "tags": [
+     "晴",
+     "朋友",
+     "一起",
+     "快乐"
+    ],
+    "rhyme": "ai",
+    "id": "9fcf04a458c4b801",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "雨巷思念歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的雨落窗上",
+     "{name}的名字在心上",
+     "撑着{thing}慢慢走",
+     "思念飘向远方",
+     "风把话吹向远方",
+     "愿你眼里有光"
+    ],
+    "mood": "sad",
+    "tags": [
+     "雨",
+     "思念",
+     "远方"
+    ],
+    "rhyme": "ang",
+    "id": "a88b6207a97e4381",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "花下心动歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}花瓣落肩前",
+     "{name}回头笑得甜",
+     "把{thing}悄悄藏好",
+     "心跳漏了一拍在春天",
+     "慢慢靠近一点点",
+     "喜欢写在眉眼间"
+    ],
+    "mood": "romantic",
+    "tags": [
+     "花",
+     "春",
+     "喜欢",
+     "心动"
+    ],
+    "rhyme": "ian",
+    "id": "d1ef714419818452",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "追光冲刺歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的号角吹响",
+     "{name}的脚步向前方",
+     "握紧{thing}不退让",
+     "梦想在前方发光",
+     "跌倒了再站起来",
+     "我们一起去远方"
+    ],
+    "mood": "fiery",
+    "tags": [
+     "梦想",
+     "冲刺",
+     "战斗",
+     "追光"
+    ],
+    "rhyme": "ang",
+    "id": "909a87c18e93dfd8",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "夜色安眠歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的灯火安静",
+     "{name}闭上眼睛听",
+     "抱着{thing}慢慢睡",
+     "梦里有满天星",
+     "晚安啦轻轻唱",
+     "明天醒来天放晴"
+    ],
+    "mood": "calm",
+    "tags": [
+     "夜",
+     "睡",
+     "晚安",
+     "星"
+    ],
+    "rhyme": "ing",
+    "id": "f4f3ba95e7452eba",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "江湖桃花歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}桃花开满江",
+     "{name}仗剑走四方",
+     "一壶{thing}敬故人",
+     "江湖路远情义长",
+     "山高水长莫相忘",
+     "归来仍少年模样"
+    ],
+    "mood": "lyrical",
+    "tags": [
+     "江湖",
+     "桃花",
+     "江南",
+     "剑"
+    ],
+    "rhyme": "ang",
+    "id": "fdf193b7c1dfc0ba",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "软糖小猫歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的小猫醒来",
+     "{name}伸个懒腰真可爱",
+     "抱着{thing}蹭一蹭",
+     "软乎乎像云朵开",
+     "喵呜喵呜一起唱",
+     "快乐马上就到来"
+    ],
+    "mood": "cute",
+    "tags": [
+     "猫",
+     "可爱",
+     "软糖"
+    ],
+    "rhyme": "ai",
+    "id": "182e855809dcf4bd",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "夜市干饭歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的灯火真热闹",
+     "{name}端着{thing}笑",
+     "香味飘满整条街",
+     "大口吃才最过瘾要趁早",
+     "干饭人一起唱",
+     "吃饱了开心跳一跳"
+    ],
+    "mood": "lively",
+    "tags": [
+     "吃",
+     "夜市",
+     "奶茶",
+     "热闹"
+    ],
+    "rhyme": "ao",
+    "id": "61199a39a128c048",
+    "source": "seed",
+    "added": "2026-12-23"
    }
   ],
   "arrange_style": [
