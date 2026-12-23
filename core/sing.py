@@ -56,7 +56,7 @@ TEXTS = {
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
-                  "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}\n"
+                  "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
                   "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI，要音频文件发 /唱歌 音频（带伴奏的会问你要干声/伴奏/混音）\n"
                   "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
@@ -81,7 +81,7 @@ TEXTS = {
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
-                  "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}\n"
+                  "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
                   "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI，要音頻檔案發 /唱歌 音頻（帶伴奏的會問你要乾聲/伴奏/混音）\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
@@ -106,7 +106,7 @@ TEXTS = {
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
-                  "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}\n"
+                  "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
                   "プロジェクトは /歌う 工程、MIDIは /歌う MIDI、音声ファイルは /歌う 音声ファイル（伴奏付きはボーカル/伴奏/ミックスを聞くよ）\n"
                   "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
@@ -131,7 +131,7 @@ TEXTS = {
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
-                  "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice}\n"
+                  "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
                   "Project file: /sing project, MIDI: /sing midi, audio file: /sing audio (with accompaniment I will ask vocal/instrumental/mix)\n"
                   "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
@@ -736,6 +736,76 @@ def _designated(ctx):
     import generation_gate as gg
     return gg.is_designated(ctx.get("uid"), ctx)
 
+# ---------------- 换音源列表 ----------------
+# 参数恰好是换音源类词才回列表+进追问(prompt_cmd=唱歌, 各桥存10分钟,
+# 直接回音源名/「音源名 主题」/「音源名 带伴奏 主题」接着唱, 不加斜杠
+# 不@、不算冷却——列表本身不入队不吃生成门禁)。带主题的正常点歌
+# (/唱歌 CHiAKi 主题、/唱歌 换音源之歌 等)不劫持, 照原样唱。
+_VOICE_LIST_WORDS = (
+    r"换音源|換音源|换个音源|換個音源|切换音源|切換音源|音源切换|音源切換|"
+    r"选音源|選音源|选择音源|選擇音源|音源列表|音源清單|音源清单|有哪些音源|"
+    r"音源切替|音源切り替え|音源変更|音源リスト|音源一覧|"
+    r"voicebanks?|change voicebank|switch voicebank|voicebank list|"
+    r"list voicebanks?|change voice|switch voice|音源")
+
+def is_voice_list_arg(arg):
+    """参数是否恰好是换音源类词(可带尾巴语气/标点)。"""
+    a = (arg or "").strip()
+    return bool(re.fullmatch(
+        r"(?:" + _VOICE_LIST_WORDS + r")(?:吧|呀|啊|呢|please)?[。！!？?~～]*",
+        a, re.I))
+
+def voice_list_text(lang):
+    """音源列表: 按 local_sing.VOICES 现行顺序/商用标记生成, 标当前默认
+    (专属 /音源设置 改过默认就标改后的, 不写死绮萱)。"""
+    import local_sing
+    default = local_sing.default_voice()
+    names = {"zh": {}, "zh-tw": {"qixuan": "綺萱 Qixuan"},
+             "ja": {"qixuan": "绮萱Qixuan"},
+             "en": {"qixuan": "Qixuan", "reika": "Reika", "ayaka": "Ayaka"}}
+    marks = {
+        "zh": ("当前默认", "可商用，须署名", "非商用"),
+        "zh-tw": ("目前預設", "可商用，須署名", "非商用"),
+        "ja": ("現在のデフォルト", "商用可・クレジット表記要", "非商用"),
+        "en": ("current default", "commercial use, credit required",
+               "non-commercial"),
+    }[lang if lang in ("zh", "zh-tw", "ja", "en") else "zh"]
+    lines = []
+    for key, v in local_sing.VOICES.items():
+        name = names.get(lang, {}).get(key) or v["name"]
+        tag = f"（{marks[0]}）" if key == default else ""
+        if lang == "en" and key == default:
+            tag = f" ({marks[0]})"
+        elif lang == "ja" and key == default:
+            tag = f"（{marks[0]}）"
+        lines.append(f"· {name}{tag} — "
+                     f"{marks[1] if v.get('commercial') else marks[2]}")
+    default_name = names.get(lang, {}).get(default) or \
+        local_sing.VOICES[default]["name"]
+    heads = {
+        "zh": f"🎤 音源列表（当前默认：{default_name}）",
+        "zh-tw": f"🎤 音源清單（目前預設：{default_name}）",
+        "ja": f"🎤 音源リスト（現在のデフォルト：{default_name}）",
+        "en": f"🎤 Voicebanks (current default: {default_name})",
+    }
+    tails = {
+        "zh": ("直接回我就行（10分钟内有效，不加斜杠不用@）：回音源名就用它"
+               "随意唱一首；也可以「CHiAKi 生日快乐」「三色零歌 带伴奏 江南」"
+               "这样带主题。"),
+        "zh-tw": ("直接回我就行（10分鐘內有效，不加斜杠不用@）：回音源名就用它"
+                  "隨意唱一首；也可以「CHiAKi 生日快樂」「三色零歌 帶伴奏 江南」"
+                  "這樣帶主題。"),
+        "ja": ("そのまま返信してね（10分以内有効、スラッシュも@も不要）："
+               "音源名だけならその音源で自由に歌うよ。「CHiAKi 誕生日」"
+               "「三色零歌 伴奏付き 江南」みたいにテーマ付きでもOK。"),
+        "en": ("Just reply (valid 10 min, no slash, no @): a voicebank name "
+               "alone and I will improvise with it, or add a theme like "
+               "\"CHiAKi birthday\" / \"Reika with accompaniment river\"."),
+    }
+    lang = lang if lang in heads else "zh"
+    return heads[lang] + "\n" + "\n".join(lines) + "\n" + tails[lang]
+
+
 def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     lang = lang_of(ctx)
     T = TEXTS[lang]
@@ -743,6 +813,17 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
+    # 换音源列表: 参数恰好是换音源类词回列表+追问, 不入队不吃冷却
+    if not notes and is_voice_list_arg(arg):
+        _list_lang = lang
+        if re.search(r"換|選|清單", arg):
+            _list_lang = "zh-tw"
+        elif re.search(r"[\u3040-\u30ff]", arg):
+            _list_lang = "ja"
+        elif re.search(r"voice|list", arg, re.I):
+            _list_lang = "en"
+        return {"ok": True, "text": voice_list_text(_list_lang),
+                "prompt_cmd": "唱歌"}
     # 工程/MIDI 按需发送: /唱歌 工程|MIDI [日语|中文] (不吃冷却不入队;
     # 带语种=导出对应语种近音映射工程, 本地生成不走 AI)
     _audio_req = parse_audio_request(arg)

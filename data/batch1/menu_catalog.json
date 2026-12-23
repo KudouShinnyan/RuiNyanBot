@@ -1548,7 +1548,7 @@
   "en": "sing",
   "tw": "唱歌",
   "category": "创作",
-  "desc": "本地音源点歌（换音源/风格/带伴奏，点已有歌曲用原旋律；工程/MIDI/音频按需发）；模板库每周补新",
+  "desc": "本地音源点歌（/唱歌 换音源 看列表挑、风格/带伴奏，点已有歌曲用原旋律；工程/MIDI/音频按需发）；模板库每周补新",
   "desc_ja": "ローカル音源でリクエスト（音源/スタイル/伴奏指定可、既存曲は原曲メロディ；プロジェクト/MIDI/音声ファイル希望時）",
   "desc_en": "Request a song, local voicebank (voice/style/accompaniment, known songs keep melody; project/MIDI/audio on request)",
   "desc_tw": "本地音源點歌（換音源/風格、可帶伴奏，點已有歌曲用原旋律；工程/MIDI/音頻檔案按需發（帶伴奏問乾聲/伴奏/混音），中日跨語種工程可匯出）",
