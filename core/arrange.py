@@ -106,6 +106,26 @@ def lang_of(ctx):
     import sing
     return sing.lang_of(ctx)
 
+# 默认曲名/风格名按频道语言(2026-12-24: 日文频道曲名即兴小曲混排修复)
+DEFAULT_TITLE = {"zh": "即兴小曲", "zh-tw": "即興小曲",
+                 "ja": "即興の小曲", "en": "Impromptu"}
+STYLE_NAMES = {
+    "zh": {"guofeng": "中国风", "ballad": "抒情", "rock": "摇滚",
+           "electronic": "电子", "jazz": "爵士", "chiptune": "8bit"},
+    "zh-tw": {"guofeng": "中國風", "ballad": "抒情", "rock": "搖滾",
+              "electronic": "電子", "jazz": "爵士", "chiptune": "8bit"},
+    "ja": {"guofeng": "中国風", "ballad": "バラード", "rock": "ロック",
+           "electronic": "エレクトロ", "jazz": "ジャズ", "chiptune": "8bit"},
+    "en": {"guofeng": "Chinese", "ballad": "Ballad", "rock": "Rock",
+           "electronic": "Electronic", "jazz": "Jazz", "chiptune": "8bit"},
+}
+STYLE_SUFFIX = {"zh": "风格", "zh-tw": "風格", "ja": "スタイル", "en": " style"}
+
+def style_label(style_key, lang):
+    name = STYLE_NAMES.get(lang, STYLE_NAMES["zh"]).get(
+        style_key, STYLES.get(style_key, {}).get("name", style_key or ""))
+    return name + STYLE_SUFFIX.get(lang, "风格")
+
 # ---------------- 风格模板 ----------------
 # prog: 每小节一个和弦 (根音midi, 和弦音程表); scale: 主旋律音阶(半音偏移)
 # lead/chord/bass/arp: GM program; drums: 鼓型名; rhythm: 主旋律节奏型(拍)
@@ -734,9 +754,13 @@ def with_state(fn):
         os.close(fd)
 
 def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None):
+    arg = (arg or "").strip()
+    import sing as _sing_exp
+    _exp = _sing_exp.explicit_lang(arg)
+    if _exp:
+        ctx = dict(ctx, explicit_lang=_exp)
     lang = lang_of(ctx)
     T = TEXTS[lang]
-    arg = (arg or "").strip()
     uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
@@ -755,11 +779,16 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     # 明确主题原样, 描述原文作种子(theme)不上书名号。
     import desc_title
     if desc:
-        info = desc_title.analyze(desc)
+        info = desc_title.analyze(desc, default_title=DEFAULT_TITLE[lang])
         title, theme = info["title"], desc
+        # 生成的曲名跟随回复语言: 日/英回复下中文凝练名换默认名,
+        # 用户明确给的主题名原样保留
+        if lang in ("ja", "en") and not info.get("explicit") and \
+                not re.search(r"[\u3040-\u30ffA-Za-z]", title):
+            title = DEFAULT_TITLE[lang]
         bpm_delta, moods = info["bpm_delta"], info["moods"]
     else:
-        title = theme = "即兴小曲"
+        title = theme = DEFAULT_TITLE[lang]
         bpm_delta, moods = 0, []
     if not style_key:
         style_key = auto_style(desc)
@@ -838,8 +867,13 @@ def send_midi(ctx, lang):
     path = (meta.get("files") or {}).get("midi")
     if not path or not os.path.exists(path):
         return {"ok": True, "text": f"《{meta.get('title')}》的 MIDI 没找到，可能被清掉了。"}
-    text = (f"🎼《{meta.get('title')}》的 MIDI 工程，{meta.get('style_name')}风格"
-            f" {meta.get('bpm')}BPM，导入 DAW 就能二创。")
+    _midi_t = {"zh": "🎼《{t}》的 MIDI 工程，{s} {b}BPM，导入 DAW 就能二创。",
+               "zh-tw": "🎼《{t}》的 MIDI 工程，{s} {b}BPM，匯入 DAW 就能二創。",
+               "ja": "🎼《{t}》のMIDIプロジェクト、{s} {b}BPM、DAWに読み込んでアレンジしてね。",
+               "en": '🎼 MIDI project for "{t}", {s} {b}BPM — import into a DAW to remix.'}
+    text = _midi_t.get(lang, _midi_t["zh"]).format(
+        t=meta.get("title"), s=style_label(meta.get("style"), lang),
+        b=meta.get("bpm"))
     if os.environ.get("ARRANGE_NO_SPAWN"):
         return {"ok": True, "text": text, "archive_file": path}
     group_kind = ctx.get("group_kind") or "group"
@@ -872,7 +906,7 @@ def run_job(job):
     job = dict(job)
     try:
         mp3, meta = render(job)
-        job["credit"] = f"{meta['style_name']}风格"
+        job["credit"] = style_label(meta["style"], job.get("lang") or "zh")
         log(job["id"], "rendered", meta["style"], meta["duration"], "s")
         # sing.deliver 的 done 文案是「唱好啦」, 编曲换自己的投递
         return deliver(job, mp3)

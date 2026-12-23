@@ -153,8 +153,24 @@ TEXTS = {
     },
 }
 
+def explicit_lang(text):
+    """明确要求语言(优先级最高): 用英文/英語で/in English 等。"""
+    t = text or ""
+    for lang, pat in (("en", r"用英[文语]|英語で|in English|English please"),
+                      ("ja", r"用日[文语]|日本語で|in Japanese"),
+                      ("zh-tw", r"用繁[体體]|繁體中文"),
+                      ("zh", r"用中文|中国語で|in Chinese")):
+        if re.search(pat, t, re.I):
+            return lang
+    return None
+
 def lang_of(ctx):
-    # 按对方语言: owner在Discord例外日文; TG原生命令名被迫英文不算英文证据
+    # 优先级: 明确要求语言 > 对方语言(trigger) > 频道默认(menu_lang);
+    # owner在Discord例外日文(明确要求时以明确为准);
+    # TG原生命令名被迫英文不算英文证据
+    exp = ctx.get("explicit_lang")
+    if exp in ("zh", "zh-tw", "ja", "en"):
+        return exp
     if ctx.get("is_owner") and str(ctx.get("platform") or "").lower() == "dc":
         return "ja"
     trigger = ctx.get("trigger_lang")
@@ -808,9 +824,12 @@ def voice_list_text(lang):
 
 
 def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
+    arg = (arg or "").strip()
+    _exp = explicit_lang(arg)
+    if _exp:
+        ctx = dict(ctx, explicit_lang=_exp)
     lang = lang_of(ctx)
     T = TEXTS[lang]
-    arg = (arg or "").strip()
     uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
@@ -933,14 +952,15 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     _style_mood = {"erge": "cheerful", "rock": "fiery",
                    "shuqing": "lyrical"}.get(local_style) \
         if _style_explicit else None
+    _def_title = {"zh": "好心情", "zh-tw": "好心情", "ja": "いい気分", "en": "Good Mood"}.get(lang, "好心情")
     if theme:
-        info = desc_title.analyze(theme, default_title="好心情",
-                                  default_theme="好心情",
+        info = desc_title.analyze(theme, default_title=_def_title,
+                                  default_theme=_def_title,
                                   style_mood=_style_mood)
     elif not lyrics and (_voice_explicit or _style_explicit or accompaniment
                          or target_lang or engine == "suno" or gender == 1):
-        info = desc_title.analyze("", default_title="好心情",
-                                  default_theme="好心情",
+        info = desc_title.analyze("", default_title=_def_title,
+                                  default_theme=_def_title,
                                   style_mood=_style_mood)
     else:
         info = None
@@ -954,6 +974,9 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     bpm_delta, moods = 0, []
     if info is not None:
         theme = info["theme"]
+        if lang in ("ja", "en") and not info.get("explicit") and \
+                not re.search(r"[\u3040-\u30ffA-Za-z]", info.get("title") or ""):
+            info = dict(info, title=_def_title)
         bpm_delta, moods = info["bpm_delta"], info["moods"]
         # 没显式风格且自动选没命中情绪词时, 描述情绪决定风格倾向
         if not _style_explicit and moods and engine == "local":
