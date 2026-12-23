@@ -1522,7 +1522,7 @@ def _redeem_mask(pid):
 # ---------- 自动兑换通知跟随(2026-12-24 锐锐定) ----------
 # 结果/验证码提醒发到本人最后查状态的地方; 按人+游戏系+登记号分开
 # 记: 私信号默认固定私信、各群号默认跟随各自登记群, 不合并拽走;
-# 私信开启跟随/固定私信、群里「通知到这里」才统一该系全部号。
+# 私信开启跟随/固定私信才统一该系全部号; 群里「固定」只固定当前通知在本群的号。
 # 状态存 redeem_notify.py 的本地文件, 纯本地模式同样生效。
 def _rn():
     import redeem_notify
@@ -1611,7 +1611,8 @@ def _notify_accounts(ctx, family):
                         f"{e.get('source_group') or ''}:{nick}"),
                     "label": label,
                     "source_dest": str(e.get("source_group") or "")
-                    or _notify_dest(ctx)})
+                    or _notify_dest(ctx),
+                    "raw_source": str(e.get("source_group") or "")})
     return out
 
 def _notify_line(ctx, family, ja=False):
@@ -1663,41 +1664,41 @@ _NOTIFY_FAMILY_WORDS = (("原神", "mys"), ("星铁", "mys"), ("绝区零", "mys
 def _handle_notify_cmd(ctx, arg):
     """通知模式指令: 只认省略版 /自动兑换 跟随|私信(可带游戏名,
     前后都行), 日文 追従|DM、英文 follow|dm 同理; 原「通知 跟随」
-    写法不保留。群/频道 /自动兑换 通知到这里 留口(=固定本群)。
-    没登记不露选项。返回 dict 或 None(不是通知指令)。"""
+    写法不保留。群/频道 /自动兑换 固定(日文 固定/英文 fixed)
+    只固定当前通知地就是本群/频道的号, 旧「通知到这里」不认; 私信发
+    「固定」不新增语义, 按未知子命令交回。没登记不露选项。
+    返回 dict 或 None(不是通知指令)。"""
     t = (arg or "").strip()
     ja = ctx.get("menu_lang") == "ja"
-    here_words = ("通知到这里", "通知到這裡", "通知到本群", "通知到本频道",
-                  "ここに通知", "notify here")
     mode = None
     rest = ""
-    if t in here_words or t.startswith("通知到这里 ") or \
-            t.startswith("ここに通知 "):
-        mode, rest = "here", t
+    words = r"(跟随|跟隨|追従|follow|固定私信|私信|私訊|DM|dm|固定|fixed)"
+    m = re.fullmatch(words + r"\s*(.*)", t)
+    if m:
+        word, rest = m.group(1), (m.group(2) or "").strip()
     else:
-        words = r"(跟随|跟隨|追従|follow|私信|私訊|固定私信|DM|dm)"
-        m = re.fullmatch(words + r"\s*(.*)", t)
-        if m:
-            word, rest = m.group(1), (m.group(2) or "").strip()
-        else:
-            # 「寒霜 跟随」游戏名在前也认; 只认已知游戏名, 不撞其他子命令
-            m2 = re.fullmatch(r"(原神|星铁|星鐵|绝区零|絕區零|崩坏三|"
-                              r"崩壞三|崩三|米哈游|米哈遊|寒霜|无尽冬日|"
-                              r"無盡冬日|无尽|無盡|ホワサバ|genshin|"
-                              r"starrail|zzz|bh3)\s*" + words, t)
-            if not m2:
-                return None
-            rest, word = m2.group(1), m2.group(2)
-        if rest and rest not in tuple(w for w, _ in _NOTIFY_FAMILY_WORDS) \
-                and rest not in ("星鐵", "絕區零", "崩壞三", "米哈遊",
-                                 "無盡冬日", "無盡"):
-            return None  # 跟随/私信 后只许带游戏名, 不吞其他子命令
-        if word in ("跟随", "跟隨", "追従", "follow"):
-            mode = "follow"
-        elif word in ("私信", "私訊", "固定私信", "DM", "dm"):
-            mode = "private"
-        else:
+        # 「寒霜 跟随」游戏名在前也认; 只认已知游戏名, 不撞其他子命令
+        m2 = re.fullmatch(r"(原神|星铁|星鐵|绝区零|絕區零|崩坏三|"
+                          r"崩壞三|崩三|米哈游|米哈遊|寒霜|无尽冬日|"
+                          r"無盡冬日|无尽|無盡|ホワサバ|genshin|"
+                          r"starrail|zzz|bh3)\s*" + words, t)
+        if not m2:
             return None
+        rest, word = m2.group(1), m2.group(2)
+    if rest and rest not in tuple(w for w, _ in _NOTIFY_FAMILY_WORDS) \
+            and rest not in ("星鐵", "絕區零", "崩壞三", "米哈遊",
+                             "無盡冬日", "無盡"):
+        return None  # 模式词后只许带游戏名, 不吞其他子命令
+    if word in ("跟随", "跟隨", "追従", "follow"):
+        mode = "follow"
+    elif word in ("私信", "私訊", "固定私信", "DM", "dm"):
+        mode = "private"
+    elif word in ("固定", "fixed"):
+        if ctx.get("group_kind") == "c2c":
+            return None  # 私信「固定」不新增语义, 交回未知子命令处理
+        mode = "fixed_here"
+    else:
+        return None
     family = None
     for word, fam in _NOTIFY_FAMILY_WORDS:
         if word in rest:
@@ -1715,6 +1716,7 @@ def _handle_notify_cmd(ctx, arg):
     platform = str(ctx.get("platform") or "qq").lower()
     dest = _notify_dest(ctx)
     lines = []
+    fixed_any = False
     for fam in targets:
         src = _notify_source(ctx, fam)
         accounts = _notify_accounts(ctx, fam)
@@ -1724,13 +1726,30 @@ def _handle_notify_cmd(ctx, arg):
         elif mode == "private":
             pref = _rn().set_pref(_notify_identities(ctx), fam, "fixed",
                                   f"{platform}:c2c", src, accounts)
-        else:  # here: 固定到当前群/频道/私信
-            pref = _rn().set_pref(_notify_identities(ctx), fam, "fixed",
-                                  dest, src, accounts)
+        else:  # fixed_here: 只固定当前通知地就是本群/频道的号
+            # 全跟随时查状态已把全部号跟到本群 -> 全固定; 混合时
+            # 私信固定/别群号的当前通知地不在本群, 不动。
+            rn = _rn()
+            local = [a for a in accounts
+                     if rn.peek(_notify_identities(ctx), fam,
+                                a.get("source_dest") or "",
+                                a["key"]).get("dest") == dest]
+            if not local:
+                continue
+            pref = _rn().set_accounts_fixed(
+                _notify_identities(ctx), fam, dest, local, accounts)
+            fixed_any = True
         name = _rn().FAMILY_NAMES.get(fam, fam)
         label = _rn().pref_label(pref, dest, ja)
         lines.append(f"{name}通知：{label}" if not ja
                      else f"{name}通知先：{label}")
+    if mode == "fixed_here" and not fixed_any:
+        return {"ok": True, "text":
+                ("現在このグループ/チャンネルに通知先がある"
+                 "アカウントがありません。全体を変えたい場合はDMで"
+                 "設定してください。" if ja else
+                 "当前没有通知在本群的号，不固定别处的号；想统一"
+                 "全部号去私信发 /自动兑换 跟随 或 /自动兑换 私信。")}
     if mode == "follow" and ctx.get("group_kind") == "c2c":
         lines.append("之后去想收通知的群/频道查一次 /自动兑换 状态，"
                      "通知就跟到那里；在私信查就跟回私信。" if not ja else

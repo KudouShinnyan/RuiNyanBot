@@ -11,9 +11,12 @@
   fixed(钉在某私信/群/频道, 查状态不拽走)。查状态只更新 follow
   中的号, fixed 私信的号不被群查拽走。
 - 明确设置才统一该系全部号: 私信「跟随」=全部号统一跟随
-  (含原私信号, 视为同意公开); 「私信」=全部固定私信;
-  群里「通知到这里」=全部固定本群。统一设置之后新登记号跟统一
-  设置, 没统一设置才按自身来源默认。
+  (含原私信号, 视为同意公开); 「私信」=全部固定私信。
+  群/频道「固定」只把当前通知地就是本群/频道的号固定到本群/
+  频道(全跟随时查状态已把全部号跟到本群,再固定即全固定;
+  混合时私信固定/别群的号不动;有统一设置时先把统一偏好落到
+  各号再只改当前在本群的号)。统一设置之后新登记号跟统一设置, 没统一
+  设置才按自身来源默认。
 - 兼容旧版人级偏好(families[系] 直接是 mode/dest): 读时作为该人
   统一设置保留, 不丢。
 - 跨平台已绑定同一人共用(identities 任一命中即同一人, 新平台身份
@@ -283,6 +286,33 @@ def set_pref(identities, family, mode, dest, source_dest="",
             fam["accounts"][acc["key"]] = dict(pref)
         return dict(pref), True
     return _with_state(work) or _default_pref(source_dest)
+
+
+def set_accounts_fixed(identities, family, dest, subset, accounts=None):
+    """群/频道「固定」: 只把 subset(当前通知在本群的号)固定到 dest,
+    其他号不动。有统一设置时先把统一偏好 materialize 到全部
+    accounts 再清统一, 免得其他号被顺带改掉。返回固定后偏好。"""
+    def work(state):
+        person = _ensure_person(state, identities)
+        fam = _family_struct(person, family)
+        unified = fam.get("unified")
+        if unified:
+            for acc in accounts or []:
+                fam["accounts"].setdefault(acc["key"], dict(unified))
+            fam["unified"] = None
+        pref = None
+        for acc in subset or []:
+            old = fam["accounts"].get(acc["key"]) or {}
+            pref = {"mode": "fixed", "dest": dest,
+                    "prev_dest": old.get("dest") if old.get("dest")
+                    and old.get("dest") != dest
+                    else old.get("prev_dest") or "",
+                    "source_dest": acc.get("source_dest")
+                    or old.get("source_dest") or "",
+                    "updated_at": int(time.time())}
+            fam["accounts"][acc["key"]] = pref
+        return (dict(pref) if pref else None), True
+    return _with_state(work)
 
 
 def dest_chain(identities, family, source_dest="", account_key=""):
