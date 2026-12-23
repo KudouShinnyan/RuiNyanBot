@@ -31,6 +31,9 @@ messages 进、回复出。没有 function calling，靠 prompts/ 的催眠词
 import json
 import sys
 import time
+import urllib.parse
+import urllib.request
+import uuid
 
 try:
     from .base import ChatProvider, ProviderError, RateLimiter
@@ -206,8 +209,141 @@ class ExampleSiteAdapter(CookieSiteAdapter):
                 kind="bad_response")
 
 
+
+class DoubaoAdapter(CookieSiteAdapter):
+    """豆包网页版适配器（实验，默认关，未永久启用）。
+
+    端点为公开逆向资料中的 POST /samantha/chat/completion，响应 SSE。
+    cookie 由使用者填本地私有配置（至少 sessionid，建议完整 cookie 链），
+    本类不提取、不回显、不落日志。msToken/a_bogus 等前端签名参数无法
+    纯本地可靠生成：如站点要求，只能由使用者在私有配置 extra_query 里
+    临时填当前值；命中风控/限流立刻停，不绕过、不重试。
+    临时测试：enabled 临时打开、低频发一条，试完关掉并删私有配置。
+    """
+    site = "doubao"
+    endpoint = "https://www.doubao.com/samantha/chat/completion"
+
+    def __init__(self, *a, extra_query=None, bot_id="", **kw):
+        super().__init__(*a, **kw)
+        self.extra_query = dict(extra_query or {})
+        self.bot_id = bot_id or ""
+
+    def build_request(self, prompt_text, session_id=None):
+        q = {"aid": "497858", "device_platform": "web",
+             "samantha_web": "1", "use-olympus-account": "1"}
+        q.update({k: str(v) for k, v in self.extra_query.items()
+                  if v not in (None, "")})
+        url = self.endpoint + "?" + urllib.parse.urlencode(q)
+        payload = {
+            "messages": [{
+                "content": json.dumps({"text": prompt_text},
+                                      ensure_ascii=False),
+                "content_type": 2001,
+                "attachments": [],
+            }],
+            "completion_option": {
+                "is_regen": False,
+                "with_suggest": False,
+                "need_create_conversation": not bool(session_id),
+                "launch_stage": 1,
+                "is_replace": False,
+                "is_delete": False,
+                "message_from": 0,
+                "event_id": "0",
+            },
+            "conversation_id": session_id or "0",
+            "local_conversation_id": session_id or str(uuid.uuid4()),
+            "local_message_id": str(uuid.uuid4()),
+        }
+        if self.bot_id:
+            payload["bot_id"] = self.bot_id
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "Origin": "https://www.doubao.com",
+            "Referer": "https://www.doubao.com/chat/",
+            "Agw-Js-Conv": "str",
+        }
+        return ("POST", url, headers,
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+    @staticmethod
+    def _texts(obj, out, key=""):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                DoubaoAdapter._texts(v, out, k)
+        elif isinstance(obj, list):
+            for v in obj:
+                DoubaoAdapter._texts(v, out, key)
+        elif isinstance(obj, str) and key in (
+                "delta", "text_delta", "content_delta"):
+            out.append(obj)
+
+    def extract_reply(self, status, text):
+        deltas, snapshots, session_id = [], [], None
+        for line in (text or "").splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                line = line[5:].strip()
+            if not line or line == "[DONE]":
+                continue
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            self._texts(data, deltas)
+            # 累计快照兜底：content_block[].content.text_block.text
+            def walk(o):
+                nonlocal session_id
+                if isinstance(o, dict):
+                    for k in ("conversation_id", "thread_id"):
+                        if o.get(k) and str(o[k]) != "0":
+                            session_id = str(o[k])
+                    tb = o.get("text_block")
+                    if isinstance(tb, dict) and isinstance(tb.get("text"), str):
+                        snapshots.append(tb["text"])
+                    for v in o.values():
+                        walk(v)
+                elif isinstance(o, list):
+                    for v in o:
+                        walk(v)
+            walk(data)
+        reply = "".join(deltas).strip()
+        if not reply and snapshots:
+            reply = max(snapshots, key=len).strip()
+        if not reply:
+            raise ProviderError(
+                "豆包响应抽不到回复：可能签名参数缺失/接口已变/被限流，"
+                "已停下不重试；人工打开网页确认后再决定是否更新适配器。",
+                kind="bad_response")
+        return reply, session_id
+
+
+def urllib_transport(timeout=60):
+    """标准库 transport 工厂。cookie 只进请求头，不进日志/异常。"""
+    def send(method, url, headers, body):
+        req = urllib.request.Request(url, data=body, method=method,
+                                     headers=dict(headers))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+    return send
+
+
+def make_doubao_adapter(cfg):
+    """从本地私有配置 dict 建豆包适配器。默认关；临时测试才 enabled。"""
+    cfg = cfg or {}
+    return DoubaoAdapter(
+        cookie=cfg.get("cookie", ""), enabled=bool(cfg.get("enabled")),
+        min_interval_seconds=cfg.get("min_interval_seconds", 8),
+        transport=urllib_transport(cfg.get("timeout_seconds", 60)),
+        extra_query=cfg.get("extra_query") or {},
+        bot_id=cfg.get("bot_id", ""))
+
 # 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
-KNOWN_SITES_TODO = ("豆包", "元宝", "Kimi", "DeepSeek 网页", "千问")
+KNOWN_SITES_TODO = ("元宝", "Kimi", "DeepSeek 网页", "千问")  # 豆包已加 DoubaoAdapter（实验/默认关）
 
 
 class CookieChatProvider(ChatProvider):
@@ -298,6 +434,26 @@ def _selftest():
     assert reset and s.get("g")["session_id"] is None
     lines = s.context_lines("g")
     assert lines[0].startswith("[本地摘要") and len(lines) == 3
+
+
+    # 豆包适配器：默认关拦截 + 假 SSE 全链路（不联网、不碰真 cookie）
+    d = DoubaoAdapter()
+    try:
+        d.chat_text("hi"); raise AssertionError("豆包默认关应报错")
+    except ProviderError as e:
+        assert e.kind == "not_configured"
+    sse = ("data: " + json.dumps({"conversation_id": "c1", "delta": "好呀"}) +
+           "\ndata: " + json.dumps({"delta": "～"}) + "\ndata: [DONE]\n")
+    seen2 = []
+    def fake2(m, u, h, b):
+        seen2.append((m, u, h.get("Cookie"), json.loads(b.decode())))
+        return 200, sse
+    d = DoubaoAdapter(cookie=test_ck, enabled=True,
+                      min_interval_seconds=0, transport=fake2)
+    assert d.chat_text("唱一句") == "好呀～"
+    assert "/samantha/chat/completion" in seen2[0][1]
+    assert seen2[0][3]["messages"][0]["content_type"] == 2001
+    assert d.sessions.get("default")["session_id"] == "c1"
 
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
           "会话复用、风控/过期停下、本地摘要重置（未联网、未登录任何站）")
