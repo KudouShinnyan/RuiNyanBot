@@ -1629,7 +1629,8 @@ def _redeem_choose_prompt(ctx):
             "也可以直接发 /自动兑换 寒霜 玩家ID 区号 或 "
             "/自动兑换 无尽 角色ID 王国。")
     if ctx.get("group_kind") == "c2c":
-        text = ("私聊登记要带游戏名：发 /自动兑换 寒霜 玩家ID 区号 或 "
+        text = ("私聊四款都有：原神/星铁发 /自动兑换 原神 看登记办法；"
+                "寒霜/无尽登记要带游戏名，发 /自动兑换 寒霜 玩家ID 区号 或 "
                 "/自动兑换 无尽 角色ID 王国。也可以先回「寒霜」或「无尽」。")
     r = {"ok": True, "text": text}
     if platform == "qq":
@@ -2227,12 +2228,30 @@ def main():
         if ctx.get("redeem_followup") and ctx.get("redeem_prompt_game"):
             game, rest = ctx["redeem_prompt_game"], arg
         group_games = _redeem_group_games(ctx)
-        if not group_games and ctx.get("group_kind") not in ("wos", "mixed"):
+        if not game and not group_games and \
+                ctx.get("group_kind") not in ("wos", "mixed", "c2c"):
+            # 原神/星铁群: 无参/查看走米哈游自动兑换说明+状态。
+            # 私聊四款都有, 不能只剩原神/星铁(2026-12-24 修复);
+            # 带寒霜/无尽游戏名也按游戏名走, 不被米哈游截走。
             _mys = _mys_redeem_cmd(ctx, "原神 " + arg if arg else "原神")
             if _mys is not None:
                 emit(_mys)
         view_words = ("查看", "我的", "状态", "查询", "看看", "確認", "確認する",
                       "check", "status", "view", "mine")
+        if ctx.get("group_kind") == "c2c" and not game and \
+                (rest in view_words or rest.startswith("查看") or
+                 rest in ("", "添加", "登记", "新增", "追加", "登録", "add")):
+            # 私聊无参/查看/添加: 原神/星铁 + 寒霜 + 无尽一起显示
+            _mys = _mys_redeem_cmd(ctx, "原神")
+            parts = ([_mys["text"]] if _mys else []) + [
+                wos_redeem_self(ctx, lang, gm)["text"]
+                for gm in ("hanshuang", "wujin")]
+            if rest in view_words or rest.startswith("查看") or \
+                    not (ctx.get("is_owner") or ctx.get("rule_break")):
+                emit({"ok": True, "text": "\n\n".join(parts)})
+            r = _redeem_choose_prompt(ctx)
+            r["text"] = "\n\n".join(parts) + "\n\n" + r["text"]
+            emit(r)
         if rest in view_words or rest.startswith("查看"):
             if game:
                 emit(wos_redeem_self(ctx, lang, game))

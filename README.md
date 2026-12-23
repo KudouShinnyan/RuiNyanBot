@@ -134,7 +134,7 @@ cookie 只存本地 0600 不进群不进仓，随时注销删除。
 **寒霜/无尽**：新码推送后给登记过的人自动兑换，结果按登记来源
 分组发回。单游戏群 `/自动兑换` 直接登记该群游戏；兼顾两款的群
 带游戏名（`/自动兑换 寒霜 ID 区号`、`/自动兑换 无尽 ID 王国`），
-没带追问选哪个。寒霜 `/自动兑换` 回复会提 WhiteoutRedeem 与 WosTime 本身也能自动兑换、可直接去那边登记兑换。完整口径见 [`core/auto-redeem.md`](core/auto-redeem.md)。
+没带追问选哪个；私聊无参/查看四款（原神/星铁+寒霜+无尽）一起显示。寒霜 `/自动兑换` 回复会提 WhiteoutRedeem 与 WosTime 本身也能自动兑换、可直接去那边登记兑换。完整口径见 [`core/auto-redeem.md`](core/auto-redeem.md)。
 
 </details>
 
