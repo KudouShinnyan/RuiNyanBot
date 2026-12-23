@@ -277,6 +277,17 @@ def server_of(uid):
     return {"5": "cn_qd01", "6": "os_usa", "7": "os_euro", "8": "os_asia", "9": "os_cht"}.get(uid[0], "cn_gf01")
 
 
+def _mys_avatar_url(role):
+    """米游社头像(面板优先级第2档): role 里的头像字段能拿到就用,
+    拿不到回空跳过不报错。"""
+    for k in ("game_head_icon", "head_icon", "avatar_url", "icon_url",
+              "avatar", "icon"):
+        v = str((role or {}).get(k) or "")
+        if v.startswith("https://"):
+            return v
+    return ""
+
+
 def query(uid):
     cred = load(CRED)
     if not cred or not cred.get("stoken"):
@@ -288,7 +299,8 @@ def query(uid):
     now = time.time()
     hit = cache.get(uid)
     if hit and now - hit["at"] < 1800:
-        print(json.dumps({"ok": True, "text": hit["text"], "cached": True}, ensure_ascii=False))
+        print(json.dumps({"ok": True, "text": hit["text"], "cached": True,
+                          "mys_avatar_url": hit.get("mys_avatar_url") or ""}, ensure_ascii=False))
         return
     if now < state.get("cooldown_until", 0):
         mins = int((state["cooldown_until"] - now) / 60) + 1
@@ -362,10 +374,12 @@ def query(uid):
     else:
         lines.append("角色列表没查到（可能对方没公开角色详情）。")
     text = "\n".join(lines)
-    cache[uid] = {"at": time.time(), "text": text}
+    cache[uid] = {"at": time.time(), "text": text,
+                  "mys_avatar_url": _mys_avatar_url(role)}
     state["cache"] = {k: v for k, v in cache.items() if time.time() - v["at"] < 86400}
     save_private(STATE, state)
-    print(json.dumps({"ok": True, "text": text}, ensure_ascii=False))
+    print(json.dumps({"ok": True, "text": text,
+                      "mys_avatar_url": _mys_avatar_url(role)}, ensure_ascii=False))
 
 
 def _record_error(ret, message=""):

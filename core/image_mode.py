@@ -677,7 +677,7 @@ def render_menu_page(ctx, text):
     return out
 
 
-def render_panel(text, avatar_url=""):
+def render_panel(text, avatar_url="", avatar_candidates=None):
     """面板图片(2026-12-24): 全文折行排版不截断(旧版胶囊只取12行
     每行28字, 信息丢一半还附文字摘要成图文混合); 左上头像优先玩家
     自己的(avatar_url 下载缓存), 拿不到退回锐喵头像。"""
@@ -701,7 +701,18 @@ def render_panel(text, avatar_url=""):
         d.line([(0, y), (W, y)], fill=(int(38 + 30 * t), int(32 + 10 * t),
                                        int(84 + 40 * (1 - t))))
     _rounded(d, (pad, 44, W - pad, 240), 36, fill=(255, 255, 255))
-    av = _avatar(140, _fetch_player_avatar(avatar_url))
+    # 头像优先级(2026-12-24锐锐定): 游戏头像>米游社>QQ库存/TG·DC头像
+    # >展柜首角色>锐喵。candidates 按序逐级试, 失败退下一级不报错。
+    _cands = list(avatar_candidates or ([avatar_url] if avatar_url else []))
+    _av_path = None
+    for _c in _cands:
+        if not _c:
+            continue
+        _av_path = _fetch_player_avatar(_c) if str(_c).startswith("http") \
+            else (_c if os.path.isfile(str(_c)) else None)
+        if _av_path:
+            break
+    av = _avatar(140, _av_path)
     if av is not None:
         mask = Image.new("L", (140, 140), 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, 140, 140), radius=28,
@@ -738,7 +749,7 @@ def render_panel(text, avatar_url=""):
            font=_font(28), fill=(226, 232, 240), anchor="mm")
     os.makedirs(OUT_DIR, exist_ok=True)
     digest = hashlib.sha256(
-        ((text or "") + "|" + str(avatar_url or "")).encode()
+        ((text or "") + "|" + "|".join(map(str, _cands))).encode()
     ).hexdigest()[:12]
     out = os.path.join(OUT_DIR, f"panel-{digest}.png")
     img.save(out, "PNG")
@@ -763,15 +774,16 @@ def main():
         try:
             if a.cmd == "render-panel":
                 # arg 可为纯文本(兼容)或 JSON {text, avatar_url}
-                _text, _avatar_url = a.arg, ""
+                _text, _avatar_url, _cands = a.arg, "", None
                 try:
                     _payload = json.loads(a.arg)
                     if isinstance(_payload, dict) and "text" in _payload:
                         _text = str(_payload.get("text") or "")
                         _avatar_url = str(_payload.get("avatar_url") or "")
+                        _cands = _payload.get("avatar_candidates")
                 except Exception:
                     pass
-                path = render_panel(_text, _avatar_url)
+                path = render_panel(_text, _avatar_url, _cands)
             else:
                 path = render_menu(ctx) if a.cmd == "render-menu" \
                     else render_menu_page(ctx, a.arg)

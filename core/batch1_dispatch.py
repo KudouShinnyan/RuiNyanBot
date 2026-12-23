@@ -864,6 +864,43 @@ def _uid_flow(ctx, arg, game):
             note = "（已记住你的UID，下次直接查）"
     return uid, who, note, None
 
+def _panel_avatar_candidates(ctx, native):
+    """面板头像优先级: 游戏头像>米游社>本人QQ库存/TG·DC头像>展柜首角色
+    (锐喵在渲染层兜底)。查别人UID时不用查询者头像。"""
+    cands = [native.get("avatar_url") or "", native.get("mys_avatar_url") or ""]
+    if native.get("panel_own"):
+        sender = ctx.get("sender_avatar") or {}
+        for src in (ctx.get("avatar_path"), ctx.get("avatar_url"),
+                    sender.get("avatar_path") if isinstance(sender, dict) else None,
+                    sender.get("avatar_url") if isinstance(sender, dict) else None):
+            if src:
+                cands.append(src)
+        try:
+            idx = json.load(open(os.path.join(
+                BASE, "data", "reference", "avatar_index.json"),
+                encoding="utf-8"))
+            for key, rec in (idx or {}).items():
+                names = [key] + list((rec or {}).get("aliases") or [])
+                if (str((rec or {}).get("sender_uid") or "") ==
+                        str(ctx.get("uid") or "") and ctx.get("uid")) or \
+                        ctx.get("name") in names:
+                    for field in ("file", "master"):
+                        rel = (rec or {}).get(field)
+                        if rel:
+                            p = rel if os.path.isabs(rel) else os.path.join(BASE, rel)
+                            if os.path.isfile(p):
+                                cands.append(p)
+                    break
+        except Exception:
+            pass
+    cands.append(native.get("showcase_avatar_url") or "")
+    out = []
+    for c in cands:
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
 def native_cmd(cmd, ctx, arg):
     """兑换码/面板/深渊/全部角色/攻略/材料/天气/翻译 本地逻辑, 三桥共用。
     返回 dict 或 None(非原生)。不能本地完成的明说/明确转AI一次, 不装懂。"""
@@ -948,6 +985,7 @@ def native_cmd(cmd, ctx, arg):
         script = "starrail_panel.py" if game == "starrail" else "genshin_panel.py"
         r = run_args(script, [uid] + ([who] if who else []))
         if r.get("ok"):
+            r = dict(r); r["panel_own"] = "另一个UID" not in (note or "")
             if note:
                 r = dict(r); r["text"] = str(r.get("text") or "") + "\n" + note
             return r
@@ -962,6 +1000,7 @@ def native_cmd(cmd, ctx, arg):
                     "text": f"发我UID就行，比如 /{cmd} 123456789；报过一次我就记住了。"}
         r = run_args("mys_master.py", ["abyss" if cmd == "深渊" else "query", uid])
         if r.get("ok") and r.get("text"):
+            r = dict(r); r["panel_own"] = "另一个UID" not in (note or "")
             if note:
                 r = dict(r); r["text"] = str(r["text"]) + "\n" + note
             return r
@@ -2534,8 +2573,8 @@ def main():
                         _r = run("image_mode.py", "render-panel", ctx,
                                  json.dumps(
                                      {"text": str(native["text"]),
-                                      "avatar_url": native.get(
-                                          "avatar_url") or ""},
+                                      "avatar_candidates":
+                                          _panel_avatar_candidates(ctx, native)},
                                      ensure_ascii=False), timeout=30)
                         if _r.get("image_path"):
                             native = dict(native)

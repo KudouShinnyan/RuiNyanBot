@@ -208,8 +208,12 @@ def player_avatar_url(player, chars, chars_parsed):
         if isinstance(pic, dict) else str(pic or "")
     meta = chars.get(aid) or chars.get(aid.split("-")[0]) or {}
     icon = (meta.get("SideIconName") or "").replace("_Side_", "_")
-    if not icon and chars_parsed:
-        icon = chars_parsed[0].get("icon") or ""
+    return f"https://enka.network/ui/{icon}.png" if icon else ""
+
+
+def showcase_avatar_url(chars_parsed):
+    """展柜首角色图标: 优先级最低一档(锐喵之前), 不抢米游社/QQ头像。"""
+    icon = chars_parsed[0].get("icon") if chars_parsed else ""
     return f"https://enka.network/ui/{icon}.png" if icon else ""
 
 
@@ -386,12 +390,14 @@ def main():
             image = None
         print(json.dumps({"ok": True, "text": character_text(uid, player, c),
                           "image_path": image, "character": c["name"], "source": source,
-                          "avatar_url": player_avatar_url(player, chars, parsed)},
+                          "avatar_url": player_avatar_url(player, chars, parsed),
+                          "showcase_avatar_url": showcase_avatar_url(parsed)},
                          ensure_ascii=False))
     else:
         print(json.dumps({"ok": True, "text": overview_text(uid, player, parsed, source),
                           "characters": [c["name"] for c in parsed], "source": source,
-                          "avatar_url": player_avatar_url(player, chars, parsed)},
+                          "avatar_url": player_avatar_url(player, chars, parsed),
+                          "showcase_avatar_url": showcase_avatar_url(parsed)},
                          ensure_ascii=False))
 
 
