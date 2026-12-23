@@ -18,7 +18,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 CATALOG = os.path.join(BASE, "data", "batch1", "menu_catalog.json")
 STATE_PATH = os.environ.get("BATCH1_DISPATCH_STATE_PATH") or os.path.join(BASE, "data", "batch1_dispatch_state.json")
 TZ = ZoneInfo("Asia/Shanghai")
-TW_DISTINCT = set("單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢轉壓縮錄聽寫圖畫濾膠彈檔隨機險詞聯詩證調節變聲輯")
+TW_DISTINCT = set("動態單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢轉壓縮錄聽寫圖畫濾膠彈檔隨機險詞聯詩證調節變聲輯")
 
 CURRENT_CTX = {}
 CURRENT_CMD = ""
@@ -1937,6 +1937,19 @@ def main():
                          "音樂語音", "圖像視頻", "悶磚", "互動關係",
                          "圖片表情", "互動整活", "報名抽獎"):
             lang = "zh-tw"
+    if cmd is None and raw_cmd in ("漫剧", "漫劇"):
+        _mj_arg = (a.arg or "").strip()
+        if raw_cmd == "漫劇":
+            _mj = ("🎬 現在這版叫「動態漫」（立繪分層+動作+配音字幕），"
+                   "真漫劇後續再做。發 /動態漫 主題 就能現編一集"
+                   + (f"，比如 /動態漫 {_mj_arg}" if _mj_arg else
+                      "，比如 /動態漫 雨天借傘") + "。")
+        else:
+            _mj = ("🎬 现在这一版叫「动态漫」（立绘分层+动作+配音字幕），"
+                   "真漫剧后续再做。发 /动态漫 主题 就能现编一集"
+                   + (f"，比如 /动态漫 {_mj_arg}" if _mj_arg else
+                      "，比如 /动态漫 雨天借伞") + "。")
+        emit({"ok": True, "text": _mj})
     if cmd is None:
         # AI助手能力名不是指令(2026-12-22): 用户照菜单发 /看图识图 等拼写名,
         # 给正确用法指引不报错。看图=发图@我, 搜图/搜番是真指令。
@@ -2315,9 +2328,9 @@ def main():
         # 互动剧情: 多题材分支剧情+数值+存档+群投票, 关键场面插图;
         # 本地状态机秒回, story.py 自带剧本库。
         emit(run("story.py", "story", ctx, arg, timeout=30))
-    if cmd == "漫剧":
-        # 本地漫剧流水线: 分镜工程+立绘分层+镜头推拉+TTS字幕音效对齐,
-        # 异步渲染好了另发 (manju.py 自带队列)
+    if cmd == "动态漫":
+        # 本地动态漫(改名+现编): 任意主题现编剧本分镜+立绘分层动作+
+        # TTS字幕音效, 异步好了另发。/漫剧 只指引(真漫剧后续另做)。
         emit(run("manju.py", "manju", ctx, arg, timeout=60))
     if cmd == "猜歌" and (arg or "").strip().startswith(
             ("听音", "聽音", "音频", "音頻")):

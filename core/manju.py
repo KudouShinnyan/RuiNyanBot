@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""本地漫剧流水线最小可用版 (2026-12-22)。
+"""本地动态漫流水线 (2026-12-22 上线, 2026-12-23 改名动态漫+现编)。
 
-/漫剧 [主题]            预置剧本拆分镜 -> 立绘分层摆位+表情符号层+
-                        镜头推拉+TTS配音字幕音效对齐 -> ffmpeg 出 mp4
-/漫剧 工程 [主题]       只导出可再编辑工程 JSON (分镜表), 不渲染
-/漫剧 渲染 带工程json    按工程文件渲染 (改哪镜渲染哪镜, 不整条重抽)
+定位: 立绘分层+程序化动作的动态漫/Galgame 式短片, 不是真漫剧;
+真漫剧(肢体分层/大动作)后续另做, /漫剧 只作指引不渲染。
+/动态漫 [主题]          像唱歌一样现编: 按主题现写剧本台词、拆分镜、
+                        选场景/道具/动作/特效 -> 立绘分层+镜头推拉+
+                        TTS配音字幕音效对齐 -> ffmpeg 出 mp4。
+                        预置剧本名(日常/放学小猫/校园/墨镜小哥)走成集,
+                        其他任意主题现编一集, 不套预置换标题。
+/动态漫 工程 [主题]     只导出可再编辑工程 JSON (分镜表), 不渲染
+/动态漫 渲染 带工程json  按工程文件渲染 (改哪镜渲染哪镜, 不整条重抽)
 
 工程层: 结构化 JSON {assets, shots[{background,camera,layers,
 dialogue,sfx}]} —— 剧本/分镜/图层/时间轴全在文件里, 可手改再渲染。
@@ -69,35 +74,37 @@ EMOTIONS = ("neutral", "happy", "angry", "surprised", "sad",
 
 TEXTS = {
     "zh": {
-        "usage": ("🎬 漫剧（直接回主题就行，10分钟内有效）\n"
-                  "· 比如「放学小猫」「日常」「墨镜小哥」「校园」；不带主题随机一集\n"
-                  "· 多场景背景+表情差分+道具特效+镜头推拉+配音字幕，好了另发\n"
-                  "· /漫剧 工程 日常 只导出分镜工程文件，可改了再渲染"),
-        "accepted": "🎬 好，正在拆分镜渲染，慢一点，好了另发。",
+        "usage": ("🎬 动态漫（直接回主题就行，10分钟内有效）\n"
+                  "· 像唱歌一样现编：比如「雨天借伞」「锐喵去买奶茶」，我现写剧本分镜\n"
+                  "· 也有成集：「放学小猫」「日常」「墨镜小哥」「校园」；不带主题随机一集\n"
+                  "· 多场景+表情差分+动作道具特效+配音字幕，好了另发\n"
+                  "· /动态漫 工程 雨天借伞 只导出分镜工程文件，可改了再渲染"),
+        "accepted": "🎬 好，现编剧本拆分镜中，渲染慢一点，好了另发。",
         "queued": "🎬 好，排队中（前面 {pos} 个），好了另发。",
         "cooldown": "刚渲过一集啦，歇会儿，{secs}秒后再喊我。",
         "busy": "前面排队的人有点多，稍后再喊我。",
         "done": "🎬 《{title}》好了（{dur:.0f}秒{note}）\n{script}",
-        "project_done": "🎬 工程文件好了：改分镜/台词/镜头后发 /漫剧 渲染 带上它就能重渲。",
-        "need_project": "把工程 JSON 文件发我就行（10分钟内有效），或先 /漫剧 工程 拿一份改。",
-        "bad_project": "这个工程文件读不了（要漫剧导出的 JSON），检查一下再发。",
+        "project_done": "🎬 工程文件好了：改分镜/台词/镜头后发 /动态漫 渲染 带上它就能重渲。",
+        "need_project": "把工程 JSON 文件发我就行（10分钟内有效），或先 /动态漫 工程 拿一份改。",
+        "bad_project": "这个工程文件读不了（要动态漫导出的 JSON），检查一下再发。",
         "fail": "这集没渲成，稍后再试。",
         "send_fail": "渲好了但没发出去（多半是群里没开机器人主动发言），再 @ 我一次试试。",
         "no_tts": "，无配音只有字幕",
     },
     "zh-tw": {
-        "usage": ("🎬 漫劇（直接回主題就行，10分鐘內有效）\n"
-                  "· 比如「日常」「墨鏡小哥」「校園」；不帶主題隨機一集\n"
-                  "· 立繪分層+鏡頭推拉+配音字幕，30秒內短劇，好了另發\n"
-                  "· /漫劇 工程 日常 只匯出分鏡工程檔案，可改了再渲染"),
+        "usage": ("🎬 動態漫（直接回主題就行，10分鐘內有效）\n"
+                  "· 像唱歌一樣現編：比如「雨天借傘」，我現寫劇本分鏡\n"
+                  "· 也有成集：「日常」「墨鏡小哥」「校園」；不帶主題隨機一集\n"
+                  "· 立繪分層+動作道具+配音字幕，好了另發\n"
+                  "· /動態漫 工程 雨天借傘 只匯出分鏡工程檔案，可改了再渲染"),
         "accepted": "🎬 好，正在拆分鏡渲染，慢一點，好了另發。",
         "queued": "🎬 好，排隊中（前面 {pos} 個），好了另發。",
         "cooldown": "剛渲過一集啦，歇會兒，{secs}秒後再喊我。",
         "busy": "前面排隊的人有點多，稍後再喊我。",
         "done": "🎬 《{title}》好了（{dur:.0f}秒{note}）\n{script}",
-        "project_done": "🎬 工程檔案好了：改分鏡/台詞/鏡頭後發 /漫劇 渲染 帶上它就能重渲。",
+        "project_done": "🎬 工程檔案好了：改分鏡/台詞/鏡頭後發 /動態漫 渲染 帶上它就能重渲。",
         "need_project": "把工程 JSON 檔案發我就行（10分鐘內有效），或先 /漫劇 工程 拿一份改。",
-        "bad_project": "這個工程檔案讀不了（要漫劇匯出的 JSON），檢查一下再發。",
+        "bad_project": "這個工程檔案讀不了（要動態漫匯出的 JSON），檢查一下再發。",
         "fail": "這集沒渲成，稍後再試。",
         "send_fail": "渲好了但沒發出去（多半是群裡沒開機器人主動發言），再 @ 我一次試試。",
         "no_tts": "，無配音只有字幕",
@@ -106,7 +113,7 @@ TEXTS = {
         "usage": ("🎬 モーションコミック（テーマを送ってね、10分有効）\n"
                   "· 例「日常」「校园」；テーマなしでランダム\n"
                   "· 立ち絵+カメラワーク+ボイス字幕、30秒以内の短編\n"
-                  "· /モーションコミック 工程 日常 で絵コンテJSONだけ出力"),
+                  "· テーマはその場で脚本を書くよ（例「雨の日の傘」）。/モーションコミック 工程 雨の日の傘 で絵コンテJSONだけ出力"),
         "accepted": "🎬 絵コンテを切ってレンダリング中、少し待ってね。",
         "queued": "🎬 順番待ち中（前 {pos} 件）、できたら送るね。",
         "cooldown": "さっき1本作ったばかり、{secs}秒待ってね。",
@@ -121,17 +128,18 @@ TEXTS = {
     },
     "en": {
         "usage": ("🎬 Motion comic (send a theme, valid 10 min)\n"
-                  "· e.g. daily / school; empty = random episode\n"
-                  "· Layered sprites + camera moves + voiced subtitles, under 30s\n"
-                  "· /manju project daily exports the editable storyboard JSON"),
-        "accepted": "🎬 Storyboarding and rendering, hang on.",
+                  "· Improvised like singing: e.g. rainy day umbrella — script written on the spot\n"
+                  "· Presets: daily / school; empty = random episode\n"
+                  "· Layered sprites + actions/props + voiced subtitles\n"
+                  "· /motion-comic project rainy day exports the editable storyboard JSON"),
+        "accepted": "🎬 Writing the script and rendering, hang on.",
         "queued": "🎬 Queued ({pos} ahead), will send when done.",
         "cooldown": "Just rendered one, wait {secs}s.",
         "busy": "Queue is full, try again later.",
         "done": "🎬 \"{title}\" done ({dur:.0f}s{note})\n{script}",
-        "project_done": "🎬 Project file ready: edit shots/lines/camera, then /manju render with it.",
+        "project_done": "🎬 Project file ready: edit shots/lines/camera, then /motion-comic render with it.",
         "need_project": "Send the project JSON file (valid 10 min).",
-        "bad_project": "Couldn't read that project file (needs an exported manju JSON).",
+        "bad_project": "Couldn't read that project file (needs an exported motion-comic JSON).",
         "fail": "Render failed, try again later.",
         "send_fail": "Rendered but couldn't send — @ me again.",
         "no_tts": ", subtitles only (no TTS)",
@@ -553,21 +561,134 @@ SCRIPT_ALIASES = {"墨镜": "墨镜小哥", "sunglasses": "墨镜小哥",
                   "学校": "校园", "school": "校园", "daily": "日常",
                   "生活": "日常", "小猫": "放学小猫", "cat": "放学小猫"}
 
+# ---------------- 现编: 任意主题 -> 剧本分镜 (2026-12-23) ----------------
+# 像唱歌现编一样: 主题关键词决定场景/道具/特效/氛围, 台词模板
+# 多变体按种子抽, 每次现编不完全一样; 预置剧本名仍走成集。
+_SCENE_KEYS = [
+    (("雨", "伞", "淋"), "street", "rain", "rain", None),
+    (("雪", "冬天", "圣诞"), "street", "snow", "wind", None),
+    (("海", "河", "湖", "钓鱼", "夕阳", "黄昏"), "riverside",
+     "sparkles", "stream", None),
+    (("夜", "梦", "睡", "星星", "月亮", "卧室", "回家"), "bedroom",
+     "stars", "crickets", None),
+    (("学校", "教室", "考试", "作业", "上课", "社团", "学园"),
+     "classroom", "sparkles", "forest", "bag"),
+    (("猫",), "street", "hearts", "wind", "cat"),
+    (("奶茶", "咖啡", "果汁", "喝"), "street", "sparkles", "wind",
+     "juice"),
+    (("吃", "饭", "蛋糕", "面包", "拉面", "咖喱", "鱼干", "零食"),
+     "street", "sparkles", "wind", "fish"),
+    (("手机", "游戏", "拍照", "直播", "唱歌", "音乐"), "bedroom",
+     "sparkles", "crickets", "phone"),
+    (("花", "春天", "樱花", "公园"), "street", "petals", "forest",
+     None),
+    (("生日", "派对", "庆祝", "节日"), "classroom", "confetti",
+     "forest", "juice"),
+    (("书包", "上学", "放学"), "street", "petals", "wind", "bag"),
+]
+
+def _improvise(theme, seed_text=""):
+    """现编一集: 返回 (title, shots)。主题原样进台词核心, 不套预置。"""
+    t = re.sub(r"\s+", "", theme)[:24] or "小小冒险"
+    rng = random.Random(hashlib.sha256(
+        f"{seed_text}|{t}|{time.time():.3f}".encode()).hexdigest())
+    bg, effect, ambient, prop = "street", "petals", "wind", None
+    for keys, b, e, amb, pr in _SCENE_KEYS:
+        if any(k in t for k in keys):
+            bg, effect, ambient, prop = b, e, amb, pr
+            break
+    mid_bg = rng.choice([b for b in ("street", "riverside",
+                                     "classroom") if b != bg] or [bg])
+    props = [_prop(prop, 0.76, 0.79, 0.24, at=0.3)] if prop else []
+    open_lines = [
+        f"今天的故事，就从「{t}」开始。",
+        f"听说今天要{t}，锐喵一大早就精神满满。",
+        f"「{t}」——听起来就很有意思，出发！",
+    ]
+    goal_lines = [
+        f"好，目标定好了：{t}，一次成功！",
+        f"{t}嘛，交给我，包在我身上！",
+        f"先想想，{t}要从哪一步开始呢？",
+    ]
+    trouble_lines = [
+        "等等，好像没想的那么简单……",
+        "咦？中间出了点小状况。",
+        "唔，差一点点，再想想办法。",
+    ]
+    act_lines = [
+        "就是现在，冲呀！",
+        "换个办法试试——嘿！",
+        "稳住，慢慢来……好，就是这样！",
+    ]
+    win_lines = [
+        f"成功啦！{t}，圆满完成！",
+        "嘿嘿，我就说能行吧？",
+        f"{t}达成！今天也元气满满。",
+    ]
+    end_lines = [
+        "今天的故事就到这里，明天见啦。",
+        "记录完毕，晚安，明天继续加油。",
+        "下次再一起玩哦，拜拜。",
+    ]
+    cam = lambda a, b: {"from": {"scale": a, "x": 0.46, "y": 0.47},
+                        "to": {"scale": b, "x": 0.5, "y": 0.45}}
+    shots = [
+        _shot(bg, cam(1.0, 1.14), [],
+              [_line("旁白", rng.choice(open_lines), "neutral", 0.92)],
+              ambient=ambient, effect=effect, transition="fade_black"),
+        _shot(bg, cam(1.1, 1.24),
+              [_layer("front", 0.46, 0.84, enter="hop_in",
+                      emotion="happy",
+                      actions=[_act("wave", 0.5), _act("jump", 1.6)])],
+              [_line("锐喵", rng.choice(goal_lines), "happy")],
+              sfx=[{"name": "ding", "at": 0.1}], effect=effect,
+              props=props),
+        _shot(mid_bg, cam(1.02, 1.16),
+              [_layer("walk", 0.44, 0.84, enter="none",
+                      emotion="thinking",
+                      actions=[_act("walk", 0.0, from_x=0.18,
+                                    to_x=0.58)])],
+              [_line("锐喵", rng.choice(trouble_lines), "thinking")],
+              ambient=ambient, effect=effect, transition="fade_white"),
+        _shot(mid_bg, cam(1.18, 1.3),
+              [_layer("front", 0.42, 0.86, emotion="surprised",
+                      actions=[_act(rng.choice(
+                          ("jump", "spin", "bounce", "stretch")), 0.5)])],
+              [_line("锐喵", rng.choice(act_lines), "surprised")],
+              sfx=[{"name": "levelup", "at": 0.3}], effect=effect,
+              props=props),
+        _shot(bg, cam(1.14, 1.04),
+              [_layer("front", 0.46, 0.86, enter="spin_in",
+                      emotion="proud",
+                      actions=[_act("dance", 0.6), _act("wave", 1.8)])],
+              [_line("锐喵", rng.choice(win_lines), "proud")],
+              sfx=[{"name": "coin", "at": 0.3}], ambient=ambient,
+              effect=rng.choice(("confetti", "sparkles", "hearts")),
+              props=props, transition="fade_white"),
+        _shot("bedroom" if bg != "bedroom" else bg, cam(1.1, 1.02),
+              [_layer("front", 0.5, 0.82, emotion="shy",
+                      actions=[_act("bow", 0.6), _act("sway", 1.8)])],
+              [_line("锐喵", rng.choice(end_lines), "shy")],
+              ambient="crickets", effect="stars", card="— 完 —"),
+    ]
+    return f"锐喵·{t[:14]}", shots
+
 
 def build_project(theme, seed_text=""):
     a = (theme or "").strip()
     key = None
     for k in list(SCRIPTS) + list(SCRIPT_ALIASES):
-        if k and k.lower() in a.lower():
+        # 成集只认短主题精确命中; 长主题一律现编, 不被关键词劫走
+        if k and k.lower() in a.lower() and len(a) <= len(k) + 3:
             key = SCRIPT_ALIASES.get(k, k)
             break
-    if not key:
+    if not key and a:
+        # 任意主题现编 (2026-12-23): 不套预置换标题
+        title, shots = _improvise(a, seed_text)
+    elif not key:
         rng = random.Random(hashlib.sha256(
             f"{seed_text}|{a}|{time.time()}".encode()).hexdigest())
-        key = rng.choice(list(SCRIPTS))
-        title, shots = SCRIPTS[key]
-        if a:
-            title = f"{title}·{a[:10]}"
+        title, shots = SCRIPTS[rng.choice(list(SCRIPTS))]
     else:
         title, shots = SCRIPTS[key]
     assets = ensure_assets()
@@ -595,7 +716,7 @@ def build_project(theme, seed_text=""):
         },
         "shots": json.loads(json.dumps(shots, ensure_ascii=False)),
         "notes": ("改 shots 里的 background/camera/layers/dialogue/sfx "
-                  "后用 /漫剧 渲染 带回本文件即可重渲; layers.x/scale "
+                  "后用 /动态漫 渲染 带回本文件即可重渲; layers.x/scale "
                   "为相对坐标, camera.from/to 为推拉起止; layers.action/"
                   "actions 动作模板见 MOTION_ACTIONS, idle 呼吸眨眼飘动"
                   "默认开, depth 视差深度。"),
@@ -898,16 +1019,296 @@ def draw_subtitle(img, speaker, text):
 
 
 # ---------------- 动作引擎: 模板/待机/口型/眨眼/飘动 ----------------
-# 脸部锚点 (相对立绘宽高): cx 脸中心x, eye_y, mouth_y, eye_dx 半眼距。
-# 按资产库文件名标定; 未标定的立绘不画眨眼/口型, 只做身体动作。
+# 脸部锚点 (相对立绘宽高): eyes=[(x,y),...] 逐眼标定(头倾斜时两眼
+# 高度不同), mouth=(x,y), eye_w/mouth_w 相对宽。2026-12-23 用网格
+# 叠图逐张重标: 旧版只标脸中心+半眼距且数值偏大, 眨眼/口型整体
+# 错位 (front 脸中心旧标 0.42 实际 ~0.27)。未标定的立绘不画脸。
 FACE_ANCHORS = {
-    "ruimiao_front": (0.42, 0.142, 0.168, 0.090),
-    "expr_happy": (0.52, 0.164, 0.188, 0.068),
-    "expr_thinking": (0.475, 0.134, 0.160, 0.082),
-    "expr_surprised": (0.50, 0.148, 0.178, 0.096),
-    "expr_proud": (0.46, 0.141, 0.164, 0.078),
-    "expr_shy": (0.45, 0.164, 0.190, 0.088),
+    "ruimiao_front": {"eyes": [(0.255, 0.143), (0.532, 0.138)],
+                      "mouth": (0.395, 0.185), "eye_w": 0.075,
+                      "mouth_w": 0.060},
+    "expr_happy": {"eyes": [(0.490, 0.175), (0.640, 0.165)],
+                   "mouth": (0.575, 0.218), "eye_w": 0.052,
+                   "mouth_w": 0.055},
+    "expr_thinking": {"eyes": [(0.370, 0.115), (0.540, 0.140)],
+                      "mouth": (0.380, 0.160), "eye_w": 0.058,
+                      "mouth_w": 0.032},
+    "expr_surprised": {"eyes": [(0.355, 0.130), (0.585, 0.130)],
+                       "mouth": (0.465, 0.180), "eye_w": 0.062,
+                       "mouth_w": 0.060},
+    "expr_proud": {"eyes": [(0.360, 0.125), (0.522, 0.105)],
+                   "mouth": (0.460, 0.161), "eye_w": 0.058,
+                   "mouth_w": 0.052},
+    "expr_shy": {"eyes": [(0.315, 0.165), (0.555, 0.148)],
+                 "mouth": (0.470, 0.205), "eye_w": 0.060,
+                 "mouth_w": 0.048},
+    "pose_walk": {"eyes": [(0.590, 0.115)],
+                  "mouth": (0.628, 0.165), "eye_w": 0.045,
+                  "mouth_w": 0.045},
 }
+
+# ---------------- 肢体分层 rig ----------------
+# 每张立绘切 arm_l/arm_r/leg_l/leg_r 多边形图层, 绕肩/髋枢轴旋转;
+# 腿层画在躯干(裙摆)之下, 臂层在上。只切轮廓外/裙下部分, 手在
+# 身前(叉腰/捂脸/托腮)的立绘不切臂, 免得挖洞。坐标相对宽高,
+# 网格叠图逐张标定 (2026-12-23)。
+def _leg(x0, x1, y0=0.595):
+    return [(x0, y0), (x1, y0), (x1, 1.0), (x0, 1.0)]
+
+
+RIGS = {
+    "ruimiao_front": {
+        "arm_l": ([(0.035, 0.305), (0.14, 0.305), (0.135, 0.50),
+                   (0.04, 0.50)], (0.12, 0.305)),
+        "arm_r": ([(0.665, 0.295), (0.785, 0.305), (0.77, 0.50),
+                   (0.67, 0.49)], (0.685, 0.30)),
+        "leg_l": (_leg(0.06, 0.39), (0.24, 0.60)),
+        "leg_r": (_leg(0.40, 0.73), (0.55, 0.60)),
+    },
+    "expr_happy": {  # arm_l 为已举起的手臂, 挥手真摆臂
+        "arm_l": ([(0.01, 0.005), (0.205, 0.015), (0.385, 0.285),
+                   (0.285, 0.325), (0.115, 0.115)], (0.335, 0.29)),
+        "arm_r": ([(0.755, 0.285), (0.925, 0.30), (0.93, 0.575),
+                   (0.79, 0.565)], (0.79, 0.30)),
+        "leg_l": (_leg(0.33, 0.56), (0.45, 0.60)),
+        "leg_r": (_leg(0.57, 0.83), (0.685, 0.60)),
+    },
+    "expr_proud": {
+        "leg_l": (_leg(0.27, 0.49), (0.38, 0.60)),
+        "leg_r": (_leg(0.51, 0.75), (0.625, 0.60)),
+    },
+    "expr_shy": {
+        "leg_l": (_leg(0.28, 0.50), (0.39, 0.60)),
+        "leg_r": (_leg(0.51, 0.73), (0.615, 0.60)),
+    },
+    "expr_thinking": {
+        "leg_l": (_leg(0.30, 0.51), (0.405, 0.60)),
+        "leg_r": (_leg(0.52, 0.72), (0.615, 0.60)),
+    },
+    "expr_surprised": {
+        "leg_l": (_leg(0.30, 0.51), (0.405, 0.60)),
+        "leg_r": (_leg(0.52, 0.72), (0.615, 0.60)),
+    },
+    "pose_walk": {  # 侧面: arm_r 为远侧手臂, 近侧提包手臂留在躯干层
+        "arm_r": ([(0.555, 0.35), (0.635, 0.365), (0.70, 0.52),
+                   (0.605, 0.54)], (0.575, 0.36)),
+        "leg_l": ([(0.205, 0.615), (0.405, 0.615), (0.185, 0.875),
+                   (0.03, 0.995), (0.0, 0.90), (0.095, 0.775)],
+                  (0.32, 0.62)),
+        "leg_r": ([(0.405, 0.615), (0.605, 0.615), (0.625, 0.80),
+                   (0.79, 0.945), (0.965, 0.955), (0.71, 0.995),
+                   (0.52, 0.84)], (0.50, 0.62)),
+    },
+}
+_rig_cache = {}
+
+
+def _clean_bg(sp):
+    """边缘洪泛清掉没抠净的浅灰背景 (front 立绘灰底不透明, 切层
+    会带出白块)。只清与边界连通的低饱和亮像素, 袖子白被描边
+    围住不受影响。"""
+    w, h = sp.size
+    px = sp.load()
+    seen = bytearray(w * h)
+    stack = []
+    for x in range(w):
+        stack += [(x, 0), (x, h - 1)]
+    for y in range(h):
+        stack += [(0, y), (w - 1, y)]
+    while stack:
+        x, y = stack.pop()
+        if x < 0 or y < 0 or x >= w or y >= h or seen[y * w + x]:
+            continue
+        seen[y * w + x] = 1
+        r, g, b, a = px[x, y]
+        if a < 40:
+            pass  # 已透明, 继续扩散
+        elif 165 < min(r, g, b) < 222 and max(r, g, b) - min(r, g, b) < 26:
+            px[x, y] = (r, g, b, 0)
+        else:
+            continue
+        stack += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    return sp
+
+
+def _rig_parts(sp, stem, flipped):
+    """切分层 (缓存): 返回 (躯干层, [(名, 裁剪图, 枢轴, 偏移), ...])。
+    flipped 时多边形镜像, 角度符号由调用方取反。"""
+    key = (stem, sp.size, flipped)
+    if key in _rig_cache:
+        return _rig_cache[key]
+    from PIL import Image, ImageDraw
+    w, h = sp.size
+    sp = _clean_bg(sp.copy())
+    base = sp.copy()
+    parts = []
+    for name, (poly, pivot) in (RIGS.get(stem) or {}).items():
+        if flipped:
+            poly = [(1 - x, y) for x, y in poly]
+            pivot = (1 - pivot[0], pivot[1])
+        pts = [(x * w, y * h) for x, y in poly]
+        mask = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(mask).polygon(pts, fill=255)
+        part = sp.copy()
+        part.putalpha(Image.composite(
+            sp.getchannel("A"), Image.new("L", (w, h), 0), mask))
+        part = _clean_bg(part)  # 清多边形内夹带的背景 (腿间/臂侧)
+        # 躯干层挖掉该肢体: 腿只挖裙摆以下 (裙摆盖住腿顶, 旋转
+        # 不露洞; walk 提包区不挖), 臂整段挖 (在轮廓外)
+        erase = mask.copy()
+        ed = ImageDraw.Draw(erase)
+        if name.startswith("leg"):
+            hem = 0.63 if stem == "pose_walk" else 0.615
+            ed.rectangle([0, 0, w, int(h * hem)], fill=0)
+            if stem == "pose_walk" and name == "leg_l" and not flipped:
+                ed.rectangle([0, 0, int(w * 0.20), int(h * 0.77)],
+                             fill=0)
+            if stem == "pose_walk" and name == "leg_l" and flipped:
+                ed.rectangle([int(w * 0.80), 0, w, int(h * 0.77)],
+                             fill=0)
+        ba = base.getchannel("A")
+        base.putalpha(Image.composite(
+            Image.new("L", (w, h), 0), ba, erase))
+        bbox = part.getchannel("A").getbbox()
+        if not bbox:
+            continue
+        pad = int(h * 0.06)
+        bbox = (max(0, bbox[0] - pad), max(0, bbox[1] - pad),
+                min(w, bbox[2] + pad), min(h, bbox[3] + pad))
+        parts.append((name, part.crop(bbox),
+                      (pivot[0] * w - bbox[0], pivot[1] * h - bbox[1]),
+                      (bbox[0], bbox[1])))
+    _rig_cache[key] = (base, parts)
+    return base, parts
+
+
+def limb_angles(layer, stem, t, shot_dur):
+    """动作模板 -> 肢体角度(度, PIL rotate 正=CCW)。
+    正面: arm_l 内收为正/外展上举为负, arm_r 相反; 腿外撇 leg_l
+    负 leg_r 正。侧面 walk: 双腿绕髋前后摆, 远臂反相摆。"""
+    ang = {"arm_l": 2.0 * math.sin(t * 2.1),
+           "arm_r": -2.0 * math.sin(t * 2.1 + 0.4),
+           "leg_l": 0.0, "leg_r": 0.0}
+    side = stem == "pose_walk"
+    for act in _action_list(layer):
+        name = str(act["name"])
+        at = float(act.get("at") or 0)
+        dur = float(act.get("dur") or
+                    {"walk": shot_dur, "run": shot_dur, "turn": 0.7,
+                     "jump": 0.65, "bow": 1.2, "spin": 0.9,
+                     "recoil": 0.6, "crouch": 1.4, "stretch": 1.2,
+                     "peek": shot_dur}.get(
+                         name, max(0.8, shot_dur - at)))
+        lt = t - at
+        if lt < 0 or lt > dur:
+            continue
+        p = lt / max(0.01, dur)
+        amp = float(act.get("amp") or 1.0)
+        env = math.sin(min(1.0, p * 1.15) * math.pi)  # 起落包络
+        fade = min(1.0, lt / 0.25, max(0.0, (dur - lt) / 0.25))
+        if name in ("walk", "run"):
+            freq = 11.0 if name == "run" else 7.6
+            sw = math.sin(lt * freq) * fade * amp
+            if side:
+                ang["leg_r"] += 17 * sw
+                ang["leg_l"] -= 17 * sw
+                ang["arm_r"] -= 14 * sw
+            else:  # 正面原地踏步: 摆臂+迈腿
+                ang["leg_l"] -= 8 * abs(sw)
+                ang["leg_r"] += 8 * abs(math.cos(lt * freq)) * fade
+                ang["arm_l"] -= 16 * sw
+                ang["arm_r"] -= 16 * sw
+        elif name == "wave":
+            if stem == "expr_happy":  # 已举臂绕肩摆动
+                ang["arm_l"] += 20 * math.sin(lt * 9) * fade * amp
+            else:  # 垂臂外展上举再摆
+                raise_ = math.sin(min(1.0, lt / 0.35) * math.pi / 2)
+                ang["arm_r"] += raise_ * (116 + 18 * math.sin(lt * 9)) \
+                    * fade * amp
+                ang["arm_l"] -= 10 * env
+        elif name == "dance":
+            sw = math.sin(lt * 7) * fade * amp
+            ang["arm_l"] -= 58 + 38 * sw
+            ang["arm_r"] += 58 - 38 * sw
+            ang["leg_l"] -= 9 * abs(sw)
+            ang["leg_r"] += 9 * abs(math.cos(lt * 7)) * fade
+        elif name == "clap":
+            c = (38 + 12 * math.sin(lt * 10)) * fade * amp
+            ang["arm_l"] += c
+            ang["arm_r"] -= c
+        elif name in ("jump", "bounce"):
+            ang["arm_l"] -= 65 * env * amp
+            ang["arm_r"] += 65 * env * amp
+            ang["leg_l"] -= 10 * env
+            ang["leg_r"] += 10 * env
+        elif name == "stretch":
+            ang["arm_l"] -= 138 * env * amp
+            ang["arm_r"] += 138 * env * amp
+            ang["leg_l"] -= 5 * env
+            ang["leg_r"] += 5 * env
+        elif name == "recoil":
+            ang["arm_l"] -= 85 * env * amp
+            ang["arm_r"] += 85 * env * amp
+            ang["leg_l"] -= 7 * env
+            ang["leg_r"] += 7 * env
+        elif name in ("spin", "turn"):
+            ang["arm_l"] -= 72 * env
+            ang["arm_r"] += 72 * env
+            ang["leg_l"] -= 8 * env
+            ang["leg_r"] += 8 * env
+        elif name == "bow":
+            ang["arm_l"] -= 16 * env
+            ang["arm_r"] += 16 * env
+        elif name == "crouch":
+            ang["leg_l"] -= 11 * env
+            ang["leg_r"] += 11 * env
+            ang["arm_l"] += 14 * env
+            ang["arm_r"] -= 14 * env
+        elif name == "sway":
+            ang["arm_l"] -= 9 * math.sin(lt * 2.2) * fade
+            ang["arm_r"] -= 9 * math.sin(lt * 2.2) * fade
+        elif name == "tiptoe":
+            ang["arm_l"] -= 34 * fade
+            ang["arm_r"] += 34 * fade
+            ang["leg_l"] -= 6 * abs(math.sin(lt * 5.5)) * fade
+            ang["leg_r"] += 6 * abs(math.cos(lt * 5.5)) * fade
+        elif name in ("nod", "shake_head", "look_around", "peek",
+                      "float"):
+            ang["arm_l"] -= 6 * math.sin(lt * 3) * fade
+            ang["arm_r"] += 6 * math.sin(lt * 3) * fade
+    return ang
+
+
+# rig 合成画布留白: 左右各 14% 宽/上 6% 高, 肢体摆出原轮廓
+# 不被裁 (walk 脚在图边)。draw_face 按此变换锚点。
+RIG_PAD = (0.14, 0.06, 1.28, 1.06)
+
+
+def compose_rigged(sp, stem, flipped, angles):
+    """按角度合成: 腿(躯干下) -> 躯干 -> 臂(躯干上)。无 rig 原样。"""
+    if stem not in RIGS:
+        return sp
+    from PIL import Image
+    base, parts = _rig_parts(sp, stem, flipped)
+    w, h = sp.size
+    ox, oy = int(w * RIG_PAD[0]), int(h * RIG_PAD[1])
+    out = Image.new("RGBA", (int(w * RIG_PAD[2]), int(h * RIG_PAD[3])),
+                    (0, 0, 0, 0))
+    sign = -1 if flipped else 1
+    for want_arm in (False, True):
+        for name, part, pivot, off in parts:
+            if name.startswith("arm") != want_arm:
+                continue
+            a = angles.get(name, 0.0) * sign
+            im = part.rotate(a, resample=Image.BILINEAR,
+                             center=pivot) if abs(a) > 0.05 else part
+            out.alpha_composite(im, (off[0] + ox, off[1] + oy))
+        if not want_arm:
+            out.alpha_composite(base, (ox, oy))
+    return out
+
+
+
 MOTION_ACTIONS = (
     "walk", "run", "wave", "nod", "shake_head", "turn", "jump",
     "bow", "spin", "bounce", "sway", "dance", "crouch", "stretch",
@@ -1101,40 +1502,64 @@ def warp_sway(im, t, head_dx=0.0, wind=1.0):
     return im.transform((w, h), Image.MESH, mesh, Image.BILINEAR)
 
 
-def draw_face(canvas, anchor, x, y, w, h, t, mouth_open, flip,
-              seed=0):
-    """眨眼 + 口型。anchor=(cx,eye_y,mouth_y,eye_dx) 相对坐标;
-    mouth_open 0..1 来自配音波形包络。"""
+def _skin_at(im, cx, cy):
+    """眼/嘴下方找一块真肤色 (避开透明像素与头发), 找不到用默认。"""
+    w, h = im.size
+    best = None
+    for dy in (0.038, 0.048, 0.030, 0.058):
+        for dx in (0, -0.03, 0.03, -0.06, 0.06):
+            x = int(min(w - 1, max(0, cx + dx * w)))
+            y = int(min(h - 1, max(0, cy + dy * h)))
+            r, g, b, a = im.getpixel((x, y))
+            if a > 200 and r > 228 and 175 < g < 240 and 18 < r - b < 75:
+                return (r, g, b)
+            if a > 200 and r > 180 and best is None:
+                best = (r, g, b)
+    return best or (252, 227, 208)
+
+
+def draw_face(im, anchor, t, mouth_open, flip, seed=0, pad=None):
+    """眨眼+口型直接画在立绘层上 (变换前), 随缩放/飘动/旋转一起
+    动, 不再贴画布错位。flip=立绘已镜像, 锚点镜像。"""
     from PIL import ImageDraw
     if not anchor:
-        return
-    cxr, eye_yr, mouth_yr, dxr = anchor
-    if flip:
-        cxr = 1 - cxr
-    cx, ey, my = x + w * cxr, y + h * eye_yr, y + h * mouth_yr
-    dx = w * dxr
-    d = ImageDraw.Draw(canvas, "RGBA")
-    # 眨眼: 每 ~3.4s 闭 0.13s (相位按 seed 错开)
+        return im
+    w, h = im.size
+    if pad:  # rig 留白画布: 锚点换算到留白后坐标
+        px, py, pw, ph = pad
+        anchor = {"eyes": [((px + x) / pw, (py + y) / ph)
+                           for x, y in anchor["eyes"]],
+                  "mouth": ((px + anchor["mouth"][0]) / pw,
+                            (py + anchor["mouth"][1]) / ph),
+                  "eye_w": anchor.get("eye_w", 0.055) / pw,
+                  "mouth_w": anchor.get("mouth_w", 0.045) / pw}
+    mx = (lambda x: 1 - x) if flip else (lambda x: x)
+    d = ImageDraw.Draw(im, "RGBA")
     ph = (t + seed * 1.37) % 3.4
     if ph < 0.13:
         k = math.sin(ph / 0.13 * math.pi)
-        ew, eh = max(5, w * 0.044), max(4, h * 0.013) * k
-        for sgn in (-1, 1):
-            ex = cx + sgn * dx
+        for exr, eyr in anchor["eyes"]:
+            ex, ey = mx(exr) * w, (eyr + 0.005) * h
+            ew = max(3, w * anchor.get("eye_w", 0.055) * 0.62)
+            eh = max(2, h * 0.008) * k
+            skin = _skin_at(im, ex, ey)
             d.ellipse([ex - ew, ey - eh, ex + ew, ey + eh],
-                      fill=(250, 226, 205, int(235 * k)))
-            d.arc([ex - ew, ey - eh * 0.4, ex + ew, ey + eh * 1.2],
-                  15, 165, fill=(70, 45, 35, int(255 * k)),
+                      fill=skin + (int(245 * k),))
+            d.arc([ex - ew * 0.92, ey - eh * 0.6,
+                   ex + ew * 0.92, ey + eh * 1.6], 15, 165,
+                  fill=(70, 45, 35, int(255 * k)),
                   width=max(2, int(w * 0.008)))
-    # 口型: 说话时按波形张合, 盖住原嘴
     if mouth_open > 0.04:
-        mw = max(3, w * 0.028)
-        mh = max(2, h * 0.014 * mouth_open)
-        d.ellipse([cx - mw, my - mh * 0.4, cx + mw, my + mh],
+        mxr, myr = anchor["mouth"]
+        cx, my = mx(mxr) * w, myr * h
+        mw = max(2, w * anchor.get("mouth_w", 0.045) * 0.55)
+        mh = max(1.5, h * 0.0105 * mouth_open)
+        d.ellipse([cx - mw, my - mh * 0.45, cx + mw, my + mh],
                   fill=(146, 62, 66, 245))
         d.ellipse([cx - mw * 0.6, my + mh * 0.25,
                    cx + mw * 0.6, my + mh * 0.95],
                   fill=(232, 130, 138, 235))
+    return im
 
 
 def audio_envelope(wav_path, fps=24):
@@ -1264,8 +1689,8 @@ def render_project(project, work):
         filters.append(f"[{i}:a]adelay={int(start * 1000)}:all=1[a{i}]")
         labels.append(f"[a{i}]")
     nxt = len(audio_parts)
+    sys.path.insert(0, os.path.join(BASE, "core"))
     try:
-        sys.path.insert(0, os.path.join(BASE, "core"))
         import sfx as _sfx
     except Exception:
         _sfx = None
@@ -1333,7 +1758,7 @@ def render_project(project, work):
             path = ((char.get("poses") or {}).get(pose) or {}).get("path") \
                 or assets.get(pose) or assets.get("front") or ""
         if not path or not os.path.isfile(path):
-            return None, False, None
+            return None, False, None, ""
         target_h = int(canvas_h * float(layer.get("scale") or 0.86))
         key = (path, target_h, bool(layer.get("flip")))
         if key not in sprite_cache:
@@ -1344,7 +1769,7 @@ def render_project(project, work):
                 im = im.transpose(Image.FLIP_LEFT_RIGHT)
             sprite_cache[key] = im
         stem = os.path.splitext(os.path.basename(path))[0]
-        return sprite_cache[key], used_expr, FACE_ANCHORS.get(stem)
+        return sprite_cache[key], used_expr, FACE_ANCHORS.get(stem), stem
 
     prop_assets = ((project.get("assets") or {}).get("props") or {})
 
@@ -1423,7 +1848,7 @@ def render_project(project, work):
                         cur[0].get("speaker") in ("锐喵", layer.get("name"))
                     if cur and (speaking or len(shot.get("layers") or []) == 1):
                         emotion = cur[0].get("emotion") or emotion
-                    sp, used_expr, anchor = sprite(layer, emotion, ch)
+                    sp, used_expr, anchor, stem = sprite(layer, emotion, ch)
                     if sp is None:
                         continue
                     # 入场动画: fade/slide/hop_in/spin_in/drop_in/none
@@ -1458,8 +1883,27 @@ def render_project(project, work):
                     base_x = tr["x_override"]
                     if base_x is None:
                         base_x = float(layer.get("x") or 0.5)
+                    # 肢体分层摆动 + 脸画在立绘层 (变换前, 防错位)
+                    mouth = 0.0
+                    if speaking and cur:
+                        _d, _ds, _dd, _env = cur
+                        _fi = int((t - _ds) * FPS)
+                        if 0 <= _fi < len(_env):
+                            mouth = _env[_fi]
+                        elif t - _ds < _dd:
+                            mouth = 0.35 + 0.3 * abs(
+                                math.sin(t * 11))
+                    layer_im = compose_rigged(
+                        sp, stem, bool(layer.get("flip")),
+                        limb_angles(layer, stem, t, shot_dur)
+                        if layer.get("idle", True) else {})
+                    if layer.get("idle", True) and anchor:
+                        layer_im = draw_face(
+                            layer_im.copy(), anchor, t + _start,
+                            mouth, bool(layer.get("flip")),
+                            seed=shot_idx,
+                            pad=RIG_PAD if stem in RIGS else None)
                     # 缩放/翻面/飘动 (脚底锚定)
-                    layer_im = sp
                     if tr["flip_now"]:
                         layer_im = layer_im.transpose(
                             Image.FLIP_LEFT_RIGHT)
@@ -1497,23 +1941,6 @@ def render_project(project, work):
                                fill=(30, 26, 34,
                                      int(95 * tr["ground"] * alpha)))
                     canvas.paste(layer_im, (x, y), layer_im)
-                    # 眨眼 + 口型随配音波形
-                    mouth = 0.0
-                    if speaking and cur:
-                        _d, _ds, _dd, _env = cur
-                        _fi = int((t - _ds) * FPS)
-                        if 0 <= _fi < len(_env):
-                            mouth = _env[_fi]
-                        elif t - _ds < _dd:
-                            mouth = 0.35 + 0.3 * abs(
-                                math.sin(t * 11))
-                    if layer.get("idle", True) and anchor:
-                        draw_face(canvas, anchor, x, y,
-                                  layer_im.width, layer_im.height,
-                                  t + _start, mouth,
-                                  bool(layer.get("flip"))
-                                  != tr["flip_now"],
-                                  seed=shot_idx)
                     if emotion != "neutral" and \
                             layer.get("pose") not in ("walk", "side",
                                                       "back") and \
@@ -1578,7 +2005,7 @@ def render_project(project, work):
                 # 标题卡 (首镜前 1.2s)
                 if _start == 0 and t < 1.2:
                     d = ImageDraw.Draw(frame, "RGBA")
-                    title = str(project.get("title") or "漫剧")
+                    title = str(project.get("title") or "动态漫")
                     tf = _font(max(26, int(W * 0.07)))
                     tw = d.textlength(title, font=tf)
                     d.rounded_rectangle(
@@ -1731,7 +2158,7 @@ def process_job(job):
     mp4, dur, has_tts, script = render_project(project, work)
     T = TEXTS[job["lang"]]
     note = "" if has_tts else T["no_tts"]
-    text = T["done"].format(title=project.get("title") or "漫剧",
+    text = T["done"].format(title=project.get("title") or "动态漫",
                             dur=dur, note=note, script=script)
     return text, mp4
 
@@ -1845,14 +2272,14 @@ def cmd_manju(ctx, arg):
     lang, T = lang_of(ctx), TEXTS[lang_of(ctx)]
     a = (arg or "").strip()
     if a.lower() in HELP_WORDS:
-        return result(T["usage"], prompt_cmd="漫剧")
+        return result(T["usage"], prompt_cmd="动态漫")
     m = re.match(r"^(工程|工程文件|分镜|project|プロジェクト|絵コンテ)"
                  r"\s*(.*)$", a, re.I | re.S)
     if m:
         project = build_project(m.group(2).strip(),
                                 seed_text=str(ctx.get("uid") or ""))
         work = out_dir(uuid.uuid4().hex[:12])
-        path = os.path.join(work, "漫剧工程.json")
+        path = os.path.join(work, "动态漫工程.json")
         with open(path, "w", encoding="utf-8") as f:
             json.dump(project, f, ensure_ascii=False, indent=1)
         os.chmod(path, 0o600)
@@ -1861,14 +2288,14 @@ def cmd_manju(ctx, arg):
     if m:
         path = _pick_project_file(ctx)
         if not path:
-            return result(T["need_project"], prompt_cmd="漫剧")
+            return result(T["need_project"], prompt_cmd="动态漫")
         try:
             if os.path.getsize(path) > MAX_PROJECT_BYTES:
                 raise ValueError("too big")
             project = validate_project(
                 json.load(open(path, encoding="utf-8")))
         except Exception:
-            return result(T["bad_project"], prompt_cmd="漫剧")
+            return result(T["bad_project"], prompt_cmd="动态漫")
         return enqueue(ctx, {"project": project})
     return enqueue(ctx, {"arg": a[:60]})
 

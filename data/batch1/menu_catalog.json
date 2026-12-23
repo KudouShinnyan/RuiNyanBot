@@ -7042,24 +7042,24 @@
   "reserved": false
  },
  {
-  "cmd": "漫剧",
+  "cmd": "动态漫",
   "aliases": [
-   "动态漫",
-   "漫剧短剧"
+   "动态漫画",
+   "manju"
   ],
   "ja": "モーションコミック",
-  "en": "manju",
-  "tw": "漫劇",
+  "en": "motion-comic",
+  "tw": "動態漫",
   "icon": "🎬",
   "category": "创作",
-  "desc": "漫剧：分镜工程+立绘分层+镜头推拉+配音字幕音效，/漫剧 日常（墨镜小哥/校园或自拟主题，30秒内）；/漫剧 工程 导出可改分镜文件；剧本库每周补新集",
-  "desc_ja": "モーションコミック：絵コンテ+立ち絵+カメラワーク+ボイス字幕、/モーションコミック 日常（30秒以内）；工程でJSON出力",
-  "desc_en": "Motion comic: storyboard project + layered sprites + camera moves + voiced subtitles, /manju daily (under 30s); /manju project exports editable JSON",
-  "desc_tw": "漫劇：分鏡工程+立繪分層+鏡頭推拉+配音字幕音效，/漫劇 日常（30秒內）；/漫劇 工程 匯出可改分鏡檔案",
-  "example": "/漫剧 日常",
-  "example_ja": "/モーションコミック 日常",
-  "example_en": "/manju daily",
-  "example_tw": "/漫劇 日常",
+  "desc": "动态漫：像唱歌一样现编，/动态漫 雨天借伞 现写剧本分镜+立绘动作道具+配音字幕音效；成集有放学小猫/日常/墨镜小哥/校园；/动态漫 工程 导出可改分镜文件；剧本库每周补新（真漫剧后续另做，/漫剧 会指引到这里）",
+  "desc_ja": "モーションコミック：テーマでその場で脚本を書く（例 /モーションコミック 雨の日の傘）、立ち絵+動作小物+ボイス字幕；工程でJSON出力",
+  "desc_en": "Motion comic: improvised like singing, /motion-comic rainy day umbrella writes script+storyboard on the spot, layered sprites/actions/props + voiced subtitles; /motion-comic project exports editable JSON",
+  "desc_tw": "動態漫：像唱歌一樣現編，/動態漫 雨天借傘 現寫劇本分鏡+立繪動作道具+配音字幕音效；/動態漫 工程 匯出可改分鏡檔案",
+  "example": "/动态漫 雨天借伞",
+  "example_ja": "/モーションコミック 雨の日の傘",
+  "example_en": "/motion-comic rainy day umbrella",
+  "example_tw": "/動態漫 雨天借傘",
   "groups": [
    "all"
   ],
