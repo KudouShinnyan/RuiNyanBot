@@ -164,12 +164,12 @@ def render_exclusive(owner=False):
     lines = [
         "/专属功能",
         "━━━━━━━━",
-        "/唱歌 suno 主题　Suno完整编曲版点歌（指定的人专属；本地音源版所有人可点）",
+        "/唱歌 suno 主题　Suno完整编曲版点歌（默认指定的人，生成设置可改；本地音源版所有人可点）",
         "/怼人设置　怼人目标/关键词/开关（私信设置）",
     ]
     if owner:  # 夺舍只给主人本人, 信任名单版不露
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
-    lines.append("/生成设置　唱歌/生视频/生图的限制开关")
+    lines.append("/生成设置　本地唱歌/Suno唱歌/生视频/生图的限制开关")
     try:
         _core = os.path.join(BASE, "core")
         if _core not in sys.path:
@@ -185,9 +185,9 @@ def render_exclusive(owner=False):
         import image_mode as _im
         _cfg = _im.load_config()
         _lb = {"image": "图片", "text": "文本"}
-        lines.append(f"/图片模式　菜单{_lb[_cfg['menu']]}/面板{_lb[_cfg['panel']]}（主人改）")
+        lines.append(f"/显示模式　菜单{_lb[_cfg['menu']]}/面板{_lb[_cfg['panel']]}（主人改）")
     except Exception:
-        lines.append("/图片模式　菜单/面板 图片或文本切换")
+        lines.append("/显示模式　菜单/面板 图片或文本切换")
     lines += [
         "━━━━━━━━",
         "这些只对指定的人开放，群里不点名。",

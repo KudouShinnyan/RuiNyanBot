@@ -1885,7 +1885,7 @@ def main():
         ctx["redeem_followup"] = True
         ctx["redeem_prompt_game"] = REDEEM_PROMPT_CMDS[a.cmd.strip().lstrip("/")]
         CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
-    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "专属菜单", "怼人设置", "夺舍", "生成设置", "巡检", "图片模式"]:
+    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "专属菜单", "怼人设置", "夺舍", "生成设置", "巡检", "显示模式", "图片模式"]:
         cmd = a.cmd.strip().lstrip("/")
     # 子分类直达: /游戏 等价 /菜单 游戏 (收集/订阅是真指令不抢; 攻略带参走AI查询)
     CAT_DIRECT = {"AI助手":"AI助手","AI":"AI助手","ai":"AI助手","AIアシスタント":"AI助手","aiアシスタント":"AI助手",
@@ -2065,9 +2065,10 @@ def main():
                     _r = run("image_mode.py", "render-menu", ctx, "",
                              timeout=30)
                     if _r.get("image_path"):
+                        # 图片菜单只发图不带额外文字(2026-12-24锐锐定):
+                        # 附文会把气泡拉宽, 图里已有分类指引。
                         emit({"ok": True, "image_path": _r["image_path"],
-                              "text": "🦊 锐喵菜单（图片模式）直接@我说人话就行，"
-                                      "看某类详情发 /游戏 这样，或 /菜单 <分类>"})
+                              "text": ""})
             except Exception:
                 pass
         if not arg:
@@ -2316,7 +2317,7 @@ def main():
                  "邮箱巡检": "邮箱"}.get(cmd)
         _arg = ((_item + " " + arg).strip() if _item else arg)
         emit(run("watch_status.py", "cmd", ctx, _arg))
-    if cmd == "图片模式":
+    if cmd in ("显示模式", "图片模式"):
         emit(run("image_mode.py", "show", ctx, arg))
     if cmd == "生成设置":
         # 生成设置(2026-12-20): 指定的人私聊可看, 只有主人能改,

@@ -3,7 +3,7 @@
 
 配置 data/generation_settings.json (0600):
   每样 {who: designated|all|off, cooldown_min, daily_limit, daily_scope: user|group}
-  默认 唱歌=所有人/冷却3分(本地音源档; Suno档指定的人限制在 sing.py 内单独保留);
+  默认 本地唱歌=所有人/冷却3分, Suno唱歌=指定的人不限次(两档分开配);
        生视频=所有人/冷却30分/每群每天5条;
        生图=所有人不限。指定的人(主人+信任名单,认账号哈希)默认不受限:
        不吃冷却、不占每日额度(菜单不显示这条); 生视频同时只跑1条,
@@ -13,7 +13,7 @@
 CLI:
   show  --ctx <json> [--arg <自然语言改设置>]   /生成设置 秒回(主人改/信任名单看)
   apply --text <自然语言> --uid <哈希> [--from-owner 1]   AI私信路径改设置
-  check --type sing|video|image --uid <哈希> [--group <群标识>]
+  check --type sing_local|sing_suno|video|image（sing=本地唱歌旧别名） --uid <哈希> [--group <群标识>]
         [--platform qq] [--designated 1]        只查不记账
   start 同 check 参数: 查+记账(+生视频占进行中锁), 放行才记
   record 同 check 参数: 只记账(已生成后补记)
@@ -37,10 +37,16 @@ USAGE_PATH = os.environ.get("GEN_USAGE_PATH") or os.path.join(
 TZ = ZoneInfo("Asia/Shanghai")
 VIDEO_STALE_SECS = 1800  # 进行中标记超过30分钟视为死掉, 自动释放
 
-TYPES = {"sing": "唱歌", "video": "生视频", "image": "生图"}
+TYPES = {"sing_local": "本地唱歌", "sing_suno": "Suno唱歌",
+         "video": "生视频", "image": "生图"}
+TYPE_ALIASES = {"sing": "sing_local"}  # 旧 type/旧配置 sing = 本地唱歌档
 DEFAULTS = {
-    "sing": {"who": "all", "cooldown_min": 3,
-             "daily_limit": 0, "daily_scope": "user"},
+    # 唱歌分两档(2026-12-24锐锐定): 本地音源所有人冷却3分;
+    # Suno完整编曲指定的人不限次(积分硬额度), 两档分别配/分别记账。
+    "sing_local": {"who": "all", "cooldown_min": 3,
+                   "daily_limit": 0, "daily_scope": "user"},
+    "sing_suno": {"who": "designated", "cooldown_min": 0,
+                  "daily_limit": 0, "daily_scope": "user"},
     "video": {"who": "all", "cooldown_min": 30,
               "daily_limit": 5, "daily_scope": "group"},
     "image": {"who": "all", "cooldown_min": 0,
@@ -76,6 +82,8 @@ def _save(path, obj):
 
 def load_cfg():
     raw = _load(CFG_PATH, {})
+    if isinstance(raw.get("sing"), dict) and "sing_local" not in raw:
+        raw = dict(raw); raw["sing_local"] = raw["sing"]  # 旧配置迁移
     cfg = {}
     for t, d in DEFAULTS.items():
         c = dict(d)
@@ -134,31 +142,33 @@ def _line(t, c):
             parts.append(f"冷却 {c['cooldown_min']} 分钟")
         if c["daily_limit"]:
             scope = "每群每天" if c["daily_scope"] == "group" else "每人每天"
-            unit = {"sing": "首", "video": "条", "image": "张"}[t]
+            unit = {"sing_local": "首", "sing_suno": "首",
+                    "video": "条", "image": "张"}[t]
             parts.append(f"{scope} {c['daily_limit']} {unit}")
         if not c["cooldown_min"] and not c["daily_limit"]:
-            parts.append("不限次" if t == "sing" else "不限")
-    line = f"{TYPES[t]}：{' · '.join(parts)}"
-    if t == "sing" and c["who"] != "off":
-        line += "（本地音源；Suno 完整编曲版只给指定的人）"
-    return line
+            parts.append("不限次" if t.startswith("sing") else "不限")
+    return f"{TYPES[t]}：{' · '.join(parts)}"
 
 
 def render(cfg=None):
     cfg = cfg or load_cfg()
     return "\n".join([
         "生成设置（私聊里直接说就能改）",
-        _line("sing", cfg["sing"]),
+        _line("sing_local", cfg["sing_local"]),
+        _line("sing_suno", cfg["sing_suno"]),
         _line("video", cfg["video"]),
         _line("image", cfg["image"]),
-        "改法示例：「生视频冷却改 10 分钟」「唱歌放开给所有人，每人每天 1 首」",
+        "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」",
+        "只说「唱歌」默认改本地唱歌档；Suno档要带 Suno 说。",
     ])
 
 
 # ---------------- 自然语言改设置 ----------------
 
-TYPE_WORDS = [("video", r"生视频|视频"), ("sing", r"唱歌|点歌"),
-              ("image", r"生图|图片|画图")]
+# Suno档必须带 suno 词; 只说唱歌/点歌默认本地档(旧口径兼容)
+TYPE_WORDS = [("sing_suno", r"suno[^，。]*?(唱歌|点歌|版|档)?|(唱歌|点歌)[^，。]*?suno"),
+              ("sing_local", r"本地[^，。]*?(唱歌|点歌|音源)|唱歌|点歌"),
+              ("video", r"生视频|视频"), ("image", r"生图|图片|画图")]
 NUM = r"(\d+)\s*(分钟|分|小时|次|首|条|张)?"
 
 
@@ -169,11 +179,11 @@ def parse_change(text):
         return None, "想改哪样？比如「生视频冷却改 10 分钟」。"
     t = None
     for key, pat in TYPE_WORDS:
-        if re.search(pat, text):
+        if re.search(pat, text, re.I):  # Suno 大小写都认
             t = key
             break
     if not t:
-        return None, "没听清改哪样，唱歌、生视频还是生图？比如「生视频冷却改 10 分钟」。"
+        return None, "没听清改哪样，本地唱歌、Suno唱歌、生视频还是生图？比如「生视频冷却改 10 分钟」。"
     ch = {}
     if re.search(r"关掉|关闭|停掉|不要了|禁用", text):
         ch["who"] = "off"
@@ -204,6 +214,16 @@ def parse_change(text):
 
 
 def apply_change(text):
+    bare = {"唱歌": ("sing_local", "sing_suno"), "本地唱歌": ("sing_local",),
+            "suno唱歌": ("sing_suno",), "suno": ("sing_suno",),
+            "生视频": ("video",), "生图": ("image",)}
+    key = re.sub(r"\s+", "", (text or "").strip().lower())
+    if key in bare:  # /生成设置 唱歌 = 看这两档口径, 不是改设置
+        cfg = load_cfg()
+        lines = [_line(t, cfg[t]) for t in bare[key]]
+        lines.append("改法：「本地唱歌冷却改 10 分钟」「Suno唱歌改成只给指定的人」；"
+                     "只说「唱歌」默认改本地档。")
+        return {"ok": True, "text": "\n".join(lines), "settings": cfg}
     changes, err = parse_change(text)
     if err:
         return {"ok": True, "text": err}
@@ -241,6 +261,7 @@ def _with_usage(fn):
 
 def gate(t, uid, group, platform, designated, record=False, start=False):
     """检查(可选记账)。返回 dict。指定的人不受冷却/额度, 视频锁仍等。"""
+    t = TYPE_ALIASES.get(t, t)
     cfg = load_cfg()[t]
     name = TYPES[t]
     if cfg["who"] == "off":
@@ -291,6 +312,7 @@ def gate(t, uid, group, platform, designated, record=False, start=False):
 
 
 def record_only(t, uid, group, platform, designated):
+    t = TYPE_ALIASES.get(t, t)
     if designated:
         return {"ok": True, "allowed": True, "reason": "ok", "text": ""}
     gkey = f"{platform}:{group}" if group else f"{platform}:c2c:{uid}"
@@ -355,9 +377,10 @@ def main():
         emit(apply_change(a.text or a.arg))
 
     if a.action in ("check", "start", "record", "finish"):
-        t = a.type
+        t = TYPE_ALIASES.get(a.type, a.type)
         if t not in TYPES:
-            emit({"ok": False, "error": "type 必须是 sing/video/image"})
+            emit({"ok": False,
+                  "error": "type 必须是 sing_local/sing_suno/video/image"})
         if a.action == "finish":
             emit(finish(t))
         designated = is_designated(a.uid, ctx, bool(a.designated) or bool(a.internal))

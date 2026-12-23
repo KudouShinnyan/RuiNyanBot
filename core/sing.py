@@ -3,11 +3,12 @@
 
 本地档 local_sing.py: OpenUtau+本地音源(默认/回退在专属 /音源设置, 出厂绮萱/CHiAKi),
 确定性编曲+简单伴奏, 工程 .ustx/MIDI 存档按需发(/唱歌 工程|MIDI)。
-Suno 档: 参数带 suno 才走 sunoai.cn 协议(积分有限, 只对指定的人,
-普通人婉拒并引导本地档)。AI 路径现编: sing.py ai --ctx --lyrics --notes。
+Suno 档: 参数带 suno 才走 sunoai.cn 协议(积分有限, 默认只对指定的人,
+生成设置 sing_suno 可改; 普通人婉拒并引导本地档)。AI 路径现编: sing.py ai --ctx --lyrics --notes。
 dispatch 同步调用只校验/入队立刻回「在唱了」; 全局同时只渲 1 首,
 后面排队(等待队列满 3 首婉拒, internal 怼人唱不被婉拒且插队首),
-每人冷却 3 分钟(生成设置 sing, 指定的人不受限)。
+生成设置分档: 本地唱歌所有人冷却3分钟, Suno唱歌指定的人不限次
+(两档分别配/记账, 指定的人不受限)。
 投递: QQ 群 send-group-voice / 私聊 send-owner-voice;
 TG/DC 写 data/sing_queue.jsonl 各桥消费。Suno 凭证由引擎自管不读不打印。
 仓库版路径: BASE=仓库根, 数据在 data/; QQ 投递走环境变量
@@ -871,8 +872,16 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     if engine == "local":
         arg = styled_arg  # Suno 档保留风格词给 parse_arg 的 Suno 风格表
     designated = _designated(ctx)
-    if engine == "suno" and not designated and not ctx.get("internal"):
-        return {"ok": True, "text": T["denied"]}
+    gate_type = "sing_suno" if engine == "suno" else "sing_local"
+    if engine == "suno" and not ctx.get("internal"):
+        # Suno档权限走生成设置 sing_suno(默认指定的人); 放开给所有人后
+        # 普通人也能点, 冷却/每日上限在下面 gate 里按档记账。
+        import generation_gate as _gg0
+        _who = _gg0.load_cfg()["sing_suno"]["who"]
+        if _who == "off":
+            return {"ok": True, "text": "Suno唱歌暂时关着，先用本地音源版吧，直接 /唱歌 主题 就行。"}
+        if _who == "designated" and not designated:
+            return {"ok": True, "text": T["denied"]}
     lyrics, theme, style, gender = parse_arg(arg, strip_style=(engine == "suno"))
     if notes and not lyrics:
         lyrics = "".join(n[0] for n in notes)
@@ -975,12 +984,12 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                              else desc,
                              title=info["title"] if info else None,
                              moods=moods)
-    # 生成设置门禁: 唱歌所有人/冷却3分钟(配置), 指定的人不受限,
+    # 生成设置门禁(分档): 本地所有人冷却3分/Suno指定的人(配置), 指定的人不受限,
     # internal=锐喵主动唱(怼人)不受拦。
     gate_res = None
     if not ctx.get("internal"):
         import generation_gate as gg
-        gate_res = gg.gate("sing", uid, group_key, platform, designated)
+        gate_res = gg.gate(gate_type, uid, group_key, platform, designated)
         if not gate_res.get("allowed"):
             if lang == "zh":
                 return {"ok": True, "text": gate_res.get("text") or T["busy"]}
@@ -1045,7 +1054,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         return {"ok": True, "text": T["busy"]}
     if gate_res is not None:
         import generation_gate as gg
-        gg.record_only("sing", uid, group_key, platform, designated)
+        gg.record_only(gate_type, uid, group_key, platform, designated)
     os.makedirs(JOBS_DIR, exist_ok=True)
     job_path = os.path.join(JOBS_DIR, f"{job_id}.json")
     with open(job_path, "w", encoding="utf-8") as f:

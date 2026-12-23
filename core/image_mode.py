@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""图片/文本模式 (2026-12-24): 菜单与面板 Yunzai 式图片排版开关。
+"""显示模式 (2026-12-24): 菜单与面板图片/文本显示切换。
+
+主指令 /显示模式，旧名 /图片模式 保留别名（内部文件名 image_mode.py 不变）。
 
 专属切换: 指定的人(is_owner/rule_break)私聊可看, 只有主人能改;
-群里/普通人不露。默认文本, 图片模式本地 Pillow 模板渲染秒出,
+群里/普通人不露。默认文本, 图片显示本地 Pillow 模板渲染秒出,
 纯本地可兼容(只需 Pillow, 缺了自动退回文本不报错)。
 头像用 2D 定妆图方形裁切(ImageOps.fit 只裁不拉伸), 不用三视图
 母版(有参考虚线)。配置 data/display_mode.json(0600):
@@ -86,12 +88,12 @@ def is_designated(ctx):
 
 def show_text(cfg):
     label = {"image": "图片", "text": "文本"}
-    return ("🖼 图片模式（专属，私聊设置）\n"
+    return ("🖼 显示模式（专属，私聊设置；/图片模式 同义）\n"
             f"· 菜单：{label[cfg['menu']]}\n"
             f"· 面板：{label[cfg['panel']]}\n"
-            "改法：/图片模式 菜单 图片｜/图片模式 菜单 文本｜"
-            "/图片模式 面板 图片｜/图片模式 面板 文本\n"
-            "图片模式本地渲染秒出，渲染不了自动退回文本。")
+            "改法：/显示模式 菜单 图片｜/显示模式 菜单 文本｜"
+            "/显示模式 面板 图片｜/显示模式 面板 文本\n"
+            "图片显示本地渲染秒出，渲染不了自动退回文本。")
 
 
 def cmd_show(ctx, arg):
@@ -106,10 +108,10 @@ def cmd_show(ctx, arg):
     target = TARGETS.get(parts[0].lower()) or TARGETS.get(parts[0])
     value = VALUES.get(parts[1].lower()) if len(parts) > 1 else None
     if target is None or value is None:
-        emit({"ok": True, "text": "用法：/图片模式 菜单 图片|文本，或 /图片模式 面板 图片|文本；"
-                                  "只发 /图片模式 看当前。"})
+        emit({"ok": True, "text": "用法：/显示模式 菜单 图片|文本，或 /显示模式 面板 图片|文本；"
+                                  "只发 /显示模式 看当前（/图片模式 同义）。"})
     if not ctx.get("is_owner") and not ctx.get("from_owner"):
-        emit({"ok": True, "text": "图片模式只有主人能改，你可以看当前设置。\n"
+        emit({"ok": True, "text": "显示模式只有主人能改，你可以看当前设置。\n"
                                   + show_text(cfg)})
     cfg[target] = value
     save_config(cfg)
@@ -273,9 +275,9 @@ def render_panel(text):
     title = (lines[0][:24] if lines else "面板")
     items = [ln[:28] for ln in lines[1:13]] or ["暂无数据"]
     digest = hashlib.sha256((text or "").encode()).hexdigest()[:12]
-    return render_card(title, "面板 · 图片模式",
+    return render_card(title, "面板 · 图片显示",
                        [("面板", (59, 130, 246), items)],
-                       "切回文本：专属菜单 /图片模式 面板 文本",
+                       "切回文本：专属菜单 /显示模式 面板 文本",
                        f"panel-{digest}.png")
 
 
