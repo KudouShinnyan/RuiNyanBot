@@ -1057,21 +1057,16 @@ def _leg(x0, x1, y0=0.595):
 
 
 RIGS = {
-    "ruimiao_front": {
-        "arm_l": ([(0.035, 0.305), (0.14, 0.305), (0.135, 0.50),
-                   (0.04, 0.50)], (0.12, 0.305)),
-        "arm_r": ([(0.665, 0.295), (0.785, 0.305), (0.77, 0.50),
-                   (0.67, 0.49)], (0.685, 0.30)),
-        "leg_l": (_leg(0.06, 0.39), (0.24, 0.60)),
-        "leg_r": (_leg(0.40, 0.73), (0.55, 0.60)),
+    "ruimiao_front": {  # 臂只露袖条/手藏身后, 切了乱飘, 不切臂
+        "leg_l": (_leg(0.18, 0.42), (0.31, 0.60)),
+        "leg_r": (_leg(0.43, 0.68), (0.55, 0.60)),
     },
     "expr_happy": {  # arm_l 为已举起的手臂, 挥手真摆臂
         "arm_l": ([(0.005, 0.01), (0.23, 0.01), (0.24, 0.09),
                    (0.315, 0.16), (0.40, 0.29), (0.31, 0.33),
                    (0.20, 0.23), (0.13, 0.15), (0.10, 0.08)],
                   (0.335, 0.29)),
-        "arm_r": ([(0.745, 0.285), (0.93, 0.30), (0.945, 0.58),
-                   (0.775, 0.57)], (0.79, 0.30)),
+        # arm_r 手在多边形外会断手漂浮, 不切
         "leg_l": (_leg(0.33, 0.56), (0.45, 0.60)),
         "leg_r": (_leg(0.57, 0.83), (0.685, 0.60)),
     },
@@ -1091,9 +1086,7 @@ RIGS = {
         "leg_l": (_leg(0.30, 0.51), (0.405, 0.60)),
         "leg_r": (_leg(0.52, 0.72), (0.615, 0.60)),
     },
-    "pose_walk": {  # 侧面: arm_r 为远侧手臂, 近侧提包手臂留在躯干层
-        "arm_r": ([(0.555, 0.35), (0.635, 0.365), (0.70, 0.52),
-                   (0.605, 0.54)], (0.575, 0.36)),
+    "pose_walk": {  # 远侧臂多边形会切到马甲, 不切臂
         "leg_l": ([(0.205, 0.615), (0.405, 0.615), (0.185, 0.875),
                    (0.03, 0.995), (0.0, 0.90), (0.095, 0.775)],
                   (0.32, 0.62)),
@@ -1109,6 +1102,24 @@ def _clean_bg(sp):
     """边缘洪泛清掉没抠净的浅灰背景 (front 立绘灰底不透明, 切层
     会带出白块)。只清与边界连通的低饱和亮像素, 袖子白被描边
     围住不受影响。"""
+    # 补素材自带透明横线 (front 立绘有几行整行透明, 画面上是
+    # 横切缝): 上下都实心的透明像素用上一行颜色补
+    try:
+        import numpy as np
+        from PIL import Image
+        arr = np.array(sp)
+        for _ in range(4):  # 缩放后横线摊成两行, 逐行补
+            a = arr[:, :, 3]
+            hole = (a < 170)
+            hole[1:-1] &= (a[:-2] > 210) & (a[2:] > 120)
+            hole[[0, -1]] = False
+            if not hole.any():
+                break
+            arr[hole] = np.roll(arr, 1, axis=0)[hole]
+            arr[hole, 3] = 255
+        sp = Image.fromarray(arr, "RGBA").copy()
+    except Exception:
+        pass
     w, h = sp.size
     px = sp.load()
     seen = bytearray(w * h)
@@ -1140,8 +1151,9 @@ def _clean_bg(sp):
                 px2[xx, yy] = (r, g, b, 0)
     # alpha 腐蚀: 去掉素材自带的白色光晕边 (切层旋转时成白刃)
     from PIL import ImageFilter
+    # 不做 alpha 腐蚀: 会把补好的透明横线又扩散成切缝
     sp.putalpha(sp.getchannel("A").filter(
-        ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(1.0)))
+        ImageFilter.GaussianBlur(0.6)))
     # 只留最大连通域 (人物本体), 清抠图残留的背景碎片岛
     try:
         import numpy as np
@@ -1179,10 +1191,9 @@ def _rig_parts(sp, stem, flipped):
         mask = Image.new("L", (w, h), 0)
         ImageDraw.Draw(mask).polygon(pts, fill=255)
         part = sp.copy()
-        # 掩码腐蚀+羽化: 切掉多边形边缘夹带的背景碎片 (白刃)
+        # 掩码只羽化不腐蚀: 腐蚀会让 0 度合成也露切缝竖线
         from PIL import ImageFilter
-        pmask = mask.filter(ImageFilter.MinFilter(5)).filter(
-            ImageFilter.GaussianBlur(1.2))
+        pmask = mask.filter(ImageFilter.GaussianBlur(0.8))
         part.putalpha(Image.composite(
             sp.getchannel("A"), Image.new("L", (w, h), 0), pmask))
         # 躯干层挖掉该肢体: 腿只挖裙摆以下 (裙摆盖住腿顶, 旋转
@@ -1198,9 +1209,31 @@ def _rig_parts(sp, stem, flipped):
             if stem == "pose_walk" and name == "leg_l" and flipped:
                 ed.rectangle([int(w * 0.80), 0, w, int(h * 0.77)],
                              fill=0)
+        # 挖除掩码腐蚀几像素: 躯干层在切边下留重叠, 防露缝;
+        # 肢体小幅摆动时重叠条藏在肢体后不显眼
+        erase = erase.filter(ImageFilter.MinFilter(3))
         ba = base.getchannel("A")
         base.putalpha(Image.composite(
             Image.new("L", (w, h), 0), ba, erase))
+        # 只留肢体主连通域: 多边形夹带的另一只鞋/书包/裙片等
+        # 游离碎片去掉, 防旋转时碎片乱飘
+        try:
+            import numpy as np
+            from scipy import ndimage
+            arr = np.array(part)
+            lab, n = ndimage.label(arr[:, :, 3] > 40)
+            if n > 1:
+                sizes = ndimage.sum_labels(np.ones_like(lab), lab,
+                                           range(1, n + 1))
+                keep = np.zeros(n + 1, bool)
+                keep[int(np.argmax(sizes)) + 1] = True
+                for i, sz in enumerate(sizes, 1):
+                    if sz > 0.35 * sizes.max():
+                        keep[i] = True
+                arr[~keep[lab], 3] = 0
+                part = Image.fromarray(arr, "RGBA")
+        except Exception:
+            pass
         bbox = part.getchannel("A").getbbox()
         if not bbox:
             continue
@@ -1312,6 +1345,14 @@ def limb_angles(layer, stem, t, shot_dur):
                       "float"):
             ang["arm_l"] -= 6 * math.sin(lt * 3) * fade
             ang["arm_r"] += 6 * math.sin(lt * 3) * fade
+    # 幅度收小防诡异: 整体 0.55 倍 + 硬上限 (切层整段旋转
+    # 大角度必露切边/断肢感, 宁可动得含蓄)
+    leg_cap = 7.0 if side else 4.5
+    for k in ang:
+        cap = leg_cap if k.startswith("leg") else 62.0
+        if stem == "expr_happy" and k == "arm_l":
+            cap = 10.0
+        ang[k] = max(-cap, min(cap, ang[k] * 0.55))
     return ang
 
 
@@ -1453,7 +1494,7 @@ def motion_transform(layer, t, shot_dur, speaking=False):
             tr["ground"] *= 1 - 0.55 * h
         elif name == "bow":
             b = math.sin(min(1.0, p * 1.25) * math.pi)
-            tr["sy"] *= 1 - 0.13 * b * amp
+            tr["sy"] *= 1 - 0.06 * b * amp
             tr["dy"] += 0.012 * b
             tr["rot"] += 2.0 * b
         elif name == "bounce":
@@ -1472,7 +1513,7 @@ def motion_transform(layer, t, shot_dur, speaking=False):
             tr["head_dx"] += 2.4 * math.sin(lt * 7 + 0.8)
         elif name == "crouch":
             b = math.sin(min(1.0, p * 1.15) * math.pi)
-            tr["sy"] *= 1 - 0.16 * b * amp
+            tr["sy"] *= 1 - 0.08 * b * amp
             tr["sx"] *= 1 + 0.05 * b
             tr["dy"] += 0.004 * b
         elif name == "stretch":
@@ -1526,8 +1567,8 @@ def warp_sway(im, t, head_dx=0.0, wind=1.0):
         prof = (math.exp(-((fy - 0.10) / 0.13) ** 2) * 1.0
                 + math.exp(-((fy - 0.63) / 0.09) ** 2) * 0.85
                 + math.exp(-((fy - 0.38) / 0.16) ** 2) * 0.25)
-        off = (math.sin(t * 2.6 + fy * 5.0) * 3.2
-               + math.sin(t * 4.1 + fy * 9.0) * 1.4) * prof * wind
+        off = (math.sin(t * 2.6 + fy * 5.0) * 1.8
+               + math.sin(t * 4.1 + fy * 9.0) * 0.8) * prof * wind
         if fy < 0.30:
             off += head_dx * (1 - fy / 0.30)
         quad = []
@@ -1596,11 +1637,11 @@ def draw_face(im, anchor, t, mouth_open, flip, seed=0, pad=None):
     # 眨眼系数: 每 ~3.4s 闭 0.13s
     ph = (t + seed * 1.37) % 3.4
     blink = math.sin(ph / 0.13 * math.pi) if ph < 0.13 else 0.0
-    eye_sy = 1.0 - 0.88 * blink
+    eye_sy = 1.0 - 0.75 * blink
     for exr, eyr in anchor["eyes"]:
         ex, ey = mx(exr) * w, (eyr + 0.002) * h
-        ew = max(4, w * anchor.get("eye_w", 0.055) * 0.78)
-        eh = max(4, h * 0.016)
+        ew = max(4, w * anchor.get("eye_w", 0.055) * 0.68)
+        eh = max(4, h * 0.013)
         skin = _skin_at(im, ex, ey)
         layer, box = _face_layer(im, ex, ey, ew, eh, skin)
         if eye_sy < 0.98:
@@ -1622,7 +1663,7 @@ def draw_face(im, anchor, t, mouth_open, flip, seed=0, pad=None):
     mh = max(3, h * 0.014)
     skin = _skin_at(im, cx, my)
     layer, box = _face_layer(im, cx, my, mw, mh, skin)
-    sy = 0.32 + 0.95 * max(0.0, min(1.0, mouth_open))
+    sy = 0.78 + 0.38 * max(0.0, min(1.0, mouth_open))
     nh = max(2, int(layer.height * sy))
     layer = layer.resize((layer.width, nh), Image.BILINEAR)
     im.alpha_composite(layer, (box[0], int(my - nh / 2)))
@@ -1715,6 +1756,7 @@ def _silence(work, name, dur):
 
 
 def render_project(project, work):
+    sys.path.insert(0, os.path.join(BASE, "core"))
     """渲染工程 -> (mp4_path, duration, has_tts, script_text)。"""
     from PIL import Image, ImageDraw
     os.makedirs(work, exist_ok=True)
@@ -1756,7 +1798,6 @@ def render_project(project, work):
         filters.append(f"[{i}:a]adelay={int(start * 1000)}:all=1[a{i}]")
         labels.append(f"[a{i}]")
     nxt = len(audio_parts)
-    sys.path.insert(0, os.path.join(BASE, "core"))
     try:
         import sfx as _sfx
     except Exception:
@@ -1974,8 +2015,10 @@ def render_project(project, work):
                     if tr["flip_now"]:
                         layer_im = layer_im.transpose(
                             Image.FLIP_LEFT_RIGHT)
-                    nw = max(8, int(sp.width * tr["sx"]))
-                    nh = max(8, int(sp.height * tr["sy"]))
+                    # 等比: 按 rig 留白后实际尺寸缩放, 不能按原图
+                    # sp 尺寸压回 (留白 1.28x 宽会被横向挤窄拉伸)
+                    nw = max(8, int(layer_im.width * tr["sx"]))
+                    nh = max(8, int(layer_im.height * tr["sy"]))
                     if (nw, nh) != layer_im.size:
                         layer_im = layer_im.resize((nw, nh),
                                                    Image.BILINEAR)
