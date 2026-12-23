@@ -454,11 +454,21 @@ def _ambig_hint(st, ctx, name):
 _GH_TARGET_RE = re.compile(r"^[\w-]+/[\w.-]+$")
 
 
+def _github_target_of(tok):
+    """各种 GitHub 写法归一成 owner/repo：简写、.git 后缀、SSH 形式都认；
+    完整链接走 parse_source_link（尾斜杠/releases 等子路径剥干净）。"""
+    t = (tok or "").strip().rstrip("/")
+    m = re.fullmatch(r"git@github\.com:([\w-]+)/([\w.-]+?)(?:\.git)?", t)
+    if not m:
+        m = re.fullmatch(r"([\w-]+)/([\w.-]+?)(?:\.git)?", t)
+    if not m or m.group(1).lower() in _GITHUB_RESERVED:
+        return None
+    return f"{m.group(1)}/{m.group(2)}"
+
+
 def _is_github_target(tok):
     """owner/repo 简写（GitHub 用户名不带点，借此和链接/路径区分）。"""
-    t = (tok or "").strip()
-    return bool(_GH_TARGET_RE.match(t)) and \
-        t.split("/")[0].lower() not in _GITHUB_RESERVED
+    return _github_target_of(tok) is not None
 
 
 # ---------------------------------------------------------------- HTTP/抓取
@@ -1643,16 +1653,16 @@ def cmd_add(ctx, arg):
         alias, link_tok = parts[0][:20], parts[1]
     elif _is_github_target(parts[0]):
         # /订阅 <owner/repo> [备注名]：GitHub 简写，按仓库分别记
-        stype, target = "github_releases", parts[0]
-        name = parts[0].split("/")[1]
+        stype, target = "github_releases", _github_target_of(parts[0])
+        name = target.split("/")[1]
         if len(parts) > 1:
             alias = parts[1][:20]
     elif len(parts) >= 2 and _is_github_target(parts[1]) \
             and parts[0] not in SOURCE_TYPES:
         # /订阅 <备注名> <owner/repo>
         alias = parts[0][:20]
-        stype, target = "github_releases", parts[1]
-        name = parts[1].split("/")[1]
+        stype, target = "github_releases", _github_target_of(parts[1])
+        name = target.split("/")[1]
     if link_tok:
         try:
             parsed = parse_source_link(link_tok)
@@ -1666,7 +1676,9 @@ def cmd_add(ctx, arg):
         stype, name, target = parts[0], parts[1], parts[2]
         if stype not in SOURCE_TYPES:
             return ok(f"没有「{stype}」这种源类型，可选：{'、'.join(SOURCE_TYPES)}")
-        if _is_url_token(target):
+        if stype == "github_releases" and _github_target_of(target):
+            target = _github_target_of(target)
+        elif _is_url_token(target):
             try:
                 parsed = parse_source_link(target)
             except LinkParseError as e:
@@ -1681,6 +1693,12 @@ def cmd_add(ctx, arg):
     def work(st):
         sid = f"{stype}-" + hashlib.sha1(
             f"{stype}|{target}".encode()).hexdigest()[:10]
+        if stype == "github_releases" and sid not in st["sources"]:
+            # 大小写不同写法是同一个仓库，去重不重复加
+            for o in st["sources"].values():
+                if o.get("type") == stype and str(o.get("target") or "").lower() == target.lower():
+                    sid = o["id"]
+                    break
         if sid in st["sources"]:
             src = st["sources"][sid]
             if alias and alias != src.get("alias"):
