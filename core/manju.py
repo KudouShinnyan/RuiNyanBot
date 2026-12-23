@@ -1066,10 +1066,12 @@ RIGS = {
         "leg_r": (_leg(0.40, 0.73), (0.55, 0.60)),
     },
     "expr_happy": {  # arm_l 为已举起的手臂, 挥手真摆臂
-        "arm_l": ([(0.01, 0.005), (0.205, 0.015), (0.385, 0.285),
-                   (0.285, 0.325), (0.115, 0.115)], (0.335, 0.29)),
-        "arm_r": ([(0.755, 0.285), (0.925, 0.30), (0.93, 0.575),
-                   (0.79, 0.565)], (0.79, 0.30)),
+        "arm_l": ([(0.005, 0.01), (0.23, 0.01), (0.24, 0.09),
+                   (0.315, 0.16), (0.40, 0.29), (0.31, 0.33),
+                   (0.20, 0.23), (0.13, 0.15), (0.10, 0.08)],
+                  (0.335, 0.29)),
+        "arm_r": ([(0.745, 0.285), (0.93, 0.30), (0.945, 0.58),
+                   (0.775, 0.57)], (0.79, 0.30)),
         "leg_l": (_leg(0.33, 0.56), (0.45, 0.60)),
         "leg_r": (_leg(0.57, 0.83), (0.685, 0.60)),
     },
@@ -1123,11 +1125,38 @@ def _clean_bg(sp):
         r, g, b, a = px[x, y]
         if a < 40:
             pass  # 已透明, 继续扩散
-        elif 165 < min(r, g, b) < 222 and max(r, g, b) - min(r, g, b) < 26:
+        elif min(r, g, b) > 165 and max(r, g, b) - min(r, g, b) < 26:
             px[x, y] = (r, g, b, 0)
         else:
             continue
         stack += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    # 全图清品红残留 (被手臂/头围住的背景洪泛够不着, 去溢色后
+    # 变成灰白碎片; 人物身上没有 min(r,b)-g>18 的颜色)
+    px2 = sp.load()
+    for yy in range(h):
+        for xx in range(w):
+            r, g, b, a = px2[xx, yy]
+            if a and min(r, b) - g > 18:
+                px2[xx, yy] = (r, g, b, 0)
+    # alpha 腐蚀: 去掉素材自带的白色光晕边 (切层旋转时成白刃)
+    from PIL import ImageFilter
+    sp.putalpha(sp.getchannel("A").filter(
+        ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(1.0)))
+    # 只留最大连通域 (人物本体), 清抠图残留的背景碎片岛
+    try:
+        import numpy as np
+        from scipy import ndimage
+        arr = np.array(sp)
+        lab, n = ndimage.label(arr[:, :, 3] > 40)
+        if n > 1:
+            sizes = ndimage.sum_labels(np.ones_like(lab), lab,
+                                       range(1, n + 1))
+            keep = int(np.argmax(sizes)) + 1
+            arr[lab != keep, 3] = 0
+            from PIL import Image
+            sp = Image.fromarray(arr, "RGBA")
+    except Exception:
+        pass
     return sp
 
 
@@ -1150,9 +1179,12 @@ def _rig_parts(sp, stem, flipped):
         mask = Image.new("L", (w, h), 0)
         ImageDraw.Draw(mask).polygon(pts, fill=255)
         part = sp.copy()
+        # 掩码腐蚀+羽化: 切掉多边形边缘夹带的背景碎片 (白刃)
+        from PIL import ImageFilter
+        pmask = mask.filter(ImageFilter.MinFilter(5)).filter(
+            ImageFilter.GaussianBlur(1.2))
         part.putalpha(Image.composite(
-            sp.getchannel("A"), Image.new("L", (w, h), 0), mask))
-        part = _clean_bg(part)  # 清多边形内夹带的背景 (腿间/臂侧)
+            sp.getchannel("A"), Image.new("L", (w, h), 0), pmask))
         # 躯干层挖掉该肢体: 腿只挖裙摆以下 (裙摆盖住腿顶, 旋转
         # 不露洞; walk 提包区不挖), 臂整段挖 (在轮廓外)
         erase = mask.copy()
@@ -1220,7 +1252,7 @@ def limb_angles(layer, stem, t, shot_dur):
                 ang["arm_r"] -= 16 * sw
         elif name == "wave":
             if stem == "expr_happy":  # 已举臂绕肩摆动
-                ang["arm_l"] += 20 * math.sin(lt * 9) * fade * amp
+                ang["arm_l"] += 13 * math.sin(lt * 9) * fade * amp
             else:  # 垂臂外展上举再摆
                 raise_ = math.sin(min(1.0, lt / 0.35) * math.pi / 2)
                 ang["arm_r"] += raise_ * (116 + 18 * math.sin(lt * 9)) \
@@ -1228,7 +1260,8 @@ def limb_angles(layer, stem, t, shot_dur):
                 ang["arm_l"] -= 10 * env
         elif name == "dance":
             sw = math.sin(lt * 7) * fade * amp
-            ang["arm_l"] -= 58 + 38 * sw
+            ang["arm_l"] += 25 * sw if stem == "expr_happy" \
+                else -(58 + 38 * sw)
             ang["arm_r"] += 58 - 38 * sw
             ang["leg_l"] -= 9 * abs(sw)
             ang["leg_r"] += 9 * abs(math.cos(lt * 7)) * fade
@@ -1237,22 +1270,25 @@ def limb_angles(layer, stem, t, shot_dur):
             ang["arm_l"] += c
             ang["arm_r"] -= c
         elif name in ("jump", "bounce"):
-            ang["arm_l"] -= 65 * env * amp
-            ang["arm_r"] += 65 * env * amp
+            ang["arm_l"] += (12 if stem == "expr_happy" else -45) \
+                * env * amp
+            ang["arm_r"] += 45 * env * amp
             ang["leg_l"] -= 10 * env
             ang["leg_r"] += 10 * env
         elif name == "stretch":
-            ang["arm_l"] -= 138 * env * amp
+            ang["arm_l"] += (10 if stem == "expr_happy" else -138) \
+                * env * amp
             ang["arm_r"] += 138 * env * amp
             ang["leg_l"] -= 5 * env
             ang["leg_r"] += 5 * env
         elif name == "recoil":
-            ang["arm_l"] -= 85 * env * amp
+            ang["arm_l"] += (18 if stem == "expr_happy" else -85) \
+                * env * amp
             ang["arm_r"] += 85 * env * amp
             ang["leg_l"] -= 7 * env
             ang["leg_r"] += 7 * env
         elif name in ("spin", "turn"):
-            ang["arm_l"] -= 72 * env
+            ang["arm_l"] += (20 if stem == "expr_happy" else -72) * env
             ang["arm_r"] += 72 * env
             ang["leg_l"] -= 8 * env
             ang["leg_r"] += 8 * env
@@ -1295,9 +1331,14 @@ def compose_rigged(sp, stem, flipped, angles):
     out = Image.new("RGBA", (int(w * RIG_PAD[2]), int(h * RIG_PAD[3])),
                     (0, 0, 0, 0))
     sign = -1 if flipped else 1
+    # expr_happy 举臂在头后: 臂层画躯干下, 免得被头遮住的袖段
+    # 旋转后盖到脸上
+    behind = {("expr_happy", "arm_l")}
     for want_arm in (False, True):
         for name, part, pivot, off in parts:
-            if name.startswith("arm") != want_arm:
+            is_front = name.startswith("arm") and \
+                (stem, name) not in behind
+            if is_front != want_arm:
                 continue
             a = angles.get(name, 0.0) * sign
             im = part.rotate(a, resample=Image.BILINEAR,
