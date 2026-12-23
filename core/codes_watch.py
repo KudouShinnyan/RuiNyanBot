@@ -237,6 +237,19 @@ def fetch(url, timeout=8):
         except Exception as e:
             last = e
             time.sleep(0.5)
+    # 部分站点(WoSTools/WhiteoutRedeem)会掐 urllib 的连接
+    # (IncompleteRead/RemoteDisconnected)，curl 能正常抓，作兜底。
+    import shutil
+    if shutil.which("curl"):
+        try:
+            p = subprocess.run(
+                ["curl", "-sL", "--max-time", str(timeout + 7),
+                 "-A", UA["User-Agent"], url],
+                capture_output=True, timeout=timeout + 10)
+            if p.returncode == 0 and p.stdout:
+                return p.stdout.decode("utf-8", "replace")
+        except Exception:
+            pass
     raise last
 
 
