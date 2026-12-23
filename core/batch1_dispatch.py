@@ -191,6 +191,11 @@ def page_image_result(ctx, result):
                 or not result.get("text") or result.get("needs_ai") \
                 or result.get("image_path"):
             return result
+        # 短确认/报错一律文本(2026-12-24): 图片只留成页内容,
+        # 一两行短句转图标题还会写成「菜单」, 直接文本。
+        _txt = str(result["text"]).strip()
+        if len(_txt) < 120 and _txt.count("\n") < 3:
+            return result
         import image_mode as _im
         if _im.load_config().get("menu") != "image":
             return result

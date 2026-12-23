@@ -459,6 +459,30 @@ def _ambig_hint(st, ctx, name):
             "用备注名或 owner/repo 全名指定，如 /订阅 开 <备注名>。")
 
 
+def _not_found_hint(st, ctx, name):
+    """找不到源: 给相近名建议(打错字如蔡萝莉→叶萝莉), 短报错走文本。"""
+    name=(name or "").strip()
+    import difflib
+    scored=[]
+    for src,_ in visible_sources(ctx, st):
+        best=0; best_name=""
+        for c in _src_cands(src):
+            r=difflib.SequenceMatcher(None, _norm_src_name(name), _norm_src_name(c)).ratio()
+            # 中文打错一字: 共有字占比补强
+            common=len(set(name)&set(c))/max(1,min(len(name),len(c)))
+            score=max(r, common*0.9)
+            if score>best: best, best_name=score, c
+        if best>=0.55:
+            scored.append((best, display_name(src)))
+    scored.sort(reverse=True)
+    sugg=[]
+    for _,d in scored:
+        if d not in sugg: sugg.append(d)
+        if len(sugg)>=3: break
+    if sugg:
+        return f"没找到叫「{name}」的源，你是不是想找「{'」、「'.join(sugg)}」？先 /订阅 列表 看看有哪些。"
+    return f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。"
+
 _GH_TARGET_RE = re.compile(r"^[\w-]+/[\w.-]+$")
 
 
@@ -1282,7 +1306,7 @@ def _toggle(ctx, arg, on):
                 src = find_source(st, ctx, name)
         if not src:
             return ok(_ambig_hint(st, ctx, name)
-                      or f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+                      or _not_found_hint(st, ctx, name))
         grey = source_grey_reason(st, src)
         if on and grey:
             return ok(f"「{display_name(src)}」现在订不了（标灰：{grey}），"
@@ -1750,7 +1774,7 @@ def cmd_del(ctx, arg):
         src = find_source(st, ctx, arg)
         if not src:
             return ok(_ambig_hint(st, ctx, (arg or "").strip())
-                      or f"没找到叫「{(arg or '').strip()}」的源。")
+                      or _not_found_hint(st, ctx, (arg or "").strip()))
         st["sources"].pop(src["id"], None)
         st["seen"].pop(src["id"], None)
         st["health"].pop(src["id"], None)
@@ -1784,7 +1808,7 @@ def cmd_rename(ctx, arg):
             return ok(_ambig_hint(st, ctx, name)
                       or (f"「{name}」という源が見つかりません。/購読 リスト で確認を。"
                           if ja else
-                          f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。"))
+                          _not_found_hint(st, ctx, name)))
         if alias in ("清除", "删除", "无", "クリア", "clear", "none"):
             src.pop("alias", None)
             return ok(f"「{src['name']}」のあだ名を解除しました。" if ja
@@ -1858,7 +1882,7 @@ def cmd_rename_alias(ctx, arg):
             src = find_source(st, ctx, name)
             if not src:
                 return ok(_ambig_hint(st, ctx, name)
-                          or f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+                          or _not_found_hint(st, ctx, name))
             field = "alias"
         seg_name = "备注名" if field == "alias" else "仓库显示名"
         key = "alias" if field == "alias" else "repo_label"
@@ -1900,7 +1924,7 @@ def cmd_label(ctx, arg):
         src = find_source(st, ctx, name)
         if not src:
             return ok(_ambig_hint(st, ctx, name)
-                      or f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+                      or _not_found_hint(st, ctx, name))
         if label in ("清除", "删除", "无", "クリア", "clear", "none"):
             src.pop("repo_label", None)
             return ok(f"已清除「{display_name(src)}」的仓库显示名。")
@@ -1940,7 +1964,7 @@ def cmd_ghtype(ctx, arg):
         src = find_source(st, ctx, name)
         if not src:
             return ok(_ambig_hint(st, ctx, name)
-                      or f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
+                      or _not_found_hint(st, ctx, name))
         if src.get("type") != "github_releases":
             return ok(f"「{display_name(src)}」不是 GitHub 源，没有 releases/push 类型可切。")
         old = gh_mode(src)
