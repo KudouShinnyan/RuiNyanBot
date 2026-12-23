@@ -144,6 +144,12 @@ def handle_event(cfg, event):
         if wl and str(group_id) not in wl:
             return None
     reply = call_core(cfg, text, name, user_id, group_id)
+    try:
+        sys.path.insert(0, os.path.dirname(CORE)); import reserved_qq
+        for a in reserved_qq.collect(reply, group_id):
+            api_call(cfg, a["action"], a["params"])
+    except Exception as e:
+        print("reserved action error:", e, file=sys.stderr)
     if not reply.get("ok") and not reply.get("text"):
         return None
     msg = reply.get("text", "")

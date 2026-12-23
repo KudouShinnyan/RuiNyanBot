@@ -244,6 +244,12 @@ def handle_event(cfg, ws, event):
     sender = event.get("sender", {}) or {}
     name = sender.get("card") or sender.get("nickname") or str(event.get("user_id"))
     reply = call_core(cfg, text, name, event.get("user_id"), group_id)
+    try:
+        sys.path.insert(0, os.path.dirname(CORE)); import reserved_qq
+        for a in reserved_qq.collect(reply, group_id):
+            ws.send_text(json.dumps(a, ensure_ascii=False))
+    except Exception:
+        pass
     if not reply.get("text"):
         return
     msg = reply["text"]

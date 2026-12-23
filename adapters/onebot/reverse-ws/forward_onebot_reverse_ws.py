@@ -414,6 +414,12 @@ class ReverseWSAdapter:
         return await self._send_result(ev, r)
 
     async def _send_result(self, ev, r):
+        try:
+            sys.path.insert(0, os.path.dirname(CORE)); import reserved_qq
+            for a in reserved_qq.collect(r, ev.get("group_id")):
+                await self.api_call(a["action"], a["params"])
+        except Exception as e:
+            print("reserved action error:", e, file=sys.stderr)
         images = r.get("image_paths") or \
             ([r["image_path"]] if r.get("image_path") else [])
         return await self.send_reply(ev, text=r.get("text") or "",

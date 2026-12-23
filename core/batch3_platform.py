@@ -1383,7 +1383,10 @@ def reserved_call(ctx, cap_key, arg):
               "（我不预先报成功）。",
               action={"type": "reserved_qq", "cap": cap_key,
                       "arg": arg, "mentions": ctx.get("mentions") or [],
-                      "group_key": str(ctx["group_key"])})
+                      "group_key": str(ctx["group_key"]),
+                      "onebot_actions": __import__("reserved_qq").onebot_actions(
+                          cap_key, arg, ctx.get("mentions") or [],
+                          str(ctx["group_key"]))})
 
 
 def cmd_reserved(ctx, arg):
