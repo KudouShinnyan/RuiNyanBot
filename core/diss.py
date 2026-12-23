@@ -181,6 +181,13 @@ def render_exclusive(owner=False):
                      f"（挑选 {_vs['fallback_pick_seconds']} 秒）")
     except Exception:
         lines.append("/音源设置　默认音源/默认回退音源")
+    try:
+        import image_mode as _im
+        _cfg = _im.load_config()
+        _lb = {"image": "图片", "text": "文本"}
+        lines.append(f"/图片模式　菜单{_lb[_cfg['menu']]}/面板{_lb[_cfg['panel']]}（主人改）")
+    except Exception:
+        lines.append("/图片模式　菜单/面板 图片或文本切换")
     lines += [
         "━━━━━━━━",
         "这些只对指定的人开放，群里不点名。",

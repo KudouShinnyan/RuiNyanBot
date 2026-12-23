@@ -42,20 +42,20 @@ STYLE_PATH = os.environ.get("BATCH1_STYLE_PATH") or os.path.join(
 CHATLOG_PATH = os.environ.get("BATCH1_CHATLOG") or os.path.join(
     BASE_DIR, "data", "chatlog.jsonl")
 
-CATEGORIES = ["AI助手", "创作", "游戏", "整活", "经济", "收集", "查询", "巡检", "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]
+CATEGORIES = ["AI助手", "创作", "游戏", "整活", "经济", "收集", "查询", "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]
 CATEGORY_LABEL = {"攻略": "攻略（原神/星铁）", "寒霜": "寒霜/无尽"}
 CATEGORY_ALIASES = {
     "AI": "AI助手", "ai": "AI助手", "ai助手": "AI助手", "AIアシスタント": "AI助手", "aiアシスタント": "AI助手",
     "攻略(原神星铁)": "攻略", "攻略（原神星铁）": "攻略", "原神": "攻略",
     "星铁": "攻略", "原神星铁": "攻略", "无尽": "寒霜", "无尽冬日": "寒霜",
     "寒霜启示录": "寒霜", "wos": "寒霜",
-    "巡检": "巡检", "巡檢": "巡检", "巡回": "巡检", "watch": "巡检",
+    "巡检": "订阅", "巡檢": "订阅", "巡回": "订阅", "watch": "订阅",  # 巡检2026-12-24并入订阅, 旧名指引
     "創作": "创作", "クリエイティブ": "创作", "creation": "创作", "create": "创作",
 }
 JA_CATEGORY = {"AI助手": "AIアシスタント", "创作": "クリエイティブ", "游戏": "ゲーム", "经济": "経済", "收集": "コレクション",
                "查询": "調べもの", "整活": "ネタ", "活动": "イベント",
                "攻略": "攻略（原神/スターレイル）", "寒霜": "ホワサバ",
-               "订阅": "購読", "巡检": "巡回", "群功能": "グループ機能", "群管": "モデレーション", "平台独占": "プラットフォーム限定"}
+               "订阅": "購読", "群功能": "グループ機能", "群管": "モデレーション", "平台独占": "プラットフォーム限定"}
 # 三级菜单(2026-12-18主人定): 只拆长分类, 短分类保持二级
 # 菜单重构(2026-12-22): 文案创作独立成「创作」(指令入口; AI助手是能力说明,
 # 两者不重复: 想直接用指令进创作, 想看能聊什么进AI助手); 互动整活拆
@@ -238,11 +238,11 @@ def is_public_group_row(row):
 EN_CATEGORY = {"AI助手": "AI Assistant", "创作": "Creation", "游戏": "Games", "经济": "Economy", "收集": "Collection",
                "查询": "Lookup", "整活": "Fun", "活动": "Events",
                "攻略": "Guides (Genshin/Star Rail)", "寒霜": "Whiteout",
-               "订阅": "Subscribe", "巡检": "Watch", "群功能": "Group", "群管": "Moderation", "平台独占": "Platform"}
+               "订阅": "Subscribe", "群功能": "Group", "群管": "Moderation", "平台独占": "Platform"}
 TW_CATEGORY = {"AI助手": "AI助手", "创作": "創作", "游戏": "遊戲", "经济": "經濟", "收集": "收集",
                "查询": "查詢", "整活": "整活", "活动": "活動",
                "攻略": "攻略（原神/星鐵）", "寒霜": "寒霜/無盡",
-               "订阅": "訂閱", "巡检": "巡檢", "群功能": "群功能", "群管": "群管", "平台独占": "平台獨佔"}
+               "订阅": "訂閱", "群功能": "群功能", "群管": "群管", "平台独占": "平台獨佔"}
 LANGS = ("zh", "zh-tw", "ja", "en")
 
 
@@ -389,6 +389,10 @@ def entry_visible(entry, ctx, include_reserved=False):
     # 权限条目: 只对 owner/rule_break 信任名单展示, 搜索也不露(唱歌2026-12-22已对所有人开放)
     if entry.get("perm") == "owner_or_trusted" and not (
             ctx.get("is_owner") or ctx.get("rule_break")):
+        return False
+    if entry.get("perm") == "owner_private" and not (
+            (ctx.get("group_kind") or "") == "c2c"
+            and (ctx.get("is_owner") or ctx.get("rule_break"))):
         return False
     if entry.get("reserved") and not include_reserved:
         return False
@@ -668,9 +672,9 @@ def menu_main(ctx, catalog):
             ctx.get("is_owner") or ctx.get("rule_break")):
         # 夺舍只给主人本人 (2026-12-20): 指定的人版不露 /夺舍
         if ctx.get("from_owner") and (ctx.get("platform") or "qq") == "qq":
-            lines.append("专属功能：/怼人设置 /夺舍 /生成设置 /音源设置")
+            lines.append("专属功能：/怼人设置 /夺舍 /生成设置 /音源设置 /图片模式")
         else:
-            lines.append("专属功能：/怼人设置 /生成设置 /音源设置")
+            lines.append("专属功能：/怼人设置 /生成设置 /音源设置 /图片模式")
     lines.append(footer)
     return "\n".join(lines)
 

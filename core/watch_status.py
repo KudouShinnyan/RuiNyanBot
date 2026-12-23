@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""巡检子菜单 (2026-12-22): /巡检 无参子菜单+追问, 带参查状态/开关。
+"""巡检项 (2026-12-22; 2026-12-24并入订阅取消子菜单):
+/兑换码巡检 /股票巡检 /邮箱巡检 直达, /巡检 旧名只列订阅里的项。
 
 三项: 兑换码(公开, 群里可看状态) / 股票 / 邮箱(只私聊、只指定的人)。
 开关只有指定的人(is_owner/rule_break)能改; 普通人只能看兑换码状态。
@@ -61,7 +62,7 @@ STATUS_WORDS = {"", "状态", "狀態", "状態", "status", "查看", "查", "�
 
 TEXTS = {
     "zh": {
-        "title": "🔍 巡检子菜单（直接回我就行，10分钟内有效）",
+        "title": "🔍 巡检项在「订阅」里（/菜单 订阅）：",
         "row": "· {name}：开关{switch} · {state}",
         "hint_status": "回「{name}」看状态",
         "hint_toggle": "回「{name}」看状态、「{name} 开/关」改开关",
@@ -78,11 +79,11 @@ TEXTS = {
         "private_only": "这个在私聊里看，群里不聊这个。",
         "designated_only": "这个暂时只给指定的人看哦。",
         "toggle_denied": "开关只有指定的人能改，你可以看状态。",
-        "usage": "用法：/巡检 看子菜单，或 /巡检 {names} 查状态{toggle}。",
-        "usage_toggle": "，指定的人可 /巡检 <项> 开|关",
+        "usage": "用法：/兑换码巡检 查状态{toggle}，巡检项都在订阅里（/菜单 订阅）。",
+        "usage_toggle": "，指定的人可加 开|关",
     },
     "zh-tw": {
-        "title": "🔍 巡檢子選單（直接回我就行，10分鐘內有效）",
+        "title": "🔍 巡檢項在「訂閱」裡（/菜單 訂閱）：",
         "row": "· {name}：開關{switch} · {state}",
         "hint_status": "回「{name}」看狀態",
         "hint_toggle": "回「{name}」看狀態、「{name} 開/關」改開關",
@@ -103,7 +104,7 @@ TEXTS = {
         "usage_toggle": "，指定的人可 /巡檢 <項> 開|關",
     },
     "ja": {
-        "title": "🔍 巡回サブメニュー（そのまま返信してね、10分以内有効）",
+        "title": "🔍 巡回項目は「購読」の中（/メニュー 購読）：",
         "row": "· {name}：スイッチ{switch} · {state}",
         "hint_status": "「{name}」と返信で状態確認",
         "hint_toggle": "「{name}」で状態、「{name} オン/オフ」で切替",
@@ -124,7 +125,7 @@ TEXTS = {
         "usage_toggle": "、指定の人は /巡回 <項目> オン|オフ",
     },
     "en": {
-        "title": "🔍 Watch submenu (just reply, valid 10 min)",
+        "title": "🔍 Watch items live under Subscribe (/menu subscribe):",
         "row": "· {name}: switch {switch} · {state}",
         "hint_status": "reply \"{name}\" for status",
         "hint_toggle": "reply \"{name}\" for status, \"{name} on/off\" to toggle",
@@ -314,9 +315,11 @@ def row_text(item, ctx, lang, with_hint=True):
 
 
 def submenu(ctx, lang):
+    # 2026-12-24取消巡检子菜单: 只列订阅里的巡检项, 不追问不占prompt
     lines = [TEXTS[lang]["title"]]
-    lines += [row_text(item, ctx, lang) for item in visible_items(ctx)]
-    return {"ok": True, "text": "\n".join(lines), "prompt_cmd": "巡检"}
+    lines += [row_text(item, ctx, lang, with_hint=False)
+              for item in visible_items(ctx)]
+    return {"ok": True, "text": "\n".join(lines)}
 
 
 def parse_arg(arg):

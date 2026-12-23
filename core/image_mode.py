@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""图片/文本模式 (2026-12-24): 菜单与面板 Yunzai 式图片排版开关。
+
+专属切换: 指定的人(is_owner/rule_break)私聊可看, 只有主人能改;
+群里/普通人不露。默认文本, 图片模式本地 Pillow 模板渲染秒出,
+纯本地可兼容(只需 Pillow, 缺了自动退回文本不报错)。
+头像用 2D 定妆图方形裁切(ImageOps.fit 只裁不拉伸), 不用三视图
+母版(有参考虚线)。配置 data/display_mode.json(0600):
+  {"menu": "text|image", "panel": "text|image"}
+调用: image_mode.py show|get --ctx '<json>' --arg '<参数>'
+      image_mode.py render-menu --ctx '<json>' --arg '<菜单文本>'
+      image_mode.py render-panel --ctx '<json>' --arg '<面板文本>'
+输出一行 JSON {ok, text, image_path?, mode?}。
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE) if os.path.basename(_HERE) == "core" else _HERE
+DATA_DIR = os.environ.get("DISPLAY_MODE_DATA_DIR") or os.path.join(_ROOT, "data")
+CONFIG_PATH = os.path.join(DATA_DIR, "display_mode.json")
+OUT_DIR = os.path.join(DATA_DIR, "menu_image")
+# 头像源: 本地运行版 data/reference/; 公开仓不带图, 缺失时画占位圆不报错
+AVATAR_CANDIDATES = [
+    os.path.join(_ROOT, "data", "reference", "ruimiao-2d-manju.webp"),
+    os.path.join(_ROOT, "data", "reference", "ruimiao-avatar.webp"),
+    os.path.join(_ROOT, "data", "reference", "ruimiao-avatar.png"),
+]
+CAT_COLORS = {
+    "AI助手": (139, 92, 246), "创作": (236, 72, 153), "游戏": (59, 130, 246),
+    "整活": (249, 115, 22), "经济": (202, 138, 4), "收集": (13, 148, 136),
+    "查询": (13, 148, 136), "活动": (219, 39, 119), "攻略": (22, 163, 74),
+    "寒霜": (14, 165, 233), "订阅": (124, 58, 237), "群功能": (100, 116, 139),
+    "群管": (100, 116, 139), "平台独占": (71, 85, 105),
+}
+TARGETS = {"菜单": "menu", "menu": "menu", "メニュー": "menu", "菜單": "menu",
+           "面板": "panel", "panel": "panel", "パネル": "panel"}
+VALUES = {"图片": "image", "圖片": "image", "图": "image", "圖": "image",
+          "image": "image", "画像": "image", "开": "image", "開啟": "image",
+          "开启": "image", "on": "image",
+          "文本": "text", "文字": "text", "纯文本": "text", "純文本": "text",
+          "text": "text", "テキスト": "text", "关": "text", "關閉": "text",
+          "关闭": "text", "off": "text"}
+
+
+def emit(obj):
+    print(json.dumps(obj, ensure_ascii=False))
+    sys.exit(0)
+
+
+def load_config():
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    return {k: (data.get(k) if data.get(k) in ("text", "image") else "text")
+            for k in ("menu", "panel")}
+
+
+def save_config(cfg):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    handle = open(CONFIG_PATH + ".lock", "a+")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        tmp = f"{CONFIG_PATH}.tmp.{os.getpid()}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, CONFIG_PATH)
+        os.chmod(CONFIG_PATH, 0o600)
+    finally:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        handle.close()
+
+
+def is_designated(ctx):
+    return bool(ctx.get("is_owner") or ctx.get("rule_break")
+                or ctx.get("from_owner"))
+
+
+def show_text(cfg):
+    label = {"image": "图片", "text": "文本"}
+    return ("🖼 图片模式（专属，私聊设置）\n"
+            f"· 菜单：{label[cfg['menu']]}\n"
+            f"· 面板：{label[cfg['panel']]}\n"
+            "改法：/图片模式 菜单 图片｜/图片模式 菜单 文本｜"
+            "/图片模式 面板 图片｜/图片模式 面板 文本\n"
+            "图片模式本地渲染秒出，渲染不了自动退回文本。")
+
+
+def cmd_show(ctx, arg):
+    if (ctx.get("group_kind") or "") != "c2c":
+        emit({"ok": True, "text": "这个在私聊里设置，群里不聊这个。"})
+    if not is_designated(ctx):
+        emit({"ok": True, "text": "这个暂时只给指定的人用哦。"})
+    parts = (arg or "").strip().split()
+    cfg = load_config()
+    if not parts:
+        emit({"ok": True, "text": show_text(cfg), "mode": cfg})
+    target = TARGETS.get(parts[0].lower()) or TARGETS.get(parts[0])
+    value = VALUES.get(parts[1].lower()) if len(parts) > 1 else None
+    if target is None or value is None:
+        emit({"ok": True, "text": "用法：/图片模式 菜单 图片|文本，或 /图片模式 面板 图片|文本；"
+                                  "只发 /图片模式 看当前。"})
+    if not ctx.get("is_owner") and not ctx.get("from_owner"):
+        emit({"ok": True, "text": "图片模式只有主人能改，你可以看当前设置。\n"
+                                  + show_text(cfg)})
+    cfg[target] = value
+    save_config(cfg)
+    name = "菜单" if target == "menu" else "面板"
+    emit({"ok": True,
+          "text": f"好，{name}切到{'图片' if value == 'image' else '文本'}模式了。\n"
+                  + show_text(cfg),
+          "mode": cfg})
+
+
+# ------------------------------------------------------------------ render
+def _font(size, bold=False):
+    from PIL import ImageFont
+    candidates = [
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc" if bold else
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc" if bold else
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _avatar(size):
+    """方形头像: ImageOps.fit 等比裁切, 绝不拉伸; 源图缺失回 None。"""
+    from PIL import Image, ImageOps
+    for path in AVATAR_CANDIDATES:
+        if os.path.exists(path):
+            try:
+                im = Image.open(path).convert("RGB")
+                # 定妆图人物在中上部: 先裁人物区再 fit, 免得头像只剩背景
+                w, h = im.size
+                if h > w:  # 竖图裁上半人物区(方形)
+                    side = int(w * 0.72)
+                    left = int(w * 0.14)
+                    top = int(h * 0.13)
+                    im = im.crop((left, top, left + side, top + side))
+                return ImageOps.fit(im, (size, size), Image.LANCZOS)
+            except Exception:
+                return None
+    return None
+
+
+def _rounded(draw, box, radius, **kw):
+    draw.rounded_rectangle(box, radius=radius, **kw)
+
+
+def render_card(title, subtitle, sections, footer, out_name):
+    """sections: [(分类名, 颜色, [胶囊文字...])]; 本地模板渲染。"""
+    from PIL import Image, ImageDraw
+    W, pad = 1080, 44
+    # 先量高: 头部 210 + 每节(标题46+胶囊行*58+间隔) + 页脚 84
+    def pill_rows(items):
+        rows, x = 1, pad + 28
+        f = _font(30)
+        from PIL import ImageDraw as _D
+        probe = _D.Draw(Image.new("RGB", (10, 10)))
+        for it in items:
+            w = probe.textlength(it, font=f) + 44
+            if x + w > W - pad - 28 and x > pad + 28:
+                rows += 1
+                x = pad + 28
+            x += w + 14
+        return rows
+    heights = [62 + pill_rows(items) * 58 + 26 for _, _, items in sections]
+    H = 44 + 196 + 24 + sum(heights) + 18 * max(0, len(sections) - 1) + 24 + 84 + 44
+    img = Image.new("RGB", (W, H), (38, 32, 84))
+    d = ImageDraw.Draw(img)
+    for y in range(H):  # 深紫渐变底
+        t = y / max(1, H)
+        d.line([(0, y), (W, y)], fill=(int(38 + 30 * t), int(32 + 10 * t),
+                                       int(84 + 40 * (1 - t))))
+    # 头部白卡 + 头像(等比裁切不拉伸)
+    _rounded(d, (pad, 44, W - pad, 240), 36, fill=(255, 255, 255))
+    av = _avatar(140)
+    if av is not None:
+        mask = Image.new("L", (140, 140), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, 140, 140), radius=28,
+                                               fill=255)
+        img.paste(av, (pad + 28, 72), mask)
+    else:
+        _rounded(d, (pad + 28, 72, pad + 168, 212), 28, fill=(237, 233, 254))
+        d.text((pad + 98, 142), "锐", font=_font(64, True),
+               fill=(124, 58, 237), anchor="mm")
+    d.text((pad + 196, 82), title, font=_font(58, True), fill=(30, 27, 75))
+    d.text((pad + 198, 156), subtitle, font=_font(30), fill=(100, 116, 139))
+    y = 264
+    for (name, color, items), height in zip(sections, heights):
+        _rounded(d, (pad, y, W - pad, y + height), 28, fill=(255, 255, 255))
+        d.rounded_rectangle((pad, y, pad + 14, y + height), radius=7,
+                            fill=color)
+        tw = d.textlength(name, font=_font(34, True)) + 44
+        _rounded(d, (pad + 28, y + 18, pad + 28 + tw, y + 72), 27, fill=color)
+        d.text((pad + 28 + tw / 2, y + 45), name, font=_font(34, True),
+               fill=(255, 255, 255), anchor="mm")
+        x, py = pad + 28, y + 88
+        for it in items:
+            w = d.textlength(it, font=_font(30)) + 44
+            if x + w > W - pad - 28 and x > pad + 28:
+                x, py = pad + 28, py + 58
+            _rounded(d, (x, py, x + w, py + 46), 23,
+                     fill=tuple(min(255, c + 190) for c in color),
+                     outline=color, width=2)
+            d.text((x + w / 2, py + 23), it, font=_font(30), fill=color,
+                   anchor="mm")
+            x += w + 14
+        y += height + 18
+    _rounded(d, (pad, y + 6, W - pad, y + 90), 24, fill=(15, 23, 42))
+    d.text((W / 2, y + 48), footer, font=_font(28), fill=(226, 232, 240),
+           anchor="mm")
+    os.makedirs(OUT_DIR, exist_ok=True)
+    out = os.path.join(OUT_DIR, out_name)
+    img.save(out, "PNG")
+    return out
+
+
+def render_menu(ctx):
+    """按目录真实分类渲染主菜单图(分类一类一色, 指令胶囊)。"""
+    catalog_path = os.path.join(_ROOT, "data", "batch1", "menu_catalog.json")
+    with open(catalog_path, encoding="utf-8") as f:
+        catalog = json.load(f)
+    kind = ctx.get("group_kind") or "unknown"
+    sections = []
+    order = ["AI助手", "创作", "游戏", "整活", "经济", "收集", "查询",
+             "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]
+    for cat in order:
+        if kind == "acg" and cat == "寒霜":
+            continue
+        if kind == "wos" and cat == "攻略":
+            continue
+        if kind == "unknown" and cat in ("攻略", "寒霜"):
+            continue
+        if cat == "AI助手":
+            items = ["聊天答疑", "查攻略", "翻译润色", "生图", "改图", "看图"]
+        else:
+            items = ["/" + e["cmd"] for e in catalog
+                     if e.get("category") == cat and not e.get("hidden")
+                     and not e.get("reserved")
+                     and not (e.get("perm") in ("owner_or_trusted",
+                                                "owner_private")
+                              and not is_designated(ctx))][:8]
+        if items:
+            sections.append((cat, CAT_COLORS.get(cat, (100, 116, 139)), items))
+    digest = hashlib.sha256(json.dumps(
+        [kind, is_designated(ctx), [s[0] for s in sections]],
+        ensure_ascii=False).encode()).hexdigest()[:12]
+    return render_card("锐喵菜单", "记不住指令没关系，@我问就行",
+                       sections, "看某类详情：/游戏　搜指令：/菜单 搜 <关键词>",
+                       f"menu-{digest}.png")
+
+
+def render_panel(text):
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    title = (lines[0][:24] if lines else "面板")
+    items = [ln[:28] for ln in lines[1:13]] or ["暂无数据"]
+    digest = hashlib.sha256((text or "").encode()).hexdigest()[:12]
+    return render_card(title, "面板 · 图片模式",
+                       [("面板", (59, 130, 246), items)],
+                       "切回文本：专属菜单 /图片模式 面板 文本",
+                       f"panel-{digest}.png")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("cmd", nargs="?", default="show")
+    p.add_argument("--ctx", default="{}")
+    p.add_argument("--arg", default="")
+    a = p.parse_args()
+    try:
+        ctx = json.loads(a.ctx)
+    except Exception:
+        ctx = {}
+    if a.cmd == "show":
+        cmd_show(ctx, a.arg)
+    if a.cmd == "get":
+        emit({"ok": True, "mode": load_config()})
+    if a.cmd in ("render-menu", "render-panel"):
+        try:
+            path = render_menu(ctx) if a.cmd == "render-menu" \
+                else render_panel(a.arg)
+            emit({"ok": True, "image_path": path, "text": ""})
+        except Exception as e:  # 渲染不了退回文本, 不报错给群友
+            emit({"ok": True, "image_path": "", "text": "",
+                  "render_error": type(e).__name__})
+    emit({"ok": False, "error": f"unknown cmd {a.cmd}"})
+
+
+if __name__ == "__main__":
+    main()

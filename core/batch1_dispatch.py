@@ -1885,7 +1885,7 @@ def main():
         ctx["redeem_followup"] = True
         ctx["redeem_prompt_game"] = REDEEM_PROMPT_CMDS[a.cmd.strip().lstrip("/")]
         CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
-    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "怼人设置", "夺舍", "生成设置", "巡检"]:
+    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "怼人设置", "夺舍", "生成设置", "巡检", "图片模式"]:
         cmd = a.cmd.strip().lstrip("/")
     # 子分类直达: /游戏 等价 /菜单 游戏 (收集/订阅是真指令不抢; 攻略带参走AI查询)
     CAT_DIRECT = {"AI助手":"AI助手","AI":"AI助手","ai":"AI助手","AIアシスタント":"AI助手","aiアシスタント":"AI助手",
@@ -2037,6 +2037,18 @@ def main():
         finish(brick_cmd(cmd, ctx, arg), cmd, ctx, arg)
     native = native_cmd(cmd, ctx, arg)
     if native is not None:
+        if cmd == "面板" and native.get("ok") and not native.get("image_path") \
+                and native.get("text") and not native.get("prompt_cmd"):
+            try:
+                import image_mode as _im
+                if _im.load_config().get("panel") == "image":
+                    _r = run("image_mode.py", "render-panel", ctx,
+                             str(native["text"]), timeout=30)
+                    if _r.get("image_path"):
+                        native = dict(native)
+                        native["image_path"] = _r["image_path"]
+            except Exception:
+                pass
         emit(native)
     if cmd == "菜单":
         if ctx.get("balance") is None:
@@ -2046,6 +2058,18 @@ def main():
                 ctx["balance"] = bal.get("balance")
                 ctx["streak"] = bal.get("streak")
         r = run("batch1_foundation.py", "menu", ctx, arg)
+        if not arg and r.get("ok"):
+            try:
+                import image_mode as _im
+                if _im.load_config().get("menu") == "image":
+                    _r = run("image_mode.py", "render-menu", ctx, "",
+                             timeout=30)
+                    if _r.get("image_path"):
+                        emit({"ok": True, "image_path": _r["image_path"],
+                              "text": "🦊 锐喵菜单（图片模式）直接@我说人话就行，"
+                                      "看某类详情发 /游戏 这样，或 /菜单 <分类>"})
+            except Exception:
+                pass
         if not arg:
             d = run("batch2_core.py", "daily_status", ctx, "")
             if d.get("ok") and r.get("text"):
@@ -2286,10 +2310,14 @@ def main():
                           "按生成设置限额口径先过 generation_gate 检查再生成；"
                           "有引用图就贴参考图/源图，没有就按描述来；"
                           "成品抓到本地再发群里，不甩临时链接；失败如实说明不装成功。" + ("这是AI生视频，不要改走本地动态漫顶替；动态漫只有明确说动态漫才走。" if cmd == "生视频" else ""))})
-    if cmd == "巡检":
-        # 巡检子菜单(2026-12-22): 无参子菜单+追问, 带参查状态/开关;
-        # 群里只露兑换码公开项, 股票/邮箱只私聊+指定的人(裁剪在 watch_status 内)。
-        emit(run("watch_status.py", "cmd", ctx, arg))
+    if cmd in ("巡检", "兑换码巡检", "股票巡检", "邮箱巡检"):
+        # 巡检2026-12-24并入订阅取消子菜单: 三项直达, /巡检旧名只列项
+        _item = {"兑换码巡检": "兑换码", "股票巡检": "股票",
+                 "邮箱巡检": "邮箱"}.get(cmd)
+        _arg = ((_item + " " + arg).strip() if _item else arg)
+        emit(run("watch_status.py", "cmd", ctx, _arg))
+    if cmd == "图片模式":
+        emit(run("image_mode.py", "show", ctx, arg))
     if cmd == "生成设置":
         # 生成设置(2026-12-20): 指定的人私聊可看, 只有主人能改,
         # 群里/普通人不露。权限判断在 generation_gate.py show 内。

@@ -5946,6 +5946,83 @@
   "reserved": false
  },
  {
+  "cmd": "兑换码巡检",
+  "aliases": [],
+  "ja": "ギフトコード巡回",
+  "en": "codes-watch",
+  "tw": "兌換碼巡檢",
+  "category": "订阅",
+  "desc": "看兑换码巡检状态，指定的人可加 开|关",
+  "desc_ja": "ギフトコード巡回の状態、指定の人は オン|オフ 可",
+  "desc_en": "Redeem-code watch status; designated people can add on|off",
+  "desc_tw": "看兌換碼巡檢狀態，指定的人可加 開|關",
+  "example": "/兑换码巡检",
+  "example_ja": "/ギフトコード巡回",
+  "example_en": "/codes-watch",
+  "example_tw": "/兌換碼巡檢",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "股票巡检",
+  "aliases": [],
+  "ja": "株式巡回",
+  "en": "stock-watch",
+  "tw": "股票巡檢",
+  "category": "订阅",
+  "desc": "看股票巡检状态（指定的人私聊）",
+  "desc_ja": "株式巡回の状態（指定の人のみ）",
+  "desc_en": "Stock watch status (designated people, DM)",
+  "desc_tw": "看股票巡檢狀態（指定的人私聊）",
+  "example": "/股票巡检",
+  "example_ja": "/株式巡回",
+  "example_en": "/stock-watch",
+  "example_tw": "/股票巡檢",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "perm": "owner_private"
+ },
+ {
+  "cmd": "邮箱巡检",
+  "aliases": [],
+  "ja": "メール巡回",
+  "en": "mail-watch",
+  "tw": "信箱巡檢",
+  "category": "订阅",
+  "desc": "看邮箱巡检状态（指定的人私聊）",
+  "desc_ja": "メール巡回の状態（指定の人のみ）",
+  "desc_en": "Mail watch status (designated people, DM)",
+  "desc_tw": "看信箱巡檢狀態（指定的人私聊）",
+  "example": "/邮箱巡检",
+  "example_ja": "/メール巡回",
+  "example_en": "/mail-watch",
+  "example_tw": "/信箱巡檢",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "perm": "owner_private"
+ },
+ {
   "cmd": "寒霜美图",
   "aliases": [
    "无尽美图",
@@ -6567,33 +6644,6 @@
   ],
   "reserved": false,
   "script": "batch5_atmosphere.py"
- },
- {
-  "cmd": "巡检",
-  "aliases": [
-   "巡查"
-  ],
-  "ja": "巡回",
-  "en": "watch",
-  "tw": "巡檢",
-  "category": "巡检",
-  "desc": "看巡检状态（兑换码等；无参看子菜单，带项名查状态）",
-  "desc_ja": "巡回状態を確認（ギフトコード等；引数なしでサブメニュー）",
-  "desc_en": "Watch status (redeem codes etc.; no args = submenu)",
-  "desc_tw": "看巡檢狀態（兌換碼等；無參看子選單，帶項名查狀態）",
-  "example": "/巡检",
-  "example_ja": "/巡回",
-  "example_en": "/watch",
-  "example_tw": "/巡檢",
-  "groups": [
-   "all"
-  ],
-  "platforms": [
-   "qq",
-   "tg",
-   "dc"
-  ],
-  "reserved": false
  },
  {
   "cmd": "米游社签到",
@@ -7325,6 +7375,36 @@
   "example_ja": "/インタラクティブストーリー 恋愛",
   "example_en": "/interactive-story romance",
   "example_tw": "/互動劇情 戀愛",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "图片模式",
+  "aliases": [
+   "图片菜单",
+   "面板图片"
+  ],
+  "ja": "画像モード",
+  "en": "image-mode",
+  "tw": "圖片模式",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_or_trusted",
+  "desc": "菜单/面板图片或文本模式切换（指定的人私聊，主人改）",
+  "desc_ja": "メニュー/パネルの画像・テキスト切替（指定の人のみ）",
+  "desc_en": "Menu/panel image or text mode (designated people, DM; owner changes)",
+  "desc_tw": "菜單/面板圖片或文本模式切換（指定的人私聊，主人改）",
+  "example": "/图片模式",
+  "example_ja": "/画像モード",
+  "example_en": "/image-mode",
+  "example_tw": "/圖片模式",
   "groups": [
    "all"
   ],
