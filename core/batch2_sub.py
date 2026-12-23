@@ -408,6 +408,8 @@ def _src_cands(src):
     label = str(src.get("repo_label") or "").strip()
     cands = [src["id"], src["name"], alias, label, display_name(src),
              str(src.get("target") or "")]
+    if src.get("type") == "github_releases" and "/" in str(src.get("target") or ""):
+        cands.append(src["target"].split("/", 1)[1])  # 仓库原名单独也能认
     for a, b in ((alias, src["name"]), (alias, label), (label, src["name"])):
         if a and b and a != b:
             cands += [f"{a}({b})", f"{b}({a})", f"{a}（{b}）", f"{b}（{a}）"]
@@ -456,7 +458,7 @@ def _ambig_hint(st, ctx, name):
         return ""
     lst = "、".join(display_name(x) for x in amb)
     return (f"「{name}」对上多个源：{lst}。"
-            "用备注名或 owner/repo 全名指定，如 /订阅 开 <备注名>。")
+            "用 owner/repo 全名指定，如 /订阅 开 AskaEth/Unlucky-Launcher。")
 
 
 def _not_found_hint(st, ctx, name):
@@ -1037,7 +1039,7 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <owner/repo或链接> 先加源，备注名和仓库显示名按需用改名/显示名命令分别设，同一个人多个仓库各加各的。改名：/订阅 改名 <旧名> <新名>，旧名写用户名/现备注名改备注、写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」，开关用任一段名字都行。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <owner/repo或链接> 先加源，备注名和仓库显示名按需用改名/显示名命令分别设，同一个人多个仓库各加各的。改名：/订阅 改名 <旧名> <新名>，旧名写用户名/现备注名改备注、写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」，开关用用户名/备注名/仓库名/仓库显示名任一都行，用户名或备注名命中同人多个仓库时一起开关。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
                tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <owner/repoかリンク> でまず追加し、あだ名と表示名は必要に応じて名前変更/表示名コマンドで個別に設定、同一人物の複数リポジトリは個別に。名前変更：/購読 名前変更 <旧名> <新名>、旧名がユーザー名/現あだ名ならあだ名、リポジトリ名/現表示名なら表示名を変更（重複は拒否、同名複数は候補表示）。/購読 表示名 <あだ名またはowner/repo> <表示名> でも可、一覧は「あだ名（表示名 · リポジトリ名）」、どちらでもオン/オフ可。GitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）、/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。メンバーは許可済み源のオン/オフのみ。"),
@@ -1264,6 +1266,20 @@ def cmd_addable(ctx, arg):
     return with_state(work)
 
 
+
+def _person_sources(st, ctx, name):
+    """用户名/备注名命中同一人全部 GitHub 仓库(开关一起动);非 GitHub 不算。"""
+    nn=_norm_src_name(name)
+    if not nn: return []
+    out=[]
+    for src,_ in visible_sources(ctx, st):
+        if src.get("type")!="github_releases" or "/" not in str(src.get("target") or ""):
+            continue
+        owner=src["target"].split("/",1)[0]
+        if nn in (_norm_src_name(owner), _norm_src_name(src.get("alias") or "")):
+            out.append(src)
+    return out
+
 def _toggle(ctx, arg, on):
     whole = (arg or "").strip()
 
@@ -1282,8 +1298,28 @@ def _toggle(ctx, arg, on):
                 name, kind = name.strip(), kind.strip()
                 src = find_source(st, ctx, name)
         if not src:
-            return ok(_ambig_hint(st, ctx, name)
-                      or _not_found_hint(st, ctx, name))
+            # 用户名/备注名命中同人多仓: 一起开关并列出;仓库名/显示名只动单个(同名多仓走歧义候选)
+            person=_person_sources(st, ctx, name)
+            if len(person)==1 and not kind:
+                src=person[0]  # 用户名/备注名只对上一个仓: 直接动它
+            elif len(person)>1 and not kind:
+                done, skipped=[],[]
+                for ps in person:
+                    if on and source_grey_reason(st, ps):
+                        skipped.append(display_name(ps)); continue
+                    sub=g["subs"].setdefault(ps["id"], {"on": False, "kinds": {}})
+                    sub["on"]=on
+                    if on:
+                        sub.setdefault("since", int(time.time()))
+                        sub["kinds"]={k: True for k in SOURCE_TYPES[ps["type"]]["kinds"]}
+                    done.append(display_name(ps))
+                verb="已订阅" if on else "已退订"
+                msg=f"{verb}「{name}」的 {len(done)} 个仓库："+"、".join(done)+"。"
+                if skipped: msg+="标灰没动的："+"、".join(skipped)+"。"
+                return ok(msg)
+            if not src:
+                return ok(_ambig_hint(st, ctx, name)
+                          or _not_found_hint(st, ctx, name))
         grey = source_grey_reason(st, src)
         if on and grey:
             return ok(f"「{display_name(src)}」现在订不了（标灰：{grey}），"
