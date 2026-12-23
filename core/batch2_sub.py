@@ -1215,33 +1215,6 @@ SIMPLE_TXT = {
 
 
 
-WATCH_TXT = {
-    "zh": dict(head="巡检", codes="/兑换码巡检　看状态，指定的人可加 开|关",
-               stock="/股票巡检　看状态（指定的人私聊）",
-               mail="/邮箱巡检　看状态（指定的人私聊）"),
-    "ja": dict(head="巡回", codes="/ギフトコード巡回　状態確認",
-               stock="/株式巡回　状態確認（指定の人のみ）",
-               mail="/メール巡回　状態確認（指定の人のみ）"),
-    "en": dict(head="Watch", codes="/codes-watch  status; designated people can add on|off",
-               stock="/stock-watch  status (designated people, DM)",
-               mail="/mail-watch  status (designated people, DM)"),
-    "zh-tw": dict(head="巡檢", codes="/兌換碼巡檢　看狀態，指定的人可加 開|關",
-                  stock="/股票巡檢　看狀態（指定的人私聊）",
-                  mail="/信箱巡檢　看狀態（指定的人私聊）"),
-}
-
-
-def watch_lines(ctx, lang):
-    """巡检三项并入订阅列表(2026-12-24): 兑换码群里可查;
-    股票/邮箱只私聊指定的人露, 群里/普通人不出现。"""
-    w = WATCH_TXT.get(lang, WATCH_TXT["zh"])
-    rows = [f"· {w['codes']}"]
-    if (ctx.get("group_kind") or "") == "c2c" and (
-            ctx.get("is_owner") or ctx.get("rule_break")
-            or ctx.get("from_owner")):
-        rows.append(f"· {w['stock']}")
-        rows.append(f"· {w['mail']}")
-    return [f"【{w['head']}】\n" + "\n".join(rows)]
 
 
 def cmd_list(ctx, arg):
@@ -1267,7 +1240,6 @@ def cmd_list(ctx, arg):
             lines.append(f"【{s['grey']}】\n"
                          + "\n".join(f"· {x}" for x in greyed))
         lines.extend(addable_group_lines(ctx, st, lang))
-        lines.extend(watch_lines(ctx, lang))
         lines.append(s["tail1"])
         lines.append(s["tail2"])
         return ok("\n".join(lines))

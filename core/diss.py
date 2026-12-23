@@ -188,6 +188,20 @@ def render_exclusive(owner=False):
         lines.append(f"/显示模式　菜单{_lb[_cfg['menu']]}/面板{_lb[_cfg['panel']]}（主人改）")
     except Exception:
         lines.append("/显示模式　菜单/面板 图片或文本切换")
+    # 巡检三项全专属(2026-12-24): 订阅页不再显示, 只在私聊专属菜单列状态与开关
+    lines.append("━━━━━━━━")
+    lines.append("巡检（开关只有指定的人能改，加 开|关）：")
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import watch_status as _ws
+        for _item, _cmd in (("codes", "/兑换码巡检"), ("stock", "/股票巡检"),
+                            ("mail", "/邮箱巡检")):
+            lines.append(f"{_cmd}　开关{'开' if _ws.switch_enabled(_item) else '关'}"
+                         f" · {_ws.state_text(_item, 'zh')}")
+    except Exception:
+        lines += ["/兑换码巡检　看状态，加 开|关 改开关",
+                  "/股票巡检　看状态，加 开|关 改开关",
+                  "/邮箱巡检　看状态，加 开|关 改开关"]
     lines += [
         "━━━━━━━━",
         "这些只对指定的人开放，群里不点名。",

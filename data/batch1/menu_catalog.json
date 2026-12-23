@@ -5962,10 +5962,10 @@
   "en": "codes-watch",
   "tw": "兌換碼巡檢",
   "category": "订阅",
-  "desc": "看兑换码巡检状态，指定的人可加 开|关",
-  "desc_ja": "ギフトコード巡回の状態、指定の人は オン|オフ 可",
-  "desc_en": "Redeem-code watch status; designated people can add on|off",
-  "desc_tw": "看兌換碼巡檢狀態，指定的人可加 開|關",
+  "desc": "看兑换码巡检状态（指定的人私聊），可加 开|关",
+  "desc_ja": "ギフトコード巡回の状態（指定の人のみ）、オン|オフ 可",
+  "desc_en": "Redeem-code watch status (designated people, DM); add on|off",
+  "desc_tw": "看兌換碼巡檢狀態（指定的人私聊），可加 開|關",
   "example": "/兑换码巡检",
   "example_ja": "/ギフトコード巡回",
   "example_en": "/codes-watch",
@@ -5978,7 +5978,8 @@
    "tg",
    "dc"
   ],
-  "reserved": false
+  "reserved": false,
+  "perm": "owner_private"
  },
  {
   "cmd": "股票巡检",

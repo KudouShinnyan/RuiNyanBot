@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""巡检项 (2026-12-22; 2026-12-24并入订阅取消子菜单):
-/兑换码巡检 /股票巡检 /邮箱巡检 直达, /巡检 旧名只列订阅里的项。
+"""巡检项 (2026-12-22; 2026-12-24挪进专属菜单):
+/兑换码巡检 /股票巡检 /邮箱巡检 直达, /巡检 列三项。
 
-三项: 兑换码(公开, 群里可看状态) / 股票 / 邮箱(只私聊、只指定的人)。
-开关只有指定的人(is_owner/rule_break)能改; 普通人只能看兑换码状态。
+三项全专属: 订阅页/群菜单/搜索不露, 私聊指定的人专属菜单列状态与开关。
+指令本身保留、权限不变(兑换码状态群里直达可查); 开关只有指定的人能改。
 
 状态来源(只读, 缺失如实显示未配置/未运行, 不报错):
   兑换码 data/codes_daemon.log(最后一轮时间) + data/codes_state.json(last_poll)
@@ -62,7 +62,7 @@ STATUS_WORDS = {"", "状态", "狀態", "状態", "status", "查看", "查", "�
 
 TEXTS = {
     "zh": {
-        "title": "🔍 巡检项在「订阅」里（/菜单 订阅）：",
+        "title": "🔍 巡检（专属，私聊指定的人）：",
         "row": "· {name}：开关{switch} · {state}",
         "hint_status": "回「{name}」看状态",
         "hint_toggle": "回「{name}」看状态、「{name} 开/关」改开关",
@@ -79,11 +79,11 @@ TEXTS = {
         "private_only": "这个在私聊里看，群里不聊这个。",
         "designated_only": "这个暂时只给指定的人看哦。",
         "toggle_denied": "开关只有指定的人能改，你可以看状态。",
-        "usage": "用法：/兑换码巡检 查状态{toggle}，巡检项都在订阅里（/菜单 订阅）。",
+        "usage": "用法：/兑换码巡检 查状态{toggle}，巡检在专属菜单里（私聊 /专属功能）。",
         "usage_toggle": "，指定的人可加 开|关",
     },
     "zh-tw": {
-        "title": "🔍 巡檢項在「訂閱」裡（/菜單 訂閱）：",
+        "title": "🔍 巡檢（專屬，私聊指定的人）：",
         "row": "· {name}：開關{switch} · {state}",
         "hint_status": "回「{name}」看狀態",
         "hint_toggle": "回「{name}」看狀態、「{name} 開/關」改開關",
@@ -104,7 +104,7 @@ TEXTS = {
         "usage_toggle": "，指定的人可 /巡檢 <項> 開|關",
     },
     "ja": {
-        "title": "🔍 巡回項目は「購読」の中（/メニュー 購読）：",
+        "title": "🔍 巡回（専属、指定の人のDM）：",
         "row": "· {name}：スイッチ{switch} · {state}",
         "hint_status": "「{name}」と返信で状態確認",
         "hint_toggle": "「{name}」で状態、「{name} オン/オフ」で切替",
@@ -125,7 +125,7 @@ TEXTS = {
         "usage_toggle": "、指定の人は /巡回 <項目> オン|オフ",
     },
     "en": {
-        "title": "🔍 Watch items live under Subscribe (/menu subscribe):",
+        "title": "🔍 Watch (exclusive, designated people in DM):",
         "row": "· {name}: switch {switch} · {state}",
         "hint_status": "reply \"{name}\" for status",
         "hint_toggle": "reply \"{name}\" for status, \"{name} on/off\" to toggle",
@@ -176,10 +176,10 @@ def is_designated(ctx):
 
 
 def visible_items(ctx):
-    """群里/普通人只露兑换码; 股票邮箱只私聊+指定的人。"""
+    """三项全专属: 只私聊+指定的人列; 群里/普通人不露(直达指令权限不变)。"""
     if is_private(ctx) and is_designated(ctx):
         return list(ITEMS)
-    return ["codes"]
+    return []
 
 
 def read_json(path):
@@ -315,7 +315,10 @@ def row_text(item, ctx, lang, with_hint=True):
 
 
 def submenu(ctx, lang):
-    # 2026-12-24取消巡检子菜单: 只列订阅里的巡检项, 不追问不占prompt
+    # 2026-12-24巡检挪专属: 非私聊指定的人不列, 不追问不占prompt
+    if not visible_items(ctx):
+        return {"ok": True, "text": TEXTS[lang]["private_only"]
+                if not is_private(ctx) else TEXTS[lang]["designated_only"]}
     lines = [TEXTS[lang]["title"]]
     lines += [row_text(item, ctx, lang, with_hint=False)
               for item in visible_items(ctx)]

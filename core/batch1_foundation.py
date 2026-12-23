@@ -57,7 +57,7 @@ CATEGORY_ALIASES = {
     "原神星铁": "攻略", "米哈游": "攻略", "米哈遊": "攻略", "绝区零": "攻略", "絕區零": "攻略", "崩坏三": "攻略", "崩壞三": "攻略", "崩三": "攻略", "zzz": "攻略", "bh3": "攻略", "mihoyo": "攻略", "スターレイル": "攻略",
     "genshin": "攻略", "starrail": "攻略", "star rail": "攻略", "无尽": "寒霜", "无尽冬日": "寒霜",
     "寒霜启示录": "寒霜", "wos": "寒霜",
-    "巡检": "订阅", "巡檢": "订阅", "巡回": "订阅", "watch": "订阅",  # 旧分类名指引到订阅
+    "巡检": "订阅", "巡檢": "订阅", "巡回": "订阅", "watch": "订阅",  # 旧分类名指引到订阅(巡检条目已全专属, 群里不露)
     "創作": "创作", "クリエイティブ": "创作", "creation": "创作", "create": "创作",
 }
 JA_CATEGORY = {"AI助手": "AIアシスタント", "创作": "クリエイティブ", "游戏": "ゲーム", "经济": "経済", "收集": "コレクション",
@@ -398,7 +398,7 @@ def entry_visible(entry, ctx, include_reserved=False):
     if entry.get("perm") == "owner_or_trusted" and not (
             ctx.get("is_owner") or ctx.get("rule_break")):
         return False
-    # 股票/邮箱巡检: 只私聊+指定的人露, 群菜单/搜索不出现
+    # 巡检三项全专属: 只私聊+指定的人露, 群菜单/搜索不出现
     if entry.get("perm") == "owner_private" and not (
             (ctx.get("group_kind") or "") == "c2c"
             and (ctx.get("is_owner") or ctx.get("rule_break"))):

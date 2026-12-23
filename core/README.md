@@ -42,7 +42,7 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | `generation_gate.py` / `generation-settings.md` | 生成设置检查（唱歌/生视频/生图限谁/冷却/每日上限，指定的人默认不受限） |
 | `image_reuse.py` | 改图结果复用缓存（原图哈希+规范化要求、public/private 隔离、私聊成品不进群） |
 | `possession.py` | 夺舍后端参考实现（go-cqhttp 兼容 OneBot 接口、只绑 localhost、token 不入仓） |
-| `watch_status.py` | /巡检 子菜单：兑换码状态公开查，股票/邮箱只私聊指定的人；开关位 `data/watch_switches.json`，守护进程每轮读 `enabled`，状态文件缺失如实显示未配置 |
+| `watch_status.py` | 巡检三项全专属（专属菜单列状态开关，订阅页/群菜单/搜索不露，直达指令保留）；开关位 `data/watch_switches.json`，守护进程每轮读 `enabled`，状态文件缺失如实显示未配置 |
 | `subscription_poll.py` | 订阅巡检 |
 | `template_lib.py` | 模板库+每周补库（唱歌旋律/歌词、编曲风格、动态漫剧本、互动剧情多题材、怼人招呼文案；`data/template_lib.json`，哈希去重、结构校验、同周幂等，每周一随插件数据更新每类补3条） |
 | `templates.py` | 纯本地随机模板库（怼人/招呼/道谢/整活/祝福，智能体优先临场发挥、模板兜底） |
