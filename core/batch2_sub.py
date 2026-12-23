@@ -1130,7 +1130,10 @@ ADDABLE_SHORT = {
     "mastodon": dict(zh="Mastodon", ja="Mastodon", en="Mastodon", tw="Mastodon"),
     "bluesky": dict(zh="Bluesky", ja="Bluesky", en="Bluesky", tw="Bluesky"),
     "weibo_lowfreq": dict(zh="微博", ja="Weibo", en="Weibo", tw="微博"),
-    "github_releases": dict(zh="GitHub", ja="GitHub", en="GitHub", tw="GitHub"),
+    "github_releases": dict(zh="GitHub(owner/repo或链接，默认Releases可切push)",
+                            ja="GitHub(owner/repoかリンク、既定Releases・push切替可)",
+                            en="GitHub (owner/repo or link, Releases default, push optional)",
+                            tw="GitHub(owner/repo或連結，預設Releases可切push)"),
     "steam_news": dict(zh="Steam新闻", ja="Steamニュース", en="Steam news", tw="Steam新聞"),
     "rss": dict(zh="RSS", ja="RSS", en="RSS", tw="RSS"),
     "epic_free": dict(zh="Epic喜加一", ja="Epic無料", en="Epic free", tw="Epic喜加一"),
@@ -1162,6 +1165,7 @@ ADDABLE_DETAIL = {
 def addable_group_lines(ctx, st, lang):
     """可加类型全列分组，压成2-3行；按群裁剪由 addable_types 保证。"""
     types = {x["type"] for x in addable_types(ctx, st, lang)}
+    types.add("github_releases")  # 已配GitHub源也露: 还能继续加仓库(2026-12-24)
     if not types:
         return []
     segs = []
@@ -1169,7 +1173,8 @@ def addable_group_lines(ctx, st, lang):
         present = [m for m in members if m in types]
         if not present:
             continue
-        names = "/".join(ADDABLE_SHORT[m].get(lang, ADDABLE_SHORT[m]["zh"])
+        _lk = "tw" if lang == "zh-tw" else lang  # 短名表繁体键是tw
+        names = "/".join(ADDABLE_SHORT[m].get(_lk, ADDABLE_SHORT[m]["zh"])
                          for m in present)
         label = ADDABLE_GROUP_LABEL[gkey].get(lang, ADDABLE_GROUP_LABEL[gkey]["zh"])
         segs.append(f"{label}：{names}")
