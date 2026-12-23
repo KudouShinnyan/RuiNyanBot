@@ -1798,6 +1798,21 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
     return r
 
 
+def _redeem_site_note(game, ja):
+    """寒霜两个兑换码源站本身也能自动兑换(2026-12-24 锐锐定):
+    /自动兑换 回复里提一句, 不想在这边登记的可以直接去那边兑。
+    只寒霜带, 无尽不带(两站都是寒霜的)。"""
+    if game != "hanshuang":
+        return ""
+    if ja:
+        return ("\nなお、WhiteoutRedeem（whiteoutredeem.com）と"
+                "WosTime（wostime.com）でも自動交換できます。"
+                "こちらに登録しなくても、そちらで直接登録して交換できます。")
+    return ("\n另外，WhiteoutRedeem（whiteoutredeem.com）和 "
+            "WosTime（wostime.com）这两个站本身也能自动兑换，"
+            "不想在这边登记的话，也可以直接去那边登记兑换。")
+
+
 def wos_redeem_self(ctx, lang, game="hanshuang"):
     """自动兑换自查(本地秒回): 只按账号身份匹配登记表 identities,
     不按昵称(防冒充)。玩家ID只露后4位。"""
@@ -1822,7 +1837,8 @@ def wos_redeem_self(ctx, lang, game="hanshuang"):
         tail = ("新しいコードが出たら自動で交換します。やめたいときはグループで「自動交換キャンセル」と言ってください。"
                 if ja else
                 f"新码出来会自动帮你兑{g['name']}，取消在群里说「取消{g['name']}自动兑换」。")
-        return {"ok": True, "text": "\n".join([head] + lines + [tail])}
+        return {"ok": True, "text": "\n".join([head] + lines + [tail])
+                + _redeem_site_note(game, ja)}
     if ja:
         text = ("あなた名義の自動交換登録は見つかりませんでした。\n"
                 "登録方法：グループでプレイヤーIDと鯖番号を公開で伝えて、自動交換を希望すると明言してください。登録後は新しいコードを自動で交換します。DMで送ったIDは登録しません。\n"
@@ -1832,7 +1848,7 @@ def wos_redeem_self(ctx, lang, game="hanshuang"):
                 f"登记办法：在群里公开报你的玩家ID+{g['kid_word']}，并明确说要自动兑换，"
                 f"登记后新码会自动帮你兑。私聊发的ID不登记（指定的人除外，私聊要带游戏名）。\n"
                 f"以前登记过但查不到，多半是旧登记没绑这个账号身份，在群里重新公开报一次ID+{g['kid_word']}让我绑上就行。")
-    return {"ok": True, "text": text}
+    return {"ok": True, "text": text + _redeem_site_note(game, ja)}
 
 
 def canonicalize(ctx):
