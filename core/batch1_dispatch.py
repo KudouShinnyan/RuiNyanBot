@@ -1525,7 +1525,7 @@ REDEEM_EXIT_WORDS = ("完成", "好了", "取消", "结束", "不用了", "没�
                      "完了", "終わり", "キャンセル", "done", "cancel", "finish")
 
 
-def _mys_redeem_cmd(ctx, arg):
+def _mys_redeem_cmd(ctx, arg, brief=False):
     """原神/星铁自动兑换(2026-12-22): cookie 登记邮箱最推荐/私信带绑定码
     也可以, 群里只做说明/状态/绑定/注销, 绝不在群里收 cookie。
     返回 dict 或 None(不归我管)。"""
@@ -1574,7 +1574,8 @@ def _mys_redeem_cmd(ctx, arg):
             return {"ok": True, "text": run_mys(
                 "status", "--platform",
                 "owner" if ctx.get("is_owner") else platform,
-                "--uid", uid, "--raw-hash", raw_hash)}
+                "--uid", uid, "--raw-hash", raw_hash,
+                *(["--brief"] if brief else []))}
         return {"ok": True, "text": "原神/星铁自动兑换不在群里收 cookie，"
                 "群里发了作废。发 /自动兑换 原神 看登记办法：邮箱最推荐，"
                 "私信带绑定码也可以（私聊平台可见）。"}
@@ -1609,6 +1610,77 @@ def _redeem_group_games(ctx):
     return []
 
 
+def _redeem_all_games(ctx):
+    """本群全部兑换游戏(含原神/星铁): 路由优先, group_kind 兜底。
+    私聊四款都有。"""
+    if ctx.get("group_kind") == "c2c":
+        return ["genshin", "starrail", "hanshuang", "wujin"]
+    platform = str(ctx.get("platform") or "qq").lower()
+    gk = str(ctx.get("group_key") or "")
+    try:
+        routing = json.load(open(os.path.join(BASE, "data",
+                                              "codes_routing.json"),
+                                 encoding="utf-8"))
+        for g in routing.get("groups") or []:
+            ch = g.get("channel")
+            match = (ch == "qq" and platform == "qq"
+                     and g.get("group_openid") == gk) or \
+                    (ch == "discord" and platform == "dc"
+                     and gk == f"dc:{g.get('channel_id')}") or \
+                    (ch == "wechat" and platform == "wechat"
+                     and gk in (g.get("name"), f"wechat:{g.get('name')}"))
+            if match:
+                return [x for x in (g.get("games") or [])
+                        if x in ("genshin", "starrail",
+                                 "hanshuang", "wujin")]
+    except Exception:
+        pass
+    kind = ctx.get("group_kind")
+    if kind == "wos":
+        return ["hanshuang"]
+    if kind == "mixed":
+        return ["genshin", "wujin"]
+    return ["genshin", "starrail"]
+
+
+def _redeem_is_mixed(ctx, games):
+    """兼顾多个游戏系(原神/星铁系 + 寒霜/无尽系)或私聊:
+    只展示绑定状态+子命令, 不堆说明(2026-12-24 锐锐定)。
+    单系群(只有原神星铁/只有寒霜无尽)直接说明、省子命令。"""
+    if ctx.get("group_kind") == "c2c":
+        return True
+    acg = any(g in ("genshin", "starrail") for g in games)
+    wos = any(g in ("hanshuang", "wujin") for g in games)
+    return acg and wos
+
+
+def _redeem_overview(ctx, lang, games):
+    """私聊/兼顾群总览: 各游戏绑定状态(简版) + 子命令清单。"""
+    parts = []
+    if any(g in ("genshin", "starrail") for g in games):
+        mys = _mys_redeem_cmd(ctx, "原神", brief=True)
+        if mys:
+            parts.append(mys["text"])
+    for gm in ("hanshuang", "wujin"):
+        if gm in games:
+            parts.append(wos_redeem_self(ctx, lang, gm, brief=True)["text"])
+    subs = []
+    if "genshin" in games:
+        subs.append("/自动兑换 原神  原神登记说明/状态")
+    if "starrail" in games:
+        subs.append("/自动兑换 星铁  星铁登记说明/状态")
+    if any(g in ("genshin", "starrail") for g in games):
+        subs.append("/自动兑换 绑定码  生成绑定码（原神/星铁邮箱登记用）")
+    if "hanshuang" in games:
+        subs.append("/自动兑换 寒霜 玩家ID 区号  登记寒霜")
+    if "wujin" in games:
+        subs.append("/自动兑换 无尽 角色ID 王国  登记无尽")
+    if any(g in ("genshin", "starrail") for g in games):
+        subs.append("/自动兑换 注销  注销原神/星铁登记")
+    parts.append("子命令：\n" + "\n".join(subs))
+    return "\n\n".join(parts)
+
+
 def _redeem_parse_game(arg):
     """参数开头游戏名 -> (game或None, 剩余参数)。"""
     t = (arg or "").strip()
@@ -1625,13 +1697,7 @@ def _redeem_parse_game(arg):
 def _redeem_choose_prompt(ctx):
     """兼顾群/私聊没带游戏名: 追问选哪个, 进追问状态不默认猜。"""
     platform = str(ctx.get("platform") or "qq").lower()
-    text = ("这个群寒霜和无尽都有，登记哪个？回「寒霜」或「无尽」，"
-            "也可以直接发 /自动兑换 寒霜 玩家ID 区号 或 "
-            "/自动兑换 无尽 角色ID 王国。")
-    if ctx.get("group_kind") == "c2c":
-        text = ("私聊四款都有：原神/星铁发 /自动兑换 原神 看登记办法；"
-                "寒霜/无尽登记要带游戏名，发 /自动兑换 寒霜 玩家ID 区号 或 "
-                "/自动兑换 无尽 角色ID 王国。也可以先回「寒霜」或「无尽」。")
+    text = "这个群寒霜和无尽都有，登记哪个？回「寒霜」或「无尽」。"
     r = {"ok": True, "text": text}
     if platform == "qq":
         r["prompt_cmd"] = "自动兑换选游戏"
@@ -1814,7 +1880,7 @@ def _redeem_site_note(game, ja):
             "不想在这边登记的话，也可以直接去那边登记兑换。")
 
 
-def wos_redeem_self(ctx, lang, game="hanshuang"):
+def wos_redeem_self(ctx, lang, game="hanshuang", brief=False):
     """自动兑换自查(本地秒回): 只按账号身份匹配登记表 identities,
     不按昵称(防冒充)。玩家ID只露后4位。"""
     reg = _redeem_load_reg(game)
@@ -1838,8 +1904,12 @@ def wos_redeem_self(ctx, lang, game="hanshuang"):
         tail = ("新しいコードが出たら自動で交換します。やめたいときはグループで「自動交換キャンセル」と言ってください。"
                 if ja else
                 f"新码出来会自动帮你兑{g['name']}，取消在群里说「取消{g['name']}自动兑换」。")
+        if brief:
+            return {"ok": True, "text": "\n".join([head] + lines)}
         return {"ok": True, "text": "\n".join([head] + lines + [tail])
                 + _redeem_site_note(game, ja)}
+    if brief:
+        return {"ok": True, "text": f"{g['name']}自动兑换：未登记"}
     if ja:
         text = ("あなた名義の自動交換登録は見つかりませんでした。\n"
                 "登録方法：グループでプレイヤーIDと鯖番号を公開で伝えて、自動交換を希望すると明言してください。登録後は新しいコードを自動で交換します。DMで送ったIDは登録しません。\n"
@@ -2238,20 +2308,12 @@ def main():
                 emit(_mys)
         view_words = ("查看", "我的", "状态", "查询", "看看", "確認", "確認する",
                       "check", "status", "view", "mine")
-        if ctx.get("group_kind") == "c2c" and not game and \
+        all_games = _redeem_all_games(ctx)
+        if not game and _redeem_is_mixed(ctx, all_games) and \
                 (rest in view_words or rest.startswith("查看") or
                  rest in ("", "添加", "登记", "新增", "追加", "登録", "add")):
-            # 私聊无参/查看/添加: 原神/星铁 + 寒霜 + 无尽一起显示
-            _mys = _mys_redeem_cmd(ctx, "原神")
-            parts = ([_mys["text"]] if _mys else []) + [
-                wos_redeem_self(ctx, lang, gm)["text"]
-                for gm in ("hanshuang", "wujin")]
-            if rest in view_words or rest.startswith("查看") or \
-                    not (ctx.get("is_owner") or ctx.get("rule_break")):
-                emit({"ok": True, "text": "\n\n".join(parts)})
-            r = _redeem_choose_prompt(ctx)
-            r["text"] = "\n\n".join(parts) + "\n\n" + r["text"]
-            emit(r)
+            # 私聊/兼顾群无参/查看/添加: 只绑定状态+子命令, 不堆说明
+            emit({"ok": True, "text": _redeem_overview(ctx, lang, all_games)})
         if rest in view_words or rest.startswith("查看"):
             if game:
                 emit(wos_redeem_self(ctx, lang, game))
@@ -2263,18 +2325,13 @@ def main():
                 emit(wos_redeem_entry(ctx, lang, game))
             if len(group_games) == 1:
                 emit(wos_redeem_entry(ctx, lang, group_games[0]))
-            # 兼顾群/私聊/无兑换游戏的群: 先自查两款再追问选游戏
-            if ctx.get("group_kind") != "c2c" or \
-                    ctx.get("is_owner") or ctx.get("rule_break"):
-                r = _redeem_choose_prompt(ctx)
-                games = group_games or ["hanshuang", "wujin"]
-                r["text"] = "\n\n".join(
-                    wos_redeem_self(ctx, lang, gm)["text"]
-                    for gm in games) + "\n\n" + r["text"]
-                emit(r)
-            emit({"ok": True, "text": "\n\n".join(
+            # 单系寒霜+无尽群: 两款说明一起给再追问选游戏(不列子命令)
+            r = _redeem_choose_prompt(ctx)
+            games = group_games or ["hanshuang", "wujin"]
+            r["text"] = "\n\n".join(
                 wos_redeem_self(ctx, lang, gm)["text"]
-                for gm in ("hanshuang", "wujin"))})
+                for gm in games) + "\n\n" + r["text"]
+            emit(r)
         if not game and rest.lower() in REDEEM_EXIT_WORDS:
             emit({"ok": True, "text": "好，自动兑换添加结束。", "prompt_clear": True})
         if not game:

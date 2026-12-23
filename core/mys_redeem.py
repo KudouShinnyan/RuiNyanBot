@@ -405,6 +405,11 @@ def register_entry(parsed, sender, source="email"):
         entry.pop("claim_hash", None)
     reg.append(entry)
     save_private(REGISTRY, reg)
+    if parsed.get("bind_code"):
+        return True, (f"{GAMES[parsed['game']]['name']}自动兑换登记成功"
+                      f"（UID {mask(role['uid'])}），已绑到你的账号，"
+                      "新码出来自动帮你兑、结果发回登记处；"
+                      "注销发 /自动兑换 注销。")
     return True, (f"{GAMES[parsed['game']]['name']}自动兑换登记成功"
                   f"（UID {mask(role['uid'])}），新码出来自动帮你兑；"
                   f"在群里发 /自动兑换 绑定 {claim} 把登记绑到你的账号"
@@ -518,8 +523,7 @@ def cmd_scan_mail():
             parsed = parse_registration(subject, body)
             if parsed is None:
                 ok, note = False, ("没解析出游戏+cookie，未登记。格式：主题写"
-                                   f"「{keyword} 原神」，正文写 UID、QQ昵称、"
-                                   "来源群和 cookie。")
+                                   f"「{keyword} 原神」，正文只写绑定码和 cookie。")
             else:
                 ok, note = register_entry(parsed, sender)
             # 处理后删信（cookie 不留在邮箱里），再回信通知（不回显 cookie）
@@ -560,7 +564,7 @@ def _mine(reg, platform, uid, raw_hash):
     return out
 
 
-def cmd_status(platform, uid, raw_hash):
+def cmd_status(platform, uid, raw_hash, brief=False):
     cfg = config()
     mine = _mine(load_registry(), platform, uid, raw_hash)
     lines = [f"原神/星铁自动兑换：总开关{'开' if cfg.get('enabled') else '关'}"]
@@ -572,7 +576,8 @@ def cmd_status(platform, uid, raw_hash):
                          f"{' 已开启' if e.get('enabled', True) else ' 已暂停'}")
     else:
         lines.append("你名下还没有原神/星铁自动兑换登记。")
-    lines.append(register_help(cfg))
+    if not brief:
+        lines.append(register_help(cfg))
     print("\n".join(lines))
 
 
@@ -580,10 +585,11 @@ def register_help(cfg=None):
     cfg = cfg or config()
     mail = cfg.get("register_email") or "（登记邮箱未配，问主人）"
     kw = cfg.get("subject_keyword") or "自动兑换登记"
-    return (f"登记办法（邮箱最推荐）：把 cookie 发邮件到 {mail}，"
-            f"主题写「{kw} 原神」（或星铁），正文写 UID、QQ昵称、来源群和 cookie；"
-            "处理后原信删除、回信通知。私信也可以发（带绑定码，"
-            "先发 /自动兑换 绑定码 生成），但私聊内容平台可见。\n"
+    return (f"登记办法（邮箱最推荐）：先发 /自动兑换 绑定码 生成绑定码，"
+            f"再把 cookie 发邮件到 {mail}，主题写「{kw} 原神」（或星铁），"
+            "正文只写绑定码和 cookie 就行（UID、昵称、来源群不用写，"
+            "绑定码里都有、UID 从 cookie 查）；处理后原信删除、回信通知。"
+            "私信带绑定码发也可以，但私聊内容平台可见。\n"
             "⚠️ cookie 等于账号钥匙：自愿登记、只存本地只做兑换、"
             "随时 /自动兑换 注销 删除。群里千万别发 cookie，发了作废。")
 
@@ -1146,8 +1152,8 @@ def cmd_bindcode_gen(platform, uid, raw_hash, nickname, source_group):
     mail = cfg.get("register_email") or "（登记邮箱未配）"
     print(f"绑定码 {code}（{nickname or '你'}专用、勿转发、30分钟过期作废）\n"
           f"把 cookie 发邮件到 {mail}，主题「自动兑换登记 原神」（或星铁），"
-          f"正文写绑定码 {code}、群昵称 {nickname}、UID 和 cookie；"
-          "对上才绑你的账号，过期/已用会拒绝。也可以私信带这个码发 cookie"
+          f"正文只写绑定码 {code} 和 cookie 就行（UID、昵称、来源群不用写）；"
+          "过期/已用会拒绝。也可以私信带这个码发 cookie"
           "（私聊平台可见，邮箱最推荐）。群里千万别发 cookie，发了作废。")
 
 
@@ -1177,7 +1183,7 @@ def cmd_register_dm():
     parsed = parse_registration(req.get("subject", ""), req.get("body", ""))
     if parsed is None:
         print("没解析出游戏+cookie，未登记。格式：/自动兑换 原神 绑定码 XXX "
-              "UID 123456789 cookie_token=...（私聊平台可见，推荐邮箱登记）")
+              "cookie_token=...（私聊平台可见，推荐邮箱登记）")
         return
     code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", req.get("body", ""))
     if not code_m:
@@ -1207,9 +1213,8 @@ def cmd_selftest():
     assert parse_cookie("x; cookie_token=abc; ltuid=123; y") == {
         "cookie_token": "abc", "ltuid": "123"}
     p = parse_registration("自动兑换登记 原神",
-                           "UID：123456789\nQQ昵称：小明\n来源群：萌群\n"
-                           "cookie_token=tok; ltuid=1")
-    assert p and p["game"] == "genshin" and p["player_id"] == "123456789"
+                           "绑定码 ABC123\ncookie_token=tok; ltuid=1")
+    assert p and p["game"] == "genshin" and p["bind_code"] == "ABC123"
     assert parse_registration("hi", "no cookie") is None
     assert classify(0, "OK")[0] == "success"
     assert classify(-100, "登录状态失效")[0] == "login_expired"
@@ -1258,6 +1263,8 @@ def main():
         s.add_argument("--raw-hash", default="")
         if name == "unregister":
             s.add_argument("--game", choices=list(GAMES))
+        if name == "status":
+            s.add_argument("--brief", action="store_true")
     b = sub.add_parser("bind")
     b.add_argument("--platform", default="qq")
     b.add_argument("--uid", default="")
@@ -1290,7 +1297,7 @@ def main():
     elif a.cmd == "scan-mail":
         cmd_scan_mail()
     elif a.cmd == "status":
-        cmd_status(a.platform, a.uid, a.raw_hash)
+        cmd_status(a.platform, a.uid, a.raw_hash, brief=getattr(a, "brief", False))
     elif a.cmd == "unregister":
         cmd_unregister(a.platform, a.uid, a.raw_hash, a.game)
     elif a.cmd == "bind":
