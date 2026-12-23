@@ -1885,7 +1885,7 @@ def main():
         ctx["redeem_followup"] = True
         ctx["redeem_prompt_game"] = REDEEM_PROMPT_CMDS[a.cmd.strip().lstrip("/")]
         CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
-    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "怼人设置", "夺舍", "生成设置", "巡检", "图片模式"]:
+    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "专属菜单", "怼人设置", "夺舍", "生成设置", "巡检", "图片模式"]:
         cmd = a.cmd.strip().lstrip("/")
     # 子分类直达: /游戏 等价 /菜单 游戏 (收集/订阅是真指令不抢; 攻略带参走AI查询)
     CAT_DIRECT = {"AI助手":"AI助手","AI":"AI助手","ai":"AI助手","AIアシスタント":"AI助手","aiアシスタント":"AI助手",
@@ -2221,14 +2221,14 @@ def main():
     if a.cmd in ("发起报名", "退出报名", "参加抽奖", "开奖", "下注"):
         sub = {"发起报名": "创建", "退出报名": "退出", "参加抽奖": "参加", "开奖": "开奖", "下注": "押"}[a.cmd]
         arg = (sub + " " + arg).strip()
-    if cmd in ("专属功能", "怼人设置"):
+    if cmd in ("专属功能", "专属菜单", "怼人设置"):  # /专属菜单 同义映射 /专属功能
         # 怼人模板化(2026-12-19): 只对指定的人私聊开放, 群里/普通人
         # 不露设置。自然语言设置走AI私信理解后调 diss.py CLI。
         if ctx.get("group_kind") != "c2c":
             emit({"ok": True, "text": "这个在私聊里设置，群里不聊这个。"})
         if not (ctx.get("is_owner") or ctx.get("rule_break")):
             emit({"ok": True, "text": "这个暂时只给指定的人用哦。"})
-        emit(run("diss.py", "exclusive" if cmd == "专属功能" else "show", ctx, arg))
+        emit(run("diss.py", "show" if cmd == "怼人设置" else "exclusive", ctx, arg))
     if cmd == "夺舍":
         # 夺舍子菜单(2026-12-20): 只认主人本人 QQ 私聊, 指定的人/普通人/
         # 群里不露不执行. 身份核 allow.json owner_openids, 不只信 ctx.
