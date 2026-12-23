@@ -2499,7 +2499,17 @@ def main():
         emit(family_dispatch(cmd, ctx, arg))
     if cmd in ROUTES:
         script, sub, prefix = ROUTES[cmd]
-        finish(run(script, sub, ctx, (prefix + arg).strip() if prefix else arg), cmd, ctx, arg)
+        _r = run(script, sub, ctx, (prefix + arg).strip() if prefix else arg)
+        # 订阅页图片覆盖(2026-12-24): /订阅 列表/状态/可加是菜单类
+        # 查看页, 显示模式=图片时同走图片只发图; 开/关/加源等操作
+        # 确认仍文本。B站订阅/GitHub订阅直达可加页同理。
+        _sub_head = (arg or "").strip().split(None, 1)[0] if (arg or "").strip() else ""
+        if cmd in ("订阅", "B站订阅", "GitHub订阅") and _sub_head in (
+                "", "列表", "list", "一覧", "清單", "清单", "状态", "status",
+                "状態", "狀態", "可加", "addable", "追加可能", "可加源",
+                "タイプ", "types", "可加類型"):
+            _r = page_image_result(ctx, _r)
+        finish(_r, cmd, ctx, arg)
     r = existing_fast(cmd, ctx, arg)
     if r is not None:
         if cmd == "签到" and r.get("ok"):

@@ -4,7 +4,7 @@
 原神/星铁: 米游社官方账号帖 + 游戏内公告 API（主力，10 分钟一轮）
       + 米游社搜索信号（30 分钟）+ B站 Wiki 补漏（12 小时）。
 无尽冬日: TapTap 官方论坛帖（10 分钟，只跟进新帖）。
-寒霜启示录: WoSTools/WhiteoutRedeem 实测有效先推（10 分钟）+ buffbuff/GamesRadar 互校。
+寒霜启示录: WoSTools/WhiteoutRedeem/WosTime 实测有效先推（10 分钟）+ buffbuff/GamesRadar 互校。
 cron 每 10 分钟唤醒，脚本内按源间隔到期才查，并行抓取。
 路由: data/codes_routing.json 直白配置（项目口径，可追加群；文件不存在=
       空路由、只巡检不推送并提示）。示例（真实群名/ID 只填本地配置，不入仓）:
@@ -92,7 +92,8 @@ GAMES = {
                   "wostools": "https://wostools.net/gift-codes",
                   "buffbuff": "https://buffbuff.com/blog/whiteout-survival-gift-codes",
                   "gamesradar": "https://www.gamesradar.com/games/survival/whiteout-survival-codes-gift/",
-                  "whiteoutredeem": "https://whiteoutredeem.com/whiteout-survival-codes"},
+                  "whiteoutredeem": "https://whiteoutredeem.com/whiteout-survival-codes",
+                  "wostime": "https://wostime.com/gift-codes/"},
 }
 CODE_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z0-9]{8,16}(?![A-Za-z0-9])")
 CN_CODE_RE = re.compile(r"[一-鿿]{4,12}")
@@ -102,7 +103,7 @@ STOPWORDS = {"兑换码", "有效期", "前瞻特别节目", "版本更新", "�
 SILENCE_WINDOW = 72 * 3600        # 推后 72 小时内同码一律静默
 REVIVE_MIN_GAP = 14 * 86400       # 复活重推距上次推送至少 14 天
 OFFICIAL_SOURCES = {"官方公告", "米游社官方帖", "TapTap官方帖", "双源互校",
-                    "WoSTools实测", "WhiteoutRedeem实测"}
+                    "WoSTools实测", "WhiteoutRedeem实测", "WosTime实测"}
 # 实用最优解巡检间隔（秒）：cron 每 10 分钟唤醒，脚本内按源判断到期
 POLL_INTERVALS = {"genshin": 600, "starrail": 600, "wujin": 600,
                   "hanshuang": 600, "mys_search": 1800, "wiki": 43200}
@@ -123,6 +124,7 @@ SOURCE_LABELS = {
     "hanshuang_buffbuff": "寒霜buffbuff",
     "hanshuang_gamesradar": "寒霜GamesRadar",
     "hanshuang_whiteoutredeem": "寒霜WhiteoutRedeem",
+    "hanshuang_wostime": "寒霜WosTime",
 }
 _SOURCE_RESULTS = []
 _SOURCE_LOCK = threading.Lock()
@@ -1242,7 +1244,8 @@ HS_STOP = {"Whiteout", "Survival", "Active", "Expired", "Working", "Gift",
            "Codes", "Code", "Redeem", "Rewards", "Reward", "December",
            "November", "January", "February", "October", "September",
            "August", "Century", "Games", "Player", "Android", "Settings",
-           "GamesRadar", "BuffBuff", "WoSTools", "WhiteoutRedeem", "Copy", "Status"}
+           "GamesRadar", "BuffBuff", "WoSTools", "WhiteoutRedeem", "WosTime",
+           "Copy", "Status"}
 
 
 def _hs_active_segment(text, start_markers, end_markers):
@@ -1267,7 +1270,7 @@ def _hs_codes_in(segment):
 
 
 def poll_hanshuang():
-    """WoSTools/WhiteoutRedeem 实测有效先推 + buffbuff/GamesRadar 互校；
+    """WoSTools/WhiteoutRedeem/WosTime 实测有效先推 + buffbuff/GamesRadar 互校；
     两家都有实际兑换结果标记，active 单源即推，不等第二家；
     其余单源记待核对，双源一致且无人标过期才推。"""
     per_source, expired = {}, set()
@@ -1281,6 +1284,7 @@ def poll_hanshuang():
          ["currently be redeemed", "All Whiteout Survival codes"],
          ["Expired Whiteout Survival codes"]),
         ("WhiteoutRedeem", GAMES["hanshuang"]["whiteoutredeem"], [], []),
+        ("WosTime", GAMES["hanshuang"]["wostime"], [], []),
     ]
     for name, url, starts, ends in specs:
         src_key = "hanshuang_" + name.lower()
@@ -1322,6 +1326,25 @@ def poll_hanshuang():
                     exp.add(code)
             per_source[name] = act
             expired |= exp
+        elif name == "WosTime":
+            # Active 区卡片带 data-gift-card="码"（过期区没有），
+            # 并标 Verified 日期/Claimed，属实测有效证据，单源先推；
+            # 过期区文本格式: 码 \n Expired，记入过期集。
+            act = {c.strip() for c in re.findall(
+                r'data-gift-card="([^"]+)"', raw)
+                if c.strip() not in HS_STOP
+                and any(ch.isalpha() for ch in c)}
+            if not act:  # 属性改版兜底: Active 段内码后跟 Copy
+                seg = _hs_active_segment(
+                    text, ["Active Gift Codes"], ["Recently Expired Codes"])
+                act = {c for c in re.findall(
+                    r"(?<![A-Za-z0-9])([A-Za-z0-9]{4,20})\s*\n\s*Copy", seg)
+                    if c not in HS_STOP and any(ch.isalpha() for ch in c)}
+            exp = {c for c in re.findall(
+                r"(?<![A-Za-z0-9])([A-Za-z0-9]{4,20})\s*\n\s*Expired", text)
+                if any(ch.isalpha() for ch in c)}
+            per_source[name] = act - exp
+            expired |= exp
         elif name == "WoSTools":
             # 列表格式: 码 \n Active / 码 \n Expired
             act = {c for c in re.findall(
@@ -1356,6 +1379,8 @@ def poll_hanshuang():
                 for c in per_source.get("WoSTools", set())}
     wor_norm = {normalize_code(c)
                 for c in per_source.get("WhiteoutRedeem", set())}
+    wot_norm = {normalize_code(c)
+                for c in per_source.get("WosTime", set())}
     for norm, n in votes.items():
         code = raw_by_norm[norm]
         if norm in wos_norm:
@@ -1369,6 +1394,12 @@ def poll_hanshuang():
             found.append({"game": "hanshuang", "code": code,
                           "channel": "global",
                           "source": "WhiteoutRedeem实测"})
+        elif norm in wot_norm:
+            # WosTime Active 卡片标 Verified/Claimed，实测有效单源先推，
+            # 抢在互校源更新前；另源标过期多为滞后，不拦。
+            found.append({"game": "hanshuang", "code": code,
+                          "channel": "global",
+                          "source": "WosTime实测"})
         elif n >= 2 and norm not in expired_norm:
             found.append({"game": "hanshuang", "code": code,
                           "channel": "global", "source": "双源互校"})
