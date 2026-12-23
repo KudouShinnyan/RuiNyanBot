@@ -58,7 +58,7 @@ TEXTS = {
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：CHiAKi/三色零歌/三色彩歌，不写默认浅律\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
-                  "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI\n"
+                  "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI，要音频文件发 /唱歌 音频（带伴奏的会问你要干声/伴奏/混音）\n"
                   "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
                   "直接 @我喊唱歌也行，那我就随意发挥啦"),
         "denied": "Suno 完整编曲版暂时只给指定的人点哦，本地音源版所有人都能点，直接 /唱歌 主题 就行。",
@@ -83,7 +83,7 @@ TEXTS = {
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：CHiAKi/三色零歌/三色彩歌，不寫預設淺律\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
-                  "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI\n"
+                  "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI，要音頻檔案發 /唱歌 音頻（帶伴奏的會問你要乾聲/伴奏/混音）\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
                   "直接 @我喊唱歌也行，那我就隨意發揮啦"),
         "denied": "Suno 完整編曲版暫時只給指定的人點哦，本地音源版所有人都能點，直接 /唱歌 主題 就行。",
@@ -108,7 +108,7 @@ TEXTS = {
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
                   "· 音源切替可：CHiAKi/三色零歌/三色彩歌、書かなければ浅律Asaritsu\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
-                  "プロジェクトは /歌う 工程、MIDIは /歌う MIDI\n"
+                  "プロジェクトは /歌う 工程、MIDIは /歌う MIDI、音声ファイルは /歌う 音声ファイル（伴奏付きはボーカル/伴奏/ミックスを聞くよ）\n"
                   "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
                   "そのまま@して頼んでもOK、そのときは自由に歌うよ"),
         "denied": "Suno版は指定の人だけだよ。ローカル音源版はみんなリクエストできるから /歌う テーマ でどうぞ。",
@@ -133,7 +133,7 @@ TEXTS = {
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
                   "· Optional voicebank: CHiAKi/Reika/Ayaka — omit for Asaritsu\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
-                  "Project file: /sing project, MIDI: /sing midi\n"
+                  "Project file: /sing project, MIDI: /sing midi, audio file: /sing audio (with accompaniment I will ask vocal/instrumental/mix)\n"
                   "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
                   "Or just @ me and ask — then I'll improvise freely"),
         "denied": "The Suno full-arrangement version is for designated people only; the local voicebank version is open to everyone — just /sing <theme>.",
@@ -292,6 +292,169 @@ def parse_archive_arg(arg):
             return kind, target
     return None
 
+
+# ---------------- 音频文件索取 (2026-12-23 主人定) ----------------
+# 默认发语音条; 索取音频走工程/MIDI 那套: /唱歌 音频 [干声|伴奏|混音]。
+# 带伴奏没说形态就追问三选一(prompt_cmd 带空格, 各桥拼回
+# /唱歌 音频 <答案>); 没伴奏不追问直接发干声。浅律非商用索取音频
+# 自动回退 CHiAKi 重渲并提示(伴奏轨无音源问题不回退)。
+_AUDIO_WORDS = r"音频文件|音頻檔案|音频|音頻|原音频|音声ファイル|オーディオ|mp3|wav|audio"
+_AUDIO_FORMS = [
+    ("vocal", r"干声|乾聲|纯人声|純人聲|人声|人聲|ボーカル|vocal|dry"),
+    ("accompaniment", r"伴奏轨|伴奏軌|伴奏|カラオケ|instrumental|accompaniment"),
+    ("mix", r"混音|完整版|成品|ミックス|mix|full"),
+]
+
+def parse_audio_arg(arg):
+    """音频索取参数: 返回 form(vocal/accompaniment/mix/None=没说形态)
+    或 False(不是音频索取)。认 音频 [形态] / [形态] 音频 / 音频文件。"""
+    a = (arg or "").strip()
+    if not re.search(_AUDIO_WORDS, a, re.I):
+        return False
+    rest = re.sub(_AUDIO_WORDS, " ", a, flags=re.I)
+    rest = re.sub(r"^(?:发|發|给我|給我|要|send)\s*", "", rest.strip(), flags=re.I)
+    rest = rest.strip(" ，,、的了啊呀吧版个来再")
+    if not rest:
+        return None
+    for form, pat in _AUDIO_FORMS:
+        if re.fullmatch(pat, rest, re.I):
+            return form
+    return False
+
+AUDIO_TEXTS = {
+    "zh": {"ask": "这首带伴奏，要哪种音频？直接回我就行：干声 / 伴奏 / 混音（10分钟内有效）",
+           "fallback": "默认音源浅律是非商用的，索取音频我自动换可商用音源 CHiAKi 重渲了，稍等一下，好了发文件~",
+           "fallback_done": "（默认浅律非商用，已自动换可商用音源 CHiAKi 重渲）",
+           "vocal": "干声", "accompaniment": "伴奏", "mix": "混音",
+           "no_acc": "这首没带伴奏，只有干声，先发干声给你。"},
+    "zh-tw": {"ask": "這首帶伴奏，要哪種音頻？直接回我就行：乾聲 / 伴奏 / 混音（10分鐘內有效）",
+              "fallback": "預設音源淺律是非商用的，索取音頻我自動換可商用音源 CHiAKi 重渲了，稍等一下，好了發檔案~",
+              "fallback_done": "（預設淺律非商用，已自動換可商用音源 CHiAKi 重渲）",
+              "vocal": "乾聲", "accompaniment": "伴奏", "mix": "混音",
+              "no_acc": "這首沒帶伴奏，只有乾聲，先發乾聲給你。"},
+    "ja": {"ask": "伴奏付きの曲だよ。どの音声ファイルがいい？そのまま返信してね：ボーカル / 伴奏 / ミックス（10分以内有効）",
+           "fallback": "デフォルト音源の浅律は非商用だから、音声ファイルは商用可の CHiAKi で歌い直してるよ。できたらファイルで送るね~",
+           "fallback_done": "（浅律は非商用なので商用可の CHiAKi で歌い直したよ）",
+           "vocal": "ボーカル", "accompaniment": "伴奏", "mix": "ミックス",
+           "no_acc": "伴奏なしの曲だからボーカルだけ送るね。"},
+    "en": {"ask": "That song has accompaniment — which audio do you want? Just reply: vocal / instrumental / mix (valid 10 min)",
+           "fallback": "The default voicebank Asaritsu is non-commercial, so I am re-rendering the audio with the commercial-use CHiAKi. File coming when ready~",
+           "fallback_done": "(Asaritsu is non-commercial, re-rendered with commercial-use CHiAKi)",
+           "vocal": "vocal", "accompaniment": "instrumental", "mix": "mix",
+           "no_acc": "No accompaniment on that one, sending the vocal."},
+}
+
+def _send_file_to_ctx(ctx, path, text, title=""):
+    """存档文件投递(QQ 文件/TG·DC 队列), 工程/MIDI/音频共用。"""
+    platform = str(ctx.get("platform") or "qq").lower()
+    group_key = str(ctx.get("group_key") or "")
+    group_kind = ctx.get("group_kind") or "group"
+    if os.environ.get("SING_NO_SPAWN"):
+        return {"ok": True, "text": text, "archive_file": path}
+    if platform == "qq":
+        if group_kind == "c2c":
+            if not ctx.get("is_owner"):
+                return {"ok": True, "text": "私聊发文件暂时只支持主人，群里喊我发就行。"}
+            ok = qq_cli(["send-owner-file", "--file", path], stdin_text=text)
+        elif ctx.get("proactive") == "ok":
+            ok = qq_cli(["send-group-file", group_key, "--file", path], stdin_text=text)
+        elif ctx.get("msg_id"):
+            ok = qq_cli(["send-group-file-reply", group_key, ctx["msg_id"],
+                         "--file", path], stdin_text=text)
+        else:
+            ok = False
+        return {"ok": True, "text": "" if ok else "文件没发出去，稍后再喊我一次。"}
+    job = {"id": uuid.uuid4().hex[:12], "platform": platform,
+           "group_key": group_key, "group_kind": group_kind, "title": title}
+    queue_entry(job, text, None, file_path=path)
+    return {"ok": True, "text": ""}
+
+def send_audio(ctx, form, lang):
+    """发最近一首的音频文件。form=None 且带伴奏 -> 追问三形态。"""
+    import local_sing
+    A = AUDIO_TEXTS.get(lang, AUDIO_TEXTS["zh"])
+    uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
+    platform = str(ctx.get("platform") or "qq").lower()
+    group_key = str(ctx.get("group_key") or "")
+    meta = local_sing.latest_archive(uid, group_key, platform)
+    if not meta:
+        return {"ok": True, "text": "还没有存档的歌，先 /唱歌 点一首，唱完再来拿音频。"}
+    has_acc = bool(meta.get("accompaniment"))
+    if form is None and has_acc:
+        return {"ok": True, "text": A["ask"], "prompt_cmd": "唱歌 音频"}
+    note = ""
+    if not has_acc:
+        if form == "accompaniment":
+            note = A["no_acc"] + "\n"
+        form = "vocal"
+    title = meta.get("title") or ""
+    # 浅律非商用: 人声/混音回退 CHiAKi 重渲(异步,好了发文件)+提示
+    if form in ("vocal", "mix") and local_sing.needs_fallback(meta):
+        cached = local_sing.fallback_audio_path(meta, form)
+        text = f"🎵《{title}》{A[form]}音频，Vocal: CHiAKi (DiffSinger)。{A['fallback_done']}"
+        if cached:
+            return _send_file_to_ctx(ctx, cached, note + text, title)
+        if os.environ.get("SING_NO_SPAWN"):
+            return {"ok": True, "text": note + A["fallback"],
+                    "audio_fallback_pending": True, "form": form,
+                    "meta_id": meta["id"]}
+        req = {"ctx": ctx, "meta_id": meta["id"], "form": form, "lang": lang}
+        os.makedirs(JOBS_DIR, exist_ok=True)
+        req_path = os.path.join(JOBS_DIR, f"audio-fb-{uuid.uuid4().hex[:12]}.json")
+        with open(req_path, "w", encoding="utf-8") as f:
+            json.dump(req, f, ensure_ascii=False)
+        os.chmod(req_path, 0o600)
+        logf = open(os.path.join(DATA, "sing_worker.log"), "a", encoding="utf-8")
+        subprocess.Popen([sys.executable, os.path.abspath(__file__),
+                          "audio-fallback", req_path],
+                         stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
+                         start_new_session=True, cwd=BASE)
+        return {"ok": True, "text": note + A["fallback"]}
+    # 原音源直接发: 干声/伴奏 wav 转 mp3 缓存, 混音用存档 mp3
+    adir = os.path.dirname((meta.get("files") or {}).get("mp3") or "")
+    if form == "mix":
+        path = (meta.get("files") or {}).get("mp3")
+    else:
+        wav = os.path.join(adir, "vocal-trim.wav" if form == "vocal"
+                           else "accompaniment.wav")
+        path = os.path.join(adir, "vocal.mp3" if form == "vocal"
+                            else "accompaniment.mp3")
+        if not os.path.exists(path):
+            if not os.path.exists(wav):
+                path = (meta.get("files") or {}).get("mp3")
+            else:
+                subprocess.run(["ffmpeg", "-y", "-i", wav, "-codec:a",
+                                "libmp3lame", "-b:a", "192k", path],
+                               capture_output=True, timeout=120)
+                if os.path.exists(path):
+                    os.chmod(path, 0o600)
+    if not path or not os.path.exists(path):
+        return {"ok": True, "text": f"《{title}》的{A[form]}音频没找到，可能被清掉了。"}
+    text = (f"🎵《{title}》{A[form]}音频" if form == "accompaniment"
+            else f"🎵《{title}》{A[form]}音频，{meta.get('credit') or ''}")
+    return _send_file_to_ctx(ctx, path, note + text, title)
+
+def audio_fallback_worker(req_path):
+    """后台: CHiAKi 重渲后发音频文件(回退提示在索取时已发)。"""
+    try:
+        req = json.load(open(req_path, encoding="utf-8"))
+    finally:
+        try: os.remove(req_path)
+        except Exception: pass
+    import local_sing
+    ctx, form, lang = req["ctx"], req["form"], req.get("lang") or "zh"
+    A = AUDIO_TEXTS.get(lang, AUDIO_TEXTS["zh"])
+    meta = json.load(open(os.path.join(
+        local_sing.ARCHIVE_DIR, req["meta_id"], "meta.json"), encoding="utf-8"))
+    try:
+        path = local_sing.render_fallback_audio(meta, form)
+    except Exception as e:
+        log("audio fallback fail", req["meta_id"], type(e).__name__, str(e)[:160])
+        return
+    text = (f"🎵《{meta.get('title')}》{A[form]}音频好了，"
+            f"Vocal: CHiAKi (DiffSinger)。{A['fallback_done']}")
+    _send_file_to_ctx(ctx, path, text, meta.get("title") or "")
+
 def parse_arg(arg, strip_style=True):
     """返回 (lyrics_or_None, theme, style, gender)。
     strip_style=False(本地档): 风格词已由 local_sing 摘过, 剩下的
@@ -433,6 +596,9 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     group_key = str(ctx.get("group_key") or "")
     # 工程/MIDI 按需发送: /唱歌 工程|MIDI [日语|中文] (不吃冷却不入队;
     # 带语种=导出对应语种近音映射工程, 本地生成不走 AI)
+    _audio_form = parse_audio_arg(arg)
+    if _audio_form is not False:
+        return send_audio(ctx, _audio_form, lang)
     _arch = parse_archive_arg(arg)
     if _arch:
         return send_archive(ctx, _arch[0], lang, target_lang=_arch[1])
@@ -740,28 +906,23 @@ def send_archive(ctx, kind, lang, target_lang=None):
                 label = "MIDI"
     if not path or not os.path.exists(path):
         return {"ok": True, "text": f"《{meta.get('title')}》的{label}没找到，可能被清掉了。"}
-    text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 {meta.get('voice_name')}。{meta.get('credit')}"
+    # 工程回退(2026-12-23): 浅律非商用, 索取 .ustx 只改音源名为
+    # CHiAKi(+休止 SP->R)直接发, 不重渲; MIDI 无音源不回退。
+    fb_note = ""
+    if kind == "ustx" and path.endswith(".ustx") and local_sing.needs_fallback(meta):
+        try:
+            path = local_sing.fallback_project(meta, path)
+            fb_note = "（默认浅律非商用，工程音源已改成可商用 CHiAKi）"
+        except Exception:
+            pass
+    if fb_note:
+        text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 CHiAKi。Vocal: CHiAKi (DiffSinger)。{fb_note}"
+    else:
+        text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 {meta.get('voice_name')}。{meta.get('credit')}"
+    r = _send_file_to_ctx(ctx, path, text, meta.get("title") or "")
     if os.environ.get("SING_NO_SPAWN"):
-        return {"ok": True, "text": text, "archive_file": path,
-                "target_lang": target_lang}
-    group_kind = ctx.get("group_kind") or "group"
-    if platform == "qq":
-        if group_kind == "c2c":
-            if not ctx.get("is_owner"):
-                return {"ok": True, "text": "私聊发文件暂时只支持主人，群里喊我发就行。"}
-            ok = qq_cli(["send-owner-file", "--file", path], stdin_text=text)
-        elif ctx.get("proactive") == "ok":
-            ok = qq_cli(["send-group-file", group_key, "--file", path], stdin_text=text)
-        elif ctx.get("msg_id"):
-            ok = qq_cli(["send-group-file-reply", group_key, ctx["msg_id"],
-                         "--file", path], stdin_text=text)
-        else:
-            ok = False
-        return {"ok": True, "text": "" if ok else f"{label}没发出去，稍后再喊我一次。"}
-    job = {"id": uuid.uuid4().hex[:12], "platform": platform,
-           "group_key": group_key, "title": meta.get("title") or ""}
-    queue_entry(job, text, None, file_path=path)
-    return {"ok": True, "text": ""}
+        r["target_lang"] = target_lang
+    return r
 
 # ---------------- worker(后台生成+投递) ----------------
 def log(*a):
@@ -1168,6 +1329,9 @@ def main():
         return
     if a.sub == "queue-worker":
         queue_worker()
+        return
+    if a.sub == "audio-fallback":
+        audio_fallback_worker(a.job)
         return
     if a.sub == "cmd":
         ctx = json.loads(a.ctx)

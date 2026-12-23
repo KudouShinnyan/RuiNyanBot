@@ -42,7 +42,7 @@ BPM = 132  # AI notes 未带 bpm 时的兜底
 
 VOICES = {
     "asaritsu": {
-        "name": "浅律 Asaritsu", "credit": "音源：浅律 Asaritsu (DiffSinger)",
+        "name": "浅律 Asaritsu", "commercial": False, "credit": "音源：浅律 Asaritsu (DiffSinger)",
         "singer": os.path.join(ENGINE_DIR, "singers", "asaritsu"),
         "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
         "phonemizers": {  # 浅律中/日/英/韩原生, 按歌词语言选
@@ -57,7 +57,7 @@ VOICES = {
         "rest_lyric": "SP",  # 浅律不认 R 休止, 引擎乐谱里换 SP
     },
     "chiaki": {
-        "name": "CHiAKi", "credit": "Vocal: CHiAKi (DiffSinger)",
+        "name": "CHiAKi", "commercial": True, "credit": "Vocal: CHiAKi (DiffSinger)",
         "singer": os.path.join(ENGINE_DIR, "ou", "Singers", "Chiaki"),
         "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
         "phonemizers": {  # CHiAKi 多语言, 按歌词语言选
@@ -71,14 +71,14 @@ VOICES = {
         "aliases": r"chiaki|千[亚亞]纪|千[亚亞]紀",
     },
     "reika": {
-        "name": "三色零歌", "credit": "音源：三色零歌",
+        "name": "三色零歌", "commercial": False, "credit": "音源：三色零歌",
         "singer": os.path.join(ENGINE_DIR, "singers", "reika"),
         "phonemizer": "OpenUtau.Plugin.Builtin.ChineseCVVCPhonemizer",
         "extra": [],
         "aliases": r"三色零歌|零歌|reika|れいか",
     },
     "ayaka": {
-        "name": "三色彩歌", "credit": "音源：三色彩歌",
+        "name": "三色彩歌", "commercial": False, "credit": "音源：三色彩歌",
         "singer": os.path.join(ENGINE_DIR, "singers", "ayaka"),
         "phonemizer": "OpenUtau.Plugin.Builtin.ChineseCVVCPhonemizer",
         "extra": [],
@@ -1042,3 +1042,102 @@ def render_reuse(job, src_meta):
                              "group_key", "at")}, ensure_ascii=False) + "\n")
     os.chmod(idx, 0o600)
     return mp3, meta
+
+
+# ---------------- 非商用回退 (2026-12-23 主人定) ----------------
+# 默认浅律 CC BY-NC-SA 非商用: 唱歌默认发语音条照用浅律; 有人索取
+# 音频文件/工程文件时自动回退可商用 CHiAKi。工程只改音源名(+休止
+# SP->R, 不然 CHiAKi 唱不出)不重渲; 音频才用 CHiAKi 重渲人声,
+# 伴奏轨本身无音源问题直接复用。回退产物缓存进存档目录。
+FALLBACK_VOICE = "chiaki"
+
+def needs_fallback(meta):
+    """只有默认浅律走自动回退; 显式选的三色家是用户点名要的音源,
+    索取文件时保留原音源并在文案标 credit, 不擅自换掉。"""
+    return (meta or {}).get("voice") == "asaritsu"
+
+def _archive_dir(meta):
+    return os.path.join(ARCHIVE_DIR, meta["id"])
+
+def fallback_project(meta, src_path):
+    """工程文件回退: 复制 .ustx 改 singer 为 Chiaki、休止 SP->R。"""
+    adir = _archive_dir(meta)
+    base = os.path.splitext(os.path.basename(src_path))[0]
+    out = os.path.join(adir, f"{base}-chiaki.ustx")
+    if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(src_path):
+        return out
+    text = open(src_path, encoding="utf-8-sig").read()
+    text = re.sub(r"(?m)^(-\s*singer:\s*)\S+", r"\g<1>Chiaki", text)
+    text = re.sub(r"(?m)^(\s*lyric:\s*)SP\s*$", r"\g<1>R", text)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(out, 0o600)
+    return out
+
+def fallback_audio_path(meta, form):
+    name = {"vocal": "vocal-chiaki.mp3", "mix": "mix-chiaki.mp3"}.get(form)
+    if not name:
+        return None
+    p = os.path.join(_archive_dir(meta), name)
+    return p if os.path.exists(p) else None
+
+def render_fallback_audio(meta, form):
+    """CHiAKi 重渲人声 -> 干声 mp3 或与原伴奏混音 mp3, 缓存复用。"""
+    cached = fallback_audio_path(meta, form)
+    if cached:
+        return cached
+    adir = _archive_dir(meta)
+    voice = VOICES[FALLBACK_VOICE]
+    cli = os.path.join(ENGINE_DIR, "ou", "OpenUtau.Cli")
+    if not os.path.exists(cli) or not os.path.isdir(voice["singer"]):
+        raise RuntimeError("本地音源引擎不在位")
+    target = meta.get("target_lang")
+    score_name = f"score-{target}.json" if target and os.path.exists(
+        os.path.join(adir, f"score-{target}.json")) else "score.json"
+    score = json.load(open(os.path.join(adir, score_name), encoding="utf-8"))
+    notes = [["R" if n[0] == "SP" else n[0], n[1], n[2]]
+             for n in score["notes"]]
+    bpm = int(meta.get("bpm") or score.get("bpm") or BPM)
+    lang = target or meta.get("lang") or "zh"
+    phonemizer = (voice.get("phonemizers") or {}).get(lang) or voice["phonemizer"]
+    fb_score = os.path.join(adir, "score-chiaki.json")
+    with open(fb_score, "w", encoding="utf-8") as f:
+        json.dump({"bpm": bpm, "singer": voice["singer"],
+                   "phonemizer": phonemizer, "notes": notes}, f,
+                  ensure_ascii=False)
+    os.chmod(fb_score, 0o600)
+    ustx = os.path.join(adir, "song-chiaki.ustx")
+    _run([cli, "ustx", fb_score, "--out", ustx], timeout=120)
+    os.chmod(ustx, 0o600)
+    vocal = os.path.join(adir, "vocal-chiaki.wav")
+    trimmed = os.path.join(adir, "vocal-chiaki-trim.wav")
+    if not (os.path.exists(trimmed) and os.path.exists(
+            os.path.join(adir, "vocal-chiaki.mp3"))):
+        # 干声没回退渲过才重渲; 渲过混音直接复用 trimmed
+        _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal)
+        _run(["ffmpeg", "-y", "-i", vocal, "-af",
+              "silenceremove=start_periods=1:start_threshold=-45dB,"
+              "areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse",
+              trimmed], timeout=120)
+    vocal_mp3 = os.path.join(adir, "vocal-chiaki.mp3")
+    _run(["ffmpeg", "-y", "-i", trimmed, "-af", "alimiter=limit=0.95",
+          "-codec:a", "libmp3lame", "-b:a", "192k", vocal_mp3], timeout=180)
+    for p in (vocal, trimmed, vocal_mp3):
+        if os.path.exists(p):
+            os.chmod(p, 0o600)
+    if form == "vocal":
+        return vocal_mp3
+    acc = os.path.join(adir, "accompaniment.wav")
+    mix = os.path.join(adir, "mix-chiaki.mp3")
+    if not os.path.exists(acc):
+        return vocal_mp3
+    bar_ms = int(4 * 60 * 1000 / bpm)
+    _run(["ffmpeg", "-y", "-i", trimmed, "-i", acc, "-filter_complex",
+          f"[0:a]adelay={bar_ms}|{bar_ms},volume=1.0[v];"
+          "[1:a]volume=0.5[a];"
+          "[v][a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,"
+          "loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95[out]",
+          "-map", "[out]", "-codec:a", "libmp3lame", "-b:a", "192k", mix],
+         timeout=180)
+    os.chmod(mix, 0o600)
+    return mix

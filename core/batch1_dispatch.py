@@ -1984,9 +1984,10 @@ def main():
         if a.cmd in plain:
             cmd = plain[a.cmd]
         elif ctx.get("slash"):
-            if ctx.get("platform") == "dc" and (ctx.get("is_owner") or lang == "ja"):
-                emit({"ok": True, "text": f"「/{raw_cmd}」というコマンドはありません。/メニュー で一覧を見るか、そのまま話しかけてください。"})
-            emit({"ok": True, "text": f"没有「/{raw_cmd}」这个指令。发 /菜单 看全部，或者直接 @我 说人话问。"})
+            # 不存在指令安静不报错(2026-12-23主人定): 群里常有其他bot
+            # 的指令(如 /startgame@werewolfbot), 回「没有这个指令」是
+            # 抢话。各桥见 unknown+slash 直接吞掉不回、不进AI队列。
+            emit({"ok": True, "unknown": True, "silent": True})
         else:
             emit({"ok": False, "unknown": True})
     ctx["trigger_lang"] = lang
@@ -2073,7 +2074,7 @@ def main():
                             f"要求：开头带「🎭模仿秀·学{r.get('target_name','')}：」标记，只模仿语气不冒充本人表态，不代办改数据/金钱/决定。")
         emit(r)
     if cmd in ("米游社签到", "便签", "树脂", "体力"):
-        # 私人数据只私聊本人看, 不进群(2026-12-22锐锐定)
+        # 私人数据只私聊本人看, 不进群(2026-12-22主人定)
         if ctx.get("group_kind") != "c2c":
             emit({"ok": True, "text": "这个是私人数据，私聊我看，群里不发。"})
         platform = str(ctx.get("platform") or "qq").lower()
@@ -2355,7 +2356,7 @@ def main():
                        "· 带伴奏：「带伴奏 古风 江南」，默认纯干声\n"
                        "· 换音源：CHiAKi/三色零歌/三色彩歌，不写默认浅律\n"
                        "· 风格：唱歌 中国风/儿歌/抒情/摇滚/古风/流行；编曲 中国风/抒情/摇滚/电子/爵士/8bit\n"
-                       "· 工程导出：唱完回「工程」拿 .ustx、回「MIDI」拿 MIDI；编曲 MIDI 回「编曲 MIDI」\n"
+                       "· 工程导出：唱完回「工程」拿 .ustx、回「MIDI」拿 MIDI、回「音频」拿音频文件（带伴奏会问干声/伴奏/混音）；编曲 MIDI 回「编曲 MIDI」\n"
                        "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
                        "· 小区别：斜杠指令是模板填词、出得快；@我自由发挥更对梗图/上下文\n"
                        "直接 @我喊唱歌/编曲也行，那我就随意发挥啦"),
@@ -2365,7 +2366,7 @@ def main():
                           "· 帶伴奏：「帶伴奏 古風 江南」，預設純乾聲\n"
                           "· 換音源：CHiAKi/三色零歌/三色彩歌，不寫預設淺律\n"
                           "· 風格：唱歌 中國風/兒歌/抒情/搖滾/古風/流行；編曲 中國風/抒情/搖滾/電子/爵士/8bit\n"
-                          "· 工程匯出：唱完回「工程」拿 .ustx、回「MIDI」拿 MIDI；編曲 MIDI 回「編曲 MIDI」\n"
+                          "· 工程匯出：唱完回「工程」拿 .ustx、回「MIDI」拿 MIDI、回「音頻」拿音頻檔案（帶伴奏會問乾聲/伴奏/混音）；編曲 MIDI 回「編曲 MIDI」\n"
                           "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
                           "· 小區別：斜線指令是模板填詞、出得快；@我自由發揮更對梗圖/上下文\n"
                           "直接 @我喊唱歌/編曲也行，那我就隨意發揮啦"),
@@ -2375,7 +2376,7 @@ def main():
                        "· 伴奏付き：「伴奏付き 古風」、書かなければアカペラ\n"
                        "· 音源切替：CHiAKi/三色零歌/三色彩歌、書かなければ浅律Asaritsu\n"
                        "· スタイル：歌 中国風/童謡/バラード/ロック/古風/ポップ；編曲 中国風/バラード/ロック/エレクトロ/ジャズ/8bit\n"
-                       "· プロジェクト出力：歌ったあと「工程」で.ustx、「MIDI」でMIDI；編曲MIDIは「編曲 MIDI」\n"
+                       "· プロジェクト出力：歌ったあと「工程」で.ustx、「MIDI」でMIDI、「音声ファイル」で音声ファイル（伴奏付きはボーカル/伴奏/ミックスを確認）；編曲MIDIは「編曲 MIDI」\n"
                        "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
                        "· 違い：スラッシュはテンプレートで速い、@で頼むとネタ/文脈に寄せて自由にやるよ\n"
                        "そのまま@して頼んでもOK、そのときは自由にやるよ"),
@@ -2385,7 +2386,7 @@ def main():
                        "· With accompaniment: \"with accompaniment gufeng\" (default a cappella)\n"
                        "· Voicebank: CHiAKi/Reika/Ayaka — omit for Asaritsu\n"
                        "· Styles: sing chinese/kids/ballad/rock/gufeng/pop; arrange chinese/ballad/rock/electronic/jazz/8bit\n"
-                       "· Export: after singing reply \"project\" for .ustx, \"midi\" for MIDI; arrange MIDI via \"arrange midi\"\n"
+                       "· Export: after singing reply \"project\" for .ustx, \"midi\" for MIDI, \"audio\" for the audio file (vocal/instrumental/mix if accompanied); arrange MIDI via \"arrange midi\"\n"
                        "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
                        "· Difference: slash commands are fast template fill-ins; @ me to improvise around memes/context\n"
                        "Or just @ me — then I'll improvise freely"),
@@ -2405,7 +2406,7 @@ def main():
         # 带日语音源/中文音源等明确参数的点歌落到下面默认唱歌,
         # sing.py 本地解析 target_lang, 都不走 needs_ai。
         import sing as _sing_mod
-        if _sing_mod.parse_archive_arg(_sm_arg):
+        if _sing_mod.parse_archive_arg(_sm_arg) or _sing_mod.parse_audio_arg(_sm_arg) is not False:
             emit(run("sing.py", "cmd", ctx, _sm_arg))
         # 编曲线索(电子/爵士/8bit/主音色/纯音乐)且无唱歌线索才转编曲,
         # 其余默认唱歌(主题/歌词/带伴奏/换音源/唱歌风格)。
