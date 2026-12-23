@@ -38,7 +38,7 @@ ENGINE_DIR = (os.environ.get("SINGING_ENGINE_DIR")
               or os.path.join(BASE, "engines", "singing-prototype"))
 ARCHIVE_DIR = os.environ.get("SING_ARCHIVE_DIR") or os.path.join(
     DATA, "sing_archive")
-BPM = 120  # AI notes 未带 bpm 时的兜底
+BPM = 132  # AI notes 未带 bpm 时的兜底
 
 VOICES = {
     "asaritsu": {
@@ -108,7 +108,7 @@ def parse_voice(arg):
 STYLES = {
     "guofeng": {  # 中国风小调: D 羽调式五声, 中速, 句尾拖腔
         "name": "中国风小调", "aliases": r"中国风小调|中國風小調|中国风|中國風|国风|國風|小调|小調|民谣|民謠",
-        "bpm": 88, "scale": [62, 64, 67, 69, 72], "base": 1, "lift": 1,
+        "bpm": 96, "scale": [62, 64, 67, 69, 72], "base": 1, "lift": 1,
         "rest": "1/4", "end_dur": "3/4",
         "contours": [[0, 1, 2, 1, 0, -1, 0], [2, 1, 0, 1, 2, 3, 2],
                      [0, 0, 1, 2, 1, 0, -1], [3, 2, 1, 2, 1, 0, 0],
@@ -126,7 +126,7 @@ STYLES = {
     },
     "erge": {  # 欢快儿歌: C 大调, 快, 跳跃八分音符
         "name": "欢快儿歌", "aliases": r"欢快儿歌|歡快兒歌|儿歌|兒歌|童谣|童謠|可爱版|可愛版|欢快|歡快",
-        "bpm": 132, "scale": [60, 62, 64, 65, 67, 69, 71], "base": 2, "lift": 1,
+        "bpm": 146, "scale": [60, 62, 64, 65, 67, 69, 71], "base": 2, "lift": 1,
         "rest": "1/8", "end_dur": "1/2",
         "contours": [[0, 2, 4, 2, 0, 2, 0], [4, 2, 0, 2, 4, 4, 2],
                      [0, 0, 2, 2, 4, 2, 0], [2, 4, 5, 4, 2, 0, 2],
@@ -144,7 +144,7 @@ STYLES = {
     },
     "shuqing": {  # 抒情慢歌: F 大调, 慢, 长音多
         "name": "抒情慢歌", "aliases": r"抒情慢歌|抒情|慢歌|情歌|ballad|バラード",
-        "bpm": 80, "scale": [65, 67, 69, 70, 72, 74, 76], "base": 1, "lift": 2,
+        "bpm": 86, "scale": [65, 67, 69, 70, 72, 74, 76], "base": 1, "lift": 2,
         "rest": "1/4", "end_dur": "1/1",
         "contours": [[0, 1, 2, 3, 2, 1, 0], [2, 3, 4, 3, 2, 1, 2],
                      [0, -1, 0, 1, 2, 1, 0], [4, 3, 2, 1, 2, 3, 2],
@@ -162,7 +162,7 @@ STYLES = {
     },
     "rock": {  # 摇滚快歌: A 小调, 很快, 密集八分+重音跳跃
         "name": "摇滚快歌", "aliases": r"摇滚快歌|搖滾快歌|摇滚|搖滾|rock|ロック|燃|热血|熱血",
-        "bpm": 150, "scale": [57, 60, 62, 64, 67, 69, 72], "base": 2, "lift": 2,
+        "bpm": 168, "scale": [57, 60, 62, 64, 67, 69, 72], "base": 2, "lift": 2,
         "rest": "1/8", "end_dur": "1/2",
         "contours": [[0, 0, 3, 0, 2, 0, -1], [3, 2, 0, 2, 3, 4, 3],
                      [0, 3, 4, 3, 0, 2, 0], [4, 4, 3, 2, 0, 2, 3],
@@ -180,7 +180,7 @@ STYLES = {
     },
     "gufeng": {  # 古风: G 宫调式五声, 慢, 疏朗长句
         "name": "古风", "aliases": r"古风|古風|古装|古裝|仙侠|仙俠",
-        "bpm": 84, "scale": [59, 62, 64, 67, 69], "base": 1, "lift": 1,
+        "bpm": 92, "scale": [59, 62, 64, 67, 69], "base": 1, "lift": 1,
         "rest": "1/4", "end_dur": "1/1",
         "contours": [[0, 1, 2, 1, 0, -1, -2], [2, 3, 2, 1, 2, 1, 0],
                      [-1, 0, 1, 2, 3, 2, 1], [3, 2, 1, 0, 1, 2, 3],
@@ -198,7 +198,7 @@ STYLES = {
     },
     "pop": {  # 流行副歌: G 大调, 中快, 后半段明显抬升
         "name": "流行副歌", "aliases": r"流行副歌|流行|副歌|pop|ポップ|偶像|idol",
-        "bpm": 118, "scale": [62, 64, 66, 67, 69, 71, 73], "base": 1, "lift": 2,
+        "bpm": 134, "scale": [62, 64, 66, 67, 69, 71, 73], "base": 1, "lift": 2,
         "rest": "1/8", "end_dur": "3/4",
         "contours": [[0, 1, 2, 2, 3, 2, 1], [3, 2, 1, 2, 3, 4, 3],
                      [0, 2, 3, 2, 1, 2, 0], [2, 3, 4, 4, 3, 2, 3],
@@ -334,24 +334,24 @@ VAR_PROFILES = {
                 "drag": 0.65},
     "erge":    {"leap": 0.30, "repeat": 0.22, "span": 5, "rest_in": 0.25,
                 "arcs": ["zigzag", "leap_return", "arch", "wave", "plateau"],
-                "register": [0, 0, 1, 1], "ends": ["1/2", "1/2", "3/4"],
-                "drag": 0.35},
+                "register": [0, 0, 1, 1], "ends": ["3/8", "1/2", "1/2"],
+                "drag": 0.20},
     "shuqing": {"leap": 0.10, "repeat": 0.12, "span": 4, "rest_in": 0.55,
                 "arcs": ["arch", "climb", "call_response", "valley", "wave"],
                 "register": [-1, 0, 0, 0], "ends": ["1/1", "1/1", "3/4"],
                 "drag": 0.75},
     "rock":    {"leap": 0.34, "repeat": 0.30, "span": 5, "rest_in": 0.20,
                 "arcs": ["zigzag", "leap_return", "plateau", "climb", "wave"],
-                "register": [0, 1, 1, 2], "ends": ["1/2", "1/2", "3/4"],
-                "drag": 0.30},
+                "register": [0, 1, 1, 2], "ends": ["3/8", "1/2", "1/2"],
+                "drag": 0.15},
     "gufeng":  {"leap": 0.12, "repeat": 0.10, "span": 4, "rest_in": 0.60,
                 "arcs": ["fall", "arch", "wave", "call_response", "valley"],
                 "register": [-1, -1, 0, 0], "ends": ["1/1", "1/1", "3/4"],
                 "drag": 0.80},
     "pop":     {"leap": 0.30, "repeat": 0.10, "span": 5, "rest_in": 0.35,
                 "arcs": ["climb", "arch", "plateau", "wave", "call_response"],
-                "register": [0, 0, 1, 1], "ends": ["3/4", "3/4", "1/2", "1/1"],
-                "drag": 0.55},
+                "register": [0, 0, 1, 1], "ends": ["1/2", "3/4", "1/2"],
+                "drag": 0.35},
 }
 ARC_TYPES = ["climb", "fall", "arch", "valley", "wave", "zigzag",
              "leap_return", "plateau", "call_response"]

@@ -21,7 +21,7 @@
 ```json
 {
   "version": 1, "kind": "manju-project", "title": "…",
-  "width": 540, "height": 960, "fps": 12, "motion": false,
+  "width": 540, "height": 960, "fps": 24, "motion": false,
   "assets": {"characters": {"ruimiao": {
       "poses": {"front": {"path": "…"}, "side": {"path": "…"},
                 "back": {"path": "…"}},
@@ -47,7 +47,7 @@
   属动作层，motion 关时降级 fade）；`flip` 表朝向。
 - **默认形态（锁定）**：立绘+镜头推拉+表情差分+配音字幕。
   `motion`（project 或 layer）默认 false：动作模板、idle 呼吸/
-  飘动、眨眼口型、视差、道具浮动、镜头震动一律不启用，旧工程
+  飘动、眨眼口型一律不启用（镜头推拉/粒子/道具浮动/转场/视差/镜头震动属场景层，默认保留不降级），旧工程
   带 `action`/`idle`/`face_anim`/`limb_rig` 字段也忽略。需求叠加
   时显式 `motion: true` 才开动作层，`face_anim`/`limb_rig` 为其
   子开关（同样默认关）；不要改默认。
@@ -72,7 +72,7 @@
   肢体角度（`limb_angles`）。手在身前（叉腰/捂脸/托腮）的
   立绘只切腿不切臂，免得挖洞。切层时边缘洪泛清没抠净的
   浅灰背景（只清灰底不清白袖）。
-- 视差（motion 开时）：远景放大微糊慢移、人物/道具按 depth、
+- 视差（默认开，场景层）：远景放大微糊慢移、人物/道具按 depth、
   前景地面带快移；`camera.shake` 镜头震动。默认只有镜头推拉。
 - 粒子 `effect`：petals/sparkles/hearts/stars/rain/snow/
   leaves/bubbles/confetti/fireflies/speedlines/dust。
@@ -106,7 +106,7 @@
 
 - Pillow 逐帧分层合成（背景 → 立绘 → 道具 → 粒子 → 字幕，
   镜头裁切窗推拉）管道喂 ffmpeg libx264，CPU 串行单渲；
-  默认 540×960/12fps。
+  默认 540×960/24fps。
 - 配音走本地 TTS 命令：环境变量 `TTS_CMD`（默认 `tts`，
   `speak --voice <id> --language zh --text-stdin --output <file>`
   接口）+ `TTS_VOICE` 声线 ID（私有配置填，不入仓）。TTS 缺失时

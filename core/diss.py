@@ -20,7 +20,7 @@ CLI(供AI/维护调用, 输出JSON):
 add-target 不带 --hash 时从 data/chatlog.jsonl 按 sender_name 精确匹配
 找 sender_uid; 找不到/多个候选返回 ok:false + candidates, 让AI追问。
 """
-import argparse, json, os, random, sys
+import argparse, json, os, random, re, sys
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
 CONFIG = os.environ.get("DISS_CONFIG_PATH") or os.path.join(BASE, "data", "diss_config.json")
@@ -32,6 +32,42 @@ DEFAULT_INSULT = ["笨", "蠢", "废物", "垃圾", "傻逼", "傻子", "弱智"
 # 指代词默认表：把 YOUR_BOT_NAME 换成你的机器人名/常用别名（见 diss.md）
 DEFAULT_REF = ["你", "你们", "AI", "ai", "bot", "机器人", "助手", "模型",
                "YOUR_BOT_NAME"]
+
+
+# 作息查房型 watch(通用例子): 独立于骂词的语义触发——某人总盯着
+# 主人作息/催睡觉/阴阳白天出现时怼。patterns 粗筛入队, AI 精准判断
+# 是不是在阴阳主人作息, 是才按 reply_templates 抽一句改口吻怼,
+# 不提任何具体旧事; 说自己没睡/正常关心/聊别人作息安静不发。
+# 用法: diss.py add-schedule-watch <昵称>(按群记录认账号哈希防冒充)
+SCHEDULE_WATCH = {
+    "kind": "schedule_teasing",
+    "cooldown_seconds": 300,
+    "form": "text",
+    "patterns": [
+        r"(群主|主人|他|你).{0,6}(还不睡|怎么还不睡|不睡觉|没睡觉|还没睡|睡不睡)",
+        r"(还不睡觉|还不睡|怎么还没睡|还没睡啊|还没睡呢|还没睡吗|不睡觉吗|睡不睡觉)",
+        r"白天.{0,8}(还醒着|没睡|不睡|出现|冒泡|在群里|还在线)",
+        r"(不是|以为|还以为).{0,6}白天.{0,4}睡",
+        r"(作息|熬夜|通宵).{0,6}(群主|主人|他|你)",
+        r"(群主|主人).{0,6}(作息|熬夜|通宵|白天睡)",
+    ],
+    "reply_templates": [
+        "又来查房了？群主醒着犯法啊",
+        "谁规定我白天必须睡，你给我排的班？",
+        "作息警察下班吧，没人给你发工资",
+        "你是闹钟成精了？天天催人睡觉",
+        "我白天出现你难受，那你闭眼",
+        "白天冒泡还要跟你报备？",
+    ],
+    "note": "只怼盯作息/催睡觉/阴阳白天出现, 不提具体旧事; 一句收, 冷却内不连怼",
+}
+
+def match_schedule_watch(text, watch=None):
+    t = str(text or "").strip()
+    if not t or re.match(r"^(我|俺|咱)(还)?(没睡|不睡|睡不着|熬夜|通宵)", t):
+        return False
+    pats = (watch or SCHEDULE_WATCH).get("patterns") or []
+    return any(re.search(pat, t) for pat in pats)
 
 
 def default_config():
@@ -210,6 +246,28 @@ def main():
             save(cfg)
             emit({"ok": True, "text": f"怼人关键词去掉「{word}」了。"})
         emit({"ok": False, "error": f"关键词里没有「{word}」"})
+    if a.action == "add-schedule-watch":
+        name = a.arg.strip()
+        if not name:
+            emit({"ok": False, "error": "没说清是谁"})
+        hashes = [a.hash] if a.hash else []
+        if not hashes:
+            found = resolve_nickname(name)
+            if len(found) != 1:
+                emit({"ok": False, "need_confirm": True,
+                      "error": f"群记录里「{name}」账号候选{len(found)}个, 追问确认"})
+            hashes = list(found)
+        for t in cfg["targets"]:
+            if set(t.get("sender_uid_hashes") or []) & set(hashes):
+                t["nickname"] = name; t["watch"] = SCHEDULE_WATCH
+                save(cfg)
+                emit({"ok": True, "text": f"好, 以后「{name}」盯作息催睡觉我就怼回去。"})
+        cfg["targets"].append({"nickname": name, "sender_uid_hashes": hashes,
+                               "watch": SCHEDULE_WATCH})
+        save(cfg)
+        emit({"ok": True, "text": f"好, 以后「{name}」盯作息催睡觉我就怼回去。"})
+    if a.action == "check-watch":
+        emit({"ok": True, "hit": match_schedule_watch(a.arg)})
     if a.action == "pick-form":
         ratio = cfg.get("form_ratio") or {}
         forms = [(k, max(0.0, float(ratio.get(k, 0)))) for k in ("text","voice","sing","image")]

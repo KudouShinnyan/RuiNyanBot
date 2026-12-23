@@ -1,1 +1,72 @@
-{"_comment": "复制为 data/diss_config.json 后改占位符；真实配置含目标账号哈希，已被 .gitignore 挡住，不要提交。填好 targets 后把 enabled 改为 true。口径说明见 core/diss.md。", "cooldown_seconds": 45, "enabled": false, "form_ratio": {"text": 0.7, "voice": 0.15, "sing": 0.05, "image": 0.1}, "groups": {"default_enabled": true, "disabled_groups": ["YOUR_GROUP_ID"]}, "insult_words": ["傻逼", "傻x", "sb", "废物", "垃圾", "脑残", "智障", "白痴", "蠢货", "滚蛋", "去死", "闭嘴", "不要脸", "狗东西", "畜生", "妈的", "他妈的", "idiot", "stupid", "trash", "shut up"], "ref_words": ["你", "你们", "机器人", "AI", "ai", "bot", "助手", "YOUR_BOT_NAME"], "targets": [{"nickname": "示例群友甲", "sender_uid_hashes": ["YOUR_SENDER_UID_HASH_1"]}]}
+{
+  "_comment": "复制为 data/diss_config.json 后改占位符；真实配置含目标账号哈希，已被 .gitignore 挡住，不要提交。填好 targets 后把 enabled 改为 true。口径说明见 core/diss.md。",
+  "cooldown_seconds": 45,
+  "enabled": false,
+  "form_ratio": {
+    "text": 0.7,
+    "voice": 0.15,
+    "sing": 0.05,
+    "image": 0.1
+  },
+  "groups": {
+    "default_enabled": true,
+    "disabled_groups": [
+      "YOUR_GROUP_ID"
+    ]
+  },
+  "insult_words": [
+    "傻逼",
+    "傻x",
+    "sb",
+    "废物",
+    "垃圾",
+    "脑残",
+    "智障",
+    "白痴",
+    "蠢货",
+    "滚蛋",
+    "去死",
+    "闭嘴",
+    "不要脸",
+    "狗东西",
+    "畜生",
+    "妈的",
+    "他妈的",
+    "idiot",
+    "stupid",
+    "trash",
+    "shut up"
+  ],
+  "ref_words": [
+    "你",
+    "你们",
+    "机器人",
+    "AI",
+    "ai",
+    "bot",
+    "助手",
+    "YOUR_BOT_NAME"
+  ],
+  "targets": [
+    {
+      "nickname": "示例群友甲",
+      "sender_uid_hashes": [
+        "YOUR_SENDER_UID_HASH_1"
+      ],
+      "watch": {
+        "kind": "schedule_teasing",
+        "cooldown_seconds": 300,
+        "form": "text",
+        "patterns": [
+          "(群主|主人|他|你).{0,6}(还不睡|不睡觉|还没睡)",
+          "白天.{0,8}(还醒着|没睡|出现|冒泡)"
+        ],
+        "reply_templates": [
+          "又来查房了？群主醒着犯法啊",
+          "作息警察下班吧，没人给你发工资"
+        ],
+        "note": "通用例子, 不对应具体人; diss.py add-schedule-watch 可写入完整版"
+      }
+    }
+  ]
+}

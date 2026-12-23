@@ -2,8 +2,9 @@
 """本地动态漫流水线 (2026-12-22 上线, 2026-12-23 改名动态漫+现编)。
 
 定位: 立绘+镜头推拉+表情差分+配音字幕的动态漫/Galgame 式短片,
-不是真漫剧。默认锁定加动作之前形态 (2026-12-23 锐锐定, 不翻车版):
-无肢体切层/无脸部叠加/无呼吸眨眼口型/无动作模板层; 动作/Spine
+不是真漫剧。默认=刚写完版效果 (2026-12-23 锐锐定, 不降级):
+镜头推拉/粒子/道具浮动/转场/三层视差/镜头震动/24fps 全保留;
+只关肢体切层/脸部叠加/呼吸眨眼口型/动作模板层; 动作/Spine
 只作可选开关 (project/layer motion=true 才开, face_anim/limb_rig
 为其子开关), 默认关, 后续叠加不许动默认。
 真漫剧(肢体分层/大动作)后续另做, /漫剧 只作指引不渲染。
@@ -26,7 +27,8 @@ dialogue,sfx}]} —— 剧本/分镜/图层/时间轴全在文件里, 可手改�
         变调分角色, 时长实测对齐字幕; 音效走 sfx.py 本地合成,
         环境音低音量垫底。TTS 缺失时静音+字幕, 时长按字数估,
         成片说明里明说 (纯本地模式诚实降级)。
-可选动作层 (默认关): 呼吸/眨眼/口型/发摆飘动/视差/动作模板/
+场景层 (默认开): 镜头推拉/粒子/道具/转场/视差/震动不随 motion 关;
+可选动作层 (默认关): 呼吸/眨眼/口型/发摆飘动/动作模板/
 肢体切层/脸部叠加都在 motion 开关后, 默认渲染一律不启用,
 旧工程带 action/idle 字段也忽略, 显式 motion=true 才叠加。
 成片率与可控性换抽卡随机性。所有人可用, 冷却+单渲队列防刷屏。
@@ -703,7 +705,7 @@ def build_project(theme, seed_text=""):
         poses["walk"] = {"path": lib["walk"]}
     project = {
         "version": 1, "kind": "manju-project", "title": title,
-        "width": 540, "height": 960, "fps": 12, "motion": False,
+        "width": 540, "height": 960, "fps": 24, "motion": False,
         "assets": {
             "characters": {"ruimiao": {
                 "name": "锐喵",
@@ -723,7 +725,7 @@ def build_project(theme, seed_text=""):
         "notes": ("改 shots 里的 background/camera/layers/dialogue/sfx "
                   "后用 /动态漫 渲染 带回本文件即可重渲; layers.x/scale "
                   "为相对坐标, camera.from/to 为推拉起止。默认形态="
-                  "立绘+镜头推拉+表情差分+配音字幕 (motion=false); "
+                  "立绘+镜头推拉+粒子道具转场视差+表情差分+配音字幕24fps (motion=false); "
                   "动作/呼吸眨眼口型/肢体切层/脸部叠加为可选开关, "
                   "project 或 layer 显式 motion=true 才开 (face_anim/"
                   "limb_rig 为子开关), 默认关不要改默认。"),
@@ -749,7 +751,7 @@ def validate_project(p):
         raise ValueError("too many lines")
     p["width"] = max(360, min(720, int(p.get("width") or 540))) // 2 * 2
     p["height"] = max(640, min(1280, int(p.get("height") or 960))) // 2 * 2
-    p["fps"] = max(8, min(24, int(p.get("fps") or 12)))
+    p["fps"] = max(8, min(30, int(p.get("fps") or 24)))
     return p
 
 
@@ -1823,7 +1825,7 @@ def render_project(project, work):
     from PIL import Image, ImageDraw
     os.makedirs(work, exist_ok=True)
     W, H, FPS = project["width"], project["height"], project["fps"]
-    # 默认锁定加动作前形态; motion 显式 true 才叠动作/视差层
+    # 默认刚写完版场景层全开; motion 显式 true 才叠动作层
     motion_on = bool(project.get("motion"))
     assets = ensure_assets()
     char_assets = ((project.get("assets") or {}).get("characters")
@@ -1951,7 +1953,7 @@ def render_project(project, work):
         if not path or not os.path.isfile(path):
             return None
         scale = float(prop.get("scale") or 0.22)
-        if motion_on and prop.get("anim") == "pulse":
+        if prop.get("anim") == "pulse":  # 道具浮动属场景层默认开
             scale *= 1 + 0.05 * math.sin(t * 5)
         target_h = max(8, int(canvas_h * scale))
         key = (path, target_h, bool(prop.get("flip")))
@@ -1983,8 +1985,7 @@ def render_project(project, work):
             bg_big = render_background(
                 shot.get("background") or "plain",
                 cw + 110, ch + 56, project)
-            bg_far = bg_big.filter(_IF.GaussianBlur(1.6)) \
-                if motion_on else bg_big
+            bg_far = bg_big.filter(_IF.GaussianBlur(1.6))  # 视差远景默认开
             _fg_h = int(ch * 0.34)
             fg_strip = bg_big.crop(
                 (0, bg_big.height - _fg_h, bg_big.width,
@@ -2006,10 +2007,9 @@ def render_project(project, work):
                 ease = prog * prog * (3 - 2 * prog)
                 cam_dx = (float(cam_to.get("x") or 0.5)
                           - float(cam_from.get("x") or 0.5))
-                par = ease * cam_dx * cw if motion_on else 0.0
+                par = ease * cam_dx * cw  # 视差默认开, 不随动作层关
                 canvas = Image.new("RGB", (cw, ch))
-                canvas.paste(bg_far, (-55 - int(par * 0.18), -28)
-                             if motion_on else (-55, -28))
+                canvas.paste(bg_far, (-55 - int(par * 0.18), -28))
                 # 当前台词决定说话者情绪/动作与字幕
                 cur = None
                 for d, ds, dd, env in entries:
@@ -2154,7 +2154,7 @@ def render_project(project, work):
                         pim.putalpha(pim.getchannel("A").point(
                             lambda v: int(v * pa)))
                     bob = int(math.sin(t * 3.2 + at * 7) * 5) \
-                        if motion_on and prop.get("anim") == "bob" else 0
+                        if prop.get("anim") == "bob" else 0
                     px = int(cw * float(prop.get("x") or 0.72)
                              - pim.width / 2
                              - par * (0.10 + float(
@@ -2162,7 +2162,7 @@ def render_project(project, work):
                     py = int(ch * float(prop.get("y") or 0.86)
                              - pim.height / 2) + bob
                     canvas.paste(pim, (px, py), pim)
-                if motion_on:  # 前景视差带属动作层, 默认不贴
+                if True:  # 前景视差带属场景层, 默认贴
                     canvas.paste(fg_strip,
                                  (int(-cw * 0.11 - par * 0.55),
                                   ch - fg_strip.height), fg_strip)
@@ -2182,7 +2182,7 @@ def render_project(project, work):
                 if win_h > ch:
                     win_h = ch
                     win_w = int(win_h * W / H)
-                shake = float(cam.get("shake") or 0) if motion_on else 0
+                shake = float(cam.get("shake") or 0)  # 镜头震动默认开
                 shx = int(shake * cw * 0.01 * math.sin(t * 47)) \
                     if shake else 0
                 shy = int(shake * ch * 0.008 * math.cos(t * 39)) \
@@ -2512,7 +2512,7 @@ def main():
             checks["pillow"] = False
         proj = build_project("雨天借伞", seed_text="selfcheck")
         checks["default_motion_off"] = proj.get("motion") is False
-        checks["default_fps12"] = proj.get("fps") == 12
+        checks["default_fps24"] = proj.get("fps") == 24
         _l = {"action": "jump", "idle": True, "face_anim": True,
               "limb_rig": True}
         _tr = motion_transform(_l, 0.3, 3.0, speaking=True)
