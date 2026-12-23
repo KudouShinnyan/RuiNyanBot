@@ -1642,13 +1642,13 @@ def _notify_options(ctx, ja=False):
     if not _registered_families(ctx):
         return ""
     if ja:
-        return ("通知設定：/自動交換 通知 追従（オンにした後、通知したい"
+        return ("通知設定：/自動交換 追従（オンにした後、通知したい"
                 "グループ/チャンネルで一度状態を確認すると通知先が"
                 "そこへ移ります。DMで確認すればDMに戻ります）／"
-                "/自動交換 通知 DM（DMに固定）")
-    return ("通知设置：/自动兑换 通知 跟随（开启后去想收通知的群/频道"
+                "/自動交換 DM（DMに固定）")
+    return ("通知设置：/自动兑换 跟随（开启后去想收通知的群/频道"
             "查一次状态，通知就跟到那里；私信查则跟回私信）／"
-            "/自动兑换 通知 私信（固定私信）")
+            "/自动兑换 私信（固定私信）")
 
 _NOTIFY_FAMILY_WORDS = (("原神", "mys"), ("星铁", "mys"), ("绝区零", "mys"),
                         ("崩坏三", "mys"), ("崩三", "mys"), ("米哈游", "mys"),
@@ -1658,9 +1658,10 @@ _NOTIFY_FAMILY_WORDS = (("原神", "mys"), ("星铁", "mys"), ("绝区零", "mys
                         ("zzz", "mys"), ("bh3", "mys"))
 
 def _handle_notify_cmd(ctx, arg):
-    """通知模式指令: 私信 /自动兑换 通知 跟随|私信 [游戏名] 为主入口;
-    群/频道 /自动兑换 通知到这里 留口(=固定本群)。没登记不露选项。
-    返回 dict 或 None(不是通知指令)。"""
+    """通知模式指令: 只认省略版 /自动兑换 跟随|私信(可带游戏名,
+    前后都行), 日文 追従|DM、英文 follow|dm 同理; 原「通知 跟随」
+    写法不保留。群/频道 /自动兑换 通知到这里 留口(=固定本群)。
+    没登记不露选项。返回 dict 或 None(不是通知指令)。"""
     t = (arg or "").strip()
     ja = ctx.get("menu_lang") == "ja"
     here_words = ("通知到这里", "通知到這裡", "通知到本群", "通知到本频道",
@@ -1671,16 +1672,24 @@ def _handle_notify_cmd(ctx, arg):
             t.startswith("ここに通知 "):
         mode, rest = "here", t
     else:
-        m = re.fullmatch(r"通知\s*(跟随|追従|follow|私信|私訊|固定私信|"
-                         r"DM|dm)?\s*(.*)", t)
-        if not m or (not m.group(1) and not m.group(2)):
-            return None
-        word, rest = m.group(1) or "", (m.group(2) or "").strip()
-        # 「通知 原神 跟随」游戏名在中间也认
-        m2 = re.fullmatch(r"(.*?)\s*(跟随|追従|follow|私信|私訊|DM|dm)", rest)
-        if not word and m2:
-            rest, word = m2.group(1).strip(), m2.group(2)
-        if word in ("跟随", "追従", "follow"):
+        words = r"(跟随|跟隨|追従|follow|私信|私訊|固定私信|DM|dm)"
+        m = re.fullmatch(words + r"\s*(.*)", t)
+        if m:
+            word, rest = m.group(1), (m.group(2) or "").strip()
+        else:
+            # 「寒霜 跟随」游戏名在前也认; 只认已知游戏名, 不撞其他子命令
+            m2 = re.fullmatch(r"(原神|星铁|星鐵|绝区零|絕區零|崩坏三|"
+                              r"崩壞三|崩三|米哈游|米哈遊|寒霜|无尽冬日|"
+                              r"無盡冬日|无尽|無盡|ホワサバ|genshin|"
+                              r"starrail|zzz|bh3)\s*" + words, t)
+            if not m2:
+                return None
+            rest, word = m2.group(1), m2.group(2)
+        if rest and rest not in tuple(w for w, _ in _NOTIFY_FAMILY_WORDS) \
+                and rest not in ("星鐵", "絕區零", "崩壞三", "米哈遊",
+                                 "無盡冬日", "無盡"):
+            return None  # 跟随/私信 后只许带游戏名, 不吞其他子命令
+        if word in ("跟随", "跟隨", "追従", "follow"):
             mode = "follow"
         elif word in ("私信", "私訊", "固定私信", "DM", "dm"):
             mode = "private"
