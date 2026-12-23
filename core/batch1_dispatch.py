@@ -2638,6 +2638,8 @@ def main():
         CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
     if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "专属菜单", "怼人设置", "夺舍", "生成设置", "巡检", "显示模式", "图片模式"]:
         cmd = a.cmd.strip().lstrip("/")
+    if cmd is None and a.cmd.strip().lstrip("/") == "巡查":
+        cmd = "巡检"  # 巡查=巡检别名(2026-12-24: /兑换码巡查曾被拆成兑换码+巡查)
     # 子分类直达: /游戏 等价 /菜单 游戏 (收集/订阅是真指令不抢; 攻略带参走AI查询)
     CAT_DIRECT = {"AI助手":"AI助手","AI":"AI助手","ai":"AI助手","AIアシスタント":"AI助手","aiアシスタント":"AI助手",
                   "创作":"创作","游戏":"游戏","经济":"经济","查询":"查询","整活":"整活","活动":"活动",
