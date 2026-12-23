@@ -83,7 +83,7 @@ TEXTS = {
         "usage": ("🎬 动态漫（直接回主题就行，10分钟内有效）\n"
                   "· 像唱歌一样现编：比如「雨天借伞」「锐喵去买奶茶」，我现写剧本分镜\n"
                   "· 也有成集：「放学小猫」「日常」「墨镜小哥」「校园」；不带主题随机一集\n"
-                  "· 多场景+表情差分+道具特效+配音字幕，好了另发\n"
+                  "· 一集一个场景+镜头推拉+表情差分+道具特效+配音字幕，好了另发\n"
                   "· /动态漫 工程 雨天借伞 只导出分镜工程文件，可改了再渲染"),
         "accepted": "🎬 好，现编剧本拆分镜中，渲染慢一点，好了另发。",
         "queued": "🎬 好，排队中（前面 {pos} 个），好了另发。",
@@ -578,9 +578,9 @@ _SCENE_KEYS = [
     (("雪", "冬天", "圣诞"), "street", "snow", "wind", None),
     (("海", "河", "湖", "钓鱼", "夕阳", "黄昏"), "riverside",
      "sparkles", "stream", None),
-    (("夜", "梦", "睡", "星星", "月亮", "卧室", "回家"), "bedroom",
+    (("夜", "梦", "睡", "星星", "月亮", "卧室", "回家", "晚安"), "bedroom",
      "stars", "crickets", None),
-    (("学校", "教室", "考试", "作业", "上课", "社团", "学园"),
+    (("学校", "教室", "考试", "作业", "上课", "社团", "学园", "复习"),
      "classroom", "sparkles", "forest", "bag"),
     (("猫",), "street", "hearts", "wind", "cat"),
     (("奶茶", "咖啡", "果汁", "喝"), "street", "sparkles", "wind",
@@ -601,39 +601,78 @@ def _improvise(theme, seed_text=""):
     t = re.sub(r"\s+", "", theme)[:24] or "小小冒险"
     rng = random.Random(hashlib.sha256(
         f"{seed_text}|{t}|{time.time():.3f}".encode()).hexdigest())
-    bg, effect, ambient, prop = "street", "petals", "wind", None
-    for keys, b, e, amb, pr in _SCENE_KEYS:
-        if any(k in t for k in keys):
-            bg, effect, ambient, prop = b, e, amb, pr
+    # 场景连续性 (2026-12-23 主人指示例场景乱跳): 一集锁定一个
+    # 主场景, 8镜全程同背景, 变化靠镜头推拉/位置/表情/特效/
+    # 音效/转场, 不靠换背景。只有主题明确含回家/睡觉/进教室这类
+    # 转场语义 (且转场词落在主题后段) 才允许结尾2镜切对应场景,
+    # 台词也要接上; 拿不准就不切。
+    _trans = None
+    for _words, _target in (
+            (("回家", "到家", "回卧室", "进卧室", "睡觉", "睡前",
+              "晚安"), "bedroom"),
+            (("进教室", "到教室", "去教室", "回教室"), "classroom")):
+        for _w in _words:
+            _i = t.find(_w)
+            if _i >= 0 and _i >= len(t) - len(_w) - 4:
+                _trans = (_words, _target)
+                break
+        if _trans:
             break
-    _bgs = [b for b in ("street", "riverside", "classroom")
-            if b != bg]
-    rng.shuffle(_bgs)
-    mid_bg = _bgs[0] if _bgs else bg
-    alt_bg = _bgs[1] if len(_bgs) > 1 else mid_bg
-    # 现编也要有之前成集版的丰富度 (2026-12-23 主人指现编差点
-    # 意思): 主题道具打头, 其余好素材轮换进各镜, 不再整集零道具
-    # 或同一件道具贴满全集; 位置左右交替、大小错开。
-    _pool = []
-    for _p in (prop, "cat", "juice", "bag", "phone", "fish",
-               "cat_eat"):
-        if _p and _p not in _pool:
-            _pool.append(_p)
-    def props_at(*idxs):
+    def _match(text):
+        for keys, b, e, amb, pr in _SCENE_KEYS:
+            if any(k in text for k in keys):
+                return b, e, amb, pr
+        return None
+    bg, effect, ambient, prop = "street", "petals", "wind", None
+    _hit = None
+    if _trans:
+        # 转场词之外还有场景线索才拆主/尾场景 (雨天借伞回家:
+        # 主场景街景下雨, 结尾切卧室); 没有就整集一个场景
+        _main_t = t
+        for _w in _trans[0]:
+            _main_t = _main_t.replace(_w, "")
+        _hit = _match(_main_t)
+        if _hit is None:
+            _trans = None
+    if _hit is None:
+        _hit = _match(t)
+    if _hit:
+        bg, effect, ambient, prop = _hit
+    end_bg = _trans[1] if _trans and _trans[1] != bg else bg
+    has_trans = end_bg != bg
+    # 道具只留和主题相关的: 主题命中的 prop 在相关镜出现;
+    # phone 只在记录/拍下来那镜; cat 只在主题含猫时; 其余无关
+    # 道具不再轮换凑丰富, 丰富度靠粒子/视差/道具浮动/镜头/
+    # 表情/sfx (默认形态不降级)。
+    def theme_props(shot_idx):
         out = []
-        for n, i in enumerate(idxs):
-            name = _pool[i % len(_pool)]
-            out.append(_prop(name, 0.76 if n % 2 == 0 else 0.60,
-                             0.79 if n % 2 == 0 else 0.84,
-                             0.24 if n % 2 == 0 else 0.15,
-                             at=0.3 + 0.25 * n))
+        # 主题明确含猫就让猫出场 (哪怕主场景先命中教室等);
+        # 不含猫绝不塞猫
+        if "猫" in t and shot_idx in (3, 4, 5, 6, 8):
+            name = "cat_eat" if shot_idx == 6 and any(
+                k in t for k in ("吃", "鱼", "喂")) else "cat"
+            out.append(_prop(name, 0.76, 0.79, 0.25, at=0.3))
+        if prop and prop not in ("phone", "cat"):
+            _shots_for = {"bag": (2, 3, 6), "juice": (2, 5, 6),
+                          "fish": (5, 6)}.get(prop, (2, 5, 6))
+            if shot_idx in _shots_for:
+                if out:  # 猫已占右侧, 主题道具缩小放左下
+                    out.append(_prop(prop, 0.58, 0.85, 0.15, at=0.45))
+                else:
+                    x, y, sc = {2: (0.76, 0.79, 0.24),
+                                3: (0.76, 0.80, 0.24),
+                                5: (0.74, 0.80, 0.26),
+                                6: (0.76, 0.79, 0.24)}[shot_idx]
+                    out.append(_prop(prop, x, y, sc, at=0.3))
         return out
     def fx_for(b, fallback=None):
-        # 雨/雪/花瓣只下在室外, 室内镜换闪光/星星, 不穿帮
-        if b == "bedroom":
-            return "stars"
-        if b == "classroom":
-            return "sparkles"
+        # 雨/雪/花瓣只下在室外, 切室内时换星星/闪光, 不穿帮;
+        # 室内本来的特效 (如学园祭 confetti) 保留
+        if b != bg:  # 结尾转场镜: 特效跟新场景走
+            return "stars" if b == "bedroom" else "sparkles"
+        if b in ("bedroom", "classroom") and \
+                effect in ("rain", "snow", "petals", "leaves"):
+            return "stars" if b == "bedroom" else "sparkles"
         return fallback or effect
     def amb_for(b):
         return ambient if b not in ("classroom", "bedroom") \
@@ -680,7 +719,18 @@ def _improvise(theme, seed_text=""):
     def cam(a, b, x0=0.44, x1=0.5):
         return {"from": {"scale": a, "x": x0, "y": 0.47},
                 "to": {"scale": b, "x": x1, "y": 0.45}}
-    end_bg = "bedroom" if bg != "bedroom" else "street"
+    if has_trans and end_bg == "bedroom":
+        record_line = "到家啦，记下来，今天这一幕要留好。"
+        end_line = rng.choice(("晚安，明天继续加油。",
+                               "今天的故事就到这里，晚安啦。"))
+    elif has_trans and end_bg == "classroom":
+        record_line = "到教室啦，记下来，今天这一幕要留好。"
+        end_line = "在教室里把今天收个尾，明天见啦。"
+    else:
+        record_line = rng.choice(record_lines)
+        _ends = end_lines if bg == "bedroom" else [
+            ln for ln in end_lines if "晚安" not in ln]
+        end_line = rng.choice(_ends)
     shots = [
         _shot(bg, cam(1.0, 1.14, 0.42), [],
               [_line("旁白", rng.choice(open_lines), "neutral", 0.92)],
@@ -692,51 +742,48 @@ def _improvise(theme, seed_text=""):
                       actions=[_act("wave", 0.5), _act("jump", 1.6)])],
               [_line("锐喵", rng.choice(goal_lines), "happy")],
               sfx=[{"name": "ding", "at": 0.1}], effect=fx_for(bg),
-              ambient=amb_for(bg), props=props_at(0)),
-        _shot(mid_bg, cam(1.02, 1.16, 0.4, 0.48),
+              ambient=amb_for(bg), props=theme_props(2)),
+        _shot(bg, cam(1.02, 1.16, 0.4, 0.48),
               [_layer("walk", 0.44, 0.84, enter="none",
                       emotion="thinking",
                       actions=[_act("walk", 0.0, from_x=0.18,
                                     to_x=0.58)])],
               [_line("锐喵", rng.choice(trouble_lines), "thinking")],
-              ambient=amb_for(mid_bg), effect=fx_for(mid_bg),
-              transition="fade_white", props=props_at(1)),
-        _shot(alt_bg, cam(1.16, 1.26, 0.52, 0.46),
+              ambient=amb_for(bg), effect=fx_for(bg),
+              props=theme_props(3)),
+        _shot(bg, cam(1.16, 1.26, 0.52, 0.46),
               [_layer("front", 0.44, 0.86, emotion="surprised")],
               [_line("锐喵", rng.choice(find_lines), "surprised")],
               sfx=[{"name": "ding", "at": 0.2}],
-              ambient=amb_for(alt_bg), effect=fx_for(alt_bg),
-              props=props_at(2, 3)),
+              ambient=amb_for(bg), effect=fx_for(bg),
+              props=theme_props(4)),
         _shot(bg, cam(1.18, 1.3, 0.46, 0.54),
               [_layer("front", 0.42, 0.86, emotion="proud",
                       actions=[_act(rng.choice(
                           ("jump", "spin", "bounce", "stretch")), 0.5)])],
               [_line("锐喵", rng.choice(act_lines), "proud")],
               sfx=[{"name": "levelup", "at": 0.3}], effect=fx_for(bg),
-              ambient=amb_for(bg), props=props_at(0, 4)),
-        _shot(alt_bg, cam(1.14, 1.04, 0.55, 0.47),
+              ambient=amb_for(bg), props=theme_props(5)),
+        _shot(bg, cam(1.14, 1.04, 0.55, 0.47),
               [_layer("front", 0.46, 0.86, enter="spin_in",
                       emotion="happy",
                       actions=[_act("dance", 0.6), _act("wave", 1.8)])],
               [_line("锐喵", rng.choice(win_lines), "happy")],
               sfx=[{"name": "coin", "at": 0.3}],
-              ambient=amb_for(alt_bg),
-              effect=rng.choice(("confetti", "sparkles", "hearts"))
-              if alt_bg not in ("classroom", "bedroom")
-              else fx_for(alt_bg),
-              props=props_at(1, 5), transition="fade_white"),
+              ambient=amb_for(bg), effect=fx_for(bg),
+              props=theme_props(6)),
         _shot(end_bg, cam(1.08, 1.18, 0.46, 0.5),
               [_layer("front", 0.46, 0.84, emotion="happy")],
-              [_line("锐喵", rng.choice(record_lines), "happy")],
+              [_line("锐喵", record_line, "happy")],
               ambient=amb_for(end_bg), effect=fx_for(end_bg),
+              transition="fade_black" if has_trans else None,
               props=[_prop("phone", 0.74, 0.74, 0.26, at=0.3)]),
         _shot(end_bg, cam(1.1, 1.02, 0.5, 0.46),
               [_layer("front", 0.5, 0.82, emotion="shy",
                       actions=[_act("bow", 0.6), _act("sway", 1.8)])],
-              [_line("锐喵", rng.choice(end_lines), "shy")],
+              [_line("锐喵", end_line, "shy")],
               ambient=amb_for(end_bg), effect=fx_for(end_bg),
-              props=[_prop("cat", 0.74, 0.8, 0.24, at=0.3)],
-              card="— 完 —"),
+              props=theme_props(8), card="— 完 —"),
     ]
     return f"锐喵·{t[:14]}", shots
 
