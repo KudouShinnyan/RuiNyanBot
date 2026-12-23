@@ -56,7 +56,7 @@ TEXTS = {
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
-                  "· 可换音源：CHiAKi/三色零歌/三色彩歌，不写默认浅律\n"
+                  "· 可换音源：CHiAKi/三色零歌/三色彩歌，不写默认绮萱\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
                   "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI，要音频文件发 /唱歌 音频（带伴奏的会问你要干声/伴奏/混音）\n"
                   "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
@@ -81,7 +81,7 @@ TEXTS = {
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
-                  "· 可換音源：CHiAKi/三色零歌/三色彩歌，不寫預設淺律\n"
+                  "· 可換音源：CHiAKi/三色零歌/三色彩歌，不寫預設綺萱\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
                   "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI，要音頻檔案發 /唱歌 音頻（帶伴奏的會問你要乾聲/伴奏/混音）\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
@@ -106,7 +106,7 @@ TEXTS = {
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
-                  "· 音源切替可：CHiAKi/三色零歌/三色彩歌、書かなければ浅律Asaritsu\n"
+                  "· 音源切替可：CHiAKi/三色零歌/三色彩歌、書かなければ绮萱Qixuan\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
                   "プロジェクトは /歌う 工程、MIDIは /歌う MIDI、音声ファイルは /歌う 音声ファイル（伴奏付きはボーカル/伴奏/ミックスを聞くよ）\n"
                   "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
@@ -131,7 +131,7 @@ TEXTS = {
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
-                  "· Optional voicebank: CHiAKi/Reika/Ayaka — omit for Asaritsu\n"
+                  "· Optional voicebank: CHiAKi/Reika/Ayaka — omit for Qixuan\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
                   "Project file: /sing project, MIDI: /sing midi, audio file: /sing audio (with accompaniment I will ask vocal/instrumental/mix)\n"
                   "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
@@ -296,7 +296,7 @@ def parse_archive_arg(arg):
 # ---------------- 音频文件索取 (2026-12-23 主人定) ----------------
 # 默认发语音条; 索取音频走工程/MIDI 那套: /唱歌 音频 [干声|伴奏|混音]。
 # 带伴奏没说形态就追问三选一(prompt_cmd 带空格, 各桥拼回
-# /唱歌 音频 <答案>); 没伴奏不追问直接发干声。浅律非商用索取音频
+# /唱歌 音频 <答案>); 没伴奏不追问直接发干声。旧存档浅律非商用索取音频
 # 自动回退 CHiAKi 重渲并提示(伴奏轨无音源问题不回退)。
 _AUDIO_WORDS = r"音频文件|音頻檔案|音频|音頻|原音频|音声ファイル|オーディオ|mp3|wav|audio"
 _AUDIO_FORMS = [
@@ -323,22 +323,22 @@ def parse_audio_arg(arg):
 
 AUDIO_TEXTS = {
     "zh": {"ask": "这首带伴奏，要哪种音频？直接回我就行：干声 / 伴奏 / 混音（10分钟内有效）",
-           "fallback": "默认音源浅律是非商用的，索取音频我自动换可商用音源 CHiAKi 重渲了，稍等一下，好了发文件~",
-           "fallback_done": "（默认浅律非商用，已自动换可商用音源 CHiAKi 重渲）",
+           "fallback": "这首旧歌的音源浅律是非商用的，索取音频我自动换可商用音源 CHiAKi 重渲了，稍等一下，好了发文件~",
+           "fallback_done": "（旧歌浅律非商用，已自动换可商用音源 CHiAKi 重渲）",
            "vocal": "干声", "accompaniment": "伴奏", "mix": "混音",
            "no_acc": "这首没带伴奏，只有干声，先发干声给你。"},
     "zh-tw": {"ask": "這首帶伴奏，要哪種音頻？直接回我就行：乾聲 / 伴奏 / 混音（10分鐘內有效）",
-              "fallback": "預設音源淺律是非商用的，索取音頻我自動換可商用音源 CHiAKi 重渲了，稍等一下，好了發檔案~",
-              "fallback_done": "（預設淺律非商用，已自動換可商用音源 CHiAKi 重渲）",
+              "fallback": "這首舊歌的音源淺律是非商用的，索取音頻我自動換可商用音源 CHiAKi 重渲了，稍等一下，好了發檔案~",
+              "fallback_done": "（舊歌淺律非商用，已自動換可商用音源 CHiAKi 重渲）",
               "vocal": "乾聲", "accompaniment": "伴奏", "mix": "混音",
               "no_acc": "這首沒帶伴奏，只有乾聲，先發乾聲給你。"},
     "ja": {"ask": "伴奏付きの曲だよ。どの音声ファイルがいい？そのまま返信してね：ボーカル / 伴奏 / ミックス（10分以内有効）",
-           "fallback": "デフォルト音源の浅律は非商用だから、音声ファイルは商用可の CHiAKi で歌い直してるよ。できたらファイルで送るね~",
+           "fallback": "この旧曲の音源・浅律は非商用だから、音声ファイルは商用可の CHiAKi で歌い直してるよ。できたらファイルで送るね~",
            "fallback_done": "（浅律は非商用なので商用可の CHiAKi で歌い直したよ）",
            "vocal": "ボーカル", "accompaniment": "伴奏", "mix": "ミックス",
            "no_acc": "伴奏なしの曲だからボーカルだけ送るね。"},
     "en": {"ask": "That song has accompaniment — which audio do you want? Just reply: vocal / instrumental / mix (valid 10 min)",
-           "fallback": "The default voicebank Asaritsu is non-commercial, so I am re-rendering the audio with the commercial-use CHiAKi. File coming when ready~",
+           "fallback": "This older song used the non-commercial Asaritsu, so I am re-rendering the audio with the commercial-use CHiAKi. File coming when ready~",
            "fallback_done": "(Asaritsu is non-commercial, re-rendered with commercial-use CHiAKi)",
            "vocal": "vocal", "accompaniment": "instrumental", "mix": "mix",
            "no_acc": "No accompaniment on that one, sending the vocal."},
@@ -388,7 +388,7 @@ def send_audio(ctx, form, lang):
             note = A["no_acc"] + "\n"
         form = "vocal"
     title = meta.get("title") or ""
-    # 浅律非商用: 人声/混音回退 CHiAKi 重渲(异步,好了发文件)+提示
+    # 旧存档浅律非商用: 人声/混音回退 CHiAKi 重渲(异步,好了发文件)+提示
     if form in ("vocal", "mix") and local_sing.needs_fallback(meta):
         cached = local_sing.fallback_audio_path(meta, form)
         text = f"🎵《{title}》{A[form]}音频，Vocal: CHiAKi (DiffSinger)。{A['fallback_done']}"
@@ -906,13 +906,13 @@ def send_archive(ctx, kind, lang, target_lang=None):
                 label = "MIDI"
     if not path or not os.path.exists(path):
         return {"ok": True, "text": f"《{meta.get('title')}》的{label}没找到，可能被清掉了。"}
-    # 工程回退(2026-12-23): 浅律非商用, 索取 .ustx 只改音源名为
+    # 工程回退(2026-12-23): 旧存档浅律非商用, 索取 .ustx 只改音源名为
     # CHiAKi(+休止 SP->R)直接发, 不重渲; MIDI 无音源不回退。
     fb_note = ""
     if kind == "ustx" and path.endswith(".ustx") and local_sing.needs_fallback(meta):
         try:
             path = local_sing.fallback_project(meta, path)
-            fb_note = "（默认浅律非商用，工程音源已改成可商用 CHiAKi）"
+            fb_note = "（旧歌浅律非商用，工程音源已改成可商用 CHiAKi）"
         except Exception:
             pass
     if fb_note:

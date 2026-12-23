@@ -30,7 +30,7 @@ engines/
   singing-prototype/        # SINGING_ENGINE_DIR（旧名 SING_ENGINE_DIR 兼容）
     ou/OpenUtau.Cli         # OpenUtau CLI
     ou/Singers/Chiaki/      # CHiAKi 音源（CLI 包内含）
-    singers/asaritsu/       # 浅律 Asaritsu（默认音源）
+    singers/qixuan/         # 绮萱 Qixuan（默认音源）
     singers/reika/          # 三色零歌（可选）
     singers/ayaka/          # 三色彩歌（可选）
   music-arrange/            # ARRANGE_ENGINE_DIR
@@ -60,13 +60,24 @@ data/
 
 ## 音源/音色库获取与授权
 
-- **浅律 Asaritsu V2.0（默认音源，DiffSinger 中/日/英/韩）**：
-  GitHub `KakaruHayate/Asaritsu4Diffsinger` releases 下
-  `AsaritsuV2.0.zip`，解到 `engines/singing-prototype/singers/asaritsu/`
-  （自带声码器，phonemizer 按歌词语言自动选 DiffSinger 中/日/英）。
-  授权 **CC BY-NC-SA 4.0**（署名-非商业-相同方式共享，脚本完成文案
-  自动标「音源：浅律 Asaritsu (DiffSinger)」）；禁模型蒸馏、政治/宗教
-  宣传。**非商用**——带收益投稿别用默认音源，切 CHiAKi。
+- **绮萱 Qixuan v2.7.0（默认音源，DiffSinger 中/日/英）**：
+  GitHub `yqzhishen/qixuan-diffsinger` releases 下
+  `Qixuan_v2.7.0_DiffSinger_OpenUtau.zip`，解到
+  `engines/singing-prototype/singers/qixuan/`。
+  授权：声库**可商用、利润不计额度**（投稿/发行/广告收益均可），
+  公开平台须在明显位置署名「绮萱」+「DiffSinger」并标注 AI 合成
+  （脚本完成文案自动标「音源：绮萱 (DiffSinger)，AI合成」）；
+  禁血腥暴力色情人身攻击、政治/宗教宣传、拿合成人声训练/蒸馏、
+  改模型权重。人物形象图单独授权、**不可商用**，别拿来当封面。
+  **声码器坑**：包内不带声码器，官方指定社区声码器
+  `pc_nsf_hifigan_44.1k_hop512_128bin_2025.02` 权重是
+  CC BY-NC-SA **非商用**，整条链商用不干净。干净链做法：把
+  CHiAKi 自带声码器 `chiaki_vocoder_2026.12.2`（Apache-2.0，
+  含权重）的 `dsvocoder/` 拷进绮萱目录，`dsconfig.yaml` 里
+  `vocoder:` 改成 `chiaki_vocoder_2026.12.2`（参数同为
+  44.1k/hop512/128bin，已实测中/日/英可渲）。这种改版只本地用、
+  不要再分发。原默认浅律 Asaritsu 非商用已移除，点名浅律自动
+  用绮萱；旧存档浅律歌索取音频/工程仍自动回退 CHiAKi。
   默认音源未装时脚本自动退 CHiAKi，不装成功也不整首失败。
 - **CHiAKi（可选音源，DiffSinger）**：OpenUtau-Chiaki CLI 包内含。
   GitHub `chiakich/OpenUtau-chiaki` releases 下
@@ -85,7 +96,7 @@ data/
   授权：**免费非商用**；作品公开时尽量在易确认处标音源名（脚本
   自动标）；音源文件不可无联系再分发/贩售；商业活动相关用途须
   事前联系作者；禁止改音源做新角色、政治/宗教/诽谤用途。
-  三色家只有中文 phonemizer，日英歌词请用浅律或 CHiAKi。
+  三色家只有中文 phonemizer，日英歌词请用绮萱或 CHiAKi。
 - **Fluid R3 GM SoundFont（编曲音色库）**：Debian/Ubuntu
   `apt install fluidsynth fluid-soundfont-gm` 后把
   `/usr/share/sounds/sf2/FluidR3_GM.sf2` 复制到引擎
@@ -108,7 +119,7 @@ data/
 
 ### /唱歌
 
-- 本地档**对所有人开放**，默认浅律 Asaritsu **纯干声**（不用伴奏）；
+- 本地档**对所有人开放**，默认绮萱 Qixuan **纯干声**（不用伴奏）；
   可切 CHiAKi/三色零歌/三色彩歌（`/唱歌 CHiAKi 主题` 等）；6 套旋律风格（中国风小调/欢快儿歌/
   抒情慢歌/摇滚快歌/古风/流行副歌）按主题情绪自动选或指定，
   同风格内弧线/节奏/拖腔由种子组合，不套同一条旋律。

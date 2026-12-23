@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """本地唱歌渲染 (2026-12-22 项目口径对所有人开放; 同日旋律多样化改造)。
 
-OpenUtau CLI + 本地音源: 默认浅律 Asaritsu(DiffSinger 中/日/英/韩,
-CC BY-NC-SA 非商用须署名; 未装时自动退 CHiAKi), 可切换 CHiAKi
+OpenUtau CLI + 本地音源: 默认绮萱 Qixuan(DiffSinger 中/日/英,
+声库可商用不限额度, 须署名「绮萱」+「DiffSinger」并标注AI合成;
+官方社区声码器非商用, 改用 CHiAKi Apache-2.0 声码器走干净链;
+未装时自动退 CHiAKi; 原默认浅律非商用已移除), 可切换 CHiAKi
 (DiffSinger 免费可商用须标 Vocal: CHiAKi (DiffSinger))/三色零歌/
 三色彩歌(UTAU 中文,
 免费非商用, 标音源名)。引擎与音源在 engines/singing-prototype/
@@ -41,11 +43,12 @@ ARCHIVE_DIR = os.environ.get("SING_ARCHIVE_DIR") or os.path.join(
 BPM = 132  # AI notes 未带 bpm 时的兜底
 
 VOICES = {
-    "asaritsu": {
-        "name": "浅律 Asaritsu", "commercial": False, "credit": "音源：浅律 Asaritsu (DiffSinger)",
-        "singer": os.path.join(ENGINE_DIR, "singers", "asaritsu"),
+    "qixuan": {
+        "name": "绮萱 Qixuan", "commercial": True,
+        "credit": "音源：绮萱 (DiffSinger)，AI合成",
+        "singer": os.path.join(ENGINE_DIR, "singers", "qixuan"),
         "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
-        "phonemizers": {  # 浅律中/日/英/韩原生, 按歌词语言选
+        "phonemizers": {  # 绮萱中/日/英原生, 按歌词语言选
             "zh": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
             "ja": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer",
             "en": "OpenUtau.Core.DiffSinger.DiffSingerEnglishPhonemizer",
@@ -53,8 +56,8 @@ VOICES = {
         "extra": ["--load-pitch", "untuned", "--steps", "20",
                   "--steps-variance", "40", "--steps-pitch", "10",
                   "--seed", "1"],
-        "aliases": r"浅律|淺律|asaritsu",
-        "rest_lyric": "SP",  # 浅律不认 R 休止, 引擎乐谱里换 SP
+        "aliases": r"绮萱|綺萱|qixuan",
+        "rest_lyric": "SP",  # DiffSinger 全局休止 SP, 引擎乐谱里换 SP
     },
     "chiaki": {
         "name": "CHiAKi", "commercial": True, "credit": "Vocal: CHiAKi (DiffSinger)",
@@ -85,12 +88,17 @@ VOICES = {
         "aliases": r"三色彩歌|彩歌|ayaka|あやか",
     },
 }
-DEFAULT_VOICE = "asaritsu"  # 2026-12-23 选定浅律为默认; CHiAKi/三色家可切换
+DEFAULT_VOICE = "qixuan"  # 2026-12-23 选定绮萱为默认; CHiAKi/三色家可切换
 
 
 def parse_voice(arg):
     """从参数里摘音源名, 返回 (voice_key, 剩余参数)。"""
     arg = arg or ""
+    # 浅律已移除(非商用): 点名浅律直接用默认绮萱, 不报错
+    m_old = re.search(r"(?:用|换)?\s*(?:浅律|淺律|asaritsu)\s*(?:音源|唱|版)?", arg, re.I)
+    if m_old:
+        rest = (arg[:m_old.start()] + " " + arg[m_old.end():]).strip(" ，,、")
+        return DEFAULT_VOICE, re.sub(r"\s+", " ", rest)
     for key, v in VOICES.items():
         m = re.search(r"(?:用|换)?\s*(?:" + v["aliases"] + r")\s*(?:音源|唱|版)?",
                       arg, re.I)
@@ -301,7 +309,7 @@ def split_lyrics(lyrics):
         tokens = [t for t in tokens if t.strip() and
                   not re.fullmatch(r"[\s\-—~·…]+", t)]
         # 日语拗音/长音并入前一音符(きょ/にゃ/ー 不能单独成音);
-        # 促音っ/ッ浅律日语 phonemizer 不认(ja/cl, 并入前后音节
+        # 促音っ/ッ日语 phonemizer 不认(ja/cl, 并入前后音节
         # 也报 Unrecognized), 转休止保节奏。
         merged = []
         for t in tokens:
@@ -675,7 +683,7 @@ def _run(cmd, timeout=900):
 
 
 def _engine_notes(notes, voice):
-    """给引擎的乐谱音符: 个别音源休止符号不同(浅律 SP, 其余 R)。"""
+    """给引擎的乐谱音符: 个别音源休止符号不同(绮萱 SP, 其余 R)。"""
     rest = (voice or {}).get("rest_lyric")
     if not rest:
         return notes
@@ -768,6 +776,8 @@ def render(job, notes=None):
     """渲染一首并存档, 返回 (mp3_path, meta)。job 含 id/title/lyrics/voice,
     可选 style(风格 key)/bpm/accompaniment(默认 False 纯干声)。"""
     voice_key = job.get("voice") or DEFAULT_VOICE
+    if voice_key not in VOICES:  # 旧队列点名已移除音源(浅律) -> 默认绮萱
+        voice_key = DEFAULT_VOICE
     voice = VOICES[voice_key]
     if not os.path.isdir(voice["singer"]) and voice_key == DEFAULT_VOICE \
             and os.path.isdir(VOICES["chiaki"]["singer"]):
@@ -793,7 +803,7 @@ def render(job, notes=None):
     os.chmod(adir, 0o700)
     # 按语言选 phonemizer: 歌词有假名=日文, 纯英文为主=英文,
     # 否则用 job lang(Discord 日文频道现编日语歌词走 ja), 默认中文。
-    # 三色家只有中文 phonemizer, 日英歌词用默认浅律或 CHiAKi(均多语言)。
+    # 三色家只有中文 phonemizer, 日英歌词用默认绮萱或 CHiAKi(均多语言)。
     lyric_text = "".join(n[0] for n in notes)
     if re.search(r"[\u3040-\u30ff]", lyric_text):
         lang = "ja"
@@ -1045,14 +1055,14 @@ def render_reuse(job, src_meta):
 
 
 # ---------------- 非商用回退 (2026-12-23 主人定) ----------------
-# 默认浅律 CC BY-NC-SA 非商用: 唱歌默认发语音条照用浅律; 有人索取
+# 旧存档浅律 CC BY-NC-SA 非商用已移除; 旧歌有人索取
 # 音频文件/工程文件时自动回退可商用 CHiAKi。工程只改音源名(+休止
 # SP->R, 不然 CHiAKi 唱不出)不重渲; 音频才用 CHiAKi 重渲人声,
 # 伴奏轨本身无音源问题直接复用。回退产物缓存进存档目录。
 FALLBACK_VOICE = "chiaki"
 
 def needs_fallback(meta):
-    """只有默认浅律走自动回退; 显式选的三色家是用户点名要的音源,
+    """只有旧存档浅律走自动回退; 显式选的三色家是用户点名要的音源,
     索取文件时保留原音源并在文案标 credit, 不擅自换掉。"""
     return (meta or {}).get("voice") == "asaritsu"
 
