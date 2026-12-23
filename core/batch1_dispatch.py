@@ -848,7 +848,7 @@ def _mihoyo_menu_text(text):
         ("📂 米哈游\n",
          "📂 米哈游（原神/星铁/绝区零/崩坏三）\n"
          "攻略/材料/抽卡/兑换码/自动兑换/签到便签四款都能用"
-         "（如 /抽卡 绝区零、/攻略 崩三 芽衣）；面板/深渊仍是原神/星铁的。\n"),
+         "（如 /抽卡 绝区零、/攻略 黄泉，攻略/材料不带游戏名跨四款对）；面板/深渊仍是原神/星铁的。\n"),
         ("📂 米哈遊\n",
          "📂 米哈遊（原神/星鐵/絕區零/崩壞三）\n"
          "攻略/材料/抽卡/兌換碼/自動兌換/簽到便簽四款都能用；面板/深淵仍是原神/星鐵的。\n"),
@@ -1137,22 +1137,26 @@ def native_cmd(cmd, ctx, arg):
                         "text": ("誰の素材を調べますか？例：/素材 フリーナ" if ja
                                  else "想查谁的材料？比如 /材料 芙宁娜")}
             return {"ok": True, "prompt_cmd": "攻略",
-                    "text": ("誰の攻略を調べますか？例：/攻略 フリーナ、"
-                             "スターレイルは /攻略 スターレイル 黄泉" if ja
-                             else "想查谁的攻略？比如 /攻略 芙宁娜，星铁加前缀 /攻略 星铁 黄泉，"
-                                  "绝区零 /攻略 绝区零 艾莲，崩三 /攻略 崩三 芽衣")}
+                    "text": ("誰の攻略を調べますか？例：/攻略 フリーナ、/攻略 黄泉"
+                             "（ゲーム名なしで4作から探します）" if ja
+                             else "想查谁的攻略？比如 /攻略 芙宁娜、/攻略 黄泉，"
+                                  "不带游戏名我跨四款帮你对，撞名会问你哪款")}
         if cmd == "攻略" and (len(arg) > 14 or re.search(
                 r"怎么|如何|配队|圣遗物|武器|天赋|命座|抽不抽|值得|毕业|伤害|循环|配装|队伍|带什么"
                 r"|どう|おすすめ|聖遺物|武器|天賦|凸|引くべき|編成|パーティ|育成", arg)):
             return {"ok": True, "needs_ai": True,
                     "ai_text": f"【攻略】{ctx.get('name','群友')} 问：{arg}\n按米哈游四款（原神/星铁/绝区零/崩坏三）攻略口径认真答，优先本地插件数据与哔哩哔哩游戏Wiki，查不到如实说。"
                                + ("\n回复用日文，角色/材料等专名用日服日文名。" if ja else "")}
-        game, who = "genshin", arg
-        _gm = re.match(r"^(星铁|崩铁|绝区零|絕區零|崩坏三|崩壞三|崩三|"
-                       r"zzz|bh3|zenless|honkai3)\s+", arg, re.I)
+        # 不带游戏名跨四款匹配(any): 唯一命中直出、撞名追问;
+        # 带游戏名(含粘连无空格)按原写法只查该款。
+        game, who = "any", arg
+        _gm = re.match(r"^(原神|星铁|崩铁|绝区零|絕區零|崩坏三|崩壞三|崩三|"
+                       r"genshin|starrail|zzz|bh3|zenless|honkai3)\s*"
+                       r"(?=\S)", arg, re.I)
         if _gm:
             _gname = _gm.group(1).lower()
-            game = ("starrail" if _gname in ("星铁", "崩铁") else
+            game = ("genshin" if _gname in ("原神", "genshin") else
+                    "starrail" if _gname in ("星铁", "崩铁", "starrail") else
                     "zzz" if _gname in ("绝区零", "絕區零", "zzz", "zenless")
                     else "bh3")
             who = arg[_gm.end():]

@@ -7,7 +7,8 @@ without touching the network. Bilibili game Wiki (BWIKI) is only the
 upstream source for periodic sync and for supplementing a local miss.
 
 Usage:
-  guide.py genshin|starrail|zzz|bh3 <角色名> [--materials]
+  guide.py genshin|starrail|zzz|bh3|any <角色名> [--materials]
+  （any=不带游戏名跨四款匹配，唯一命中直出、撞名追问）
   guide.py sync [genshin|starrail|zzz|bh3|all]
   （游戏名也认中文：原神/星铁/绝区零/崩坏三）
 Output: one line JSON {ok, text} or {ok:false, error}.
@@ -443,6 +444,64 @@ def fetch(game, name, materials_only=False):
             "source": "local-plugin-data"}
 
 
+GAME_LABELS = {"genshin": "原神", "starrail": "星铁",
+               "zzz": "绝区零", "bh3": "崩坏三"}
+
+
+def _cross_candidates(name):
+    """跨四款本地匹配: 先正名/别名精确命中, 没有再子串命中。
+    返回 [(game, canonical), ...] 去重保序。"""
+    exact, fuzzy = [], []
+    for game in SITES:
+        chars = load_dataset(game)["characters"]
+        aliases = load_aliases(game)
+        hits = []
+        if name in chars:
+            hits.append(name)
+        if name in aliases and aliases[name] in chars:
+            hits.append(aliases[name])
+        for canonical, record in chars.items():
+            if name in (record.get("aliases") or []):
+                hits.append(canonical)
+        for canonical in dict.fromkeys(hits):
+            exact.append((game, canonical))
+        if not hits and len(name) >= 2:
+            for canonical, record in chars.items():
+                if name in canonical or any(
+                        name in a for a in record.get("aliases") or []):
+                    fuzzy.append((game, canonical))
+    return exact or fuzzy
+
+
+def fetch_any(name, materials_only=False):
+    """不带游戏名: 四款本地数据集+别名表唯一命中直接出;
+    多款同名/别名撞车追问选哪款; 本地全 miss 按缺失补齐
+    逐款查 Wiki, 唯一命中出、多命中追问、全无如实说查过。"""
+    candidates = _cross_candidates(name)
+    if not candidates:
+        for game in SITES:
+            record, _error = fetch_remote(game, name)
+            if record:
+                candidates.append((game, record["name"]))
+    if len(candidates) == 1:
+        game, canonical = candidates[0]
+        result = fetch(game, canonical, materials_only)
+        result["game"] = game
+        return result
+    cmd = "材料" if materials_only else "攻略"
+    if candidates:
+        lines = [f"「{name}」几款游戏都有，你要查哪款？"]
+        for game, canonical in candidates:
+            lines.append(f"· {GAME_LABELS[game]}「{canonical}」"
+                         f"发 /{cmd} {GAME_LABELS[game]} {canonical}")
+        return {"ok": True, "ambiguous": True,
+                "candidates": [{"game": g, "name": c}
+                               for g, c in candidates],
+                "text": "\n".join(lines)}
+    return {"ok": False,
+            "error": f"本地四款和 Wiki 都查过了，没找到「{name}」"}
+
+
 def derived_aliases(game):
     """别名从本地数据集记录的 aliases 字段派生（Wiki 全名/昵称/简称）。
 
@@ -681,12 +740,16 @@ if __name__ == "__main__":
                          ensure_ascii=False))
         sys.exit(0)
     game = GAME_ALIASES.get(args[0], args[0]) if args else ""
-    if len(args) < 2 or game not in SITES:
+    if len(args) < 2 or (game not in SITES and game != "any"):
         print(json.dumps(
             {"ok": False,
-             "error": ("usage: guide.py genshin|starrail|zzz|bh3 <角色名> "
-                       "[--materials] | guide.py sync [all]")},
+             "error": ("usage: guide.py genshin|starrail|zzz|bh3|any "
+                       "<角色名> [--materials] | guide.py sync [all]")},
             ensure_ascii=False))
         sys.exit(0)
-    print(json.dumps(fetch(game, args[1], "--materials" in args),
-                     ensure_ascii=False))
+    if game == "any":
+        print(json.dumps(fetch_any(args[1], "--materials" in args),
+                         ensure_ascii=False))
+    else:
+        print(json.dumps(fetch(game, args[1], "--materials" in args),
+                         ensure_ascii=False))
