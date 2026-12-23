@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """米哈游自动兑换 + 邮箱 cookie 登记（默认关、自愿登记）。
-原神/星铁正式巡查兑换；绝区零/崩坏三预留兼顾：登记时一并查角色
-存登记表，但目前没做这两款的兑换码巡查，只有巡查（或以后手动码
-路径）把码喂给 `redeem --game zzz|bh3` 时才生效，不会自己乱兑。
+原神/星铁/绝区零/崩坏三四款正式巡查兑换（绝区零/崩坏三
+2026-12-24 由预留转正式，codes_watch 同规格巡查+路由推送后自动兑）；
+登记时一并查角色存登记表。签到/便签仍只有原神/星铁。
 
 口径（2026-12-22 锐锐定）：
 - cookie 登记三路：邮箱最推荐（群友发到主人邮箱，本地脚本读信登记、
@@ -67,18 +67,20 @@ GAMES = {
                 "api": "https://hk4e-api.mihoyo.com/common/apicdkey/api/webExchangeCdkey"},
     "starrail": {"name": "星铁", "biz": "hkrpg_cn", "act_id": "e202304121516551", "signgame": "hkrpg",
                  "api": "https://api-takumi.mihoyo.com/common/apicdkey/api/webExchangeCdkey"},
-    # 预留兼顾(2026-12-24 锐锐定): 登记一并查角色, 兑换接口同米哈游
-    # webExchangeCdkey 一套; 没做巡查源, codes_watch 巡查到码调
-    # redeem --game zzz|bh3 才生效。签到/便签不预留, act_id 留空防误签。
+    # 绝区零/崩坏三(2026-12-24 预留转正式): 登记一并查角色, 兑换接口
+    # 同米哈游 webExchangeCdkey 一套, codes_watch 已同规格巡查。
+    # 签到/便签仍只有原神/星铁, act_id 留空防误签。
     "zzz": {"name": "绝区零", "biz": "nap_cn", "act_id": "", "signgame": "nap",
             "api": "https://api-takumi.mihoyo.com/common/apicdkey/api/webExchangeCdkey",
-            "reserved": True},
+            },
     "bh3": {"name": "崩坏三", "biz": "bh3_cn", "act_id": "", "signgame": "bh3",
             "api": "https://api-takumi.mihoyo.com/common/apicdkey/api/webExchangeCdkey",
-            "reserved": True},
+            },
 }
-CORE_GAMES = tuple(g for g, v in GAMES.items() if not v.get("reserved"))
-RESERVED_GAMES = tuple(g for g, v in GAMES.items() if v.get("reserved"))
+# 签到/便签只有原神/星铁; 绝区零/崩坏三正式自动兑换但不签到没便签
+CORE_GAMES = ("genshin", "starrail")
+# 正式化前登记的人可能没存绝区零/崩坏三条目, 兑这两款前先补登记
+BACKFILL_GAMES = ("zzz", "bh3")
 LUNA_SALT = "DlOUwIupfU6YespEUWDJmXtutuXV6owG"
 PENDING = os.path.join(DATA, "mys_signin_pending.json")
 GEETEST_STATE = os.path.join(DATA, "mys_geetest_link.json")
@@ -267,9 +269,9 @@ def _identity_key(e):
 
 
 def backfill_reserved(game):
-    """预留款巡查码到时: 已有登记者用存着的 cookie 一并补绝区零/崩坏三
+    """绝区零/崩坏三正式化前登记的人: 用存着的 cookie 一并补这两款
     登记(查到角色才补), 不用重新登记。返回补了几条。"""
-    if game not in RESERVED_GAMES:
+    if game not in BACKFILL_GAMES:
         return 0
     reg = load_registry()
     have = {_identity_key(e) for e in reg if e.get("game") == game}
@@ -298,7 +300,7 @@ def backfill_reserved(game):
         added += 1
     if added:
         save_private(REGISTRY, reg)
-        print(f"[mys-redeem] {GAMES[game]['name']}预留补登记 {added} 条",
+        print(f"[mys-redeem] {GAMES[game]['name']}补登记 {added} 条",
               file=sys.stderr)
     return added
 
@@ -407,8 +409,8 @@ def _body_text(msg):
 
 def parse_registration(subject, body):
     """约定格式（宽松解析）：主题「自动兑换登记」，正文写绑定码+cookie，
-    一套 cookie 有角色的米哈游游戏都登记（原神/星铁正式，绝区零/崩坏三
-    预留兼顾，没角色的跳过）。主题/正文明确只写某几款时只登记那几款
+    一套 cookie 有角色的米哈游游戏都登记（原神/星铁/绝区零/崩坏三
+    四款正式，没角色的跳过）。主题/正文明确只写某几款时只登记那几款
     （旧主题「自动兑换登记 原神」兼容）。返回 dict 或 None。"""
     def explicit_games(text):
         found = []
@@ -482,7 +484,7 @@ def register_entry(parsed, sender, source="email"):
                  "cookie": cred, "enabled": True, "source": source,
                  "source_group_name": parsed.get("source_group_name", ""),
                  "email_hash": email_hash, "email": sender,
-                 # 预留款只预留自动兑换, 不顺带开签到(没 act_id)
+                 # 绝区零/崩坏三不顺带开签到(没 act_id, 签到只有原铁)
                  "signin_enabled": bool(parsed.get("signin"))
                  and game in CORE_GAMES,
                  "identities": [],
@@ -501,13 +503,10 @@ def register_entry(parsed, sender, source="email"):
         reg.append(entry)
     save_private(REGISTRY, reg)
     done = "、".join(
-        f"{GAMES[g]['name']}{'（预留）' if g in RESERVED_GAMES else ''}"
-        f"（UID {mask(r['uid'])}）" for g, r in found)
+        f"{GAMES[g]['name']}（UID {mask(r['uid'])}）" for g, r in found)
     note = f"自动兑换登记成功：{done}，新码出来自动帮你兑"
-    if any(g in RESERVED_GAMES for g, _ in found):
-        note += "；绝区零/崩坏三是预留兼顾，巡查到码才自动兑"
-    # 没点名登记的预留款没角色不报(大多数人没玩, 报了像登记失败);
-    # 正式款没角色照旧报, 明确点名了的预留款没角色也报
+    # 没点名登记的绝区零/崩坏三没角色不报(大多数人没玩, 报了像登记
+    # 失败); 原神/星铁没角色照旧报, 明确点名了的也报
     report_missed = [g for g in missed if g in CORE_GAMES
                      or g in (parsed.get("explicit_games") or [])]
     if report_missed:
@@ -672,12 +671,11 @@ def _mine(reg, platform, uid, raw_hash):
 def cmd_status(platform, uid, raw_hash, brief=False):
     cfg = config()
     mine = _mine(load_registry(), platform, uid, raw_hash)
-    lines = [f"米哈游自动兑换（原神/星铁，绝区零/崩坏三预留）："
+    lines = [f"米哈游自动兑换（原神/星铁/绝区零/崩坏三）："
              f"总开关{'开' if cfg.get('enabled') else '关'}"]
     if mine:
         for e in mine:
-            lines.append(f"· {GAMES[e['game']]['name']}"
-                         f"{'（预留，巡查到码才兑）' if e['game'] in RESERVED_GAMES else ''} UID "
+            lines.append(f"· {GAMES[e['game']]['name']} UID "
                          f"{mask(e.get('player_id'))}"
                          f"{'（主人主cookie）' if e.get('master') else ''}"
                          f"{' 已开启' if e.get('enabled', True) else ' 已暂停'}")
@@ -695,8 +693,8 @@ def register_help(cfg=None):
     return (f"登记办法（邮箱最推荐）：先发 /自动兑换 绑定码 生成绑定码，"
             f"再把 cookie 发邮件到 {mail}，主题写「{kw}」，"
             "正文写绑定码和 cookie 就行，一套 cookie 有角色的都登记："
-            "原神/星铁正式兑换，绝区零/崩坏三预留兼顾（巡查到码才自动兑，"
-            "没角色的跳过）；处理后原信删除、回信通知。"
+            "原神/星铁/绝区零/崩坏三四款正式兑换，没角色的跳过）；"
+            "处理后原信删除、回信通知。"
             "私信带绑定码发也可以，但私聊内容平台可见。\n"
             "⚠️ cookie 等于账号钥匙：自愿登记、只存本地只做兑换、"
             "随时 /自动兑换 注销 删除。群里千万别发 cookie，发了作废。")
@@ -764,7 +762,7 @@ def cmd_enable_owner():
                     "source_group": "qq:c2c", "identities": [],
                     "updated_at": int(time.time())})
         print(f"{GAMES[game]['name']}：主人登记 {mask(r['uid'])} "
-              f"{'预留（巡查到码才兑）' if game in RESERVED_GAMES else '已开启'}")
+              "已开启")
     save_private(REGISTRY, reg)
 
 
@@ -1200,7 +1198,7 @@ def cmd_signin_toggle(platform, uid, raw_hash, on, game=None):
         mine = [e for e in mine if e.get("game") == game]
     if not mine:
         print("你名下还没有原神/星铁登记，先邮箱登记 cookie 再开签到"
-              "（绝区零/崩坏三只预留自动兑换，不签到）。")
+              "（绝区零/崩坏三不签到，签到只有原神/星铁）。")
         return
     for e in mine:
         e["signin_enabled"] = on
@@ -1217,7 +1215,7 @@ def cmd_note(platform, uid, raw_hash, game=None):
         mine = [e for e in mine if e.get("game") == game]
     if not mine:
         print("你名下还没有原神/星铁登记，先邮箱登记 cookie"
-              "（绝区零/崩坏三只预留自动兑换，没便签）。")
+              "（绝区零/崩坏三没便签，便签只有原神/星铁）。")
         return
     import mys_master
     for e in mine:
@@ -1271,8 +1269,7 @@ def cmd_bindcode_gen(platform, uid, raw_hash, nickname, source_group):
     print(f"绑定码 {code}（{nickname or '你'}专用、勿转发、30分钟过期作废）\n"
           f"把 cookie 发邮件到 {mail}，主题「{kw}」，"
           f"正文写绑定码 {code} 和 cookie 就行，一套 cookie 有角色的都登记"
-          "（原神/星铁正式，绝区零/崩坏三预留兼顾、巡查到码才兑，"
-          "没角色的跳过）；"
+          "（原神/星铁/绝区零/崩坏三四款正式，没角色的跳过）；"
           "过期/已用会拒绝。也可以私信带这个码发 cookie"
           "（私聊平台可见，邮箱最推荐）。群里千万别发 cookie，发了作废。")
 
@@ -1335,7 +1332,7 @@ def cmd_selftest():
     assert p and p["games"] == ["genshin"] and p["bind_code"] == "ABC123"
     p = parse_registration("自动兑换登记",
                            "绑定码 ABC123\ncookie_token=tok; ltuid=1")
-    # 不带游戏名: 正式+预留全兼顾, 有角色才登记
+    # 不带游戏名: 四款全兼顾, 有角色才登记
     assert p and p["games"] == ["genshin", "starrail", "zzz", "bh3"], p
     assert p["explicit_games"] == []
     for subj, want in (("自动兑换登记 绝区零", ["zzz"]),
@@ -1361,11 +1358,11 @@ def cmd_selftest():
             p = {**p, "bind_code": "", "signin": True}
             ok, note = register_entry(p, "a@example.com")
             assert ok and "原神" in note and "星铁" in note, note
-            assert "绝区零（预留）" in note and "崩坏三（预留）" in note, note
-            assert "巡查到码才自动兑" in note, note
+            assert "绝区零" in note and "崩坏三" in note, note
+            assert "预留" not in note, note
             assert [e["game"] for e in load_registry()] == \
                 ["genshin", "starrail", "zzz", "bh3"]
-            # 预留款不顺带开签到
+            # 绝区零/崩坏三不顺带开签到
             assert [e["signin_enabled"] for e in load_registry()] == \
                 [True, True, False, False]
             fetch_roles = lambda cred, game: (
@@ -1374,9 +1371,9 @@ def cmd_selftest():
                 if game == "genshin" else (-100, []))
             ok, note = register_entry(p, "b@example.com")
             assert ok and "星铁没查到角色" in note, note
-            # 没点名的预留款没角色不报, 免得像登记失败
+            # 没点名的绝区零/崩坏三没角色不报, 免得像登记失败
             assert "绝区零没查到" not in note and "崩坏三没查到" not in note, note
-            # 已有登记者巡查码到时自动补预留款, 不用重登记
+            # 正式化前登记的人兑绝区零前自动补登记, 不用重登记
             fetch_roles = lambda cred, game: (0, [{
                 "uid": "100000003", "nickname": "测试",
                 "region": "cn_gf01"}])
@@ -1388,10 +1385,10 @@ def cmd_selftest():
                 "identities": [], "source_group": "qq:1"}])
             assert backfill_reserved("zzz") == 1
             assert backfill_reserved("zzz") == 0  # 已补不重复
-            assert backfill_reserved("genshin") == 0  # 正式款不走补登记
+            assert backfill_reserved("genshin") == 0  # 原铁不走补登记
             assert [e["game"] for e in load_registry()] == ["genshin", "zzz"]
             fetch_roles = lambda cred, game: (-100, [])
-            # 明确点名预留款却没角色要报
+            # 明确点名绝区零却没角色要报
             q = parse_registration("自动兑换登记 绝区零",
                                    "cookie_token=tok; ltuid=1")
             ok, note = register_entry(q, "c@example.com")
@@ -1400,7 +1397,9 @@ def cmd_selftest():
                 {"register_email": "x@example.com"})
             assert "主题写「自动兑换登记」" in register_help(
                 {"register_email": "x@example.com"})
-            assert "绝区零/崩坏三预留兼顾" in register_help(
+            assert "四款正式兑换" in register_help(
+                {"register_email": "x@example.com"})
+            assert "预留" not in register_help(
                 {"register_email": "x@example.com"})
     finally:
         REGISTRY, BIND_CODES, fetch_roles = _reg, _bind, _fetch

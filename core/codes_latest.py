@@ -28,7 +28,7 @@ def _load(name, default):
 routing = _load("codes_routing.json", {"groups": []})
 state = _load("codes_state.json", {"pushed": {}})
 NAMES = {"genshin": "原神", "starrail": "崩坏：星穹铁道",
-         "wujin": "无尽冬日", "hanshuang": "寒霜启示录"}
+         "wujin": "无尽冬日", "hanshuang": "寒霜启示录", "zzz": "绝区零", "bh3": "崩坏三"}
 target = sys.argv[1] if len(sys.argv) > 1 else "all"
 only = sys.argv[2] if len(sys.argv) > 2 else None
 games = None
@@ -41,7 +41,7 @@ if target != "all":
     if games is None:
         games = ["genshin", "starrail"]  # 新群默认套, 不主动推只影响推送侧
 else:
-    games = ["genshin", "starrail", "wujin", "hanshuang"]
+    games = ["genshin", "starrail", "zzz", "bh3", "wujin", "hanshuang"]
 if only:
     if only not in NAMES:
         print(json.dumps({"__bad_game__": only}, ensure_ascii=False)); sys.exit(0)

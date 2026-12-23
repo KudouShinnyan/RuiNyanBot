@@ -869,11 +869,12 @@ def native_cmd(cmd, ctx, arg):
     返回 dict 或 None(非原生)。不能本地完成的明说/明确转AI一次, 不装懂。"""
     if cmd == "兑换码":
         game_map = {"原神": "genshin", "星铁": "starrail", "崩铁": "starrail",
+                    "绝区零": "zzz", "崩坏三": "bh3", "崩三": "bh3",
                     "无尽": "wujin", "无尽冬日": "wujin", "寒霜": "hanshuang",
                     "寒霜启示录": "hanshuang", "ホワサバ": "hanshuang",
                     "ホワイトアウト": "hanshuang"}
         if arg and arg not in game_map:
-            return {"ok": True, "text": "兑换码可以带游戏名：/兑换码 原神、/兑换码 星铁、/兑换码 无尽、/兑换码 寒霜，不带就按这个群的游戏回。"}
+            return {"ok": True, "text": "兑换码可以带游戏名：/兑换码 原神、/兑换码 星铁、/兑换码 绝区零、/兑换码 崩坏三、/兑换码 无尽、/兑换码 寒霜，不带就按这个群的游戏回。"}
         if arg:
             target, only = "all", game_map[arg]
         elif ctx.get("platform") == "qq" and ctx.get("group_kind") != "c2c":
@@ -1526,7 +1527,7 @@ REDEEM_EXIT_WORDS = ("完成", "好了", "取消", "结束", "不用了", "没�
 
 
 def _mys_redeem_cmd(ctx, arg, brief=False):
-    """米哈游自动兑换(2026-12-22, 绝区零/崩坏三2026-12-24预留兼顾):
+    """米哈游自动兑换(2026-12-22, 绝区零/崩坏三2026-12-24预留转正式):
     cookie 登记邮箱最推荐/私信带绑定码
     也可以, 群里只做说明/状态/绑定/注销, 绝不在群里收 cookie。
     返回 dict 或 None(不归我管)。"""
@@ -1582,7 +1583,7 @@ def _mys_redeem_cmd(ctx, arg, brief=False):
         return {"ok": True, "text": "米哈游自动兑换不在群里收 cookie，"
                 "群里发了作废。发 /自动兑换 原神 看登记办法：邮箱最推荐，"
                 "私信带绑定码也可以（私聊平台可见）。"
-                "绝区零/崩坏三预留兼顾，登记时一并存、巡查到码才自动兑。"}
+                "绝区零/崩坏三已正式巡查，登记时一并存、新码自动兑。"}
     return None
 
 
@@ -1635,7 +1636,7 @@ def _redeem_all_games(ctx):
                      and gk in (g.get("name"), f"wechat:{g.get('name')}"))
             if match:
                 return [x for x in (g.get("games") or [])
-                        if x in ("genshin", "starrail",
+                        if x in ("genshin", "starrail", "zzz", "bh3",
                                  "hanshuang", "wujin")]
     except Exception:
         pass
@@ -1653,7 +1654,7 @@ def _redeem_is_mixed(ctx, games):
     单系群(只有原神星铁/只有寒霜无尽)直接说明、省子命令。"""
     if ctx.get("group_kind") == "c2c":
         return True
-    acg = any(g in ("genshin", "starrail") for g in games)
+    acg = any(g in ("genshin", "starrail", "zzz", "bh3") for g in games)
     wos = any(g in ("hanshuang", "wujin") for g in games)
     return acg and wos
 
@@ -1673,16 +1674,16 @@ def _redeem_overview(ctx, lang, games):
         subs.append("/自动兑换 原神  原神登记说明/状态")
     if "starrail" in games:
         subs.append("/自动兑换 星铁  星铁登记说明/状态")
-    if any(g in ("genshin", "starrail") for g in games):
-        subs.append("/自动兑换 绝区零  预留兼顾（登记一并存，巡查到码才兑）")
-        subs.append("/自动兑换 崩坏三  预留兼顾（登记一并存，巡查到码才兑）")
+    if any(g in ("genshin", "starrail", "zzz", "bh3") for g in games):
+        subs.append("/自动兑换 绝区零  绝区零登记说明/状态")
+        subs.append("/自动兑换 崩坏三  崩坏三登记说明/状态")
         subs.append("/自动兑换 绑定码  生成绑定码（米哈游邮箱登记用）")
     if "hanshuang" in games:
         subs.append("/自动兑换 寒霜 玩家ID 区号  登记寒霜")
     if "wujin" in games:
         subs.append("/自动兑换 无尽 角色ID 王国  登记无尽")
     if any(g in ("genshin", "starrail") for g in games):
-        subs.append("/自动兑换 注销  注销米哈游登记（含预留款）")
+        subs.append("/自动兑换 注销  注销米哈游登记（四款一起）")
     parts.append("子命令：\n" + "\n".join(subs))
     return "\n\n".join(parts)
 

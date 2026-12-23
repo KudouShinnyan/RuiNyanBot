@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""四款游戏兑换码推送流水线（自研，只读公开接口，不用账号凭证）。
+"""六款游戏兑换码推送流水线（自研，只读公开接口，不用账号凭证）。
 
-原神/星铁: 米游社官方账号帖 + 游戏内公告 API（主力，10 分钟一轮）
+原神/星铁/绝区零/崩坏三: 米游社官方账号帖 + 游戏内公告 API（主力，10 分钟一轮）
       + 米游社搜索信号（30 分钟）+ B站 Wiki 补漏（12 小时）。
 无尽冬日: TapTap 官方论坛帖（10 分钟，只跟进新帖）。
 寒霜启示录: WoSTools/WhiteoutRedeem/WosTime 实测有效先推（10 分钟）+ buffbuff/GamesRadar 互校。
@@ -84,6 +84,25 @@ GAMES = {
                  "redeem": "游戏内：手机菜单→…→兑换码",
                  "gift": "https://hsr.hoyoverse.com/gift",
                  "wiki": "https://wiki.biligame.com/sr/%E5%85%91%E6%8D%A2%E7%A0%81"},
+    # 绝区零/崩坏三 2026-12-24 由预留转正式巡查, 与原神/星铁同规格:
+    # 官方账号帖(绝区零 uid 152039148 / 崩坏三爱酱小跟班 uid 73565430,
+    # 搜索接口实测 is_official) + 公告 API(announcement-api, 绝区零实测
+    # 有内容; 崩坏三同形状接口实测返回空列表, 有公告时自动带上, 空=
+    # 源活着没码不算失败) + 米游社搜索(gids 8/1 实测) + B站 Wiki 补漏。
+    # 前瞻码数与原铁不同: 绝区零/崩坏三一期通常 1 个, preview_expected=1,
+    # 不套原铁 1/3、2/3、汇总的节奏。
+    "zzz": {"name": "绝区零", "audience": "绳匠", "currency": "菲林", "gids": 8,
+            "mys_uid": 152039148, "preview_expected": 1,
+            "ann": "https://announcement-api.mihoyo.com/common/nap_cn/announcement/api/getAnnContent?game=nap&game_biz=nap_cn&lang=zh-cn&bundle_id=nap_cn&platform=pc&region=prod_gf_cn&level=60&uid=100000001",
+            "redeem": "游戏内：菜单→更多→兑换码（绳网等级≥5）",
+            "gift": "",
+            "wiki": "https://wiki.biligame.com/zzz/%E5%85%91%E6%8D%A2%E7%A0%81"},
+    "bh3": {"name": "崩坏三", "audience": "舰长", "currency": "水晶", "gids": 1,
+            "mys_uid": 73565430, "preview_expected": 1,
+            "ann": "https://announcement-api.mihoyo.com/common/bh3_cn/announcement/api/getAnnContent?game=bh3&game_biz=bh3_cn&lang=zh-cn&bundle_id=bh3_cn&platform=pc&region=ios01&level=80&uid=100000001",
+            "redeem": "游戏内：头像→账号→兑换码",
+            "gift": "",
+            "wiki": "https://wiki.biligame.com/bh3/%E5%85%91%E6%8D%A2%E7%A0%81"},
     "wujin": {"name": "无尽冬日", "audience": "领主", "channel": "official",
               "redeem": "兑换：头像→设置→兑换中心（iOS 走 wjdr-giftcode.centurygames.cn），熔炉9级以上",
               "taptap": "https://www.taptap.cn/app/521534/topic"},
@@ -105,7 +124,8 @@ REVIVE_MIN_GAP = 14 * 86400       # 复活重推距上次推送至少 14 天
 OFFICIAL_SOURCES = {"官方公告", "米游社官方帖", "TapTap官方帖", "双源互校",
                     "WoSTools实测", "WhiteoutRedeem实测", "WosTime实测"}
 # 实用最优解巡检间隔（秒）：cron 每 10 分钟唤醒，脚本内按源判断到期
-POLL_INTERVALS = {"genshin": 600, "starrail": 600, "wujin": 600,
+POLL_INTERVALS = {"genshin": 600, "starrail": 600, "zzz": 600,
+                  "bh3": 600, "wujin": 600,
                   "hanshuang": 600, "mys_search": 1800, "wiki": 43200}
 # ---------- 源健康上报（2026-12-22 口径） ----------
 # 每轮每源抓取结果打一行 [source-health] {json}，守护进程
@@ -119,6 +139,10 @@ SOURCE_LABELS = {
     "genshin_search": "原神米游社搜索", "genshin_wiki": "原神B站Wiki",
     "starrail": "星铁米游社官方帖", "starrail_ann": "星铁游戏公告",
     "starrail_search": "星铁米游社搜索", "starrail_wiki": "星铁B站Wiki",
+    "zzz": "绝区零米游社官方帖", "zzz_ann": "绝区零游戏公告",
+    "zzz_search": "绝区零米游社搜索", "zzz_wiki": "绝区零B站Wiki",
+    "bh3": "崩坏三米游社官方帖", "bh3_ann": "崩坏三游戏公告",
+    "bh3_search": "崩坏三米游社搜索", "bh3_wiki": "崩坏三B站Wiki",
     "wujin": "无尽冬日TapTap官方论坛",
     "hanshuang_wostools": "寒霜WoSTools",
     "hanshuang_buffbuff": "寒霜buffbuff",
@@ -722,9 +746,8 @@ REDEEM_REGISTRY = {"hanshuang": ("wos_redeem_registry.json", "wos_redeem.py"),
                    "wujin": ("wjdr_redeem_registry.json", "wjdr_redeem.py"),
                    "genshin": ("mys_redeem_registry.json", "mys_redeem.py"),
                    "starrail": ("mys_redeem_registry.json", "mys_redeem.py"),
-                   # 预留兼顾(2026-12-24): 登记表已一并存绝区零/崩坏三角色,
-                   # 但没做这两款巡查源/路由, 现在不会触发; 以后巡查源
-                   # 喂 game=zzz|bh3 候选+配路由, 推送后自动兑现成生效
+                   # 绝区零/崩坏三 2026-12-24 预留转正式: 巡查源+路由
+                   # 已配, 新码推送后与原神/星铁同口径自动兑换
                    "zzz": ("mys_redeem_registry.json", "mys_redeem.py"),
                    "bh3": ("mys_redeem_registry.json", "mys_redeem.py")}
 REDEEM_GAME_NAMES = {"hanshuang": "寒霜", "wujin": "无尽",
@@ -1071,19 +1094,22 @@ def fmt_single(game, code, expiry=None, source="官方公告", revive=False):
 
 def fmt_preview_single(game, code, idx):
     g = GAMES[game]
-    return (f"🎁 {g['name']}前瞻兑换码 {idx}/3（国服，速报）\n"
+    total = g.get("preview_expected", 3)
+    label = f" {idx}/{total}" if total > 1 else ""
+    return (f"🎁 {g['name']}前瞻兑换码{label}（国服，速报）\n"
             f"{code}\n{g['redeem']}\n有效期约1~3天，以官方帖为准，尽快换")
 
 
 def fmt_preview_summary(game, cn_codes, intl_codes, expiry=None):
     g = GAMES[game]
-    lines = [f"🎁 {g['name']}前瞻兑换码汇总（国服 3 个）"]
+    lines = [f"🎁 {g['name']}前瞻兑换码汇总（国服 {len(cn_codes)} 个）"]
     lines += cn_codes
     lines.append(g["redeem"])
     if intl_codes:
         lines.append("国际服（单独标注，与国服不通用）：")
         lines += intl_codes
-        lines.append(f"国际服兑换：{g['gift']}")
+        if g.get("gift"):
+            lines.append(f"国际服兑换：{g['gift']}")
     if expiry:
         lines.append(f"有效期至 {expiry}，尽快换")
     return "\n".join(lines)
@@ -1116,7 +1142,8 @@ def poll_announcements(game):
             for code in extract_codes_near_keyword(title + " " + content):
                 found.append({"game": game, "code": code, "source": "官方公告",
                               "title": title})
-        if "前瞻" in title and ("特别节目" in title or "直播" in title):
+        if "前瞻" in title and ("特别节目" in title or "直播" in title) \
+                and "预告" in title:
             found.append({"game": game, "preview_title": title,
                           "content": re.sub(r"<[^>]+>", " ", content)[:500]})
     return found
@@ -1171,7 +1198,8 @@ def poll_mys_official(game):
         p = it.get("post") or {}
         subj = p.get("subject", "")
         text = subj + "\n" + _mys_structured_text(p)
-        if "前瞻特别节目预告" in subj:
+        if "前瞻" in subj and "预告" in subj and \
+                ("特别节目" in subj or "直播" in subj):
             found.append({"game": game, "preview_title": subj,
                           "content": text[:1000]})
         age = now - (p.get("created_at") or 0)
@@ -1463,7 +1491,7 @@ def run_daily(live, state, cands_by_game=None, force=False):
     fetched = {}
     if cands_by_game is None:
         tasks = []  # (poll_key, interval, game, fn, args)
-        for game in ("genshin", "starrail"):
+        for game in ("genshin", "starrail", "zzz", "bh3"):
             tasks.append((game, POLL_INTERVALS[game], game,
                           poll_mys_official, (game,)))
             tasks.append((game + "_ann", POLL_INTERVALS[game], game,
@@ -1478,7 +1506,7 @@ def run_daily(live, state, cands_by_game=None, force=False):
                       poll_hanshuang, ()))
         due = [t for t in tasks if force or not live
                or now - state["last_poll"].get(t[0], 0) >= t[1]]
-        with ThreadPoolExecutor(max_workers=6) as ex:
+        with ThreadPoolExecutor(max_workers=8) as ex:
             futs = {ex.submit(fn, *args): (key, game, fn)
                     for key, _iv, game, fn, args in due}
             for fut in as_completed(futs):
@@ -1579,7 +1607,7 @@ MANUAL_CODE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]{5,20})(?![A-Za-z0-9])
 MANUAL_GAME_WORDS = {"hanshuang": ("寒霜", "ホワサバ", "whiteout"),
                      "wujin": ("无尽",),
                      "genshin": ("原神",), "starrail": ("星铁", "星穹"),
-                     # 预留: 路由里没这两款时手动码也不会认, 配了才生效
+                     # 绝区零/崩坏三已正式巡查, 路由群里手动码同样认
                      "zzz": ("绝区零",), "bh3": ("崩坏三", "崩三")}
 
 
@@ -1714,8 +1742,10 @@ def maybe_start_preview_watch(live, state):
                  "--preview-title", entry["title"]],
                 stdout=log, stderr=log, start_new_session=True)
             print(f"[preview watch started] {entry['game']} {entry['title']}")
+            _exp = GAMES[entry["game"]].get("preview_expected", 3)
             notify_owner(f"已开始蹲守{GAMES[entry['game']]['name']}前瞻兑换码，"
-                         "第1、2个单独发，第3个汇总。", live)
+                         + ("第1、2个单独发，第3个汇总。" if _exp > 1
+                            else "拿到就单独发。"), live)
 
 
 def preview_watch(game, title):
@@ -1726,10 +1756,11 @@ def preview_watch(game, title):
                   if s.get("title") == title), {})
     start = _schedule_start(entry) or datetime.now(CST)
     deadline = start + timedelta(minutes=90)
+    expected = GAMES[game].get("preview_expected", 3)
     pusher = PreviewPusher(game, live=True, state=state)
     print(f"[preview watch] {game} {title} deadline {deadline}",
           flush=True)
-    while datetime.now(CST) < deadline and len(pusher.cn) < 3:
+    while datetime.now(CST) < deadline and len(pusher.cn) < expected:
         try:
             for c in poll_mys_official(game):
                 if c.get("code"):
@@ -1742,7 +1773,7 @@ def preview_watch(game, title):
                     pusher.on_code(code, users=n)
         except Exception as e:
             print(f"[preview watch] poll failed: {e}", flush=True)
-        if len(pusher.cn) < 3:
+        if len(pusher.cn) < expected:
             time.sleep(45)
     state = load_state()
     for s in state.get("schedule", []):
@@ -1915,7 +1946,8 @@ def danmaku_listen(room_id, seconds, on_code=None):
 
 
 class PreviewPusher:
-    """前瞻节奏: 第1、2个国服码单独发, 第3个发汇总(含国际服标注)。"""
+    """前瞻节奏: 原铁第1、2个国服码单独发, 第3个发汇总(含国际服标注);
+    绝区零/崩坏三一期通常1个码, 拿到单独发不凑汇总。"""
     def __init__(self, game, live, state):
         self.game, self.live, self.state = game, live, state
         self.cn = []
@@ -1931,14 +1963,15 @@ class PreviewPusher:
             return  # 已推过（含大小写/全角变体）不重复进前瞻节奏
         self.cn.append(code)
         idx = len(self.cn)
+        expected = GAMES[self.game].get("preview_expected", 3)
         print(f"[preview] code {idx}: {code} (consensus {users})")
-        if idx <= 2:
+        if idx < expected or expected == 1:
             # 尽量秒发, 不等待: 只在发之前瞬间查群记录,
             # 已有人发过就不重复发(项目口径)
             send_group(fmt_preview_single(self.game, code, idx), self.live,
                        game=self.game, code=code,
                        skip_posted_codes=[code], since=self.started_at - 3600)
-        elif idx == 3:
+        elif idx == expected:
             intl = poll_intl(self.game)
             # 汇总照常发, 除非群里已有同样详细的汇总
             send_group(fmt_preview_summary(self.game, self.cn, intl), self.live,
@@ -1966,7 +1999,7 @@ def main():
     ap.add_argument("--seed-baseline", action="store_true",
                     help="把当前候选码建档为已推基线不发送（首次启用防刷旧码）")
     ap.add_argument("--simulate-routing", action="store_true",
-                    help="打印四款文案样例与路由目标（dry-run，不发不入队）")
+                    help="打印六款文案样例与路由目标（dry-run，不发不入队）")
     ap.add_argument("--force", action="store_true",
                     help="忽略巡检间隔，全部来源立即查一轮")
     ap.add_argument("--preview-watch", choices=list(GAMES),
@@ -1982,6 +2015,7 @@ def main():
         return
     if args.simulate_routing:
         samples = {"genshin": "模拟旅行者码", "starrail": "模拟开拓者码",
+                   "zzz": "模拟绳匠码", "bh3": "模拟舰长码",
                    "wujin": "模拟无尽码", "hanshuang": "SIMCODE2026"}
         for game, code in samples.items():
             route_push(game, fmt_single(game, code, expiry="2026-12-20"), False,
@@ -2008,7 +2042,7 @@ def main():
         run_daily(False, state, force=True)
         now = time.time()
         for e in state["pushed"].values():
-            if e.get("game") in ("wujin", "hanshuang") \
+            if e.get("game") in ("wujin", "hanshuang", "zzz", "bh3") \
                     and not e.get("push_count") and e.get("status") in (
                     "candidate", "seen_unconfirmed"):
                 e.update({"status": "pushed", "push_count": 1,
