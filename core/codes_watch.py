@@ -949,18 +949,52 @@ def classify_redeem_source(e):
     return ("fallback",), "zh", "来源不明"
 
 
+def classify_notify_dest(dest_str, e):
+    """通知地字符串 -> (去向key, 语言, 标注)。复用登记来源分类;
+    私信通知地非主人: 官方机器人私聊主动推送只通主人, 进待发队列
+    不进群(2026-12-24 隐私口径: 未明确转群前结果绝不进群)。"""
+    src = str(dest_str or "").strip()
+    if src.endswith(":c2c") or src == "c2c" or src.startswith("c2c:"):
+        if _is_owner_entry(e):
+            return ("owner_dm",), "zh", ""
+        return ("pending_dm",), "zh", ""
+    if src.startswith("tg:") and len(src) > 3:
+        return ("pending_tg", src[3:]), "zh", ""
+    fake = dict(e)
+    fake["source_group"] = src
+    return classify_redeem_source(fake)
+
+
+def _queue_pending_notify(text, live, why):
+    """发不出去又不能进群的通知进待发队列, 不丢、不反复试被拒群。"""
+    print(f"[auto-redeem] 通知待发({why}):\n{text}")
+    if not live:
+        return True
+    try:
+        path = os.path.join(DATA, "redeem_notify_pending.jsonl")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"text": text, "why": why,
+                                "at": int(time.time()),
+                                "status": "pending"},
+                               ensure_ascii=False) + "\n")
+        os.chmod(path, 0o600)
+        return True
+    except Exception:
+        return False
+
+
 def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
-    """按登记来源分组发自动兑换结果: 每组只含该来源的人, 称呼用游戏昵称
-    (Whiteout Stats 查/缓存, 查不到回退登记昵称) + 玩家ID后4位,
-    不用 Discord/QQ 平台名(2026-12-19 项目口径纠正: 后4位没问题, 平台名多余)。
-    语言按频道(Discord日文/其余中文)。微信进待发队列(小号未登录未发);
-    来源不明兜底 QQ寒霜群并标注。out 每人一行且与登记表同序。"""
+    """按通知地分组发自动兑换结果(2026-12-24 通知跟随): 每人结果发到
+    本人最后查状态的地方(私聊登记默认固定私信, 明确开启跟随/通知到
+    这里才进群), 按目的地合并一条 @ 全组, 一人多号逐号列。通知地
+    发不出去沿兜底链退上一个地/登记来源, 不丢、不反复试被拒群。
+    称呼游戏昵称+ID后4位; 语言按频道(Discord日文/其余中文);
+    微信进待发队列。out 每人一行且与登记表同序。"""
     results = []
     for ln in out.splitlines():
         m = re.match(r"^(.*) \.\.\.(\d{4}): (\w+) ?(.*)$", ln)
         if m:
             results.append(m.groups())  # nick, tail, status, detail
-    # 同序配对(防后4位撞车串人); 行数对不上时退回按后4位配
     paired = []
     if len(results) == len(reg):
         paired = list(zip(reg, results))
@@ -972,14 +1006,16 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
             tail = str(e.get("player_id", ""))[-4:]
             if by_tail.get(tail):
                 paired.append((e, by_tail[tail].pop(0)))
-    # 称呼: 游戏昵称优先(登记表存的/缓存, live 时缺失补查并回写),
-    # 查不到回退登记昵称; 后4位始终保留区分同名/多账号
     _wr = None
     if game == "hanshuang":
         try:
             import wos_redeem as _wr
         except Exception:
             _wr = None
+    try:
+        import redeem_notify as _rn
+    except Exception:
+        _rn = None
     hg = _qq_hanshuang_group()
     if game in MYS_REDEEM_GAMES:
         hg = next((g for g in load_routing()
@@ -989,9 +1025,24 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
     items = []
     reg_dirty = False
     for e, (nick, tail, status, detail) in paired:
-        dest, lang, note = classify_redeem_source(e)
-        if dest == ("fallback",) and hg:
-            dest = ("qq", hg.get("group_openid"))
+        # 通知地兜底链: [通知地, 上一个地, 登记来源]
+        chain = []
+        if _rn is not None:
+            try:
+                chain = _rn.dest_chain(e.get("identities") or [],
+                                       _rn.family_of(game),
+                                       e.get("source_group") or "")
+            except Exception:
+                chain = []
+        if not chain:
+            chain = [str(e.get("source_group") or "")]
+        dests = []
+        for d in chain:
+            dest, lang, note = classify_notify_dest(d, e)
+            if dest == ("fallback",) and hg:
+                dest = ("qq", hg.get("group_openid"))
+            if (dest, lang) not in [(x[0], x[1]) for x in dests]:
+                dests.append((dest, lang, note))
         before = e.get("game_nickname")
         if _wr is not None:
             nick = _wr.display_name(e, allow_fetch=live) or nick
@@ -999,8 +1050,9 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
             nick = str(e.get("game_nickname") or e.get("nickname")
                        or nick or "").strip()
         reg_dirty = reg_dirty or e.get("game_nickname") != before
-        items.append((dest, lang, note, nick, tail, status, detail,
-                      _mention_of(e, dest)))
+        items.append({"entry": e, "dests": dests, "idx": 0,
+                      "nick": nick, "tail": tail, "status": status,
+                      "detail": detail})
     if live and reg_dirty:
         try:
             reg_f = os.path.join(DATA, REDEEM_REGISTRY[game][0])
@@ -1011,54 +1063,74 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
             os.replace(tmp, reg_f)
         except Exception:
             pass
-    groups = {}
-    mentions = {}
-    for dest, lang, note, nick, tail, status, detail, mention in items:
-        if mention:
-            mentions.setdefault((dest, lang), [])
-            if mention not in mentions[(dest, lang)]:
-                mentions[(dest, lang)].append(mention)
-        who = f"{nick} ...{tail}" if nick else f"...{tail}"
-        if lang == "ja":
-            st = DC_STATUS_JA.get(status, status)
-            extra = "" if status in ("success", "already", "not_eligible") else f"（{detail}）"
-            line = f"- {who}：{st}{extra}"
-        else:
-            st = STATUS_ZH.get(status, status)
-            if status == "wrong_state" and game == "wujin":
-                st = "角色ID和王国对不上"
-            extra = "" if status in ("success", "already", "not_eligible") else f"（{detail}）"
-            tag = f"［{note}］" if note else ""
-            line = f"- {who}：{st}{extra}{tag}"
-        groups.setdefault((dest, lang), []).append(line)
     qq_names = {g.get("group_openid"): g.get("name", "")
                 for g in load_routing() if g.get("channel") == "qq"}
-    for (dest, lang), lines in groups.items():
-        head = (f"🤖 ホワサバ自動交換 {code}：" if lang == "ja"
-                else f"🤖 {REDEEM_GAME_NAMES.get(game, game)}自动兑换 {code}：")
-        # 同一来源合并一条, 开头 @ 全组登记者(Discord/QQ 均支持一条
-        # @多人; 没存 mention_id 的旧登记只在正文报昵称)
-        at = " ".join(mentions.get((dest, lang), []))
-        text = head + (f" {at}" if at else "") + "\n" + "\n".join(lines)
-        if dest[0] == "discord":
-            send_discord_channel(text, live, dest[1],
-                                 f"dc-zatsudan-{dest[1][-4:]}")
-        elif dest[0] == "qq":
-            send_qq_group(text, live, dest[1], qq_names.get(dest[1], "qq群"))
-        elif dest[0] == "wechat":
-            queue_wechat(text, live, dest[1], game)
-            if wechat_enabled():
+    pending = items
+    while pending:
+        groups = {}
+        for it in pending:
+            dest, lang, note = it["dests"][it["idx"]]
+            groups.setdefault((dest, lang), []).append(it)
+        failed = []
+        for (dest, lang), group_items in groups.items():
+            mentions, lines = [], []
+            for it in group_items:
+                mention = _mention_of(it["entry"], dest)
+                if mention and mention not in mentions:
+                    mentions.append(mention)
+                who = (f"{it['nick']} ...{it['tail']}" if it["nick"]
+                       else f"...{it['tail']}")
+                note = it["dests"][it["idx"]][2]
+                if lang == "ja":
+                    st = DC_STATUS_JA.get(it["status"], it["status"])
+                    extra = ("" if it["status"] in
+                             ("success", "already", "not_eligible")
+                             else f"（{it['detail']}）")
+                    lines.append(f"- {who}：{st}{extra}")
+                else:
+                    st = STATUS_ZH.get(it["status"], it["status"])
+                    if it["status"] == "wrong_state" and game == "wujin":
+                        st = "角色ID和王国对不上"
+                    extra = ("" if it["status"] in
+                             ("success", "already", "not_eligible")
+                             else f"（{it['detail']}）")
+                    tag = f"［{note}］" if note else ""
+                    lines.append(f"- {who}：{st}{extra}{tag}")
+            head = (f"🤖 ホワサバ自動交換 {code}：" if lang == "ja"
+                    else f"🤖 {REDEEM_GAME_NAMES.get(game, game)}"
+                         f"自动兑换 {code}：")
+            at = " ".join(mentions)
+            text = head + (f" {at}" if at else "") + "\n" + "\n".join(lines)
+            if dest[0] == "discord":
+                ok = send_discord_channel(text, live, dest[1],
+                                          f"dc-zatsudan-{dest[1][-4:]}")
+            elif dest[0] == "qq":
+                ok = send_qq_group(text, live, dest[1],
+                                   qq_names.get(dest[1], "qq群"))
+            elif dest[0] == "wechat":
+                ok = queue_wechat(text, live, dest[1], game)
                 print(f"[auto-redeem] 微信群「{dest[1]}」结果进待发队列"
-                      "（待微信 worker 发出，尚未实际发出）")
-        elif dest[0] == "owner_dm":
-            notify_owner(text, live)
-        else:  # fallback -> QQ寒霜群
-            g = _qq_hanshuang_group()
-            if g:
-                send_qq_group(text, live, g.get("group_openid"),
-                              g.get("name", ""))
-            else:
-                print("[auto-redeem] 无QQ寒霜群路由，兜底结果未发:\n" + text)
+                      "（小号未登录，尚未实际发出）")
+            elif dest[0] == "owner_dm":
+                ok = notify_owner(text, live)
+            elif dest[0] in ("pending_dm", "pending_tg"):
+                ok = _queue_pending_notify(
+                    text, live,
+                    "私信通知地暂发不出去" if dest[0] == "pending_dm"
+                    else "TG通知地暂无发送通道")
+            else:  # fallback 且无路由群
+                ok = _queue_pending_notify(text, live, "无可用通知地")
+            if not ok:
+                # 沿兜底链退下一个地; 链走完进待发队列不丢
+                for it in group_items:
+                    if it["idx"] + 1 < len(it["dests"]):
+                        it["idx"] += 1
+                        failed.append(it)
+                    else:
+                        _queue_pending_notify(
+                            text, live, "通知地与兜底都发不出去")
+                        break
+        pending = failed
 
 
 def notify_owner(text, live):

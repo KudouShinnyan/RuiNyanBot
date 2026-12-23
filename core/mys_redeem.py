@@ -1011,6 +1011,17 @@ def _captcha_image_bytes(cap):
     return b""
 
 
+def _notify_dest_of(e):
+    """本人米哈游系通知地(兜底链首个); 没记录按登记来源。"""
+    try:
+        import redeem_notify as _rn
+        chain = _rn.dest_chain(e.get("identities") or [], "mys",
+                               e.get("source_group") or "")
+        return chain[0] if chain else str(e.get("source_group") or "")
+    except Exception:
+        return str(e.get("source_group") or "")
+
+
 def _captcha_remind(cfg, e, kind):
     """邮箱+群里@提醒（唤醒队列），带游戏昵称+UID后4防误绑。"""
     nick = e.get("game_nickname") or e.get("nickname") or ""
@@ -1030,6 +1041,9 @@ def _captcha_remind(cfg, e, kind):
             {"type": "mys_signin_captcha", "kind": kind, "game": e["game"],
              "nickname": nick, "uid_masked": mask(e.get("player_id")),
              "source_group": e.get("source_group", ""),
+             # 验证码提醒走通知地(2026-12-24 通知跟随): 消费方按
+             # notify_dest 发, 私信固定未转群前绝不进群
+             "notify_dest": _notify_dest_of(e),
              "identities": e.get("identities", []), "text": text,
              "at": int(time.time())}, ensure_ascii=False) + "\n")
     return text

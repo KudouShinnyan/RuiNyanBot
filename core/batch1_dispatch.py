@@ -1518,6 +1518,185 @@ def _redeem_mask(pid):
     pid = str(pid or "")
     return "****" + pid[-4:] if len(pid) > 4 else "****"
 
+
+# ---------- 自动兑换通知跟随(2026-12-24 锐锐定) ----------
+# 结果/验证码提醒发到本人最后查状态的地方; 私聊登记默认固定私信,
+# 私信里开启跟随或群里明确「通知到这里」才转群。按人+游戏系分开记,
+# 状态存 redeem_notify.py 的本地文件, 纯本地模式同样生效。
+def _rn():
+    import redeem_notify
+    return redeem_notify
+
+def _notify_dest(ctx):
+    platform = str(ctx.get("platform") or "qq").lower()
+    if ctx.get("group_kind") == "c2c":
+        return f"{platform}:c2c"
+    gk = str(ctx.get("group_key") or "")
+    if gk.startswith(("dc:", "tg:", "wechat:", "qq:")):
+        return gk
+    if platform == "qq" and gk and not gk.startswith("c2c:"):
+        return f"qq:{gk}"
+    if platform == "wechat" and gk:
+        return f"wechat:{gk}"
+    if gk:
+        return f"{platform}:{gk}"
+    return f"{platform}:group"
+
+def _notify_identities(ctx):
+    platform = str(ctx.get("platform") or "qq").lower()
+    ident = {"platform": platform, "uid": str(ctx.get("uid") or ""),
+             "raw_hash": _raw_hash(ctx)}
+    if ctx.get("raw_id") and ctx.get("group_kind") != "c2c":
+        ident["mention_id"] = str(ctx["raw_id"])
+    return [ident]
+
+def _mys_mine(ctx):
+    """本人米哈游登记条目(只读登记表判已登记/来源, 不碰 cookie)。"""
+    cands = [os.environ.get("MYS_REDEEM_REGISTRY"),
+             os.path.join(BASE, "data", "mys_redeem_registry.json"),
+             os.path.join(BASE, "core", "data", "mys_redeem_registry.json")]
+    reg = []
+    for p in cands:
+        if p and os.path.exists(p):
+            try:
+                reg = json.load(open(p, encoding="utf-8"))
+            except Exception:
+                reg = []
+            break
+    if not isinstance(reg, list):
+        return []
+    mine = _redeem_mine(reg, ctx)
+    if ctx.get("is_owner"):
+        mine += [e for e in reg if isinstance(e, dict) and e.get("master")
+                 and e not in mine]
+    return mine
+
+def _registered_families(ctx):
+    fams = []
+    if _mys_mine(ctx):
+        fams.append("mys")
+    for gm in ("hanshuang", "wujin"):
+        reg = _redeem_load_reg(gm)
+        if reg and _redeem_mine(reg, ctx):
+            fams.append(gm)
+    return fams
+
+def _notify_source(ctx, family):
+    """该系登记来源(默认通知地/隐私判定): 取名下条目的 source_group。"""
+    entries = _mys_mine(ctx) if family == "mys" else \
+        _redeem_mine(_redeem_load_reg(family) or [], ctx)
+    for e in entries:
+        src = str(e.get("source_group") or "").strip()
+        if src:
+            return src
+    return _notify_dest(ctx)
+
+def _touch_notify(ctx, family):
+    """本人查状态: follow 模式通知地跟到当前地, fixed 不动。"""
+    try:
+        return _rn().touch_check(_notify_identities(ctx), family,
+                                 _notify_dest(ctx),
+                                 _notify_source(ctx, family))
+    except Exception:
+        return None
+
+def _notify_line(ctx, family, ja=False):
+    pref = _touch_notify(ctx, family)
+    if not pref:
+        return ""
+    label = _rn().pref_label(pref, _notify_dest(ctx), ja)
+    return f"通知：{label}" if not ja else f"通知先：{label}"
+
+def _notify_options(ctx, ja=False):
+    """私信通知选项: 只对已登记的人展示, 没登记隐藏全部选项。"""
+    if ctx.get("group_kind") != "c2c":
+        return ""
+    if not _registered_families(ctx):
+        return ""
+    if ja:
+        return ("通知設定：/自動交換 通知 追従（オンにした後、通知したい"
+                "グループ/チャンネルで一度状態を確認すると通知先が"
+                "そこへ移ります。DMで確認すればDMに戻ります）／"
+                "/自動交換 通知 DM（DMに固定）")
+    return ("通知设置：/自动兑换 通知 跟随（开启后去想收通知的群/频道"
+            "查一次状态，通知就跟到那里；私信查则跟回私信）／"
+            "/自动兑换 通知 私信（固定私信）")
+
+_NOTIFY_FAMILY_WORDS = (("原神", "mys"), ("星铁", "mys"), ("绝区零", "mys"),
+                        ("崩坏三", "mys"), ("崩三", "mys"), ("米哈游", "mys"),
+                        ("寒霜", "hanshuang"), ("无尽冬日", "wujin"),
+                        ("无尽", "wujin"), ("ホワサバ", "hanshuang"),
+                        ("genshin", "mys"), ("starrail", "mys"),
+                        ("zzz", "mys"), ("bh3", "mys"))
+
+def _handle_notify_cmd(ctx, arg):
+    """通知模式指令: 私信 /自动兑换 通知 跟随|私信 [游戏名] 为主入口;
+    群/频道 /自动兑换 通知到这里 留口(=固定本群)。没登记不露选项。
+    返回 dict 或 None(不是通知指令)。"""
+    t = (arg or "").strip()
+    ja = ctx.get("menu_lang") == "ja"
+    here_words = ("通知到这里", "通知到這裡", "通知到本群", "通知到本频道",
+                  "ここに通知", "notify here")
+    mode = None
+    rest = ""
+    if t in here_words or t.startswith("通知到这里 ") or \
+            t.startswith("ここに通知 "):
+        mode, rest = "here", t
+    else:
+        m = re.fullmatch(r"通知\s*(跟随|追従|follow|私信|私訊|固定私信|"
+                         r"DM|dm)?\s*(.*)", t)
+        if not m or (not m.group(1) and not m.group(2)):
+            return None
+        word, rest = m.group(1) or "", (m.group(2) or "").strip()
+        # 「通知 原神 跟随」游戏名在中间也认
+        m2 = re.fullmatch(r"(.*?)\s*(跟随|追従|follow|私信|私訊|DM|dm)", rest)
+        if not word and m2:
+            rest, word = m2.group(1).strip(), m2.group(2)
+        if word in ("跟随", "追従", "follow"):
+            mode = "follow"
+        elif word in ("私信", "私訊", "固定私信", "DM", "dm"):
+            mode = "private"
+        else:
+            return None
+    family = None
+    for word, fam in _NOTIFY_FAMILY_WORDS:
+        if word in rest:
+            family = fam
+            break
+    registered = _registered_families(ctx)
+    targets = [family] if family else registered
+    targets = [f for f in targets if f in registered]
+    if not targets:
+        # 没登记隐藏通知选项, 只给登记指引
+        return {"ok": True, "text":
+                ("あなた名義の自動交換登録がまだありません。先に登録して"
+                 "ください。" if ja else
+                 "你名下还没查到自动兑换登记，先登记了再设置通知吧。")}
+    platform = str(ctx.get("platform") or "qq").lower()
+    dest = _notify_dest(ctx)
+    lines = []
+    for fam in targets:
+        src = _notify_source(ctx, fam)
+        if mode == "follow":
+            pref = _rn().set_pref(_notify_identities(ctx), fam,
+                                  "follow", dest, src)
+        elif mode == "private":
+            pref = _rn().set_pref(_notify_identities(ctx), fam, "fixed",
+                                  f"{platform}:c2c", src)
+        else:  # here: 固定到当前群/频道/私信
+            pref = _rn().set_pref(_notify_identities(ctx), fam, "fixed",
+                                  dest, src)
+        name = _rn().FAMILY_NAMES.get(fam, fam)
+        label = _rn().pref_label(pref, dest, ja)
+        lines.append(f"{name}通知：{label}" if not ja
+                     else f"{name}通知先：{label}")
+    if mode == "follow" and ctx.get("group_kind") == "c2c":
+        lines.append("之后去想收通知的群/频道查一次 /自动兑换 状态，"
+                     "通知就跟到那里；在私信查就跟回私信。" if not ja else
+                     "通知したいグループ/チャンネルで一度状態を確認すると"
+                     "通知先が移ります。")
+    return {"ok": True, "text": "\n".join(lines)}
+
 # 连续添加追问状态的内部指令名(qq.mjs fast_prompt 存这个, 10分钟过期)
 REDEEM_PROMPT_CMD = "自动兑换添加"
 REDEEM_PROMPT_CMDS = {"自动兑换添加": "hanshuang", "无尽自动兑换添加": "wujin",
@@ -1552,7 +1731,7 @@ def _mys_redeem_cmd(ctx, arg, brief=False):
         src = f"qq:{src}" if platform == "qq" else src
     def run_mys(*args):
         try:
-            out = subprocess.run(["python3", os.path.join(BASE, "mys_redeem.py"),
+            out = subprocess.run(["python3", (os.path.join(BASE, "mys_redeem.py") if os.path.exists(os.path.join(BASE, "mys_redeem.py")) else os.path.join(BASE, "core", "mys_redeem.py")),
                                   *args], capture_output=True, text=True,
                                  timeout=60)
             return out.stdout.strip() or "自动兑换脚本没回话，稍后再试。"
@@ -1575,11 +1754,22 @@ def _mys_redeem_cmd(ctx, arg, brief=False):
         return {"ok": True, "text": run_mys(*args)}
     if game or rest in ("原神星铁", "米哈游", "绝区零崩坏三"):
         if rest in ("", "查看", "状态", "说明", "登记", "帮助", "help"):
-            return {"ok": True, "text": run_mys(
+            text = run_mys(
                 "status", "--platform",
                 "owner" if ctx.get("is_owner") else platform,
                 "--uid", uid, "--raw-hash", raw_hash,
-                *(["--brief"] if brief else []))}
+                *(["--brief"] if brief else []))
+            if _mys_mine(ctx):
+                line = _notify_line(ctx, "mys",
+                                    ctx.get("menu_lang") == "ja")
+                if line:
+                    text += "\n" + line
+                if not brief:
+                    opt = _notify_options(ctx,
+                                          ctx.get("menu_lang") == "ja")
+                    if opt:
+                        text += "\n" + opt
+            return {"ok": True, "text": text}
         return {"ok": True, "text": "米哈游自动兑换不在群里收 cookie，"
                 "群里发了作废。发 /自动兑换 原神 看登记办法：邮箱最推荐，"
                 "私信带绑定码也可以（私聊平台可见）。"
@@ -1685,6 +1875,9 @@ def _redeem_overview(ctx, lang, games):
     if any(g in ("genshin", "starrail") for g in games):
         subs.append("/自动兑换 注销  注销米哈游登记（四款一起）")
     parts.append("子命令：\n" + "\n".join(subs))
+    opt = _notify_options(ctx, ctx.get("menu_lang") == "ja")
+    if opt:
+        parts.append(opt)
     return "\n\n".join(parts)
 
 
@@ -1852,6 +2045,10 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
     finally:
         fcntl.flock(lock_f, fcntl.LOCK_UN)
         lock_f.close()
+    try:
+        _touch_notify(ctx, game)
+    except Exception:
+        pass
     masked = _redeem_mask(player_id)
     kid_disp = f"{kid}{g['kid_label']}" if game == "hanshuang" else f"王国{kid}"
     if ja:
@@ -1911,10 +2108,13 @@ def wos_redeem_self(ctx, lang, game="hanshuang", brief=False):
         tail = ("新しいコードが出たら自動で交換します。やめたいときはグループで「自動交換キャンセル」と言ってください。"
                 if ja else
                 f"新码出来会自动帮你兑{g['name']}，取消在群里说「取消{g['name']}自动兑换」。")
+        nline = _notify_line(ctx, game, ja)
         if brief:
-            return {"ok": True, "text": "\n".join([head] + lines)}
-        return {"ok": True, "text": "\n".join([head] + lines + [tail])
-                + _redeem_site_note(game, ja)}
+            return {"ok": True, "text": "\n".join(
+                [head] + lines + ([nline] if nline else []))}
+        return {"ok": True, "text": "\n".join(
+            [head] + lines + ([nline] if nline else []) + [tail])
+            + _redeem_site_note(game, ja)}
     if brief:
         return {"ok": True, "text": f"{g['name']}自动兑换：未登记"}
     if ja:
@@ -2269,7 +2469,7 @@ def main():
             game = "starrail"
         def _run_mys(*args):
             try:
-                out = subprocess.run(["python3", os.path.join(BASE, "mys_redeem.py"),
+                out = subprocess.run(["python3", (os.path.join(BASE, "mys_redeem.py") if os.path.exists(os.path.join(BASE, "mys_redeem.py")) else os.path.join(BASE, "core", "mys_redeem.py")),
                                       *args], capture_output=True, text=True,
                                      timeout=90)
                 return out.stdout.strip() or "脚本没回话，稍后再试。"
@@ -2294,6 +2494,9 @@ def main():
         # 查看: 兼顾群/私聊同时显示两款; 无参/添加进连续添加追问;
         # 玩家ID+区号/王国直达本地登记; 取消登记等走AI思考。
         arg = (arg or "").strip()
+        _notify = _handle_notify_cmd(ctx, arg)
+        if _notify is not None:
+            emit(_notify)
         _mys = _mys_redeem_cmd(ctx, arg)
         if _mys is not None:
             emit(_mys)
