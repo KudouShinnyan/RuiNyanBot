@@ -1,1 +1,48 @@
-{"_说明": "复制为 providers/config.json（本地私有，不进仓）再改占位符；或放进私有覆盖层，见 docs/private-overlay.md。key/cookie 只存本地，绝不提交。provider 填 none/local/agent 表示用纯本地实现或智能体自身能力。", "capabilities": {"chat": {"_备选": "cookie 网页版档把 provider 改为 cookie_web 并填 site/cookie/enabled（默认关，实验性质，见 cookie_web.py）；base_url 可换豆包火山方舟/元宝腾讯混元/千问等 OpenAI 兼容端点，以官方文档为准", "api_key": "YOUR_API_KEY", "base_url": "https://api.deepseek.com", "bot_id": "", "cookie": "YOUR_COOKIE", "enabled": false, "extra_query": {"a_bogus": "", "device_id": "", "msToken": "", "web_id": ""}, "min_interval_seconds": 2, "model": "deepseek-chat", "provider": "openai_compat", "site": "doubao", "timeout_seconds": 60}, "image": {"_说明": "生图走单独生图 provider 不走语言 API；cookie 站点可带参考图。enabled 打开前确认按次费用与限流，骨架未真机验证", "api_key": "YOUR_API_KEY", "cookie": "YOUR_COOKIE", "enabled": false, "poll_url": "https://YOUR_IMAGE_SERVICE.example/poll/{task_id}", "provider": "task_media", "submit_url": "https://YOUR_IMAGE_SERVICE.example/submit"}, "video": {"_说明": "none = 用智能体自身能力或纯本地实现；切外接时同 image 填法", "provider": "none"}, "voice": {"_说明": "local = 本地 TTS；也可切 agent（智能体自身）或 api（自填服务地址与 key）", "provider": "local"}}, "mode": "semi"}
+{
+  "_说明": "复制为 providers/config.json（本地私有，不进仓）再改占位符；或放进私有覆盖层，见 docs/private-overlay.md。key/cookie 只存本地，绝不提交。provider 填 none/local/agent 表示用纯本地实现或智能体自身能力。",
+  "capabilities": {
+    "chat": {
+      "_备选": "cookie 网页版档把 provider 改为 cookie_web 并填 site/cookie/enabled（默认关，实验性质，见 cookie_web.py）；base_url 可换豆包火山方舟/元宝腾讯混元/千问等 OpenAI 兼容端点，以官方文档为准",
+      "api_key": "YOUR_API_KEY",
+      "base_url": "https://api.deepseek.com",
+      "bot_id": "",
+      "cookie": "YOUR_COOKIE",
+      "enabled": false,
+      "extra_query": {
+        "a_bogus": "",
+        "device_id": "",
+        "msToken": "",
+        "web_id": ""
+      },
+      "min_interval_seconds": 2,
+      "model": "deepseek-chat",
+      "provider": "openai_compat",
+      "site": "doubao",
+      "timeout_seconds": 60,
+      "agent_id": "",
+      "extra_headers": {
+        "X-Uskey": "",
+        "X-Bus-Params-Md5": "",
+        "X-Timestamp": ""
+      }
+    },
+    "image": {
+      "_说明": "生图走单独生图 provider 不走语言 API；cookie 站点可带参考图。enabled 打开前确认按次费用与限流，骨架未真机验证",
+      "api_key": "YOUR_API_KEY",
+      "cookie": "YOUR_COOKIE",
+      "enabled": false,
+      "poll_url": "https://YOUR_IMAGE_SERVICE.example/poll/{task_id}",
+      "provider": "task_media",
+      "submit_url": "https://YOUR_IMAGE_SERVICE.example/submit"
+    },
+    "video": {
+      "_说明": "none = 用智能体自身能力或纯本地实现；切外接时同 image 填法",
+      "provider": "none"
+    },
+    "voice": {
+      "_说明": "local = 本地 TTS；也可切 agent（智能体自身）或 api（自填服务地址与 key）",
+      "provider": "local"
+    }
+  },
+  "mode": "semi"
+}

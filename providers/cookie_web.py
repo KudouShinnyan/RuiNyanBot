@@ -381,8 +381,166 @@ def make_doubao_adapter(cfg):
         extra_query=cfg.get("extra_query") or {},
         bot_id=cfg.get("bot_id", ""))
 
+class YuanbaoAdapter(CookieSiteAdapter):
+    """腾讯元宝网页版适配器（实验，默认关，未真 cookie 验证）。
+
+    公开逆向形状：先 POST /api/user/agent/conversation/create
+    {agentId} 建会话，再 POST /api/chat/{conversation_id}，body 含
+    model/prompt/displayPrompt/agentId/chatModelId/version=v2 等，
+    响应 SSE：type=text 的 msg 拼接，type=think 不进正文。
+    cookie 由使用者填本地私有配置（hy_source=web; hy_user=...;
+    hy_token=...），本类不提取、不回显、不落日志。元宝新版对
+    /chat/ 与 conversation/create 强制 QIMEI 签名（X-Uskey /
+    X-Bus-Params-Md5 / X-Timestamp 等）：签名无法纯本地可靠生成，
+    只能由使用者在私有配置 extra_headers 里临时填当前值；缺签名
+    被拒时如实停下，不绕过、不重试。agent_id 默认公开常用值，
+    可在私有配置覆盖。临时测试后关 enabled 并删私有配置。
+    """
+    site = "yuanbao"
+    endpoint = "https://yuanbao.tencent.com/api/chat"
+    create_endpoint = ("https://yuanbao.tencent.com"
+                       "/api/user/agent/conversation/create")
+    MODEL_MAP = {"hunyuan": "hunyuan", "deepseek-v3": "deep_seek_v3",
+                 "deepseek-r1": "deep_seek", "deep_seek_v3": "deep_seek_v3",
+                 "deep_seek": "deep_seek"}
+
+    def __init__(self, *a, agent_id="naQivTmsDa", model="deepseek-v3",
+                 extra_headers=None, **kw):
+        super().__init__(*a, **kw)
+        self.agent_id = agent_id or "naQivTmsDa"
+        self.model = model or "deepseek-v3"
+        self.extra_headers = {str(k): str(v) for k, v in
+                              (extra_headers or {}).items()
+                              if v not in (None, "")}
+
+    def _headers(self):
+        h = {"Content-Type": "application/json",
+             "Accept": "text/event-stream",
+             "Origin": "https://yuanbao.tencent.com",
+             "Referer": f"https://yuanbao.tencent.com/chat/{self.agent_id}",
+             "X-Agentid": self.agent_id}
+        h.update(self.extra_headers)
+        return h
+
+    def build_create_request(self):
+        return ("POST", self.create_endpoint, self._headers(),
+                json.dumps({"agentId": self.agent_id},
+                           ensure_ascii=False).encode("utf-8"))
+
+    def build_request(self, prompt_text, session_id=None):
+        if not session_id:
+            raise ProviderError(
+                "元宝还没建会话：先走 conversation/create 拿会话 id。",
+                kind="not_configured")
+        payload = {
+            "model": "gpt_175B_0404",
+            "prompt": prompt_text,
+            "plugin": "Adaptive",
+            "displayPrompt": prompt_text,
+            "displayPromptType": 1,
+            "options": {"imageIntention": {"needIntentionModel": True,
+                                           "backendUpdateFlag": 2,
+                                           "intentionModel": True}},
+            "multimedia": [],
+            "agentId": self.agent_id,
+            "supportHint": 1,
+            "version": "v2",
+            "chatModelId": self.MODEL_MAP.get(
+                str(self.model).lower(), str(self.model)),
+        }
+        return ("POST", f"{self.endpoint}/{session_id}", self._headers(),
+                json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+    @staticmethod
+    def _find_id(obj):
+        if isinstance(obj, dict):
+            for k in ("id", "conversationId", "conversation_id"):
+                if obj.get(k):
+                    return str(obj[k])
+            for v in obj.values():
+                r = YuanbaoAdapter._find_id(v)
+                if r:
+                    return r
+        elif isinstance(obj, list):
+            for v in obj:
+                r = YuanbaoAdapter._find_id(v)
+                if r:
+                    return r
+        return None
+
+    def extract_reply(self, status, text):
+        parts, session_id = [], None
+        for line in (text or "").splitlines():
+            line = line.strip()
+            if line.startswith("data:"):
+                line = line[5:].strip()
+            if not line or line == "[DONE]" or line.startswith("event:"):
+                continue
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(data, dict):
+                session_id = session_id or self._find_id(
+                    {k: data[k] for k in ("conversationId",
+                     "conversation_id") if k in data})
+                if data.get("type") == "text" and isinstance(
+                        data.get("msg"), str):
+                    parts.append(data["msg"])
+                elif data.get("type") not in ("think",) and isinstance(
+                        data.get("msg"), str) and "type" not in data:
+                    parts.append(data["msg"])
+        reply = "".join(parts).strip()
+        if not reply:
+            raise ProviderError(
+                "元宝响应抽不到回复：可能 QIMEI 签名缺失/接口已变/"
+                "被限流，已停下不重试；人工打开网页确认后再决定"
+                "是否更新适配器。", kind="bad_response")
+        return reply, session_id
+
+    def chat_text(self, prompt_text, group_key="default"):
+        # 无会话时先建会话（同一套开关/cookie/transport 校验复用父类
+        # 前置检查：先用假校验触发 not_configured，再真发 create）。
+        if not self.enabled or not self.cookie or \
+                self.cookie.startswith("YOUR_") or self.transport is None:
+            return super().chat_text(prompt_text, group_key=group_key)
+        if not self.sessions.get(group_key)["session_id"]:
+            self._limiter.wait()
+            method, url, headers, body = self.build_create_request()
+            headers = dict(headers); headers.setdefault("Cookie", self.cookie)
+            status, text = self.transport(method, url, headers, body)
+            check_response_text(text)
+            if status >= 400:
+                kind = "rate_limited" if status == 429 else \
+                    "expired" if status in (401, 403) else "upstream"
+                raise ProviderError(
+                    f"元宝建会话返回 HTTP {status}，已停下不重试"
+                    "（新版可能缺 QIMEI 签名头）。", kind=kind)
+            try:
+                sid = self._find_id(json.loads(text))
+            except ValueError:
+                sid = None
+            if not sid:
+                raise ProviderError(
+                    "元宝建会话抽不到会话 id：接口可能已变，已停下。",
+                    kind="bad_response")
+            self.sessions.get(group_key)["session_id"] = sid
+        return super().chat_text(prompt_text, group_key=group_key)
+
+
+def make_yuanbao_adapter(cfg):
+    """从本地私有配置 dict 建元宝适配器。默认关；临时测试才 enabled。"""
+    cfg = cfg or {}
+    return YuanbaoAdapter(
+        cookie=cfg.get("cookie", ""), enabled=cfg.get("enabled", False),
+        min_interval_seconds=cfg.get("min_interval_seconds", 8),
+        transport=urllib_transport(cfg.get("timeout_seconds", 60)),
+        agent_id=cfg.get("agent_id", "naQivTmsDa"),
+        model=cfg.get("model", "deepseek-v3"),
+        extra_headers=cfg.get("extra_headers") or {})
+
 # 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
-KNOWN_SITES_TODO = ("元宝", "Kimi", "DeepSeek 网页", "千问")  # 豆包已加 DoubaoAdapter（实验/默认关）
+KNOWN_SITES_TODO = ("Kimi", "DeepSeek 网页", "千问")  # 豆包/元宝已加适配器（实验/默认关）
 
 
 class CookieChatProvider(ChatProvider):
@@ -503,6 +661,37 @@ def _selftest():
     assert _cb["content"]["text_block"]["text"] == "唱一句"
     assert seen2[0][3]["option"]["need_create_conversation"] is True
     assert d.sessions.get("default")["session_id"] == "c1"
+
+
+    # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
+    y = YuanbaoAdapter()
+    try:
+        y.chat_text("hi"); raise AssertionError("元宝默认关应报错")
+    except ProviderError as e:
+        assert e.kind == "not_configured"
+    seen3 = []
+    def fake3(m, u, h, b):
+        seen3.append((m, u, h.get("Cookie"), h.get("X-Agentid"),
+                      json.loads(b.decode())))
+        if u.endswith("/conversation/create"):
+            return 200, json.dumps({"id": "conv-1"})
+        sse3 = ('data: {"type":"think","msg":"想"}\n'
+                'data: {"type":"text","msg":"好"}\n'
+                'data: {"type":"text","msg":"呀～"}\n'
+                'data: {"stopReason":"stop"}\n')
+        return 200, sse3
+    y = YuanbaoAdapter(cookie=test_ck, enabled=True,
+                       min_interval_seconds=0, transport=fake3)
+    assert y.chat_text("唱一句") == "好呀～"
+    assert seen3[0][1].endswith("/api/user/agent/conversation/create")
+    assert seen3[0][4] == {"agentId": "naQivTmsDa"}
+    assert seen3[1][1].endswith("/api/chat/conv-1")
+    assert seen3[1][4]["prompt"] == "唱一句"
+    assert seen3[1][4]["chatModelId"] == "deep_seek_v3"
+    assert seen3[1][4]["version"] == "v2"
+    assert y.sessions.get("default")["session_id"] == "conv-1"
+    y.chat_text("然后呢")
+    assert len(seen3) == 3, "应复用会话不再建"
 
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
           "会话复用、风控/过期停下、本地摘要重置（未联网、未登录任何站）")
