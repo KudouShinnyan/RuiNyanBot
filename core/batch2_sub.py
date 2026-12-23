@@ -349,18 +349,28 @@ def display_name(src):
     return src["name"]
 
 
+def _norm_src_name(s):
+    # 备注括号写法统一: 全/半角括号、空格都不影响认源
+    return (str(s or "").replace("（", "(").replace("）", ")")
+            .replace(" ", "").replace("\u3000", "").strip().lower())
+
+
 def find_source(st, ctx, name):
     name = (name or "").strip()
     if not name:
         return None
+    nn = _norm_src_name(name)
     for src, _ in visible_sources(ctx, st):
-        if name in (src["id"], src["name"],
-                    str(src.get("alias") or "").strip()):
+        alias = str(src.get("alias") or "").strip()
+        cands = [src["id"], src["name"], alias, display_name(src)]
+        if alias and alias != src["name"]:
+            cands += [f"{alias}({src['name']})", f"{src['name']}({alias})",
+                      f"{alias}（{src['name']}）", f"{src['name']}（{alias}）"]
+        if nn in [_norm_src_name(c) for c in cands if c]:
             return src
-    low = name.lower()
     hits = [s for s, _ in visible_sources(ctx, st)
-            if low in s["name"].lower() or low in s["id"].lower()
-            or low in str(s.get("alias") or "").lower()]
+            if nn in _norm_src_name(s["name"]) or nn in _norm_src_name(s["id"])
+            or (s.get("alias") and nn in _norm_src_name(s["alias"]))]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -1097,12 +1107,22 @@ def cmd_addable(ctx, arg):
 
 
 def _toggle(ctx, arg, on):
-    name, _, kind = (arg or "").strip().partition(" ")
-    kind = kind.strip()
+    whole = (arg or "").strip()
 
     def work(st):
         gk, g = group_state(st, ctx)
-        src = find_source(st, ctx, name)
+        # 名字带备注括号/空格时先整串认源, 认不到再拆末尾分开关词
+        name, kind = whole, ""
+        src = find_source(st, ctx, whole)
+        if not src and " " in whole:
+            head, _, tail = whole.rpartition(" ")
+            if find_source(st, ctx, head):
+                name, kind = head.strip(), tail.strip()
+                src = find_source(st, ctx, name)
+            else:
+                name, _, kind = whole.partition(" ")
+                name, kind = name.strip(), kind.strip()
+                src = find_source(st, ctx, name)
         if not src:
             return ok(f"没找到叫「{name}」的源，先 /订阅 列表 看看有哪些。")
         grey = source_grey_reason(st, src)
@@ -1754,6 +1774,19 @@ def cmd_subs(ctx, arg):
                   "改备注直接 /订阅 <新名> <源名或链接> 就行（不分前后，"
                   "如 /订阅 叶萝莉 Unlucky-Launcher）。")
     action = SUB_ACTIONS.get(head)
+    if action is None and head:
+        # 开关词粘连名字: /订阅 开叶萝莉、关闭叶萝莉（Unlucky-Launcher）
+        for _w, _act in (("开启", "on"), ("開啟", "on"), ("关闭", "off"),
+                         ("關閉", "off"), ("オン", "on"), ("オフ", "off"),
+                         ("开", "on"), ("開", "on"), ("关", "off"),
+                         ("關", "off"), ("on", "on"), ("off", "off")):
+            if head.lower().startswith(_w) and len(head) > len(_w):
+                _name = head[len(_w):]
+                st = load_state(); seed_sources(st)
+                if find_source(st, ctx, _name) or not find_source(st, ctx, head):
+                    return _toggle(ctx, (_name + (" " + rest if rest else "")),
+                                   _act == "on")
+                break
     if action is None and head and (_is_url_token(head) or (rest and _is_url_token(rest.split()[0]))):
         # /订阅 <链接> [新名] 或 /订阅 <新名> <链接>：加源（并备注）
         return cmd_add(ctx, arg)
