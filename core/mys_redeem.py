@@ -341,25 +341,38 @@ def _body_text(msg):
 
 
 def parse_registration(subject, body):
-    """约定格式（宽松解析）：主题含关键词；正文写 游戏/UID/QQ昵称/来源群/cookie。
-    游戏也可从主题取。返回 dict 或 None。"""
-    text = f"{subject}\n{body}"
-    game = None
-    for word, g in GAME_ALIASES.items():
-        if word in text:
-            game = g
-            break
+    """约定格式（宽松解析）：主题「自动兑换登记」，正文写绑定码+cookie，
+    一套 cookie 原神/星铁都登记（没角色的那款跳过）。主题/正文明确只写
+    一款游戏时只登记那款（旧主题「自动兑换登记 原神」兼容）。
+    返回 dict 或 None。"""
+    def explicit_games(text):
+        found = []
+        for word, g in GAME_ALIASES.items():
+            if word in (text or "") and g not in found:
+                found.append(g)
+        return [g for g in GAMES if g in found]
+    games = explicit_games(subject) or explicit_games(body) \
+        or list(GAMES)
     cookie = parse_cookie(body)
-    if not game or not (cookie.get("cookie_token") or cookie.get("ltoken")
-                        or cookie.get("stoken")):
+    if not (cookie.get("cookie_token") or cookie.get("ltoken")
+            or cookie.get("stoken")):
         return None
-    uid_m = re.search(r"(?:UID|uid)\s*[:：]?\s*(\d{8,10})", body)
-    code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", body)
-    nick_m = re.search(r"(?:QQ昵称|昵称)\s*[:：]\s*(.+)", body)
-    group_m = re.search(r"(?:来源群|群)\s*[:：]\s*(.+)", body)
-    signin = bool(re.search(r"签到\s*[:：]?\s*(开|开启|要|是)", body))
-    return {"game": game, "cookie": cookie,
-            "player_id": uid_m.group(1) if uid_m else "",
+    player_ids = {}
+    for word, g in (("原神", "genshin"), ("星铁", "starrail")):
+        m = re.search(rf"{word}\s*(?:UID|uid)?\s*[:：]?\s*(\d{{8,10}})",
+                      body or "")
+        if m:
+            player_ids[g] = m.group(1)
+    uid_m = re.search(r"(?:UID|uid)\s*[:：]?\s*(\d{8,10})", body or "")
+    if uid_m and len(games) == 1:
+        player_ids.setdefault(games[0], uid_m.group(1))
+    code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", body or "")
+    nick_m = re.search(r"(?:QQ昵称|昵称)\s*[:：]\s*(.+)", body or "")
+    group_m = re.search(r"(?:来源群|群)\s*[:：]\s*(.+)", body or "")
+    signin = bool(re.search(r"签到\s*[:：]?\s*(开|开启|要|是)", body or ""))
+    return {"games": games, "game": games[0], "cookie": cookie,
+            "player_id": player_ids.get(games[0], ""),
+            "player_ids": player_ids,
             "nickname": nick_m.group(1).strip()[:32] if nick_m else "",
             "source_group_name": group_m.group(1).strip()[:64]
             if group_m else "", "signin": signin,
@@ -367,53 +380,69 @@ def parse_registration(subject, body):
 
 
 def register_entry(parsed, sender, source="email"):
-    """登记/更新一条。先只读查角色验 cookie 并补 UID/区服/游戏昵称，
-    查不到角色不登记。返回 (ok, 说明)。"""
+    """登记/更新：一套 cookie 逐款只读查角色验 cookie 并补 UID/区服/
+    游戏昵称，查到角色的款登记、没角色的款跳过。返回 (ok, 说明)。"""
+    games = parsed.get("games") or [parsed["game"]]
     cred = refresh_cookie(dict(parsed["cookie"]))
-    rc, roles = fetch_roles(cred, parsed["game"])
-    if rc != 0 or not roles:
-        return False, "cookie 查不到角色（可能已失效或没绑该游戏），未登记"
-    role = next((r for r in roles
-                 if not parsed["player_id"]
-                 or r["uid"] == parsed["player_id"]), roles[0])
-    reg = load_registry()
-    email_hash = hashlib.sha256(sender.lower().encode()).hexdigest()[:16]
-    entry = {"game": parsed["game"], "player_id": role["uid"],
-             "region": role["region"], "game_nickname": role["nickname"],
-             "nickname": parsed.get("nickname") or role["nickname"],
-             "cookie": cred, "enabled": True, "source": source,
-             "source_group_name": parsed.get("source_group_name", ""),
-             "email_hash": email_hash, "email": sender,
-            "signin_enabled": bool(parsed.get("signin")),
-            "identities": [],
-             "updated_at": int(time.time())}
-    reg = [e for e in reg if not (
-        e.get("email_hash") == email_hash and e.get("game") == parsed["game"]
-        and e.get("player_id") == role["uid"])]
-    import secrets as _sec
-    claim = _sec.token_hex(3).upper()
-    entry["claim_hash"] = hashlib.sha256(claim.encode()).hexdigest()[:16]
-    if parsed.get("bind_code"):
+    found, missed = [], []
+    for game in games:
+        rc, roles = fetch_roles(cred, game)
+        if rc != 0 or not roles:
+            missed.append(game)
+            continue
+        want = (parsed.get("player_ids") or {}).get(game, "")
+        role = next((r for r in roles if not want or r["uid"] == want),
+                    roles[0])
+        found.append((game, role))
+    if not found:
+        return False, "cookie 查不到角色（可能已失效或没绑游戏），未登记"
+    ident = parsed.get("identity")
+    if parsed.get("bind_code") and not ident:
         ident, err = _consume_bind_code(parsed["bind_code"],
                                         parsed.get("nickname", ""))
         if ident is None:
             return False, err + "cookie 未登记、原信已删，请带新码重发。"
-        entry["identities"] = [{"platform": ident["platform"],
-                                "uid": ident["uid"],
-                                "raw_hash": ident["raw_hash"]}]
-        entry["source_group"] = ident.get("source_group", "")
-        entry.pop("claim_hash", None)
-    reg.append(entry)
+    import secrets as _sec
+    claim = _sec.token_hex(3).upper()
+    reg = load_registry()
+    email_hash = hashlib.sha256(
+        (sender or "").lower().encode()).hexdigest()[:16]
+    for game, role in found:
+        entry = {"game": game, "player_id": role["uid"],
+                 "region": role["region"],
+                 "game_nickname": role["nickname"],
+                 "nickname": parsed.get("nickname") or role["nickname"],
+                 "cookie": cred, "enabled": True, "source": source,
+                 "source_group_name": parsed.get("source_group_name", ""),
+                 "email_hash": email_hash, "email": sender,
+                 "signin_enabled": bool(parsed.get("signin")),
+                 "identities": [],
+                 "updated_at": int(time.time())}
+        if ident:
+            entry["identities"] = [{"platform": ident["platform"],
+                                    "uid": ident["uid"],
+                                    "raw_hash": ident["raw_hash"]}]
+            entry["source_group"] = ident.get("source_group", "")
+        else:
+            entry["claim_hash"] = hashlib.sha256(
+                claim.encode()).hexdigest()[:16]
+        reg = [e for e in reg if not (
+            e.get("email_hash") == email_hash and e.get("game") == game
+            and e.get("player_id") == role["uid"])]
+        reg.append(entry)
     save_private(REGISTRY, reg)
-    if parsed.get("bind_code"):
-        return True, (f"{GAMES[parsed['game']]['name']}自动兑换登记成功"
-                      f"（UID {mask(role['uid'])}），已绑到你的账号，"
-                      "新码出来自动帮你兑、结果发回登记处；"
-                      "注销发 /自动兑换 注销。")
-    return True, (f"{GAMES[parsed['game']]['name']}自动兑换登记成功"
-                  f"（UID {mask(role['uid'])}），新码出来自动帮你兑；"
-                  f"在群里发 /自动兑换 绑定 {claim} 把登记绑到你的账号"
-                  "（结果发回那个群）；注销发 /自动兑换 注销。")
+    done = "、".join(f"{GAMES[g]['name']}（UID {mask(r['uid'])}）"
+                      for g, r in found)
+    note = f"自动兑换登记成功：{done}，新码出来自动帮你兑"
+    if missed:
+        note += "；" + "、".join(GAMES[g]["name"] for g in missed) \
+            + "没查到角色，未登记"
+    if ident:
+        return True, note + "，已绑到你的账号、结果发回登记处；" \
+                            "注销发 /自动兑换 注销。"
+    return True, note + f"；在群里发 /自动兑换 绑定 {claim} " \
+                        "把登记绑到你的账号（结果发回那个群）；" \
+                        "注销发 /自动兑换 注销。"
 
 
 def _smtp_reply(cfg, to_addr, subject, body, attachment=None):
@@ -522,8 +551,8 @@ def cmd_scan_mail():
                 continue
             parsed = parse_registration(subject, body)
             if parsed is None:
-                ok, note = False, ("没解析出游戏+cookie，未登记。格式：主题写"
-                                   f"「{keyword} 原神」，正文只写绑定码和 cookie。")
+                ok, note = False, ("没解析出 cookie，未登记。格式：主题写"
+                                   f"「{keyword}」，正文写绑定码和 cookie。")
             else:
                 ok, note = register_entry(parsed, sender)
             # 处理后删信（cookie 不留在邮箱里），再回信通知（不回显 cookie）
@@ -586,9 +615,9 @@ def register_help(cfg=None):
     mail = cfg.get("register_email") or "（登记邮箱未配，问主人）"
     kw = cfg.get("subject_keyword") or "自动兑换登记"
     return (f"登记办法（邮箱最推荐）：先发 /自动兑换 绑定码 生成绑定码，"
-            f"再把 cookie 发邮件到 {mail}，主题写「{kw} 原神」（或星铁），"
-            "正文只写绑定码和 cookie 就行（UID、昵称、来源群不用写，"
-            "绑定码里都有、UID 从 cookie 查）；处理后原信删除、回信通知。"
+            f"再把 cookie 发邮件到 {mail}，主题写「{kw}」，"
+            "正文写绑定码和 cookie 就行，一套 cookie 原神和星铁都登记"
+            "（没角色的那款跳过）；处理后原信删除、回信通知。"
             "私信带绑定码发也可以，但私聊内容平台可见。\n"
             "⚠️ cookie 等于账号钥匙：自愿登记、只存本地只做兑换、"
             "随时 /自动兑换 注销 删除。群里千万别发 cookie，发了作废。")
@@ -612,18 +641,21 @@ def cmd_unregister(platform, uid, raw_hash, game=None):
 def cmd_bind(platform, uid, raw_hash, nickname, source_group, claim):
     reg = load_registry()
     h = hashlib.sha256(str(claim).strip().upper().encode()).hexdigest()[:16]
-    for e in reg:
-        if e.get("claim_hash") == h:
+    bound = [e for e in reg if e.get("claim_hash") == h]
+    if bound:
+        for e in bound:
             e.setdefault("identities", []).append(
                 {"platform": platform, "uid": uid, "raw_hash": raw_hash})
             e["source_group"] = source_group
             if nickname:
                 e["nickname"] = nickname
             e.pop("claim_hash", None)
-            save_private(REGISTRY, reg)
-            print(f"绑定成功：{GAMES[e['game']]['name']}自动兑换 "
-                  f"UID {mask(e.get('player_id'))}，新码自动兑、结果发回本群。")
-            return
+        save_private(REGISTRY, reg)
+        print("绑定成功：" + "、".join(
+            f"{GAMES[e['game']]['name']}自动兑换 "
+            f"UID {mask(e.get('player_id'))}" for e in bound)
+            + "，新码自动兑、结果发回本群。")
+        return
     print("绑定码不对或已用过，看看登记回信里的码再发一次。")
 
 
@@ -1150,9 +1182,11 @@ def cmd_bindcode_gen(platform, uid, raw_hash, nickname, source_group):
     save_private(BIND_CODES, codes)
     cfg = config()
     mail = cfg.get("register_email") or "（登记邮箱未配）"
+    kw = cfg.get("subject_keyword") or "自动兑换登记"
     print(f"绑定码 {code}（{nickname or '你'}专用、勿转发、30分钟过期作废）\n"
-          f"把 cookie 发邮件到 {mail}，主题「自动兑换登记 原神」（或星铁），"
-          f"正文只写绑定码 {code} 和 cookie 就行（UID、昵称、来源群不用写）；"
+          f"把 cookie 发邮件到 {mail}，主题「{kw}」，"
+          f"正文写绑定码 {code} 和 cookie 就行，一套 cookie 原神和星铁"
+          "都登记（没角色的那款跳过）；"
           "过期/已用会拒绝。也可以私信带这个码发 cookie"
           "（私聊平台可见，邮箱最推荐）。群里千万别发 cookie，发了作废。")
 
@@ -1182,31 +1216,29 @@ def cmd_register_dm():
     req = json.load(sys.stdin)
     parsed = parse_registration(req.get("subject", ""), req.get("body", ""))
     if parsed is None:
-        print("没解析出游戏+cookie，未登记。格式：/自动兑换 原神 绑定码 XXX "
+        print("没解析出 cookie，未登记。格式：/自动兑换 绑定码 XXX "
               "cookie_token=...（私聊平台可见，推荐邮箱登记）")
         return
-    code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", req.get("body", ""))
-    if not code_m:
+    if not parsed.get("bind_code"):
         print("私聊登记要带绑定码：先发 /自动兑换 绑定码 生成，再带码发 cookie。")
         return
-    ident, err = _consume_bind_code(code_m.group(1), parsed.get("nickname", ""))
+    # 先核对码是不是本人生成的再消费，防冒用把别人的码烧掉
+    codes = load_json(BIND_CODES, {}) or {}
+    h = hashlib.sha256(
+        parsed["bind_code"].upper().encode()).hexdigest()[:16]
+    peek = codes.get(h) or {}
+    if peek and peek.get("raw_hash") != req.get("raw_hash") and \
+            peek.get("uid") != req.get("uid"):
+        print("绑定码不是你生成的，防冒用，未登记。")
+        return
+    ident, err = _consume_bind_code(parsed["bind_code"],
+                                    parsed.get("nickname", ""))
     if ident is None:
         print(err)
         return
-    if ident.get("raw_hash") != req.get("raw_hash") and \
-            ident.get("uid") != req.get("uid"):
-        print("绑定码不是你生成的，防冒用，未登记。")
-        return
+    parsed["identity"] = ident
+    parsed["bind_code"] = ""
     ok, note = register_entry(parsed, req.get("email", ""), source="dm")
-    if ok:
-        reg = load_registry()
-        for e in reg:
-            if e.get("game") == parsed["game"] and not e.get("identities"):
-                e["identities"] = [{"platform": ident["platform"],
-                                    "uid": ident["uid"],
-                                    "raw_hash": ident["raw_hash"]}]
-                e["source_group"] = ident.get("source_group", "")
-        save_private(REGISTRY, reg)
     print(note)
 
 def cmd_selftest():
@@ -1214,8 +1246,39 @@ def cmd_selftest():
         "cookie_token": "abc", "ltuid": "123"}
     p = parse_registration("自动兑换登记 原神",
                            "绑定码 ABC123\ncookie_token=tok; ltuid=1")
-    assert p and p["game"] == "genshin" and p["bind_code"] == "ABC123"
+    assert p and p["games"] == ["genshin"] and p["bind_code"] == "ABC123"
+    p = parse_registration("自动兑换登记",
+                           "绑定码 ABC123\ncookie_token=tok; ltuid=1")
+    assert p and p["games"] == ["genshin", "starrail"]
     assert parse_registration("hi", "no cookie") is None
+    # 一套 cookie 双登记：临时登记表+假查角色，不碰真实数据/网络
+    import tempfile
+    global REGISTRY, BIND_CODES, fetch_roles
+    _reg, _bind, _fetch = REGISTRY, BIND_CODES, fetch_roles
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            REGISTRY = os.path.join(td, "reg.json")
+            BIND_CODES = os.path.join(td, "bind.json")
+            fetch_roles = lambda cred, game: (0, [{
+                "uid": "100000001" if game == "genshin" else "100000002",
+                "nickname": "测试", "region": "cn_gf01"}])
+            p = {**p, "bind_code": ""}
+            ok, note = register_entry(p, "a@example.com")
+            assert ok and "原神" in note and "星铁" in note, note
+            assert [e["game"] for e in load_registry()] == \
+                ["genshin", "starrail"]
+            fetch_roles = lambda cred, game: (
+                (0, [{"uid": "100000001", "nickname": "测试",
+                      "region": "cn_gf01"}])
+                if game == "genshin" else (-100, []))
+            ok, note = register_entry(p, "b@example.com")
+            assert ok and "星铁没查到角色" in note, note
+            assert "不用写" not in register_help(
+                {"register_email": "x@example.com"})
+            assert "主题写「自动兑换登记」" in register_help(
+                {"register_email": "x@example.com"})
+    finally:
+        REGISTRY, BIND_CODES, fetch_roles = _reg, _bind, _fetch
     assert classify(0, "OK")[0] == "success"
     assert classify(-100, "登录状态失效")[0] == "login_expired"
     assert classify(-1071, "验证码")[0] == "risk"
