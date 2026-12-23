@@ -2,7 +2,7 @@
 """本地动态漫流水线 (2026-12-22 上线, 2026-12-23 改名动态漫+现编)。
 
 定位: 立绘+镜头推拉+表情差分+配音字幕的动态漫/Galgame 式短片,
-不是真漫剧。默认=刚写完版效果 (2026-12-23 锐锐定, 不降级):
+不是真漫剧。默认=刚写完版效果 (2026-12-23 主人定, 不降级):
 镜头推拉/粒子/道具浮动/转场/三层视差/镜头震动/24fps 全保留;
 只关肢体切层/脸部叠加/呼吸眨眼口型/动作模板层; 动作/Spine
 只作可选开关 (project/layer motion=true 才开, face_anim/limb_rig
@@ -572,6 +572,8 @@ SCRIPT_ALIASES = {"墨镜": "墨镜小哥", "sunglasses": "墨镜小哥",
 # 像唱歌现编一样: 主题关键词决定场景/道具/特效/氛围, 台词模板
 # 多变体按种子抽, 每次现编不完全一样; 预置剧本名仍走成集。
 _SCENE_KEYS = [
+    (("夜市", "祭典", "庙会"), "street", "sparkles", "wind", "juice"),
+    (("学园祭", "文化祭"), "classroom", "confetti", "forest", "bag"),
     (("雨", "伞", "淋"), "street", "rain", "rain", None),
     (("雪", "冬天", "圣诞"), "street", "snow", "wind", None),
     (("海", "河", "湖", "钓鱼", "夕阳", "黄昏"), "riverside",
@@ -604,9 +606,38 @@ def _improvise(theme, seed_text=""):
         if any(k in t for k in keys):
             bg, effect, ambient, prop = b, e, amb, pr
             break
-    mid_bg = rng.choice([b for b in ("street", "riverside",
-                                     "classroom") if b != bg] or [bg])
-    props = [_prop(prop, 0.76, 0.79, 0.24, at=0.3)] if prop else []
+    _bgs = [b for b in ("street", "riverside", "classroom")
+            if b != bg]
+    rng.shuffle(_bgs)
+    mid_bg = _bgs[0] if _bgs else bg
+    alt_bg = _bgs[1] if len(_bgs) > 1 else mid_bg
+    # 现编也要有之前成集版的丰富度 (2026-12-23 主人指现编差点
+    # 意思): 主题道具打头, 其余好素材轮换进各镜, 不再整集零道具
+    # 或同一件道具贴满全集; 位置左右交替、大小错开。
+    _pool = []
+    for _p in (prop, "cat", "juice", "bag", "phone", "fish",
+               "cat_eat"):
+        if _p and _p not in _pool:
+            _pool.append(_p)
+    def props_at(*idxs):
+        out = []
+        for n, i in enumerate(idxs):
+            name = _pool[i % len(_pool)]
+            out.append(_prop(name, 0.76 if n % 2 == 0 else 0.60,
+                             0.79 if n % 2 == 0 else 0.84,
+                             0.24 if n % 2 == 0 else 0.15,
+                             at=0.3 + 0.25 * n))
+        return out
+    def fx_for(b, fallback=None):
+        # 雨/雪/花瓣只下在室外, 室内镜换闪光/星星, 不穿帮
+        if b == "bedroom":
+            return "stars"
+        if b == "classroom":
+            return "sparkles"
+        return fallback or effect
+    def amb_for(b):
+        return ambient if b not in ("classroom", "bedroom") \
+            else ("crickets" if b == "bedroom" else "forest")
     open_lines = [
         f"今天的故事，就从「{t}」开始。",
         f"听说今天要{t}，锐喵一大早就精神满满。",
@@ -637,46 +668,75 @@ def _improvise(theme, seed_text=""):
         "记录完毕，晚安，明天继续加油。",
         "下次再一起玩哦，拜拜。",
     ]
-    cam = lambda a, b: {"from": {"scale": a, "x": 0.46, "y": 0.47},
-                        "to": {"scale": b, "x": 0.5, "y": 0.45}}
+    find_lines = [
+        "原来关键在这里，找到了！",
+        "等等，我好像想到办法了。",
+        "就是这个感觉，抓住啦！",
+    ]
+    record_lines = [
+        "记下来记下来，今天这一幕要留好。",
+        "嘿嘿，拍下来，回去慢慢看。",
+    ]
+    def cam(a, b, x0=0.44, x1=0.5):
+        return {"from": {"scale": a, "x": x0, "y": 0.47},
+                "to": {"scale": b, "x": x1, "y": 0.45}}
+    end_bg = "bedroom" if bg != "bedroom" else "street"
     shots = [
-        _shot(bg, cam(1.0, 1.14), [],
+        _shot(bg, cam(1.0, 1.14, 0.42), [],
               [_line("旁白", rng.choice(open_lines), "neutral", 0.92)],
-              ambient=ambient, effect=effect, transition="fade_black"),
-        _shot(bg, cam(1.1, 1.24),
+              ambient=amb_for(bg), effect=fx_for(bg),
+              transition="fade_black"),
+        _shot(bg, cam(1.1, 1.24, 0.5, 0.46),
               [_layer("front", 0.46, 0.84, enter="hop_in",
                       emotion="happy",
                       actions=[_act("wave", 0.5), _act("jump", 1.6)])],
               [_line("锐喵", rng.choice(goal_lines), "happy")],
-              sfx=[{"name": "ding", "at": 0.1}], effect=effect,
-              props=props),
-        _shot(mid_bg, cam(1.02, 1.16),
+              sfx=[{"name": "ding", "at": 0.1}], effect=fx_for(bg),
+              ambient=amb_for(bg), props=props_at(0)),
+        _shot(mid_bg, cam(1.02, 1.16, 0.4, 0.48),
               [_layer("walk", 0.44, 0.84, enter="none",
                       emotion="thinking",
                       actions=[_act("walk", 0.0, from_x=0.18,
                                     to_x=0.58)])],
               [_line("锐喵", rng.choice(trouble_lines), "thinking")],
-              ambient=ambient, effect=effect, transition="fade_white"),
-        _shot(mid_bg, cam(1.18, 1.3),
-              [_layer("front", 0.42, 0.86, emotion="surprised",
+              ambient=amb_for(mid_bg), effect=fx_for(mid_bg),
+              transition="fade_white", props=props_at(1)),
+        _shot(alt_bg, cam(1.16, 1.26, 0.52, 0.46),
+              [_layer("front", 0.44, 0.86, emotion="surprised")],
+              [_line("锐喵", rng.choice(find_lines), "surprised")],
+              sfx=[{"name": "ding", "at": 0.2}],
+              ambient=amb_for(alt_bg), effect=fx_for(alt_bg),
+              props=props_at(2, 3)),
+        _shot(bg, cam(1.18, 1.3, 0.46, 0.54),
+              [_layer("front", 0.42, 0.86, emotion="proud",
                       actions=[_act(rng.choice(
                           ("jump", "spin", "bounce", "stretch")), 0.5)])],
-              [_line("锐喵", rng.choice(act_lines), "surprised")],
-              sfx=[{"name": "levelup", "at": 0.3}], effect=effect,
-              props=props),
-        _shot(bg, cam(1.14, 1.04),
+              [_line("锐喵", rng.choice(act_lines), "proud")],
+              sfx=[{"name": "levelup", "at": 0.3}], effect=fx_for(bg),
+              ambient=amb_for(bg), props=props_at(0, 4)),
+        _shot(alt_bg, cam(1.14, 1.04, 0.55, 0.47),
               [_layer("front", 0.46, 0.86, enter="spin_in",
-                      emotion="proud",
+                      emotion="happy",
                       actions=[_act("dance", 0.6), _act("wave", 1.8)])],
-              [_line("锐喵", rng.choice(win_lines), "proud")],
-              sfx=[{"name": "coin", "at": 0.3}], ambient=ambient,
-              effect=rng.choice(("confetti", "sparkles", "hearts")),
-              props=props, transition="fade_white"),
-        _shot("bedroom" if bg != "bedroom" else bg, cam(1.1, 1.02),
+              [_line("锐喵", rng.choice(win_lines), "happy")],
+              sfx=[{"name": "coin", "at": 0.3}],
+              ambient=amb_for(alt_bg),
+              effect=rng.choice(("confetti", "sparkles", "hearts"))
+              if alt_bg not in ("classroom", "bedroom")
+              else fx_for(alt_bg),
+              props=props_at(1, 5), transition="fade_white"),
+        _shot(end_bg, cam(1.08, 1.18, 0.46, 0.5),
+              [_layer("front", 0.46, 0.84, emotion="happy")],
+              [_line("锐喵", rng.choice(record_lines), "happy")],
+              ambient=amb_for(end_bg), effect=fx_for(end_bg),
+              props=[_prop("phone", 0.74, 0.74, 0.26, at=0.3)]),
+        _shot(end_bg, cam(1.1, 1.02, 0.5, 0.46),
               [_layer("front", 0.5, 0.82, emotion="shy",
                       actions=[_act("bow", 0.6), _act("sway", 1.8)])],
               [_line("锐喵", rng.choice(end_lines), "shy")],
-              ambient="crickets", effect="stars", card="— 完 —"),
+              ambient=amb_for(end_bg), effect=fx_for(end_bg),
+              props=[_prop("cat", 0.74, 0.8, 0.24, at=0.3)],
+              card="— 完 —"),
     ]
     return f"锐喵·{t[:14]}", shots
 
