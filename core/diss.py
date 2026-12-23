@@ -196,7 +196,7 @@ def render_exclusive(owner=False):
         import watch_status as _ws
         for _item, _cmd in (("codes", "/兑换码巡检"), ("stock", "/股票巡检"),
                             ("mail", "/邮箱巡检")):
-            lines.append(f"{_cmd}　开关{'开' if _ws.switch_enabled(_item) else '关'}"
+            lines.append(f"{_cmd}　{'已开启' if _ws.switch_enabled(_item) else '已关闭'}"
                          f" · {_ws.state_text(_item, 'zh')}")
     except Exception:
         lines += ["/兑换码巡检　看状态，加 开|关 改开关",
