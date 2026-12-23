@@ -1040,10 +1040,10 @@ FACE_ANCHORS = {
                    "mouth": (0.460, 0.161), "eye_w": 0.058,
                    "mouth_w": 0.052},
     "expr_shy": {"eyes": [(0.315, 0.165), (0.555, 0.148)],
-                 "mouth": (0.470, 0.205), "eye_w": 0.060,
+                 "mouth": (0.515, 0.212), "eye_w": 0.060,
                  "mouth_w": 0.048},
     "pose_walk": {"eyes": [(0.590, 0.115)],
-                  "mouth": (0.628, 0.165), "eye_w": 0.045,
+                  "mouth": (0.638, 0.176), "eye_w": 0.045,
                   "mouth_w": 0.045},
 }
 
@@ -1554,15 +1554,33 @@ def _skin_at(im, cx, cy):
             r, g, b, a = im.getpixel((x, y))
             if a > 200 and r > 228 and 175 < g < 240 and 18 < r - b < 75:
                 return (r, g, b)
-            if a > 200 and r > 180 and best is None:
+            if a > 200 and r > 215 and r > b + 25 and best is None:
                 best = (r, g, b)
     return best or (252, 227, 208)
 
 
+def _face_layer(im, cx, cy, rx, ry, skin):
+    """拆分脸部图层: 抠出椭圆区域(眼/嘴)成图层, 底图同区域抹
+    皮肤色空白, 返回图层图。叠回时缩放图层, 不会出现双眼双嘴。"""
+    from PIL import Image, ImageDraw, ImageFilter
+    box = (int(cx - rx), int(cy - ry), int(cx + rx), int(cy + ry))
+    layer = im.crop(box).copy()
+    mask = Image.new("L", layer.size, 0)
+    ImageDraw.Draw(mask).ellipse([1, 1, layer.width - 2,
+                                  layer.height - 2], fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(1.5))
+    layer.putalpha(mask)
+    # 底图抹皮肤色 (同椭圆, 羽化边)
+    blank = Image.new("RGBA", layer.size, skin + (255,))
+    im.paste(blank, box[:2], mask)
+    return layer, box
+
+
 def draw_face(im, anchor, t, mouth_open, flip, seed=0, pad=None):
-    """眨眼+口型直接画在立绘层上 (变换前), 随缩放/飘动/旋转一起
-    动, 不再贴画布错位。flip=立绘已镜像, 锚点镜像。"""
-    from PIL import ImageDraw
+    """脸部拆分: 眼/嘴先从底图拆成图层、底图抹皮肤色空白, 再把
+    图层按眨眼/口型纵向缩放叠回 (闭眼压扁+闭眼弧, 说话嘴张合),
+    不双眼双嘴。画在立绘层上随变换一起动。"""
+    from PIL import Image, ImageDraw
     if not anchor:
         return im
     w, h = im.size
@@ -1575,31 +1593,39 @@ def draw_face(im, anchor, t, mouth_open, flip, seed=0, pad=None):
                   "eye_w": anchor.get("eye_w", 0.055) / pw,
                   "mouth_w": anchor.get("mouth_w", 0.045) / pw}
     mx = (lambda x: 1 - x) if flip else (lambda x: x)
-    d = ImageDraw.Draw(im, "RGBA")
+    # 眨眼系数: 每 ~3.4s 闭 0.13s
     ph = (t + seed * 1.37) % 3.4
-    if ph < 0.13:
-        k = math.sin(ph / 0.13 * math.pi)
-        for exr, eyr in anchor["eyes"]:
-            ex, ey = mx(exr) * w, (eyr + 0.005) * h
-            ew = max(3, w * anchor.get("eye_w", 0.055) * 0.62)
-            eh = max(2, h * 0.008) * k
-            skin = _skin_at(im, ex, ey)
-            d.ellipse([ex - ew, ey - eh, ex + ew, ey + eh],
-                      fill=skin + (int(245 * k),))
-            d.arc([ex - ew * 0.92, ey - eh * 0.6,
-                   ex + ew * 0.92, ey + eh * 1.6], 15, 165,
-                  fill=(70, 45, 35, int(255 * k)),
+    blink = math.sin(ph / 0.13 * math.pi) if ph < 0.13 else 0.0
+    eye_sy = 1.0 - 0.88 * blink
+    for exr, eyr in anchor["eyes"]:
+        ex, ey = mx(exr) * w, (eyr + 0.002) * h
+        ew = max(4, w * anchor.get("eye_w", 0.055) * 0.78)
+        eh = max(4, h * 0.016)
+        skin = _skin_at(im, ex, ey)
+        layer, box = _face_layer(im, ex, ey, ew, eh, skin)
+        if eye_sy < 0.98:
+            nh = max(2, int(layer.height * eye_sy))
+            layer = layer.resize((layer.width, nh), Image.BILINEAR)
+            im.alpha_composite(layer, (box[0],
+                                       int(ey - nh / 2)))
+            d = ImageDraw.Draw(im, "RGBA")
+            d.arc([ex - ew * 0.8, ey - eh * 0.35,
+                   ex + ew * 0.8, ey + eh * 0.75], 15, 165,
+                  fill=(70, 45, 35, int(255 * blink)),
                   width=max(2, int(w * 0.008)))
-    if mouth_open > 0.04:
-        mxr, myr = anchor["mouth"]
-        cx, my = mx(mxr) * w, myr * h
-        mw = max(2, w * anchor.get("mouth_w", 0.045) * 0.55)
-        mh = max(1.5, h * 0.0105 * mouth_open)
-        d.ellipse([cx - mw, my - mh * 0.45, cx + mw, my + mh],
-                  fill=(146, 62, 66, 245))
-        d.ellipse([cx - mw * 0.6, my + mh * 0.25,
-                   cx + mw * 0.6, my + mh * 0.95],
-                  fill=(232, 130, 138, 235))
+        else:
+            im.alpha_composite(layer, box[:2])
+    # 嘴图层: 说话按波形张合, 不说话收成小嘴 (原表情嘴不残留)
+    mxr, myr = anchor["mouth"]
+    cx, my = mx(mxr) * w, myr * h
+    mw = max(3, w * anchor.get("mouth_w", 0.045) * 0.72)
+    mh = max(3, h * 0.014)
+    skin = _skin_at(im, cx, my)
+    layer, box = _face_layer(im, cx, my, mw, mh, skin)
+    sy = 0.32 + 0.95 * max(0.0, min(1.0, mouth_open))
+    nh = max(2, int(layer.height * sy))
+    layer = layer.resize((layer.width, nh), Image.BILINEAR)
+    im.alpha_composite(layer, (box[0], int(my - nh / 2)))
     return im
 
 
