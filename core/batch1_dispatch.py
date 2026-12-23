@@ -2520,18 +2520,31 @@ def main():
         finish(brick_cmd(cmd, ctx, arg), cmd, ctx, arg)
     native = native_cmd(cmd, ctx, arg)
     if native is not None:
-        if cmd == "面板" and native.get("ok") and not native.get("image_path") \
+        if cmd in ("面板", "深渊", "全部角色") and native.get("ok") \
                 and native.get("text") and not native.get("prompt_cmd"):
+            # 显示模式管住面板(2026-12-24 锐锐截图: 图+文字摘要混合):
+            # 图片模式只发图不附文字, 文本模式只发文字不发图(角色
+            # 详细卡也一样); 渲染失败才退回文本。菜单设置不影响这里。
             try:
                 import image_mode as _im
                 if _im.load_config().get("panel") == "image":
-                    _r = run("image_mode.py", "render-panel", ctx,
-                             str(native["text"]), timeout=30)
-                    if _r.get("image_path"):
-                        native = dict(native)
-                        native["image_path"] = _r["image_path"]
+                    if native.get("image_path"):
+                        native = dict(native); native["text"] = ""
+                    else:
+                        _r = run("image_mode.py", "render-panel", ctx,
+                                 json.dumps(
+                                     {"text": str(native["text"]),
+                                      "avatar_url": native.get(
+                                          "avatar_url") or ""},
+                                     ensure_ascii=False), timeout=30)
+                        if _r.get("image_path"):
+                            native = dict(native)
+                            native["image_path"] = _r["image_path"]
+                            native["text"] = ""
+                elif native.get("image_path"):
+                    native = dict(native); native.pop("image_path", None)
             except Exception:
-                pass
+                pass  # 渲染不了退回文本
         emit(native)
     if cmd == "菜单":
         if ctx.get("balance") is None:

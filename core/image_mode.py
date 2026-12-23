@@ -147,9 +147,77 @@ def _font(size, bold=False):
     return ImageFont.load_default()
 
 
-def _avatar(size):
-    """方形头像: ImageOps.fit 等比裁切, 绝不拉伸; 源图缺失回 None。"""
+def _fetch_player_avatar(url):
+    """玩家头像下载+缓存(2026-12-24): 面板图左上暂换玩家自己的头像
+    (米游社/Enka 头像字段), 拿不到/下载失败回 None 退回锐喵头像。"""
+    url = str(url or "")
+    if not url.startswith("https://"):
+        return None
+    cache_dir = os.path.join(OUT_DIR, "avatar_cache")
+    path = os.path.join(cache_dir,
+                        hashlib.sha256(url.encode()).hexdigest()[:16] + ".png")
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        return path
+    try:
+        import urllib.request
+        # Enka 用 urllib 读会截断(IncompleteRead): Range 断点续传补齐,
+        # 不引入 requests 依赖; 缓存后只下一次。
+        import http.client
+        data, total = b"", None
+        for _try in range(40):
+            if total and len(data) >= total:
+                break
+            if len(data) > 2 * 1024 * 1024:
+                return None
+            try:
+                req = urllib.request.Request(url, headers={
+                    "User-Agent": "RuiNyanBot/1.0 (panel avatar)",
+                    "Accept-Encoding": "identity",
+                    "Range": f"bytes={len(data)}-"})
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    cr = r.headers.get("Content-Range") or ""
+                    if "/" in cr and cr.rsplit("/", 1)[1].isdigit():
+                        total = int(cr.rsplit("/", 1)[1])
+                    elif r.headers.get("Content-Length", "").isdigit():
+                        total = len(data) + int(r.headers["Content-Length"])
+                    chunk = r.read()
+            except http.client.IncompleteRead as e:
+                chunk = e.partial or b""
+            except Exception:
+                chunk = b""
+            if not chunk:
+                break
+            data += chunk
+        if total and len(data) < total:
+            return None
+        if not data or len(data) > 2 * 1024 * 1024:
+            return None
+        from PIL import Image
+        import io
+        Image.open(io.BytesIO(data)).verify()
+        os.makedirs(cache_dir, exist_ok=True)
+        tmp = path + f".tmp.{os.getpid()}"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+        return path
+    except Exception:
+        return None
+
+
+def _avatar(size, override_path=None):
+    """方形头像: ImageOps.fit 等比裁切, 绝不拉伸; 源图缺失回 None。
+    override_path=玩家头像缓存, 优先用, 坏了退回锐喵头像。"""
     from PIL import Image, ImageOps
+    if override_path and os.path.exists(override_path):
+        try:
+            im = Image.open(override_path).convert("RGBA")
+            bg = Image.new("RGBA", im.size, (237, 233, 254, 255))
+            bg.alpha_composite(im)
+            return ImageOps.fit(bg.convert("RGB"), (size, size),
+                                Image.LANCZOS)
+        except Exception:
+            pass
     for path in AVATAR_CANDIDATES:
         if os.path.exists(path):
             try:
@@ -609,15 +677,72 @@ def render_menu_page(ctx, text):
     return out
 
 
-def render_panel(text):
+def render_panel(text, avatar_url=""):
+    """面板图片(2026-12-24): 全文折行排版不截断(旧版胶囊只取12行
+    每行28字, 信息丢一半还附文字摘要成图文混合); 左上头像优先玩家
+    自己的(avatar_url 下载缓存), 拿不到退回锐喵头像。"""
+    from PIL import Image, ImageDraw
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
-    title = (lines[0][:24] if lines else "面板")
-    items = [ln[:28] for ln in lines[1:13]] or ["暂无数据"]
-    digest = hashlib.sha256((text or "").encode()).hexdigest()[:12]
-    return render_card(title, "面板 · 图片显示",
-                       [("面板", (59, 130, 246), items)],
-                       "切回文本：专属菜单 /显示模式 面板 文本",
-                       f"panel-{digest}.png")
+    title = lines[0] if lines else "面板"
+    body = lines[1:] or ["暂无数据"]
+    W, pad = 1080, 44
+    inner_x, inner_w = pad + 28, W - 2 * pad - 56
+    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    laid = []
+    for ln in body:
+        wrapped = _wrap(probe, ln, _font(30), inner_w)
+        laid.append(wrapped)
+    body_h = sum(len(w) * 44 + 10 for w in laid) + 28
+    H = 44 + 196 + 24 + body_h + 24 + 84 + 44
+    img = Image.new("RGB", (W, H), (38, 32, 84))
+    d = ImageDraw.Draw(img)
+    for y in range(H):
+        t = y / max(1, H)
+        d.line([(0, y), (W, y)], fill=(int(38 + 30 * t), int(32 + 10 * t),
+                                       int(84 + 40 * (1 - t))))
+    _rounded(d, (pad, 44, W - pad, 240), 36, fill=(255, 255, 255))
+    av = _avatar(140, _fetch_player_avatar(avatar_url))
+    if av is not None:
+        mask = Image.new("L", (140, 140), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, 140, 140), radius=28,
+                                               fill=255)
+        img.paste(av, (pad + 28, 72), mask)
+    else:
+        _rounded(d, (pad + 28, 72, pad + 168, 212), 28, fill=(237, 233, 254))
+        d.text((pad + 98, 142), "锐", font=_font(64, True),
+               fill=(124, 58, 237), anchor="mm")
+    title_size = 46
+    while title_size > 24 and d.textlength(
+            title, font=_font(title_size, True)) > W - pad - 196 - 64:
+        title_size -= 3
+    d.text((pad + 196, 88), title, font=_font(title_size, True),
+           fill=(30, 27, 75))
+    d.text((pad + 198, 166), "面板 · 图片显示", font=_font(30),
+           fill=(100, 116, 139))
+    card_top = 264
+    card_bottom = card_top + body_h
+    _rounded(d, (pad, card_top, W - pad, card_bottom), 28,
+             fill=(255, 255, 255))
+    d.rounded_rectangle((pad, card_top, pad + 14, card_bottom), radius=7,
+                        fill=(59, 130, 246))
+    y = card_top + 28
+    for wrapped in laid:
+        for ln in wrapped:
+            d.text((inner_x, y), ln, font=_font(30), fill=(51, 65, 85))
+            y += 44
+        y += 10
+    _rounded(d, (pad, card_bottom + 24, W - pad, card_bottom + 108), 24,
+             fill=(15, 23, 42))
+    d.text((W / 2, card_bottom + 66),
+           "切回文本：专属菜单 /显示模式 面板 文本",
+           font=_font(28), fill=(226, 232, 240), anchor="mm")
+    os.makedirs(OUT_DIR, exist_ok=True)
+    digest = hashlib.sha256(
+        ((text or "") + "|" + str(avatar_url or "")).encode()
+    ).hexdigest()[:12]
+    out = os.path.join(OUT_DIR, f"panel-{digest}.png")
+    img.save(out, "PNG")
+    return out
 
 
 def main():
@@ -636,9 +761,20 @@ def main():
         emit({"ok": True, "mode": load_config()})
     if a.cmd in ("render-menu", "render-menu-page", "render-panel"):
         try:
-            path = render_menu(ctx) if a.cmd == "render-menu" \
-                else render_menu_page(ctx, a.arg) \
-                if a.cmd == "render-menu-page" else render_panel(a.arg)
+            if a.cmd == "render-panel":
+                # arg 可为纯文本(兼容)或 JSON {text, avatar_url}
+                _text, _avatar_url = a.arg, ""
+                try:
+                    _payload = json.loads(a.arg)
+                    if isinstance(_payload, dict) and "text" in _payload:
+                        _text = str(_payload.get("text") or "")
+                        _avatar_url = str(_payload.get("avatar_url") or "")
+                except Exception:
+                    pass
+                path = render_panel(_text, _avatar_url)
+            else:
+                path = render_menu(ctx) if a.cmd == "render-menu" \
+                    else render_menu_page(ctx, a.arg)
             emit({"ok": True, "image_path": path, "text": ""})
         except Exception as e:  # 渲染不了退回文本, 不报错给群友
             emit({"ok": True, "image_path": "", "text": "",

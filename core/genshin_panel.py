@@ -199,6 +199,20 @@ def parse_character(av, chars, zh, weapons=None, avatars=None):
             "artifact_crit_score": round(arti_crit, 1), "icon": icon}
 
 
+def player_avatar_url(player, chars, chars_parsed):
+    """玩家头像(2026-12-24): Enka playerInfo.profilePicture.avatarId
+    -> 角色图标; 拿不到退展柜首角色图标, 再拿不到回空(渲染层退
+    锐喵头像)。"""
+    pic = player.get("profilePicture") or {}
+    aid = str(pic.get("avatarId") or pic.get("id") or "") \
+        if isinstance(pic, dict) else str(pic or "")
+    meta = chars.get(aid) or chars.get(aid.split("-")[0]) or {}
+    icon = (meta.get("SideIconName") or "").replace("_Side_", "_")
+    if not icon and chars_parsed:
+        icon = chars_parsed[0].get("icon") or ""
+    return f"https://enka.network/ui/{icon}.png" if icon else ""
+
+
 def overview_text(uid, player, chars_parsed, source):
     lines = [f"UID {uid} · {player.get('nickname', '')}（冒险等级{player.get('level', '?')}，"
              f"世界等级{player.get('worldLevel', '?')}，成就{player.get('finishAchievementNum', '?')}）"]
@@ -371,11 +385,13 @@ def main():
         except Exception:
             image = None
         print(json.dumps({"ok": True, "text": character_text(uid, player, c),
-                          "image_path": image, "character": c["name"], "source": source},
+                          "image_path": image, "character": c["name"], "source": source,
+                          "avatar_url": player_avatar_url(player, chars, parsed)},
                          ensure_ascii=False))
     else:
         print(json.dumps({"ok": True, "text": overview_text(uid, player, parsed, source),
-                          "characters": [c["name"] for c in parsed], "source": source},
+                          "characters": [c["name"] for c in parsed], "source": source,
+                          "avatar_url": player_avatar_url(player, chars, parsed)},
                          ensure_ascii=False))
 
 
