@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """本地动态漫流水线 (2026-12-22 上线, 2026-12-23 改名动态漫+现编)。
 
-定位: 立绘分层+程序化动作的动态漫/Galgame 式短片, 不是真漫剧;
+定位: 立绘+镜头推拉+表情差分+配音字幕的动态漫/Galgame 式短片,
+不是真漫剧。默认锁定加动作之前形态 (2026-12-23 锐锐定, 不翻车版):
+无肢体切层/无脸部叠加/无呼吸眨眼口型/无动作模板层; 动作/Spine
+只作可选开关 (project/layer motion=true 才开, face_anim/limb_rig
+为其子开关), 默认关, 后续叠加不许动默认。
 真漫剧(肢体分层/大动作)后续另做, /漫剧 只作指引不渲染。
 /动态漫 [主题]          像唱歌一样现编: 按主题现写剧本台词、拆分镜、
-                        选场景/道具/动作/特效 -> 立绘分层+镜头推拉+
+                        选场景/道具/特效 -> 立绘+镜头推拉+表情差分+
                         TTS配音字幕音效对齐 -> ffmpeg 出 mp4。
                         预置剧本名(日常/放学小猫/校园/墨镜小哥)走成集,
                         其他任意主题现编一集, 不套预置换标题。
@@ -22,9 +26,9 @@ dialogue,sfx}]} —— 剧本/分镜/图层/时间轴全在文件里, 可手改�
         变调分角色, 时长实测对齐字幕; 音效走 sfx.py 本地合成,
         环境音低音量垫底。TTS 缺失时静音+字幕, 时长按字数估,
         成片说明里明说 (纯本地模式诚实降级)。
-定位动态漫/视觉小说: 呼吸/眨眼/口型随配音波形/发摆裙摆飘动/
-视差多层背景/行走挥手点头转身跳跃等动作模板全程序化; 大动作
-场面仍可靠 AI 视频补镜头;
+可选动作层 (默认关): 呼吸/眨眼/口型/发摆飘动/视差/动作模板/
+肢体切层/脸部叠加都在 motion 开关后, 默认渲染一律不启用,
+旧工程带 action/idle 字段也忽略, 显式 motion=true 才叠加。
 成片率与可控性换抽卡随机性。所有人可用, 冷却+单渲队列防刷屏。
 """
 import argparse, fcntl, hashlib, json, math, os, random, re, shutil
@@ -77,7 +81,7 @@ TEXTS = {
         "usage": ("🎬 动态漫（直接回主题就行，10分钟内有效）\n"
                   "· 像唱歌一样现编：比如「雨天借伞」「锐喵去买奶茶」，我现写剧本分镜\n"
                   "· 也有成集：「放学小猫」「日常」「墨镜小哥」「校园」；不带主题随机一集\n"
-                  "· 多场景+表情差分+动作道具特效+配音字幕，好了另发\n"
+                  "· 多场景+表情差分+道具特效+配音字幕，好了另发\n"
                   "· /动态漫 工程 雨天借伞 只导出分镜工程文件，可改了再渲染"),
         "accepted": "🎬 好，现编剧本拆分镜中，渲染慢一点，好了另发。",
         "queued": "🎬 好，排队中（前面 {pos} 个），好了另发。",
@@ -95,7 +99,7 @@ TEXTS = {
         "usage": ("🎬 動態漫（直接回主題就行，10分鐘內有效）\n"
                   "· 像唱歌一樣現編：比如「雨天借傘」，我現寫劇本分鏡\n"
                   "· 也有成集：「日常」「墨鏡小哥」「校園」；不帶主題隨機一集\n"
-                  "· 立繪分層+動作道具+配音字幕，好了另發\n"
+                  "· 立繪+表情差分+道具+配音字幕，好了另發\n"
                   "· /動態漫 工程 雨天借傘 只匯出分鏡工程檔案，可改了再渲染"),
         "accepted": "🎬 好，正在拆分鏡渲染，慢一點，好了另發。",
         "queued": "🎬 好，排隊中（前面 {pos} 個），好了另發。",
@@ -130,7 +134,7 @@ TEXTS = {
         "usage": ("🎬 Motion comic (send a theme, valid 10 min)\n"
                   "· Improvised like singing: e.g. rainy day umbrella — script written on the spot\n"
                   "· Presets: daily / school; empty = random episode\n"
-                  "· Layered sprites + actions/props + voiced subtitles\n"
+                  "· Sprites + camera moves + expression variants + voiced subtitles\n"
                   "· /motion-comic project rainy day exports the editable storyboard JSON"),
         "accepted": "🎬 Writing the script and rendering, hang on.",
         "queued": "🎬 Queued ({pos} ahead), will send when done.",
@@ -371,13 +375,14 @@ def _prop(name, x=0.72, y=0.86, scale=0.22, at=0.0, anim="bob",
 
 def _layer(pose="front", x=0.5, scale=0.86, flip=False, enter="fade",
            emotion="neutral", character="ruimiao", action=None,
-           actions=None, idle=True, depth=0.5):
-    """action: 单个动作名或 dict; actions: [{name,at,dur,from_x,to_x}]
-    时间轴动作表。idle=呼吸/眨眼/飘动常开; depth 视差深度 0远1近。"""
+           actions=None, idle=False, depth=0.5, motion=False):
+    """默认形态: 立绘+表情差分, 无动作层。action/actions/idle 只在
+    motion=True (可选开关) 时生效, 默认关且渲染忽略; depth 同理。"""
     return {"character": character, "pose": pose, "x": x,
             "scale": scale, "flip": flip, "enter": enter,
             "emotion": emotion, "action": action,
-            "actions": actions or [], "idle": idle, "depth": depth}
+            "actions": actions or [], "idle": idle, "depth": depth,
+            "motion": motion, "face_anim": False, "limb_rig": False}
 
 
 def _act(name, at=0.0, dur=None, **kw):
@@ -698,7 +703,7 @@ def build_project(theme, seed_text=""):
         poses["walk"] = {"path": lib["walk"]}
     project = {
         "version": 1, "kind": "manju-project", "title": title,
-        "width": 540, "height": 960, "fps": 24,
+        "width": 540, "height": 960, "fps": 12, "motion": False,
         "assets": {
             "characters": {"ruimiao": {
                 "name": "锐喵",
@@ -717,9 +722,11 @@ def build_project(theme, seed_text=""):
         "shots": json.loads(json.dumps(shots, ensure_ascii=False)),
         "notes": ("改 shots 里的 background/camera/layers/dialogue/sfx "
                   "后用 /动态漫 渲染 带回本文件即可重渲; layers.x/scale "
-                  "为相对坐标, camera.from/to 为推拉起止; layers.action/"
-                  "actions 动作模板见 MOTION_ACTIONS, idle 呼吸眨眼飘动"
-                  "默认开, depth 视差深度。"),
+                  "为相对坐标, camera.from/to 为推拉起止。默认形态="
+                  "立绘+镜头推拉+表情差分+配音字幕 (motion=false); "
+                  "动作/呼吸眨眼口型/肢体切层/脸部叠加为可选开关, "
+                  "project 或 layer 显式 motion=true 才开 (face_anim/"
+                  "limb_rig 为子开关), 默认关不要改默认。"),
     }
     return project
 
@@ -1421,10 +1428,14 @@ def _action_list(layer):
 def motion_transform(layer, t, shot_dur, speaking=False):
     """一帧的身体变换: dx/dy 相对画布宽/高, sx/sy 缩放, rot 度,
     flip_now 是否本帧翻面, ground 阴影强度(离地越远越淡)。
-    待机呼吸+说话律动常开 (idle=False 关), 动作模板叠加。"""
+    可选动作层: layer.motion 不为 true 直接返回恒等变换 (默认锁定
+    加动作前形态, 旧工程 action/idle 字段忽略)。motion 开时
+    idle 呼吸+说话律动+动作模板叠加。"""
     tr = {"dx": 0.0, "dy": 0.0, "sx": 1.0, "sy": 1.0, "rot": 0.0,
           "flip_now": False, "ground": 1.0, "x_override": None,
           "head_dx": 0.0}
+    if not layer.get("motion"):
+        return tr
     if layer.get("idle", True):
         br = math.sin(t * 2.1)               # 呼吸 ~0.33Hz
         tr["sy"] *= 1 + 0.009 * br
@@ -1812,6 +1823,8 @@ def render_project(project, work):
     from PIL import Image, ImageDraw
     os.makedirs(work, exist_ok=True)
     W, H, FPS = project["width"], project["height"], project["fps"]
+    # 默认锁定加动作前形态; motion 显式 true 才叠动作/视差层
+    motion_on = bool(project.get("motion"))
     assets = ensure_assets()
     char_assets = ((project.get("assets") or {}).get("characters")
                    or {})
@@ -1938,7 +1951,7 @@ def render_project(project, work):
         if not path or not os.path.isfile(path):
             return None
         scale = float(prop.get("scale") or 0.22)
-        if prop.get("anim") == "pulse":
+        if motion_on and prop.get("anim") == "pulse":
             scale *= 1 + 0.05 * math.sin(t * 5)
         target_h = max(8, int(canvas_h * scale))
         key = (path, target_h, bool(prop.get("flip")))
@@ -1970,7 +1983,8 @@ def render_project(project, work):
             bg_big = render_background(
                 shot.get("background") or "plain",
                 cw + 110, ch + 56, project)
-            bg_far = bg_big.filter(_IF.GaussianBlur(1.6))
+            bg_far = bg_big.filter(_IF.GaussianBlur(1.6)) \
+                if motion_on else bg_big
             _fg_h = int(ch * 0.34)
             fg_strip = bg_big.crop(
                 (0, bg_big.height - _fg_h, bg_big.width,
@@ -1992,9 +2006,10 @@ def render_project(project, work):
                 ease = prog * prog * (3 - 2 * prog)
                 cam_dx = (float(cam_to.get("x") or 0.5)
                           - float(cam_from.get("x") or 0.5))
-                par = ease * cam_dx * cw
+                par = ease * cam_dx * cw if motion_on else 0.0
                 canvas = Image.new("RGB", (cw, ch))
-                canvas.paste(bg_far, (-55 - int(par * 0.18), -28))
+                canvas.paste(bg_far, (-55 - int(par * 0.18), -28)
+                             if motion_on else (-55, -28))
                 # 当前台词决定说话者情绪/动作与字幕
                 cur = None
                 for d, ds, dd, env in entries:
@@ -2010,8 +2025,13 @@ def render_project(project, work):
                     sp, used_expr, anchor, stem = sprite(layer, emotion, ch)
                     if sp is None:
                         continue
-                    # 入场动画: fade/slide/hop_in/spin_in/drop_in/none
+                    layer_motion = motion_on or bool(layer.get("motion"))
+                    # 入场: 默认 fade/slide/none; hop/spin/drop 为
+                    # 动作层入场, motion 关时降级 fade 不翻车
                     enter = layer.get("enter") or "fade"
+                    if not layer_motion and enter in (
+                            "hop_in", "spin_in", "drop_in"):
+                        enter = "fade"
                     ep = min(1.0, t / 0.55)
                     alpha, edx, edy, erot = 1.0, 0.0, 0.0, 0.0
                     if enter == "fade":
@@ -2029,11 +2049,14 @@ def render_project(project, work):
                         alpha = min(1.0, ep * 2)
                     elif enter == "drop_in":
                         edy = -(1 - _ease_io(ep)) ** 2 * 0.45
-                    # 动作模板 + 待机呼吸/说话律动
-                    tr = motion_transform(layer, t, shot_dur, speaking)
-                    if emotion == "angry":
+                    # 动作模板+待机: 默认关 (motion_transform 恒等)
+                    tr = motion_transform(
+                        dict(layer, motion=layer_motion),
+                        t, shot_dur, speaking)
+                    if layer_motion and emotion == "angry":
                         tr["dx"] += 0.004 * math.sin(t * 40)
-                    if emotion in ("thinking", "shy", "sad"):
+                    if layer_motion and emotion in (
+                            "thinking", "shy", "sad"):
                         tr["rot"] += {"thinking": 2.5, "shy": -2.0,
                                       "sad": 1.5}[emotion] * \
                             math.sin(min(1.0, t) * math.pi / 2)
@@ -2052,23 +2075,22 @@ def render_project(project, work):
                         elif t - _ds < _dd:
                             mouth = 0.35 + 0.3 * abs(
                                 math.sin(t * 11))
-                    # 不翻车版默认: 静态脸+整身柔和动作+表情差分。
-                    # 脸部叠加(face_anim)/肢体切层rig(limb_rig)默认关,
-                    # 工程里显式 true 才开 (脸涂不干净/腿乱切的教训)。
-                    if layer.get("limb_rig"):
+                    # 默认锁定: 静态脸+静态立绘+表情差分。肢体切层/
+                    # 脸部叠加是 motion 子开关, 默认关 (脸涂不干净/
+                    # 腿乱切的教训), motion+对应开关都 true 才开。
+                    if layer_motion and layer.get("limb_rig"):
                         layer_im = compose_rigged(
                             sp, stem, bool(layer.get("flip")),
-                            limb_angles(layer, stem, t, shot_dur)
-                            if layer.get("idle", True) else {})
+                            limb_angles(layer, stem, t, shot_dur))
                     else:
                         layer_im = sp
-                    if layer.get("face_anim") and \
-                            layer.get("idle", True) and anchor:
+                    if layer_motion and layer.get("face_anim") \
+                            and anchor:
                         layer_im = draw_face(
                             layer_im.copy(), anchor, t + _start,
                             mouth, bool(layer.get("flip")),
                             seed=shot_idx,
-                            pad=RIG_PAD if (layer.get("limb_rig") and stem in RIGS) else None)
+                            pad=RIG_PAD if (layer_motion and layer.get("limb_rig") and stem in RIGS) else None)
                     # 缩放/翻面/飘动 (脚底锚定)
                     if tr["flip_now"]:
                         layer_im = layer_im.transpose(
@@ -2080,7 +2102,7 @@ def render_project(project, work):
                     if (nw, nh) != layer_im.size:
                         layer_im = layer_im.resize((nw, nh),
                                                    Image.BILINEAR)
-                    if layer.get("idle", True):
+                    if layer_motion and layer.get("idle", True):
                         layer_im = warp_sway(
                             layer_im, t,
                             head_dx=tr["head_dx"] * (nw / 300.0))
@@ -2132,7 +2154,7 @@ def render_project(project, work):
                         pim.putalpha(pim.getchannel("A").point(
                             lambda v: int(v * pa)))
                     bob = int(math.sin(t * 3.2 + at * 7) * 5) \
-                        if prop.get("anim") == "bob" else 0
+                        if motion_on and prop.get("anim") == "bob" else 0
                     px = int(cw * float(prop.get("x") or 0.72)
                              - pim.width / 2
                              - par * (0.10 + float(
@@ -2140,9 +2162,10 @@ def render_project(project, work):
                     py = int(ch * float(prop.get("y") or 0.86)
                              - pim.height / 2) + bob
                     canvas.paste(pim, (px, py), pim)
-                canvas.paste(fg_strip,
-                             (int(-cw * 0.11 - par * 0.55),
-                              ch - fg_strip.height), fg_strip)
+                if motion_on:  # 前景视差带属动作层, 默认不贴
+                    canvas.paste(fg_strip,
+                                 (int(-cw * 0.11 - par * 0.55),
+                                  ch - fg_strip.height), fg_strip)
                 draw_effect(canvas, shot.get("effect"), t, shot_idx)
                 # 镜头裁切窗插值 (推拉/摇移)
                 scale = float(cam_from.get("scale") or 1.0) + (
@@ -2159,7 +2182,7 @@ def render_project(project, work):
                 if win_h > ch:
                     win_h = ch
                     win_w = int(win_h * W / H)
-                shake = float(cam.get("shake") or 0)
+                shake = float(cam.get("shake") or 0) if motion_on else 0
                 shx = int(shake * cw * 0.01 * math.sin(t * 47)) \
                     if shake else 0
                 shy = int(shake * ch * 0.008 * math.cos(t * 39)) \
@@ -2487,6 +2510,16 @@ def main():
             checks["pillow"] = True
         except Exception:
             checks["pillow"] = False
+        proj = build_project("雨天借伞", seed_text="selfcheck")
+        checks["default_motion_off"] = proj.get("motion") is False
+        checks["default_fps12"] = proj.get("fps") == 12
+        _l = {"action": "jump", "idle": True, "face_anim": True,
+              "limb_rig": True}
+        _tr = motion_transform(_l, 0.3, 3.0, speaking=True)
+        checks["motion_locked_identity"] = (
+            _tr["dx"] == _tr["dy"] == _tr["rot"] == 0.0
+            and _tr["sx"] == _tr["sy"] == 1.0
+            and _tr["x_override"] is None)
         print(json.dumps({"ok": all(checks.values()), "checks": checks},
                          ensure_ascii=False))
         return

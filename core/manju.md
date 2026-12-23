@@ -1,8 +1,8 @@
 # 本地动态漫流水线（/动态漫）
 
-立绘分层+程序化动作的动态漫/Galgame 式短片制作（不是真漫剧，真漫剧后续另做；`/漫剧` 只指引到 `/动态漫`）：中间有结构化工程层（分镜 +
+立绘+镜头推拉+表情差分+配音字幕的动态漫/Galgame 式短片制作（不是真漫剧，真漫剧后续另做；`/漫剧` 只指引到 `/动态漫`）。**默认锁定加动作之前形态（不翻车版）**：无肢体切层、无脸部叠加、无呼吸/眨眼/口型、无动作模板层；动作/Spine 只作可选开关默认关，后续叠加不许动默认。中间有结构化工程层（分镜 +
 图层 + 时间轴），哪镜不对改哪镜重渲，不整条重抽。定位与 AI 视频
-抽卡的取舍：动作走程序化模板（见下「动作层」），换来的是成片率、
+抽卡的取舍：默认静态立绘+镜头运动，换来的是成片率、
 角色一致性和可再编辑；大动作场面靠 AI 视频补镜头，两者可混剪。
 
 ## 用法
@@ -21,7 +21,7 @@
 ```json
 {
   "version": 1, "kind": "manju-project", "title": "…",
-  "width": 540, "height": 960, "fps": 24,
+  "width": 540, "height": 960, "fps": 12, "motion": false,
   "assets": {"characters": {"ruimiao": {
       "poses": {"front": {"path": "…"}, "side": {"path": "…"},
                 "back": {"path": "…"}},
@@ -42,19 +42,22 @@
 }
 ```
 
-- `layers.x/scale` 为相对坐标（scale = 占画布高比例），`enter`：
-  fade/slide_left/slide_right/hop_in/spin_in/drop_in/none；
-  `flip` 表朝向，`depth` 视差深度（0 远 1 近），`idle` 待机
-  呼吸/飘动开关（默认开）。不翻车版默认：静态脸+整身柔和
-  动作+表情差分；脸部叠加 `face_anim`/肢体切层 `limb_rig`
-  默认关，工程显式 true 才开。
-- 动作层：`layers.action` 单个动作名，或 `layers.actions`
+- `layers.x/scale` 为相对坐标（scale = 占画布高比例），`enter`
+  默认 fade/slide_left/slide_right/none（hop_in/spin_in/drop_in
+  属动作层，motion 关时降级 fade）；`flip` 表朝向。
+- **默认形态（锁定）**：立绘+镜头推拉+表情差分+配音字幕。
+  `motion`（project 或 layer）默认 false：动作模板、idle 呼吸/
+  飘动、眨眼口型、视差、道具浮动、镜头震动一律不启用，旧工程
+  带 `action`/`idle`/`face_anim`/`limb_rig` 字段也忽略。需求叠加
+  时显式 `motion: true` 才开动作层，`face_anim`/`limb_rig` 为其
+  子开关（同样默认关）；不要改默认。
+- 动作层（可选，motion 开时）：`layers.action` 单个动作名，或 `layers.actions`
   时间轴表 `[{"name":"walk","at":0,"dur":3,"from_x":0.18,
   "to_x":0.58},{"name":"wave","at":3.2}]`。模板：walk/run
   （位移+步频起伏+摆动+影子）、wave、nod、shake_head、turn
   （横向压缩翻面）、spin、jump（抛物线+挤压拉伸）、bow、
   bounce、sway、dance、crouch、stretch、recoil、peek、float、
-  look_around、tiptoe、clap。常开待机：呼吸缩放、重心微晃、
+  look_around、tiptoe、clap。motion 开时待机：呼吸缩放、重心微晃、
   头发/裙摆切片飘动（脚钉地）。眨眼/口型（`face_anim` 开时）
   随配音 RMS 波形张合。脸部锚点逐眼/逐嘴标定（`FACE_ANCHORS`，头倾斜两眼
   分开标），眨眼口型画在立绘层上随缩放/飘动/旋转一起动，
@@ -69,8 +72,8 @@
   肢体角度（`limb_angles`）。手在身前（叉腰/捂脸/托腮）的
   立绘只切腿不切臂，免得挖洞。切层时边缘洪泛清没抠净的
   浅灰背景（只清灰底不清白袖）。
-- 视差：远景放大微糊慢移、人物/道具按 depth、前景地面带
-  快移，镜头摇移时三层错速；`camera.shake` 镜头震动。
+- 视差（motion 开时）：远景放大微糊慢移、人物/道具按 depth、
+  前景地面带快移；`camera.shake` 镜头震动。默认只有镜头推拉。
 - 粒子 `effect`：petals/sparkles/hearts/stars/rain/snow/
   leaves/bubbles/confetti/fireflies/speedlines/dust。
 - `camera.from/to` 为推拉摇移起止（scale>1 推近，x/y 为裁切窗
@@ -89,7 +92,7 @@
   场景定妆图放 `data/reference/ruimiao-2d-manju.webp` 作开场背景。
 - 表情差分：`assets.characters.<id>.expressions.<emotion>.path`
   给了透明差分图路径就整层替换立绘；没给时用表情符号层（汗/怒筋/
-  问号/感叹号/心，矢量绘制）+ 动作（倾斜/抖动/说话点头）表达，
+  问号/感叹号/心，矢量绘制）表达，
   不假装改了脸。情绪：neutral/happy/angry/surprised/sad/thinking/
   love/shy/proud，按当前台词自动切。
 - 背景：classroom/street/sunset/night/plain 程序化生成（无素材
@@ -101,9 +104,9 @@
 
 ## 合成层与依赖
 
-- Pillow 逐帧分层合成（远景 → 立绘动作 → 道具 → 前景 →
-  粒子 → 字幕）管道喂 ffmpeg libx264，CPU 串行单渲；
-  540×960/24fps，42 秒成片本机渲染约 2 分 44 秒（含 TTS）。
+- Pillow 逐帧分层合成（背景 → 立绘 → 道具 → 粒子 → 字幕，
+  镜头裁切窗推拉）管道喂 ffmpeg libx264，CPU 串行单渲；
+  默认 540×960/12fps。
 - 配音走本地 TTS 命令：环境变量 `TTS_CMD`（默认 `tts`，
   `speak --voice <id> --language zh --text-stdin --output <file>`
   接口）+ `TTS_VOICE` 声线 ID（私有配置填，不入仓）。TTS 缺失时
@@ -121,7 +124,7 @@ python3 core/manju.py process --arg '渲染 /path/to/project.json'
 ```
 
 
-## Spine 式骨骼原型 (core/spine_proto.py)
+## Spine 式骨骼原型 (core/spine_proto.py，可选/实验，默认不启用)
 
 自研骨骼 rig（非 Spine 官方运行时/格式）：分层素材+骨骼层级+
 FK 绕枢轴旋转。walk rig（侧面素材）：ponytail/head/arm_far/
