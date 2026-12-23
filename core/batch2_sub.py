@@ -355,14 +355,12 @@ def display_name(src):
         # 人备注可省略实际 GitHub 用户名；仓库带原名：
         # 设了显示名「叶萝莉（MC启动器 · Unlucky-Launcher）」，
         # 没设「叶萝莉（Unlucky-Launcher）」；都没设才露 owner/repo 全名。
-        repo = src["target"].split("/")[-1]
-        if alias and label:
-            return f"{alias}（{label} · {repo}）"
-        if alias:
-            return f"{alias}（{repo}）"
+        owner, repo = src["target"].split("/", 1)
+        # 没设人备注用 GitHub 用户名附带显示；设了备注才省略实际用户名。
+        who = alias or owner
         if label:
-            return f"{label}（{repo}）"
-        return src["target"]
+            return f"{who}（{label} · {repo}）"
+        return f"{who}（{repo}）"
     orig = src["name"]
     if alias and label:
         return f"{alias}（{label}）"
