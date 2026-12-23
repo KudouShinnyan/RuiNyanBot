@@ -386,6 +386,15 @@ AUDIO_TEXTS = {
            "no_acc": "No accompaniment on that one, sending the vocal."},
 }
 
+def _actual_voice_credit(meta):
+    """索取音频/工程时按实际音源写署名(菜单不预写): 优先存档音源键
+    对应 VOICES 的现行 credit, 旧存档没键才用 meta.credit。"""
+    import local_sing
+    voice = local_sing.VOICES.get(meta.get("voice") or "")
+    if voice:
+        return voice.get("name") or meta.get("voice_name") or "", voice.get("credit") or ""
+    return meta.get("voice_name") or "", meta.get("credit") or ""
+
 def _send_file_to_ctx(ctx, path, text, title=""):
     """存档文件投递(QQ 文件/TG·DC 队列), 工程/MIDI/音频共用。"""
     platform = str(ctx.get("platform") or "qq").lower()
@@ -539,8 +548,9 @@ def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False):
                     os.chmod(path, 0o600)
     if not path or not os.path.exists(path):
         return {"ok": True, "text": f"《{title}》的{A[form]}音频没找到，可能被清掉了。"}
+    _vname, _credit = _actual_voice_credit(meta)
     text = (f"🎵《{title}》{A[form]}音频" if form == "accompaniment"
-            else f"🎵《{title}》{A[form]}音频，{meta.get('credit') or ''}")
+            else f"🎵《{title}》{A[form]}音频，{_credit}")
     return _send_file_to_ctx(ctx, path, note + text, title)
 
 def audio_fallback_worker(req_path):
@@ -1069,8 +1079,11 @@ def send_archive(ctx, kind, lang, target_lang=None):
             fb_voice = None
     if fb_note and fb_voice:
         text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 {fb_voice['name']}。{fb_voice['credit']}。{fb_note}"
+    elif kind == "midi" or label == "MIDI":
+        text = f"🎼《{meta.get('title')}》的{lang_label}{label}"
     else:
-        text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 {meta.get('voice_name')}。{meta.get('credit')}"
+        _vname, _credit = _actual_voice_credit(meta)
+        text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 {_vname}。{_credit}"
     r = _send_file_to_ctx(ctx, path, text, meta.get("title") or "")
     if os.environ.get("SING_NO_SPAWN"):
         r["target_lang"] = target_lang
