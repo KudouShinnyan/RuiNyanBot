@@ -2,12 +2,12 @@
 
 ## sync_data.py —— 角色数据同步
 
-原神/星铁角色材料、攻略、别名表是本地数据集（`data/plugin/`），
+原神/星铁/绝区零/崩坏三角色材料、攻略、别名表是本地数据集（`data/plugin/`），
 秒回直接填，不临时抓网页；数据靠定期同步更新：
 
 ```bash
 python3 tools/sync_data.py           # 从哔哩哔哩游戏 Wiki 同步全部
-python3 tools/sync_data.py genshin   # 只同步原神（starrail 同理）
+python3 tools/sync_data.py genshin   # 只同步原神（starrail/zzz/bh3 同理）
 python3 tools/sync_data.py --check   # 只看本地规模/更新时间，不联网
 ```
 

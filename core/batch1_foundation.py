@@ -32,7 +32,7 @@ import re
 import sys
 import time
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.environ.get("BATCH1_MENU_CATALOG") or os.path.join(
     BASE_DIR, "data", "batch1", "menu_catalog.json")
 LEXICON_PATH = os.environ.get("BATCH1_LEXICON_PATH") or os.path.join(
@@ -42,24 +42,24 @@ STYLE_PATH = os.environ.get("BATCH1_STYLE_PATH") or os.path.join(
 CHATLOG_PATH = os.environ.get("BATCH1_CHATLOG") or os.path.join(
     BASE_DIR, "data", "chatlog.jsonl")
 
-CATEGORIES = ["AI助手", "创作", "游戏", "整活", "经济", "收集", "查询", "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]
-CATEGORY_LABEL = {"攻略": "原神/星铁", "寒霜": "寒霜/无尽"}  # 分类显示名(2026-12-24改, 与/攻略指令分开; 内部key仍攻略)
+CATEGORIES = ["AI助手", "创作", "游戏", "整活", "经济", "收集", "查询", "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]  # 巡检2026-12-24并入订阅, 不再单独分类
+CATEGORY_LABEL = {"攻略": "米哈游", "寒霜": "寒霜/无尽"}  # 分类显示名(2026-12-24改, 与/攻略指令分开; 内部key仍攻略)
 CATEGORY_ALIASES = {
     "AI": "AI助手", "ai": "AI助手", "ai助手": "AI助手", "AIアシスタント": "AI助手", "aiアシスタント": "AI助手",
     "攻略(原神星铁)": "攻略", "攻略（原神星铁）": "攻略", "攻略（原神/星铁）": "攻略",
     "攻略": "攻略", "原神": "攻略", "星铁": "攻略", "星鐵": "攻略",
     "原神/星铁": "攻略", "原神／星铁": "攻略", "原神/星鐵": "攻略",
-    "原神星铁": "攻略", "スターレイル": "攻略",
+    "原神星铁": "攻略", "米哈游": "攻略", "米哈遊": "攻略", "绝区零": "攻略", "絕區零": "攻略", "崩坏三": "攻略", "崩壞三": "攻略", "崩三": "攻略", "zzz": "攻略", "bh3": "攻略", "mihoyo": "攻略", "スターレイル": "攻略",
     "genshin": "攻略", "starrail": "攻略", "star rail": "攻略", "无尽": "寒霜", "无尽冬日": "寒霜",
     "寒霜启示录": "寒霜", "wos": "寒霜",
-    "巡检": "订阅", "巡檢": "订阅", "巡回": "订阅", "watch": "订阅",  # 巡检2026-12-24并入订阅, 旧名指引
+    "巡检": "订阅", "巡檢": "订阅", "巡回": "订阅", "watch": "订阅",  # 旧分类名指引到订阅
     "創作": "创作", "クリエイティブ": "创作", "creation": "创作", "create": "创作",
 }
 JA_CATEGORY = {"AI助手": "AIアシスタント", "创作": "クリエイティブ", "游戏": "ゲーム", "经济": "経済", "收集": "コレクション",
                "查询": "調べもの", "整活": "ネタ", "活动": "イベント",
-               "攻略": "原神/スターレイル", "寒霜": "ホワサバ",
+               "攻略": "miHoYo", "寒霜": "ホワサバ",
                "订阅": "購読", "群功能": "グループ機能", "群管": "モデレーション", "平台独占": "プラットフォーム限定"}
-# 三级菜单(2026-12-18主人定): 只拆长分类, 短分类保持二级
+# 三级菜单(2026-12-18锐锐定): 只拆长分类, 短分类保持二级
 # 菜单重构(2026-12-22): 文案创作独立成「创作」(指令入口; AI助手是能力说明,
 # 两者不重复: 想直接用指令进创作, 想看能聊什么进AI助手); 互动整活拆
 # 闷砖/呆毛/互动关系; 词云/发言榜归群功能。旧子分类名走 SUB_ALIASES 指引。
@@ -206,8 +206,8 @@ def read_chatlog():
     rows = []
     paths = [CHATLOG_PATH]
     if not os.environ.get("BATCH1_CHATLOG"):
-        _extra = os.environ.get("EXTRA_CHATLOG_PATHS", "")
-        paths += [p for p in _extra.split(os.pathsep) if p]
+        paths += [os.path.join(BASE_DIR, "..", "telegram-bridge", "data", "chatlog.jsonl"),
+                  os.path.join(BASE_DIR, "..", "discord-bridge", "data", "chatlog.jsonl")]
     for path in paths:
         try:
             with open(path, encoding="utf-8") as f:
@@ -249,7 +249,7 @@ TW_CATEGORY = {"AI助手": "AI助手", "创作": "創作", "游戏": "遊戲", "
 LANGS = ("zh", "zh-tw", "ja", "en")
 
 
-# AI助手分类(2026-12-18主人定): 菜单不局限于复刻插件指令, 锐喵本身能做的也列。
+# AI助手分类(2026-12-18锐锐定): 菜单不局限于复刻插件指令, 锐喵本身能做的也列。
 # 这些不是斜杠指令, 是 @说人话就能做的事, 所以不进 catalog(免得被当假指令触发),
 # 只在菜单渲染层特殊处理。文案口径: 包括但不限于, 没写的也可以@问。
 AI_CAPABILITIES = [
@@ -332,14 +332,14 @@ def ai_games(ctx, lang):
     """查攻略的游戏名按群裁剪: acg原神星铁 / wos寒霜无尽 / mixed等都写。"""
     kind = ctx.get("group_kind") or "unknown"
     table = {
-        "zh": {"acg": "原神/星铁", "wos": "寒霜/无尽",
-               "all": "原神/星铁/寒霜/无尽"},
-        "ja": {"acg": "原神/スターレイル", "wos": "ホワサバ",
-               "all": "原神/スターレイル/ホワサバ"},
-        "en": {"acg": "Genshin/Star Rail", "wos": "Whiteout Survival",
-               "all": "Genshin/Star Rail/Whiteout Survival"},
-        "zh-tw": {"acg": "原神/星鐵", "wos": "寒霜/無盡",
-                  "all": "原神/星鐵/寒霜/無盡"},
+        "zh": {"acg": "原神/星铁/绝区零/崩坏三", "wos": "寒霜/无尽",
+               "all": "原神/星铁/绝区零/崩坏三/寒霜/无尽"},
+        "ja": {"acg": "原神/スターレイル/ゼンゼロ/崩壊3rd", "wos": "ホワサバ",
+               "all": "原神/スターレイル/ゼンゼロ/崩壊3rd/ホワサバ"},
+        "en": {"acg": "Genshin/Star Rail/ZZZ/Honkai Impact 3rd", "wos": "Whiteout Survival",
+               "all": "Genshin/Star Rail/ZZZ/Honkai Impact 3rd/Whiteout Survival"},
+        "zh-tw": {"acg": "原神/星鐵/絕區零/崩壞三", "wos": "寒霜/無盡",
+                  "all": "原神/星鐵/絕區零/崩壞三/寒霜/無盡"},
     }
     row = table.get(lang) or table["zh"]
     return row.get(kind) or row["all"]
@@ -393,6 +393,7 @@ def entry_visible(entry, ctx, include_reserved=False):
     if entry.get("perm") == "owner_or_trusted" and not (
             ctx.get("is_owner") or ctx.get("rule_break")):
         return False
+    # 股票/邮箱巡检: 只私聊+指定的人露, 群菜单/搜索不出现
     if entry.get("perm") == "owner_private" and not (
             (ctx.get("group_kind") or "") == "c2c"
             and (ctx.get("is_owner") or ctx.get("rule_break"))):
@@ -450,7 +451,7 @@ def cmd_display(entry, lang):
         disp = "/" + entry["tw"]
     else:
         disp = "/" + entry["cmd"]
-    # 唱歌/编曲菜单行带图标(2026-12-22主人看过样子): 🎤 /唱歌　…
+    # 唱歌/编曲菜单行带图标(2026-12-22锐锐看过样子): 🎤 /唱歌　…
     if entry.get("icon"):
         disp = entry["icon"] + " " + disp
     return disp
@@ -675,7 +676,7 @@ def menu_main(ctx, catalog):
     # 群菜单/普通人私聊不出现。/专属功能 进子菜单。
     if (ctx.get("group_kind") or "") == "c2c" and (
             ctx.get("is_owner") or ctx.get("rule_break")):
-        # 夺舍只给主人本人 (2026-12-20): 指定的人版不露 /夺舍
+        # 夺舍只给主人本人 (2026-12-20): 鼻毛版不露 /夺舍
         if ctx.get("from_owner") and (ctx.get("platform") or "qq") == "qq":
             lines.append("专属功能：/怼人设置 /夺舍 /生成设置 /音源设置 /显示模式")
         else:
@@ -953,7 +954,7 @@ def cmd_lexicon_list(ctx, arg):
             lines.append(f"· {e['term']}：{e.get('definition', '')}{mark}")
     if not group["entries"]:
         lines.append("群里自建词条还空着。加词条：/词条 加 <词> <释义>；"
-                     "普通群友加的先进候选，主人批了才进库。")
+                     "普通群友加的先进候选，锐锐批了才进库。")
     emit({"ok": True, "text": "\n".join(lines),
           "entries": group["entries"], "builtins": builtins})
 
@@ -987,7 +988,7 @@ def cmd_lexicon_add(ctx, arg):
     if dup:
         dup["count"] = dup.get("count", 1) + 1
         save_json(LEXICON_PATH, state)
-        emit({"ok": True, "text": f"📖 「{term}」已经在候选里了（#{dup['id']}），支持数 +1，等主人批。"})
+        emit({"ok": True, "text": f"📖 「{term}」已经在候选里了（#{dup['id']}），支持数 +1，等锐锐批。"})
     cand = {"id": group["next_candidate_id"], "term": term,
             "definition": definition, "kind": kind, "source": "member",
             "status": "pending", "count": 1,
@@ -996,7 +997,7 @@ def cmd_lexicon_add(ctx, arg):
     group["next_candidate_id"] += 1
     group["candidates"].append(cand)
     save_json(LEXICON_PATH, state)
-    emit({"ok": True, "text": f"📖 「{term}」已进候选（#{cand['id']}），主人批了才进库。"})
+    emit({"ok": True, "text": f"📖 「{term}」已进候选（#{cand['id']}），锐锐批了才进库。"})
 
 
 def pending_candidates(group):
@@ -1005,7 +1006,7 @@ def pending_candidates(group):
 
 def cmd_lexicon_candidates(ctx, arg):
     if not can_manage(ctx):
-        emit({"ok": True, "text": "候选词条只有主人能看能批。"})
+        emit({"ok": True, "text": "候选词条只有锐锐能看能批。"})
     state = load_lexicon()
     group = lexicon_group(state, ctx)
     pending = pending_candidates(group)
@@ -1033,7 +1034,7 @@ def _find_candidate(group, arg):
 
 def cmd_lexicon_approve(ctx, arg):
     if not can_manage(ctx):
-        emit({"ok": True, "text": "批词条只有主人能来。"})
+        emit({"ok": True, "text": "批词条只有锐锐能来。"})
     _lock = locked(LEXICON_PATH)
     state = load_lexicon()
     group = lexicon_group(state, ctx)
@@ -1062,7 +1063,7 @@ def cmd_lexicon_approve(ctx, arg):
 
 def cmd_lexicon_reject(ctx, arg):
     if not can_manage(ctx):
-        emit({"ok": True, "text": "拒词条只有主人能来。"})
+        emit({"ok": True, "text": "拒词条只有锐锐能来。"})
     _lock = locked(LEXICON_PATH)
     state = load_lexicon()
     group = lexicon_group(state, ctx)
@@ -1087,7 +1088,7 @@ def cmd_lexicon_del(ctx, arg):
     if not existing:
         emit({"ok": True, "text": f"词条库里没有「{term}」。"})
     if not can_manage(ctx) and existing.get("added_by") != str(ctx.get("uid") or ""):
-        emit({"ok": True, "text": "只能删自己加的词条，其他的找主人。"})
+        emit({"ok": True, "text": "只能删自己加的词条，其他的找锐锐。"})
     group["entries"] = [e for e in group["entries"] if e["term"] != term]
     save_json(LEXICON_PATH, state)
     emit({"ok": True, "text": f"📖 词条「{term}」已删除（回滚完成）。"})
@@ -1176,7 +1177,7 @@ def cmd_lexicon_extract(ctx, arg):
              "（只进候选，不自动进库）："]
     for c in added:
         lines.append(f"#{c['id']} {c['term']}（出现 {c['count']} 条）")
-    lines.append("主人批的时候补释义：/词条 批 <编号> <释义>")
+    lines.append("锐锐批的时候补释义：/词条 批 <编号> <释义>")
     emit({"ok": True, "text": "\n".join(lines), "candidates": added})
 
 
@@ -1429,7 +1430,7 @@ def cmd_group_style(ctx, arg):
     if word not in GROUP_STYLE_WORDS:
         emit({"ok": True, "text": "用法：/群风格 开|关|轻微|明显|状态"})
     if not can_manage(ctx):
-        emit({"ok": True, "text": "群风格只有主人能调。"})
+        emit({"ok": True, "text": "群风格只有锐锐能调。"})
     intensity = GROUP_STYLE_WORDS[word]
     _lock = locked(STYLE_PATH)
     state = load_style()

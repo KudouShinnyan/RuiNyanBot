@@ -2,7 +2,8 @@
 """米哈游自动兑换 + 邮箱 cookie 登记（默认关、自愿登记）。
 原神/星铁/绝区零/崩坏三四款正式巡查兑换（绝区零/崩坏三
 2026-12-24 由预留转正式，codes_watch 同规格巡查+路由推送后自动兑）；
-登记时一并查角色存登记表。签到/便签仍只有原神/星铁。
+登记时一并查角色存登记表。签到/便签四款齐平（2026-12-24 扩
+绝区零/崩坏三：有角色才签/才显示便签，没角色跳过）。
 
 口径（2026-12-22 锐锐定）：
 - cookie 登记三路：邮箱最推荐（群友发到主人邮箱，本地脚本读信登记、
@@ -68,23 +69,30 @@ REGISTRY = os.environ.get("MYS_REDEEM_REGISTRY") or os.path.join(
     DATA, "mys_redeem_registry.json")
 WAKE_QUEUE = os.path.join(DATA, "mys_redeem_wake_queue.jsonl")
 
+_LUNA = "https://api-takumi.mihoyo.com/event/luna"
 GAMES = {
     "genshin": {"name": "原神", "biz": "hk4e_cn", "act_id": "e202311201442471", "signgame": "hk4e",
+                "sign_base": _LUNA,
                 "api": "https://hk4e-api.mihoyo.com/common/apicdkey/api/webExchangeCdkey"},
     "starrail": {"name": "星铁", "biz": "hkrpg_cn", "act_id": "e202304121516551", "signgame": "hkrpg",
+                 "sign_base": _LUNA,
                  "api": "https://api-takumi.mihoyo.com/common/apicdkey/api/webExchangeCdkey"},
-    # 绝区零/崩坏三(2026-12-24 预留转正式): 登记一并查角色, 兑换接口
-    # 同米哈游 webExchangeCdkey 一套, codes_watch 已同规格巡查。
-    # 签到/便签仍只有原神/星铁, act_id 留空防误签。
-    "zzz": {"name": "绝区零", "biz": "nap_cn", "act_id": "", "signgame": "nap",
+    # 绝区零签到不在 takumi 通用 luna 下: act-nap-api + /luna/zzz/,
+    # signgame 是 zzz 不是 nap(2026-12-24 对照社区实现核实)。
+    "zzz": {"name": "绝区零", "biz": "nap_cn", "act_id": "e202406242138391", "signgame": "zzz",
+            "sign_base": "https://act-nap-api.mihoyo.com/event/luna/zzz",
             "api": "https://api-takumi.mihoyo.com/common/apicdkey/api/webExchangeCdkey",
             },
-    "bh3": {"name": "崩坏三", "biz": "bh3_cn", "act_id": "", "signgame": "bh3",
+    "bh3": {"name": "崩坏三", "biz": "bh3_cn", "act_id": "e202306201626331", "signgame": "bh3",
+            "sign_base": _LUNA,
             "api": "https://api-takumi.mihoyo.com/common/apicdkey/api/webExchangeCdkey",
             },
 }
-# 签到/便签只有原神/星铁; 绝区零/崩坏三正式自动兑换但不签到没便签
+# 登记没查到角色时只有原神/星铁默认回报(绝区零/崩坏三没点名不报,
+# 免得像登记失败); 签到/便签四款齐平, 有角色(有登记条目)才做
 CORE_GAMES = ("genshin", "starrail")
+SIGNIN_GAMES = tuple(GAMES)
+NOTE_GAMES = tuple(GAMES)
 # 正式化前登记的人可能没存绝区零/崩坏三条目, 兑这两款前先补登记
 BACKFILL_GAMES = ("zzz", "bh3")
 LUNA_SALT = "DlOUwIupfU6YespEUWDJmXtutuXV6owG"
@@ -300,7 +308,8 @@ def backfill_reserved(game):
         r = roles[0]
         new = {**e, "game": game, "player_id": r["uid"],
                "region": r["region"], "game_nickname": r["nickname"],
-               "signin_enabled": False, "updated_at": int(time.time())}
+               "signin_enabled": bool(e.get("signin_enabled")),
+               "updated_at": int(time.time())}
         new.pop("claim_hash", None)
         reg.append(new)
         added += 1
@@ -575,9 +584,9 @@ def register_entry(parsed, sender, source="email"):
                  "cookie": cred, "enabled": True, "source": source,
                  "source_group_name": parsed.get("source_group_name", ""),
                  "email_hash": email_hash, "email": sender,
-                 # 绝区零/崩坏三不顺带开签到(没 act_id, 签到只有原铁)
+                 # 四款都能签, 只登记查到角色的款=有角色才签
                  "signin_enabled": bool(parsed.get("signin"))
-                 and game in CORE_GAMES,
+                 and game in SIGNIN_GAMES,
                  "identities": [],
                  "updated_at": int(time.time())}
         if ident:
@@ -866,7 +875,7 @@ def cmd_enable_owner():
                     "region": r["region"], "game_nickname": r["nickname"],
                     "nickname": r["nickname"], "master": True,
                     "enabled": True,
-                    "signin_enabled": game in CORE_GAMES,
+                    "signin_enabled": game in SIGNIN_GAMES,
                     "email": effective_register_email(),
                     "source": "owner_dm",
                     "source_group": "qq:c2c", "identities": [],
@@ -931,12 +940,15 @@ def signin_one(entry, game, validate=None):
     if not cred:
         return "login_expired", "cookie 未绑定"
     act = GAMES[game]["act_id"]
+    base = GAMES[game]["sign_base"]
     uid, region = str(entry.get("player_id") or ""), entry.get("region") or ""
-    info = http_json("https://api-takumi.mihoyo.com/event/luna/info?"
+    info = http_json(f"{base}/info?"
                      + urllib.parse.urlencode(
                          {"lang": "zh-cn", "act_id": act,
                           "region": region, "uid": uid}),
                      _luna_headers(cred, game=game))
+    if info.get("retcode") == 0 and (info.get("data") or {}).get("first_bind"):
+        return "failed", "首次绑定米游社签到，请先去米游社手动签到一次"
     if info.get("retcode") == 0 and (info.get("data") or {}).get("is_sign"):
         return "already", f"本月已签{(info['data']).get('total_sign_day','?')}天"
     extra = {}
@@ -946,7 +958,7 @@ def signin_one(entry, game, validate=None):
                  "x-rpc-seccode": validate.get("seccode", "")}
     body = json.dumps({"act_id": act, "region": region, "uid": uid,
                        "lang": "zh-cn"})
-    res = http_json("https://api-takumi.mihoyo.com/event/luna/sign?lang=zh-cn",
+    res = http_json(f"{base}/sign?lang=zh-cn",
                     _luna_headers(cred, extra, game), body)
     data = res.get("data") or {}
     if res.get("retcode") == -5003:
@@ -1243,6 +1255,27 @@ def cmd_geetest_serve():
             pass
 
 
+def _sync_signin_games(reg):
+    """签到扩绝区零/崩坏三后, 老登记里这两款 signin_enabled 还是
+    False: 同一个人已开签到(任一款开)就把他有角色的绝区零/崩坏三
+    条目一并打开, 不用重新登记/重新开关。整组都没开的不动(没开
+    签到的人不替他开)。返回改了几条。"""
+    groups = {}
+    for e in reg:
+        groups.setdefault(_identity_key(e), []).append(e)
+    changed = 0
+    for entries in groups.values():
+        if not any(e.get("enabled", True) and e.get("signin_enabled")
+                   for e in entries):
+            continue
+        for e in entries:
+            if e.get("game") in BACKFILL_GAMES and e.get("enabled", True) \
+                    and not e.get("signin_enabled"):
+                e["signin_enabled"] = True
+                changed += 1
+    return changed
+
+
 def cmd_signin(game=None):
     cfg = config()
     if not cfg.get("enabled"):
@@ -1256,9 +1289,14 @@ def cmd_signin(game=None):
             del pending[key]
     save_private(PENDING, pending)
     interval = max(3, int(cfg.get("interval_secs") or 5))
-    entries = [e for e in load_registry() if e.get("enabled", True)
+    reg = load_registry()
+    synced = _sync_signin_games(reg)
+    if synced:
+        save_private(REGISTRY, reg)
+        print(f"[mys-signin] 绝区零/崩坏三签到随已开签到同步开启 {synced} 条")
+    entries = [e for e in reg if e.get("enabled", True)
                and e.get("signin_enabled")
-               and e.get("game") in CORE_GAMES
+               and e.get("game") in SIGNIN_GAMES
                and (not game or e.get("game") == game)]
     for i, e in enumerate(entries):
         if i:
@@ -1326,8 +1364,8 @@ def cmd_signin_toggle(platform, uid, raw_hash, on, game=None):
     if game:
         mine = [e for e in mine if e.get("game") == game]
     if not mine:
-        print("你名下还没有原神/星铁登记，先邮箱登记 cookie 再开签到"
-              "（绝区零/崩坏三不签到，签到只有原神/星铁）。")
+        print("你名下还没有米哈游登记，先邮箱登记 cookie 再开签到"
+              "（原神/星铁/绝区零/崩坏三有角色的都签，没角色跳过）。")
         return
     for e in mine:
         e["signin_enabled"] = on
@@ -1336,44 +1374,87 @@ def cmd_signin_toggle(platform, uid, raw_hash, on, game=None):
                             else "关闭。"))
 
 
+NOTE_PATHS = {
+    "genshin": "/game_record/app/genshin/api/dailyNote",
+    "starrail": "/game_record/app/hkrpg/api/note",
+    # 绝区零不在 game_record/app/nap 下(404), 是 event/game_record_zzz
+    "zzz": "/event/game_record_zzz/api/zzz/note",
+    "bh3": "/game_record/app/honkai3rd/api/note",
+}
+
+
+def note_path(game, player_id, region):
+    return (f"{NOTE_PATHS[game]}?role_id={player_id}&server={region}")
+
+
+def format_note(game, d):
+    """便签一行; 关键字段接口没给就返回 None(不展示不编数据),
+    次要字段缺了只少那一段。"""
+    d = d or {}
+    def seg(label, cur, mx):
+        return f"{label} {cur}/{mx}" if cur is not None and mx is not None else None
+    if game == "genshin":
+        main = seg("原神树脂", d.get("current_resin"), d.get("max_resin"))
+        parts = [main, seg("每日委托", d.get("finished_task_num"),
+                           d.get("total_task_num")),
+                 seg("洞天宝钱", d.get("current_home_coin"),
+                     d.get("max_home_coin")),
+                 seg("探索派遣", d.get("current_expedition_num"),
+                     d.get("max_expedition_num"))]
+    elif game == "starrail":
+        main = seg("星铁开拓力", d.get("current_stamina"),
+                   d.get("max_stamina"))
+        parts = [main, seg("每日实训", d.get("current_train_score"),
+                           d.get("max_train_score")),
+                 seg("模拟宇宙积分", d.get("current_rogue_score"),
+                     d.get("max_rogue_score"))]
+    elif game == "zzz":
+        prog = (d.get("energy") or {}).get("progress") or {}
+        main = seg("绝区零电量", prog.get("current"), prog.get("max"))
+        vit = d.get("vitality") or {}
+        parts = [main, seg("活跃度", vit.get("current"), vit.get("max"))]
+    elif game == "bh3":
+        main = seg("崩坏三体力", d.get("current_stamina"),
+                   d.get("max_stamina"))
+        parts = [main, seg("每日历练", d.get("current_train_score"),
+                           d.get("max_train_score"))]
+    else:
+        return None
+    if not main:
+        return None
+    return "，".join(x for x in parts if x)
+
+
 def cmd_note(platform, uid, raw_hash, game=None):
-    """私人便签：树脂/体力等。只供私聊本人（dispatch 层拦群聊）。"""
+    """私人便签：树脂/开拓力/电量/体力。只供私聊本人
+    （dispatch 层拦群聊）；有登记(有角色)才查。"""
     mine = [e for e in _mine(load_registry(), platform, uid, raw_hash)
-            if e.get("game") in CORE_GAMES]
+            if e.get("game") in NOTE_GAMES]
     if game:
         mine = [e for e in mine if e.get("game") == game]
     if not mine:
-        print("你名下还没有原神/星铁登记，先邮箱登记 cookie"
-              "（绝区零/崩坏三没便签，便签只有原神/星铁）。")
+        print("你名下还没有米哈游登记，先邮箱登记 cookie"
+              "（原神/星铁/绝区零/崩坏三有角色的都显示便签）。")
         return
     import mys_master
     for e in mine:
         cred = _entry_cred(e)
         state = mys_master.load(mys_master.STATE, {})
-        if e["game"] == "genshin":
-            path = ("/game_record/app/genshin/api/dailyNote?role_id="
-                    f"{e['player_id']}&server={e['region']}")
-        else:
-            path = ("/game_record/app/hkrpg/api/note?role_id="
-                    f"{e['player_id']}&server={e['region']}")
+        path = note_path(e["game"], e["player_id"], e["region"])
         q = path.split("?", 1)[1]
         headers = mys_master.record_headers(cred, state, query=q)
         res = mys_master.http_json(
             f"https://api-takumi-record.mihoyo.com{path}", headers)
-        d = res.get("data") or {}
         if res.get("retcode") != 0:
             print(f"{GAMES[e['game']]['name']}便签查不了："
                   f"{res.get('message','')}")
             continue
-        if e["game"] == "genshin":
-            print(f"原神树脂 {d.get('current_resin')}/{d.get('max_resin')}，"
-                  f"每日委托 {d.get('finished_task_num')}/{d.get('total_task_num')}，"
-                  f"洞天宝钱 {d.get('current_home_coin')}/{d.get('max_home_coin')}，"
-                  f"探索派遣 {d.get('current_expedition_num')}/{d.get('max_expedition_num')}")
+        line = format_note(e["game"], res.get("data"))
+        if line:
+            print(line)
         else:
-            print(f"星铁开拓力 {d.get('current_stamina')}/{d.get('max_stamina')}，"
-                  f"每日实训 {d.get('current_train_score')}/{d.get('max_train_score')}，"
-                  f"模拟宇宙积分 {d.get('current_rogue_score')}/{d.get('max_rogue_score')}")
+            print(f"{GAMES[e['game']]['name']}便签接口没返回"
+                  "体力/电量数据，这次不展示。")
 
 
 # ---------- 绑定码（群身份 <-> 邮箱登记） ----------
@@ -1573,9 +1654,9 @@ def cmd_selftest():
             assert "预留" not in note, note
             assert [e["game"] for e in load_registry()] == \
                 ["genshin", "starrail", "zzz", "bh3"]
-            # 绝区零/崩坏三不顺带开签到
+            # 四款齐平签到: 开了签到, 有角色的四款都开
             assert [e["signin_enabled"] for e in load_registry()] == \
-                [True, True, False, False]
+                [True, True, True, True]
             fetch_roles = lambda cred, game: (
                 (0, [{"uid": "100000001", "nickname": "测试",
                       "region": "cn_gf01"}])
@@ -1593,8 +1674,11 @@ def cmd_selftest():
                 "region": "cn_gf01", "game_nickname": "测试",
                 "nickname": "测试", "cookie": {"cookie_token": "tok"},
                 "enabled": True, "email_hash": "abc",
+                "signin_enabled": True,
                 "identities": [], "source_group": "qq:1"}])
             assert backfill_reserved("zzz") == 1
+            # 补登记继承已开的签到, 不用重开
+            assert load_registry()[1]["signin_enabled"] is True
             assert backfill_reserved("zzz") == 0  # 已补不重复
             assert backfill_reserved("genshin") == 0  # 原铁不走补登记
             assert [e["game"] for e in load_registry()] == ["genshin", "zzz"]
@@ -1660,6 +1744,94 @@ def cmd_selftest():
     assert parse_geetest_result("junk") is None
     assert geetest_link_expired({"expires": 100}, now=101)
     assert not geetest_link_expired({"expires": 100}, now=99)
+    # --- 签到/便签扩绝区零+崩坏三(假响应, 不碰网络/真实 cookie) ---
+    assert GAMES["zzz"]["act_id"] == "e202406242138391"
+    assert GAMES["zzz"]["signgame"] == "zzz"
+    assert GAMES["bh3"]["act_id"] == "e202306201626331"
+    assert set(SIGNIN_GAMES) == set(NOTE_GAMES) == set(GAMES)
+    global http_json
+    _http = http_json
+    calls = []
+    try:
+        def fake_http(url, headers, body=None, timeout=20):
+            calls.append((url, headers, body))
+            if "/info?" in url:
+                return {"retcode": 0, "data": {"is_sign": False,
+                                               "first_bind": False,
+                                               "total_sign_day": 3}}
+            return {"retcode": 0, "data": {"success": 0}}
+        http_json = fake_http
+        entry = {"game": "zzz", "player_id": "100000003",
+                 "region": "prod_gf_cn", "cookie": {"cookie_token": "tok"}}
+        st, _ = signin_one(entry, "zzz")
+        assert st == "success", st
+        assert calls[0][0].startswith(
+            "https://act-nap-api.mihoyo.com/event/luna/zzz/info?")
+        assert "act_id=e202406242138391" in calls[0][0]
+        assert calls[0][1]["x-rpc-signgame"] == "zzz"
+        assert calls[1][0].startswith(
+            "https://act-nap-api.mihoyo.com/event/luna/zzz/sign")
+        assert json.loads(calls[1][2])["act_id"] == "e202406242138391"
+        assert "tok" not in calls[0][0] and "tok" not in (calls[1][2] or "")
+        # 崩坏三已签: info is_sign 直接 already, 不发 sign
+        calls.clear()
+        http_json = lambda url, headers, body=None, timeout=20: (
+            calls.append((url, headers, body)) or
+            {"retcode": 0, "data": {"is_sign": True, "total_sign_day": 5}})
+        bh3_entry = {**entry, "game": "bh3", "region": "android01"}
+        st, det = signin_one(bh3_entry, "bh3")
+        assert st == "already" and "5" in det and len(calls) == 1, (st, det)
+        assert calls[0][0].startswith(
+            "https://api-takumi.mihoyo.com/event/luna/info?")
+        assert "act_id=e202306201626331" in calls[0][0]
+        assert calls[0][1]["x-rpc-signgame"] == "bh3"
+        # 崩坏三验证码: 同现有口径回 captcha 带 gt/challenge
+        def fake_captcha(url, headers, body=None, timeout=20):
+            if "/info?" in url:
+                return {"retcode": 0, "data": {"is_sign": False}}
+            return {"retcode": 1034, "message": "验证码",
+                    "data": {"success": 1, "gt": "gtx", "challenge": "chx"}}
+        http_json = fake_captcha
+        st, det = signin_one(bh3_entry, "bh3")
+        assert st == "captcha" and json.loads(det)["gt"] == "gtx", (st, det)
+        assert captcha_kind(json.loads(det)) == "geetest"
+        # 首次绑定: 如实报手动签一次, 不硬签
+        http_json = lambda url, headers, body=None, timeout=20: {
+            "retcode": 0, "data": {"first_bind": True, "is_sign": False}}
+        st, det = signin_one(entry, "zzz")
+        assert st == "failed" and "手动签到" in det, (st, det)
+    finally:
+        http_json = _http
+    # 老登记同步: 已开签到的人绝区零/崩坏三一并开, 没开的不替开
+    reg = [{"game": "genshin", "player_id": "1", "enabled": True,
+            "signin_enabled": True, "email_hash": "a", "identities": []},
+           {"game": "zzz", "player_id": "3", "enabled": True,
+            "signin_enabled": False, "email_hash": "a", "identities": []},
+           {"game": "bh3", "player_id": "4", "enabled": True,
+            "signin_enabled": False, "email_hash": "a", "identities": []},
+           {"game": "zzz", "player_id": "5", "enabled": True,
+            "signin_enabled": False, "email_hash": "b", "identities": []}]
+    assert _sync_signin_games(reg) == 2
+    assert [e["signin_enabled"] for e in reg] == [True, True, True, False]
+    assert _sync_signin_games(reg) == 0  # 幂等
+    # 便签路径与展示/缺失
+    assert note_path("zzz", "100000003", "prod_gf_cn") == \
+        "/event/game_record_zzz/api/zzz/note?role_id=100000003&server=prod_gf_cn"
+    assert note_path("bh3", "100000004", "android01") == \
+        "/game_record/app/honkai3rd/api/note?role_id=100000004&server=android01"
+    assert format_note("zzz", {"energy": {"progress": {"current": 123,
+        "max": 240}}, "vitality": {"current": 400, "max": 400}}) == \
+        "绝区零电量 123/240，活跃度 400/400"
+    assert format_note("zzz", {"energy": {"progress": {"current": 0,
+        "max": 240}}}) == "绝区零电量 0/240"  # 0 是真数据, 次要段缺了只少一段
+    assert format_note("zzz", {"vitality": {"current": 1, "max": 400}}) is None
+    assert format_note("zzz", {}) is None and format_note("zzz", None) is None
+    assert format_note("bh3", {"current_stamina": 88, "max_stamina": 200,
+        "current_train_score": 500, "max_train_score": 500}) == \
+        "崩坏三体力 88/200，每日历练 500/500"
+    assert format_note("bh3", {"current_train_score": 1}) is None
+    assert format_note("genshin", {"current_resin": 10, "max_resin": 200}) == \
+        "原神树脂 10/200"
     print("selftest ok")
 
 

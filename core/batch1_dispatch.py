@@ -364,6 +364,8 @@ def ja_normalize_arg(cmd, arg):
     # 攻略/材料/敌人/刷取规划: 日文专名 -> 本地数据集中文 key(长名优先)
     if cmd in ("攻略", "材料"):
         arg = re.sub(r"^(?:崩壊[:：]?)?スターレイル[\s　]+", "星铁 ", arg)
+        arg = re.sub(r"^(?:ゼンレスゾーンゼロ|ゼンゼロ)[\s　]+", "绝区零 ", arg)
+        arg = re.sub(r"^崩壊3rd[\s　]+", "崩坏三 ", arg)
         arg = _jac.normalize_char_arg(arg)
     elif cmd == "敌人":
         for ja in sorted(_jac.ENEMY_JA_REVERSE, key=len, reverse=True):
@@ -746,6 +748,124 @@ def finish(result, cmd, ctx, arg=""):
                 result["text"] = text + "\n" + "\n".join(notes)
     emit(result)
 
+
+# 米哈游四款(2026-12-24 绝区零/崩坏三齐平): 抽卡模拟/期望四款共用
+# gacha.py --game; 菜单分类显示名改「米哈游」(内部key/别名仍原神/星铁,
+# foundation/image_mode 的标签同步由父级汇总, 这里只改文本菜单出口,
+# 子菜单图片由文本渲染所以一并生效; 按群显隐不变: acg/mixed/私聊露,
+# 寒霜群不露)。面板/深渊/材料目前仍原神/星铁, 分类页明说不冒充四款。
+MIHOYO_GAME_ALIASES = {
+    "原神": "genshin", "genshin": "genshin",
+    "星铁": "starrail", "崩铁": "starrail", "星鐵": "starrail",
+    "スターレイル": "starrail", "starrail": "starrail",
+    "绝区零": "zzz", "絕區零": "zzz", "ゼンゼロ": "zzz",
+    "ゼンレスゾーンゼロ": "zzz", "zzz": "zzz", "zenless": "zzz",
+    "崩坏三": "bh3", "崩壞三": "bh3", "崩三": "bh3", "崩壊3rd": "bh3",
+    "bh3": "bh3", "hi3": "bh3", "honkai3": "bh3",
+}
+MIHOYO_GAME_NAME = {"genshin": "原神", "starrail": "星铁",
+                    "zzz": "绝区零", "bh3": "崩坏三"}
+MIHOYO_PULL_COST = {"genshin": 160, "starrail": 160, "zzz": 160, "bh3": 280}
+GACHA_USAGE = (
+    "抽卡模拟/期望（米哈游四款，纯模拟不影响账号）：\n"
+    "· 模拟十连：/抽卡（原神）/抽卡 星铁 黄泉 /抽卡 绝区零 艾莲 /抽卡 崩三\n"
+    "· 期望计算：/抽卡 期望 绝区零 160抽 垫30 大保底"
+    "（崩三不会歪：/抽卡 期望 崩三 90抽 垫20）\n"
+    "· 重置垫抽：/抽卡 绝区零 重置（四款垫抽分开记）")
+
+def _gacha_cmd(uid, arg):
+    """解析 /抽卡 [游戏] [期望|模拟|重置] [UP名|抽数 垫N 大/小保底 目标N]。
+
+    旧用法兼容: /抽卡、/抽卡 胡桃、/抽卡 重置 都是原神模拟。
+    四语游戏名/模式词都认(简/繁/日/英)。
+    """
+    tokens = (arg or "").strip().split()
+    game, mode, rest = "genshin", "sim", []
+    for tok in tokens:  # 先定游戏, 货币换算要用对应单抽价
+        g = MIHOYO_GAME_ALIASES.get(tok) or MIHOYO_GAME_ALIASES.get(tok.lower())
+        if g:
+            game = g
+            break
+    pulls = pity = None
+    guaranteed, target = 0, 1
+    for tok in tokens:
+        low = tok.lower()
+        if tok in MIHOYO_GAME_ALIASES or low in MIHOYO_GAME_ALIASES:
+            continue
+        if tok in ("期望", "計算", "计算", "期待値") or low in ("calc", "expect"):
+            mode = "calc"; continue
+        if tok in ("模拟", "模擬", "十连", "十連", "シミュレーション") or low == "sim":
+            mode = "sim"; continue
+        if tok in ("重置", "リセット") or low == "reset":
+            mode = "reset"; continue
+        if tok in ("帮助", "說明", "说明", "用法", "ヘルプ") or low == "help":
+            return {"ok": True, "text": GACHA_USAGE}
+        if tok in ("大保底", "確定天井", "保底大"):
+            guaranteed = 1; continue
+        if tok in ("小保底", "通常天井", "保底小"):
+            guaranteed = 0; continue
+        m = re.fullmatch(r"(?:垫|已垫|墊|天井)\s*(\d+)", tok) or \
+            re.fullmatch(r"(\d+)\s*(?:垫|墊)", tok)
+        if m:
+            pity = int(m.group(1)); continue
+        m = re.fullmatch(r"(?:目标|目標)\s*(\d+)(?:个|個)?", tok)
+        if m:
+            target = int(m.group(1)); continue
+        m = re.fullmatch(r"(\d+)\s*(原石|星琼|星玉|菲林|水晶|粉球|专票|專票|母带|母帶)", tok)
+        if m:
+            pulls = int(m.group(1)) // MIHOYO_PULL_COST[game]; continue
+        m = re.fullmatch(r"(\d+)\s*(?:抽|連|连)?", tok)
+        if m and mode == "calc" or (m and pulls is None and
+                                    any(t in ("期望", "計算", "计算", "期待値")
+                                        or t.lower() in ("calc", "expect")
+                                        for t in tokens)):
+            pulls = int(m.group(1)); continue
+        rest.append(tok)
+    if mode == "calc":
+        if pulls is None:
+            return {"ok": True, "text": "期望计算要带手里抽数，比如 "
+                    "/抽卡 期望 绝区零 160抽 垫30 大保底。\n" + GACHA_USAGE}
+        return run_args("gacha.py", ["calc", "--game", game,
+                                     "--pulls", str(pulls),
+                                     "--pity", str(pity or 0),
+                                     "--guaranteed", str(guaranteed),
+                                     "--target", str(target)])
+    args = ["sim", "--game", game, "--uid", uid]
+    if mode == "reset":
+        args.append("--reset")
+    elif rest:
+        args += ["--up5", " ".join(rest)]
+    return run_args("gacha.py", args)
+
+def _mihoyo_menu_text(text):
+    """文本菜单分类标签 原神/星铁 -> 米哈游(四语), 分类页加口径说明。
+
+    只换分类标题行, 不动条目描述里的「查原神/星铁角色面板」等实话。
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    reps = [
+        ("📂 原神/星铁\n",
+         "📂 米哈游（原神/星铁/绝区零/崩坏三）\n"
+         "攻略/抽卡/兑换码/自动兑换四款都能用（如 /抽卡 绝区零、"
+         "/抽卡 期望 崩三 90抽）；面板/深渊/材料目前是原神/星铁的。\n"),
+        ("📂 原神/星铁（", "📂 米哈游（"),
+        ("这个群不露「原神/星铁」类", "这个群不露「米哈游」类"),
+        ("📂 原神/星鐵\n",
+         "📂 米哈遊（原神/星鐵/絕區零/崩壞三）\n"
+         "攻略/抽卡/兌換碼/自動兌換四款都能用；面板/深淵/材料目前是原神/星鐵的。\n"),
+        ("📂 原神/星鐵（", "📂 米哈遊（"),
+        ("📂 原神/スターレイル\n",
+         "📂 miHoYo（原神/スターレイル/ゼンゼロ/崩壊3rd）\n"),
+        ("📂 原神/スターレイル（", "📂 miHoYo（"),
+        ("📂 Genshin/Star Rail\n",
+         "📂 miHoYo (Genshin/Star Rail/ZZZ/Honkai Impact 3rd)\n"),
+        ("📂 Genshin/Star Rail (", "📂 miHoYo ("),
+    ]
+    for old, new in reps:
+        text = text.replace(old, new)
+    return text
+
 def existing_fast(cmd, ctx, arg):
     name, uid = ctx.get("name", "群友"), ctx.get("uid", "")
     econ = {"签到": "signin", "余额": "balance", "打工": "work", "排行": "rank"}
@@ -780,8 +900,7 @@ def existing_fast(cmd, ctx, arg):
         action = {"提示": "hint", "揭晓": "reveal"}.get(arg, "start")
         return run_args("soup.py", [action, ctx.get("group_key", uid), uid])
     if cmd == "抽卡":
-        return run_args("gacha.py", ["sim", "--uid", uid] +
-                        (["--reset"] if arg == "重置" else ["--up5", arg] if arg else []))
+        return _gacha_cmd(uid, arg)
     if cmd == "寒霜美图":
         lang = "ja" if ctx.get("menu_lang") == "ja" else "zh"
         return run_args("wos_gallery.py", ["pick", arg or "寒霜美图", "--lang", lang])
@@ -1021,16 +1140,23 @@ def native_cmd(cmd, ctx, arg):
             return {"ok": True, "prompt_cmd": "攻略",
                     "text": ("誰の攻略を調べますか？例：/攻略 フリーナ、"
                              "スターレイルは /攻略 スターレイル 黄泉" if ja
-                             else "想查谁的攻略？比如 /攻略 芙宁娜，星铁的加前缀 /攻略 星铁 黄泉")}
+                             else "想查谁的攻略？比如 /攻略 芙宁娜，星铁加前缀 /攻略 星铁 黄泉，"
+                                  "绝区零 /攻略 绝区零 艾莲，崩三 /攻略 崩三 芽衣")}
         if cmd == "攻略" and (len(arg) > 14 or re.search(
                 r"怎么|如何|配队|圣遗物|武器|天赋|命座|抽不抽|值得|毕业|伤害|循环|配装|队伍|带什么"
                 r"|どう|おすすめ|聖遺物|武器|天賦|凸|引くべき|編成|パーティ|育成", arg)):
             return {"ok": True, "needs_ai": True,
-                    "ai_text": f"【攻略】{ctx.get('name','群友')} 问：{arg}\n按原神/星铁攻略口径认真答，优先本地插件数据与哔哩哔哩游戏Wiki，查不到如实说。"
+                    "ai_text": f"【攻略】{ctx.get('name','群友')} 问：{arg}\n按米哈游四款（原神/星铁/绝区零/崩坏三）攻略口径认真答，优先本地插件数据与哔哩哔哩游戏Wiki，查不到如实说。"
                                + ("\n回复用日文，角色/材料等专名用日服日文名。" if ja else "")}
         game, who = "genshin", arg
-        if re.match(r"^(星铁|崩铁)\s+", arg):
-            game, who = "starrail", re.sub(r"^(星铁|崩铁)\s+", "", arg)
+        _gm = re.match(r"^(星铁|崩铁|绝区零|絕區零|崩坏三|崩壞三|崩三|"
+                       r"zzz|bh3|zenless|honkai3)\s+", arg, re.I)
+        if _gm:
+            _gname = _gm.group(1).lower()
+            game = ("starrail" if _gname in ("星铁", "崩铁") else
+                    "zzz" if _gname in ("绝区零", "絕區零", "zzz", "zenless")
+                    else "bh3")
+            who = arg[_gm.end():]
         r = run_args("guide.py", [game, who] + (["--materials"] if cmd == "材料" else []))
         if r.get("text"):
             if ja:
@@ -2405,6 +2531,9 @@ def main():
                   "创作":"创作","游戏":"游戏","经济":"经济","查询":"查询","整活":"整活","活动":"活动",
                   "寒霜":"寒霜","无尽":"寒霜","群功能":"群功能","平台独占":"平台独占",
                   "原神":"原神/星铁","星铁":"原神/星铁","原神星铁":"原神/星铁","星鐵":"原神/星铁","スターレイル":"原神/星铁","genshin":"原神/星铁","starrail":"原神/星铁",
+                  "绝区零":"原神/星铁","絕區零":"原神/星铁","ゼンゼロ":"原神/星铁","ゼンレスゾーンゼロ":"原神/星铁","zzz":"原神/星铁","zenless":"原神/星铁",
+                  "崩坏三":"原神/星铁","崩壞三":"原神/星铁","崩三":"原神/星铁","崩壊3rd":"原神/星铁","bh3":"原神/星铁","hi3":"原神/星铁","honkai3":"原神/星铁",
+                  "米哈游":"原神/星铁","米哈遊":"原神/星铁","mihoyo":"原神/星铁","ミホヨ":"原神/星铁",
                   "クリエイティブ":"创作","ゲーム":"游戏","経済":"经济","調べもの":"查询","ネタ":"整活","イベント":"活动",
                   "ホワサバ":"寒霜","グループ機能":"群功能","プラットフォーム限定":"平台独占",
                   "creation":"创作","games":"游戏","economy":"经济","query":"查询","fun":"整活","events":"活动",
@@ -2414,14 +2543,32 @@ def main():
     if raw_cmd in CAT_DIRECT and not (a.arg or "").strip():
         cmd = "菜单"
         a.arg = CAT_DIRECT[raw_cmd]
-    # /原神 芙宁娜、/星铁 黄泉: 带参按查攻略走(/攻略 本身仍是查攻略指令,
-    # 分类旧名只在 /菜单 攻略 里保留, 不抢指令)。
-    if cmd is None and raw_cmd in ("原神", "星铁", "星鐵", "スターレイル",
-                                   "genshin", "starrail") \
-            and (a.arg or "").strip():
+    # /原神 芙宁娜、/星铁 黄泉、/绝区零 艾莲、/崩三 芽衣: 带参按查攻略走
+    # (/攻略 本身仍是查攻略指令, 分类旧名只在 /菜单 攻略 里保留, 不抢指令)。
+    # 粘连写法(/绝区零艾莲、/抽卡绝区零)桥侧最长前缀没拆到时这里兜底拆。
+    _GUIDE_DIRECT = {"原神": "", "genshin": "", "米哈游": "", "米哈遊": "",
+                     "mihoyo": "", "星铁": "星铁", "星鐵": "星铁",
+                     "スターレイル": "星铁", "starrail": "星铁",
+                     "绝区零": "绝区零", "絕區零": "绝区零", "ゼンゼロ": "绝区零",
+                     "ゼンレスゾーンゼロ": "绝区零", "zzz": "绝区零",
+                     "zenless": "绝区零", "崩坏三": "崩坏三", "崩壞三": "崩坏三",
+                     "崩三": "崩坏三", "崩壊3rd": "崩坏三", "bh3": "崩坏三",
+                     "hi3": "崩坏三", "honkai3": "崩坏三"}
+    if cmd is None and not (a.arg or "").strip():
+        for _pre in sorted(list(_GUIDE_DIRECT) + ["抽卡"], key=len, reverse=True):
+            if raw_cmd.startswith(_pre) and len(raw_cmd) > len(_pre):
+                _rest = raw_cmd[len(_pre):]
+                if _pre == "抽卡":
+                    cmd, a.arg = "抽卡", _rest
+                else:
+                    cmd = "攻略"
+                    a.arg = ((_GUIDE_DIRECT[_pre] + " ") if _GUIDE_DIRECT[_pre]
+                             else "") + _rest
+                break
+    if cmd is None and raw_cmd in _GUIDE_DIRECT and (a.arg or "").strip():
         cmd = "攻略"
-        if raw_cmd in ("星铁", "星鐵", "スターレイル", "starrail"):
-            a.arg = "星铁 " + (a.arg or "").strip()
+        if _GUIDE_DIRECT[raw_cmd]:
+            a.arg = _GUIDE_DIRECT[raw_cmd] + " " + (a.arg or "").strip()
     # 三级菜单子分类直达: /棋牌 等价 /菜单 游戏 棋牌长局。
     # 与真指令同名的(异世界/群活动/占い/fortune/signup)不抢, resolve 命中就跳过。
     SUB_DIRECT = {"小游戏": "游戏 小游戏", "棋牌": "游戏 棋牌长局",
@@ -2593,6 +2740,8 @@ def main():
                 ctx["balance"] = bal.get("balance")
                 ctx["streak"] = bal.get("streak")
         r = run("batch1_foundation.py", "menu", ctx, arg)
+        if r.get("ok") and r.get("text"):
+            r = dict(r); r["text"] = _mihoyo_menu_text(r["text"])
         if r.get("ok"):
             # 主菜单+子菜单分类页都走图片显示(2026-12-24); 只发图
             # 不带额外文字, 渲染不了退回文本菜单。

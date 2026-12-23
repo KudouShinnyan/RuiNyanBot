@@ -29,7 +29,7 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | `group_admin.py` | 群管（默认关按群开：禁言/敏感词/刷屏/入群审核/踢人双开关，平台没接口明说） |
 | `economy.py` | 签到/余额/打工/排行/轮盘/21点；整活债豁免（余额 < -20000 花金币门槛当 0、押注走正常上限、债不清、平回 ≥0 自动恢复；转账/红包/市场/拍卖等价转出走 `--strict-balance` 按真实余额查，豁免不放行） |
 | `fun.py` / `fun2.py` / `soup.py` / `gacha.py` | 运势/吃什么、塔罗/算卦、海龟汤、模拟十连 |
-| `guide.py` / `ja_content.py` | 角色材料/攻略（本地数据集 + Wiki 同步补齐）、日文内容映射 |
+| `guide.py` / `ja_content.py` | 原神/星铁/绝区零/崩坏三角色材料/攻略（本地数据集 + Wiki 同步补齐）、日文内容映射 |
 | `genshin_panel.py` / `starrail_panel.py` / `mys_master.py` | UID 面板卡图；米游社主 cookie 查询（凭证本地 0600、不进仓，限流口径见文件头） |
 | `codes_watch.py` / `codes_latest.py` | 兑换码巡检/推送/自动兑换调度与最新码展示；主动推送被拒自动暂停该群、`--resume-push` 恢复 |
 | `wos_redeem.py` / `wjdr_redeem.py` | 寒霜/无尽自动兑换（登记口径见文件头） |
