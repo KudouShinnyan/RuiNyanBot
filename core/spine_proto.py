@@ -16,7 +16,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                      "data", "manju_assets")
+                      "data", "motion_comic_assets")
 
 # 骨骼定义: name -> (parent, pivot(x,y) 素材坐标, polygons)
 # walk 素材 pose_walk.png 436x919 (侧面), wave 素材 expr_happy.png 384x996

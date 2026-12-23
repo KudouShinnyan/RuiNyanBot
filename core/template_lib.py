@@ -7,7 +7,7 @@
   sing_lyrics      歌词结构模板（主歌-副歌骨架+槽位，现编时套结构不套词；
                    带 mood/tags/rhyme 元数据，本地秒回按主题词/情绪/韵脚适配选）
   arrange_style    编曲风格变体（基础风格/和弦进行/配器/鼓型，供 arrange 参考）
-  manju_script     漫剧剧本（分镜表：背景/镜头/动作/台词，可转 manju 工程）
+  motion_comic_script     漫剧剧本（分镜表：背景/镜头/动作/台词，可转 motion_comic 工程）
   interactive_story 互动剧情剧本（多题材不限战斗：日常/恋爱/悬疑/经营/探险/校园…）
   chat             怼人/招呼/道谢/整活/祝福/鼓励文案（纯本地兜底，智能体优先临场）
 
@@ -35,8 +35,9 @@ LIB_PATH = next((q for q in (os.path.join(HERE, "data", "template_lib.json"),
                 os.path.join(HERE, "data", "template_lib.json"))
 LOG_PATH = os.path.join(HERE, "data", "template_lib_replenish.log")
 CATEGORIES = ["sing_melody", "sing_lyrics", "arrange_style",
-              "manju_script", "interactive_story", "chat"]
+              "motion_comic_script", "interactive_story", "chat"]
 CAP_PER_CAT = 400
+CATEGORY_ALIASES = {"manju_script": "motion_comic_script"}  # 旧类别名兼容
 
 
 def _h(obj):
@@ -50,8 +51,14 @@ def load():
             lib = json.load(f)
     else:
         lib = {"version": 1, "categories": {c: [] for c in CATEGORIES}}
+    cats = lib.setdefault("categories", {})
+    for old, new in CATEGORY_ALIASES.items():
+        if old in cats:
+            seen = {x.get("id") for x in cats.get(new, [])}
+            cats[new] = cats.get(new, []) + [
+                x for x in cats.pop(old) if x.get("id") not in seen]
     for c in CATEGORIES:
-        lib["categories"].setdefault(c, [])
+        cats.setdefault(c, [])
     return lib
 
 
@@ -115,7 +122,7 @@ def validate(cat, e):
         if not (e.get("base_style") and isinstance(e.get("prog"), list)
                 and len(e["prog"]) >= 2):
             return "编曲缺 base_style/prog"
-    elif cat == "manju_script":
+    elif cat == "motion_comic_script":
         if not (isinstance(e.get("shots"), list) and len(e["shots"]) >= 3
                 and all(s.get("dialogue") for s in e["shots"])):
             return "漫剧至少3镜且每镜有台词"
@@ -130,6 +137,7 @@ def validate(cat, e):
 
 
 def add(lib, cat, entry, source="manual"):
+    cat = CATEGORY_ALIASES.get(cat, cat)
     err = validate(cat, entry)
     if err:
         return False, err
@@ -238,7 +246,7 @@ def seed_entries():
     for name, base, bpm, prog, inst, drums in arrange:
         S.append(("arrange_style", {"name": name, "base_style": base, "bpm": bpm,
                                     "prog": prog, "instruments": inst, "drums": drums}))
-    manju = [
+    motion_comic = [
         ("锐喵的日常·便利店夜宵", "日常", [
             ("夜晚街道", "推近", "走路", "肚子饿了，去便利店看看。"),
             ("便利店", "横摇", "挑选", "关东煮还是饭团呢……都想要。"),
@@ -266,8 +274,8 @@ def seed_entries():
             ("河边夕阳", "仰拍", "挥手", "飞得好高，像一只小鸟。"),
             ("河边夕阳", "推近", "开心挥手", "下次带大家一起来放。")]),
     ]
-    for title, genre, shots in manju:
-        S.append(("manju_script", {"name": title, "genre": genre, "shots": [
+    for title, genre, shots in motion_comic:
+        S.append(("motion_comic_script", {"name": title, "genre": genre, "shots": [
             {"bg": b, "camera": c, "action": a, "dialogue": d}
             for b, c, a, d in shots]}))
     stories = [
@@ -360,7 +368,7 @@ POOLS = {
                  ["G", "Em", "C", "D"], ["F", "G", "Em", "Am"], ["Dm7", "G7", "Cmaj7", "Am7"]],
         "inst": ["钢琴主音+弦乐垫", "笛子主音+琶音", "电吉他主音+鼓组",
                  "合成器主音+贝斯", "萨克斯主音+钢琴", "木吉他+口琴", "电钢+氛围垫"]},
-    "manju_script": {
+    "motion_comic_script": {
         "theme": ["晨跑", "做便当", "修自行车", "看流星", "大扫除", "学新歌",
                   "逛花市", "喂流浪猫", "下棋", "拼拼图"],
         "bg": ["校门口樱花街道", "河边夕阳", "黄昏教室", "夜晚卧室"],
@@ -456,7 +464,7 @@ def _gen(cat, rng):
                 "bpm": rng.choice([66, 72, 80, 88, 96, 108, 120, 132, 144]),
                 "prog": rng.choice(p["prog"]), "instruments": rng.choice(p["inst"]),
                 "drums": rng.choice(["soft", "rock", "dance", "jazz", "chip"])}
-    if cat == "manju_script":
+    if cat == "motion_comic_script":
         theme = rng.choice(p["theme"])
         lines = [f"今天的主题是{theme}，出发！", "咦，好像比想象中难一点。",
                  "没关系，慢慢来，我可以的。", "完成啦，成就感满满！"]
@@ -509,6 +517,7 @@ def replenish(week=None, per=3, lib=None, save_it=True):
 
 
 def pick(cat, seed=""):
+    cat = CATEGORY_ALIASES.get(cat, cat)
     lib = load()
     items = lib["categories"].get(cat) or []
     if not items:
@@ -684,7 +693,7 @@ def main(argv):
                          ensure_ascii=False))
         return 0
     lib = load()
-    cats = [argv[1]] if len(argv) > 1 and argv[0] == "list" else CATEGORIES
+    cats = [CATEGORY_ALIASES.get(argv[1], argv[1])] if len(argv) > 1 and argv[0] == "list" else CATEGORIES
     for c in cats:
         items = lib["categories"][c]
         print(c, len(items), [x["name"] for x in items[:6]])

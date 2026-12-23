@@ -22,7 +22,7 @@ STATE_PATH = os.environ.get("STORY_STATE_PATH") or os.path.join(
     DATA, "story_state.json")
 EXTRA_PATH = os.environ.get("STORY_EXTRA_PATH") or os.path.join(
     DATA, "story_scripts_extra.json")
-ASSETS = os.path.join(DATA, "manju_assets")
+ASSETS = os.path.join(DATA, "motion_comic_assets")
 SCENE_IMG = {"classroom": "bg_classroom.jpg", "street": "bg_street.jpg",
              "riverside": "bg_riverside.jpg", "bedroom": "bg_bedroom.jpg"}
 # 关键场面: 开局(start)与结局(ending)自动算, 这里只标转折节点。

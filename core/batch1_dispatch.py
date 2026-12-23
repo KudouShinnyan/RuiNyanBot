@@ -2339,7 +2339,7 @@ def main():
     if cmd == "动态漫":
         # 本地动态漫(改名+现编): 任意主题现编剧本分镜+立绘分层动作+
         # TTS字幕音效, 异步好了另发。/漫剧 只指引(真漫剧后续另做)。
-        emit(run("manju.py", "manju", ctx, arg, timeout=60))
+        emit(run("motion_comic.py", "motion_comic", ctx, arg, timeout=60))
     if cmd == "猜歌" and (arg or "").strip().startswith(
             ("听音", "聽音", "音频", "音頻")):
         emit(run("light_tools.py", "songguess", ctx, arg, timeout=60))

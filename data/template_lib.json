@@ -1178,380 +1178,6 @@
     "added": "2026-12-23"
    }
   ],
-  "manju_script": [
-   {
-    "name": "锐喵的日常·便利店夜宵",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "夜晚街道",
-      "camera": "推近",
-      "action": "走路",
-      "dialogue": "肚子饿了，去便利店看看。"
-     },
-     {
-      "bg": "便利店",
-      "camera": "横摇",
-      "action": "挑选",
-      "dialogue": "关东煮还是饭团呢……都想要。"
-     },
-     {
-      "bg": "便利店门口",
-      "camera": "固定",
-      "action": "吃东西",
-      "dialogue": "夜宵的快乐，就是这么简单。"
-     },
-     {
-      "bg": "夜晚卧室",
-      "camera": "拉远",
-      "action": "挥手",
-      "dialogue": "吃饱啦，晚安！"
-     }
-    ],
-    "id": "2ac710889151259c",
-    "source": "seed",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·雨天借伞",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "校门口樱花街道",
-      "camera": "固定",
-      "action": "淋雨发愁",
-      "dialogue": "啊，下雨了，没带伞……"
-     },
-     {
-      "bg": "校门口樱花街道",
-      "camera": "推近",
-      "action": "惊讶",
-      "dialogue": "咦，伞？谁放我书包旁边的？"
-     },
-     {
-      "bg": "河边夕阳",
-      "camera": "横摇",
-      "action": "走路",
-      "dialogue": "雨停了，彩虹出来啦。"
-     },
-     {
-      "bg": "夜晚卧室",
-      "camera": "固定",
-      "action": "思考",
-      "dialogue": "明天把伞洗干净还回去，还要说谢谢。"
-     }
-    ],
-    "id": "5958b05504cdc0d8",
-    "source": "seed",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·社团招新",
-    "genre": "校园",
-    "shots": [
-     {
-      "bg": "黄昏教室",
-      "camera": "横摇",
-      "action": "看海报",
-      "dialogue": "社团招新，选哪个呢？"
-     },
-     {
-      "bg": "黄昏教室",
-      "camera": "推近",
-      "action": "得意叉腰",
-      "dialogue": "就决定是音乐社了，我可是会唱歌的！"
-     },
-     {
-      "bg": "校门口樱花街道",
-      "camera": "跟拍走路",
-      "action": "走路",
-      "dialogue": "明天去报名，冲呀！"
-     }
-    ],
-    "id": "9db275cc3a8d73ee",
-    "source": "seed",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·阳台种花",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "夜晚卧室",
-      "camera": "固定",
-      "action": "浇水",
-      "dialogue": "小苗苗，快快长大。"
-     },
-     {
-      "bg": "河边夕阳",
-      "camera": "推近",
-      "action": "惊讶",
-      "dialogue": "开花了！是小小的黄色花！"
-     },
-     {
-      "bg": "夜晚卧室",
-      "camera": "拉远",
-      "action": "开心挥手",
-      "dialogue": "以后阳台就是我的小花园啦。"
-     }
-    ],
-    "id": "87077a7b5886700d",
-    "source": "seed",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·考试前夜",
-    "genre": "校园",
-    "shots": [
-     {
-      "bg": "夜晚卧室",
-      "camera": "推近",
-      "action": "思考",
-      "dialogue": "这道题……再看一遍笔记。"
-     },
-     {
-      "bg": "夜晚卧室",
-      "camera": "固定",
-      "action": "打哈欠",
-      "dialogue": "不行了，先睡，睡醒脑子更清楚。"
-     },
-     {
-      "bg": "黄昏教室",
-      "camera": "横摇",
-      "action": "得意叉腰",
-      "dialogue": "考完啦，感觉还不错！"
-     }
-    ],
-    "id": "ab5b3f48b98d2877",
-    "source": "seed",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·河边放风筝",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "河边夕阳",
-      "camera": "拉远",
-      "action": "跑动",
-      "dialogue": "风来啦，风筝飞起来了！"
-     },
-     {
-      "bg": "河边夕阳",
-      "camera": "仰拍",
-      "action": "挥手",
-      "dialogue": "飞得好高，像一只小鸟。"
-     },
-     {
-      "bg": "河边夕阳",
-      "camera": "推近",
-      "action": "开心挥手",
-      "dialogue": "下次带大家一起来放。"
-     }
-    ],
-    "id": "e678d0fe7d88239c",
-    "source": "seed",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·喂流浪猫",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "校门口樱花街道",
-      "camera": "推近",
-      "action": "跑动",
-      "dialogue": "今天的主题是喂流浪猫，出发！"
-     },
-     {
-      "bg": "校门口樱花街道",
-      "camera": "推近",
-      "action": "跑动",
-      "dialogue": "咦，好像比想象中难一点。"
-     },
-     {
-      "bg": "河边夕阳",
-      "camera": "推近",
-      "action": "挥手",
-      "dialogue": "没关系，慢慢来，我可以的。"
-     },
-     {
-      "bg": "夜晚卧室",
-      "camera": "横摇",
-      "action": "得意叉腰",
-      "dialogue": "完成啦，成就感满满！"
-     }
-    ],
-    "id": "8c7ed1f5eba6997c",
-    "source": "weekly-2026-W51",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·喂流浪猫",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "河边夕阳",
-      "camera": "推近",
-      "action": "跑动",
-      "dialogue": "今天的主题是喂流浪猫，出发！"
-     },
-     {
-      "bg": "黄昏教室",
-      "camera": "推近",
-      "action": "跑动",
-      "dialogue": "咦，好像比想象中难一点。"
-     },
-     {
-      "bg": "校门口樱花街道",
-      "camera": "横摇",
-      "action": "走路",
-      "dialogue": "没关系，慢慢来，我可以的。"
-     },
-     {
-      "bg": "黄昏教室",
-      "camera": "横摇",
-      "action": "得意叉腰",
-      "dialogue": "完成啦，成就感满满！"
-     }
-    ],
-    "id": "622837abca0230ff",
-    "source": "weekly-2026-W51",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·晨跑",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "校门口樱花街道",
-      "camera": "横摇",
-      "action": "惊讶",
-      "dialogue": "今天的主题是晨跑，出发！"
-     },
-     {
-      "bg": "河边夕阳",
-      "camera": "固定",
-      "action": "走路",
-      "dialogue": "咦，好像比想象中难一点。"
-     },
-     {
-      "bg": "黄昏教室",
-      "camera": "推近",
-      "action": "开心挥手",
-      "dialogue": "没关系，慢慢来，我可以的。"
-     },
-     {
-      "bg": "校门口樱花街道",
-      "camera": "推近",
-      "action": "思考",
-      "dialogue": "完成啦，成就感满满！"
-     }
-    ],
-    "id": "6f2df9aa6c7a2294",
-    "source": "weekly-2026-W51",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·拼拼图",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "校门口樱花街道",
-      "camera": "固定",
-      "action": "得意叉腰",
-      "dialogue": "今天的主题是拼拼图，出发！"
-     },
-     {
-      "bg": "夜晚卧室",
-      "camera": "拉远",
-      "action": "开心挥手",
-      "dialogue": "咦，好像比想象中难一点。"
-     },
-     {
-      "bg": "河边夕阳",
-      "camera": "固定",
-      "action": "跑动",
-      "dialogue": "没关系，慢慢来，我可以的。"
-     },
-     {
-      "bg": "黄昏教室",
-      "camera": "固定",
-      "action": "得意叉腰",
-      "dialogue": "完成啦，成就感满满！"
-     }
-    ],
-    "id": "b8c15ac1f7934602",
-    "source": "weekly-2026-W51",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·修自行车",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "河边夕阳",
-      "camera": "推近",
-      "action": "得意叉腰",
-      "dialogue": "今天的主题是修自行车，出发！"
-     },
-     {
-      "bg": "黄昏教室",
-      "camera": "固定",
-      "action": "走路",
-      "dialogue": "咦，好像比想象中难一点。"
-     },
-     {
-      "bg": "校门口樱花街道",
-      "camera": "拉远",
-      "action": "跑动",
-      "dialogue": "没关系，慢慢来，我可以的。"
-     },
-     {
-      "bg": "夜晚卧室",
-      "camera": "推近",
-      "action": "得意叉腰",
-      "dialogue": "完成啦，成就感满满！"
-     }
-    ],
-    "id": "783d0706e7e1048a",
-    "source": "weekly-2026-W51",
-    "added": "2026-12-23"
-   },
-   {
-    "name": "锐喵的日常·晨跑",
-    "genre": "日常",
-    "shots": [
-     {
-      "bg": "河边夕阳",
-      "camera": "推近",
-      "action": "走路",
-      "dialogue": "今天的主题是晨跑，出发！"
-     },
-     {
-      "bg": "夜晚卧室",
-      "camera": "固定",
-      "action": "得意叉腰",
-      "dialogue": "咦，好像比想象中难一点。"
-     },
-     {
-      "bg": "河边夕阳",
-      "camera": "固定",
-      "action": "走路",
-      "dialogue": "没关系，慢慢来，我可以的。"
-     },
-     {
-      "bg": "黄昏教室",
-      "camera": "固定",
-      "action": "思考",
-      "dialogue": "完成啦，成就感满满！"
-     }
-    ],
-    "id": "cd1d23ebcc406038",
-    "source": "weekly-2026-W51",
-    "added": "2026-12-23"
-   }
-  ],
   "interactive_story": [
    {
     "name": "便利店夜班",
@@ -2233,6 +1859,380 @@
     "kind": "diss",
     "text": "说得这么起劲，抽卡的时候怎么没这气势？",
     "id": "09b96ad8e414b2e4",
+    "source": "weekly-2026-W51",
+    "added": "2026-12-23"
+   }
+  ],
+  "motion_comic_script": [
+   {
+    "name": "锐喵的日常·便利店夜宵",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "夜晚街道",
+      "camera": "推近",
+      "action": "走路",
+      "dialogue": "肚子饿了，去便利店看看。"
+     },
+     {
+      "bg": "便利店",
+      "camera": "横摇",
+      "action": "挑选",
+      "dialogue": "关东煮还是饭团呢……都想要。"
+     },
+     {
+      "bg": "便利店门口",
+      "camera": "固定",
+      "action": "吃东西",
+      "dialogue": "夜宵的快乐，就是这么简单。"
+     },
+     {
+      "bg": "夜晚卧室",
+      "camera": "拉远",
+      "action": "挥手",
+      "dialogue": "吃饱啦，晚安！"
+     }
+    ],
+    "id": "2ac710889151259c",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·雨天借伞",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "校门口樱花街道",
+      "camera": "固定",
+      "action": "淋雨发愁",
+      "dialogue": "啊，下雨了，没带伞……"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "推近",
+      "action": "惊讶",
+      "dialogue": "咦，伞？谁放我书包旁边的？"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "横摇",
+      "action": "走路",
+      "dialogue": "雨停了，彩虹出来啦。"
+     },
+     {
+      "bg": "夜晚卧室",
+      "camera": "固定",
+      "action": "思考",
+      "dialogue": "明天把伞洗干净还回去，还要说谢谢。"
+     }
+    ],
+    "id": "5958b05504cdc0d8",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·社团招新",
+    "genre": "校园",
+    "shots": [
+     {
+      "bg": "黄昏教室",
+      "camera": "横摇",
+      "action": "看海报",
+      "dialogue": "社团招新，选哪个呢？"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "推近",
+      "action": "得意叉腰",
+      "dialogue": "就决定是音乐社了，我可是会唱歌的！"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "跟拍走路",
+      "action": "走路",
+      "dialogue": "明天去报名，冲呀！"
+     }
+    ],
+    "id": "9db275cc3a8d73ee",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·阳台种花",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "夜晚卧室",
+      "camera": "固定",
+      "action": "浇水",
+      "dialogue": "小苗苗，快快长大。"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "推近",
+      "action": "惊讶",
+      "dialogue": "开花了！是小小的黄色花！"
+     },
+     {
+      "bg": "夜晚卧室",
+      "camera": "拉远",
+      "action": "开心挥手",
+      "dialogue": "以后阳台就是我的小花园啦。"
+     }
+    ],
+    "id": "87077a7b5886700d",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·考试前夜",
+    "genre": "校园",
+    "shots": [
+     {
+      "bg": "夜晚卧室",
+      "camera": "推近",
+      "action": "思考",
+      "dialogue": "这道题……再看一遍笔记。"
+     },
+     {
+      "bg": "夜晚卧室",
+      "camera": "固定",
+      "action": "打哈欠",
+      "dialogue": "不行了，先睡，睡醒脑子更清楚。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "横摇",
+      "action": "得意叉腰",
+      "dialogue": "考完啦，感觉还不错！"
+     }
+    ],
+    "id": "ab5b3f48b98d2877",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·河边放风筝",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "河边夕阳",
+      "camera": "拉远",
+      "action": "跑动",
+      "dialogue": "风来啦，风筝飞起来了！"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "仰拍",
+      "action": "挥手",
+      "dialogue": "飞得好高，像一只小鸟。"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "推近",
+      "action": "开心挥手",
+      "dialogue": "下次带大家一起来放。"
+     }
+    ],
+    "id": "e678d0fe7d88239c",
+    "source": "seed",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·喂流浪猫",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "校门口樱花街道",
+      "camera": "推近",
+      "action": "跑动",
+      "dialogue": "今天的主题是喂流浪猫，出发！"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "推近",
+      "action": "跑动",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "推近",
+      "action": "挥手",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "夜晚卧室",
+      "camera": "横摇",
+      "action": "得意叉腰",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "8c7ed1f5eba6997c",
+    "source": "weekly-2026-W51",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·喂流浪猫",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "河边夕阳",
+      "camera": "推近",
+      "action": "跑动",
+      "dialogue": "今天的主题是喂流浪猫，出发！"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "推近",
+      "action": "跑动",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "横摇",
+      "action": "走路",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "横摇",
+      "action": "得意叉腰",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "622837abca0230ff",
+    "source": "weekly-2026-W51",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·晨跑",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "校门口樱花街道",
+      "camera": "横摇",
+      "action": "惊讶",
+      "dialogue": "今天的主题是晨跑，出发！"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "固定",
+      "action": "走路",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "推近",
+      "action": "开心挥手",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "推近",
+      "action": "思考",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "6f2df9aa6c7a2294",
+    "source": "weekly-2026-W51",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·拼拼图",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "校门口樱花街道",
+      "camera": "固定",
+      "action": "得意叉腰",
+      "dialogue": "今天的主题是拼拼图，出发！"
+     },
+     {
+      "bg": "夜晚卧室",
+      "camera": "拉远",
+      "action": "开心挥手",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "固定",
+      "action": "跑动",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "固定",
+      "action": "得意叉腰",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "b8c15ac1f7934602",
+    "source": "weekly-2026-W51",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·修自行车",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "河边夕阳",
+      "camera": "推近",
+      "action": "得意叉腰",
+      "dialogue": "今天的主题是修自行车，出发！"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "固定",
+      "action": "走路",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "拉远",
+      "action": "跑动",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "夜晚卧室",
+      "camera": "推近",
+      "action": "得意叉腰",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "783d0706e7e1048a",
+    "source": "weekly-2026-W51",
+    "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·晨跑",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "河边夕阳",
+      "camera": "推近",
+      "action": "走路",
+      "dialogue": "今天的主题是晨跑，出发！"
+     },
+     {
+      "bg": "夜晚卧室",
+      "camera": "固定",
+      "action": "得意叉腰",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "固定",
+      "action": "走路",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "固定",
+      "action": "思考",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "cd1d23ebcc406038",
     "source": "weekly-2026-W51",
     "added": "2026-12-23"
    }
