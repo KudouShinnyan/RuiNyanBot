@@ -128,22 +128,42 @@ def cmd_show(ctx, arg):
 
 
 # ------------------------------------------------------------------ render
-def _font(size, bold=False):
+# 字体按语言选(2026-12-24): NotoSansCJK.ttc 是合集, 不指定 index
+# 默认第 0 套是日文 JP, 中文会用日文字形个别字发怪。index:
+# JP=0 KR=1 SC=2 TC=3 HK=4。英文走西文字体。本地持久目录
+# data/fonts/ 放同名文件优先(字体不入仓, 获取: fonts.google.com/noto
+# 下 Noto Sans CJK / Noto Sans, 或系统包 fonts-noto-cjk)。
+_FONT_LANG = ["zh"]
+_CJK_INDEX = {"ja": 0, "zh": 2, "zh-tw": 3}
+
+
+def _set_font_lang(lang):
+    _FONT_LANG[0] = lang if lang in ("zh", "zh-tw", "ja", "en") else "zh"
+
+
+def _font(size, bold=False, lang=None):
     from PIL import ImageFont
-    candidates = [
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc" if bold else
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc" if bold else
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ]
-    for path in candidates:
-        if os.path.exists(path):
-            try:
-                return ImageFont.truetype(path, size)
-            except Exception:
-                pass
+    lang = lang or _FONT_LANG[0]
+    w = "Bold" if bold else "Regular"
+    font_dirs = [os.path.join(DATA_DIR, "fonts"),
+                 "/usr/share/fonts/opentype/noto",
+                 "/usr/share/fonts/truetype/noto",
+                 "/usr/share/fonts/truetype/dejavu"]
+    if lang == "en":
+        names = [(f"NotoSans-{w}.ttf", 0), (f"DejaVuSans{'-Bold' if bold else ''}.ttf", 0),
+                 (f"NotoSansCJK-{w}.ttc", 0)]
+    else:
+        names = [(f"NotoSansCJK-{w}.ttc", _CJK_INDEX.get(lang, 2)),
+                 (f"NotoSans{'SC' if lang=='zh' else 'TC' if lang=='zh-tw' else 'JP'}-{w}.otf", 0),
+                 (f"DejaVuSans{'-Bold' if bold else ''}.ttf", 0)]
+    for name, index in names:
+        for d in font_dirs:
+            path = os.path.join(d, name)
+            if os.path.exists(path):
+                try:
+                    return ImageFont.truetype(path, size, index=index)
+                except Exception:
+                    pass
     return ImageFont.load_default()
 
 
@@ -396,6 +416,7 @@ def render_menu(ctx):
         catalog = json.load(f)
     kind = ctx.get("group_kind") or "unknown"
     lang = _menu_lang(ctx)
+    _set_font_lang(lang)
     sections = []
     order = ["AI助手", "创作", "游戏", "整活", "经济", "收集", "查询",
              "活动", "攻略", "寒霜", "订阅", "群功能", "群管", "平台独占"]
@@ -442,7 +463,7 @@ def render_menu(ctx):
     }.get(lang, ("锐喵菜单", "记不住指令没关系，@我问就行",
                  "看某类详情：/游戏　搜指令：/菜单 搜 <关键词>"))
     digest = hashlib.sha256(json.dumps(
-        [kind, ctx.get("platform"), lang, is_designated(ctx),
+        ["fontlang1", kind, ctx.get("platform"), lang, is_designated(ctx),
          [(s[0], s[2]) for s in sections]],
         ensure_ascii=False).encode()).hexdigest()[:12]
     return render_card(title, subtitle, sections, footer,
@@ -567,6 +588,7 @@ def render_menu_page(ctx, text):
         title = "菜单"
     color = _page_color(title)
     lang = ctx.get("menu_lang") or ctx.get("trigger_lang") or "zh"
+    _set_font_lang(lang)
     subtitle = {"ja": "メニュー · 画像表示", "en": "Menu · image",
                 "zh-tw": "菜單 · 圖片顯示"}.get(lang, "菜单 · 图片显示")
     if title in ("订阅", "訂閱", "購読", "Subscription"):
@@ -717,7 +739,7 @@ def render_menu_page(ctx, text):
            fill=(226, 232, 240), anchor="mm")
     os.makedirs(OUT_DIR, exist_ok=True)
     digest = hashlib.sha256(
-        (lang + "\n" + (text or "")).encode()).hexdigest()[:12]
+        ("fontlang1\n" + lang + "\n" + (text or "")).encode()).hexdigest()[:12]
     out = os.path.join(OUT_DIR, f"menu-page-{digest}.png")
     img.save(out, "PNG")
     return out
@@ -728,6 +750,7 @@ def render_panel(text, avatar_url="", avatar_candidates=None):
     每行28字, 信息丢一半还附文字摘要成图文混合); 左上头像优先玩家
     自己的(avatar_url 下载缓存), 拿不到退回锐喵头像。"""
     from PIL import Image, ImageDraw
+    _set_font_lang("zh")
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     title = lines[0] if lines else "面板"
     body = lines[1:] or ["暂无数据"]
@@ -795,7 +818,7 @@ def render_panel(text, avatar_url="", avatar_candidates=None):
            font=_font(28), fill=(226, 232, 240), anchor="mm")
     os.makedirs(OUT_DIR, exist_ok=True)
     digest = hashlib.sha256(
-        ((text or "") + "|" + "|".join(map(str, _cands))).encode()
+        ("fontlang1|" + (text or "") + "|" + "|".join(map(str, _cands))).encode()
     ).hexdigest()[:12]
     out = os.path.join(OUT_DIR, f"panel-{digest}.png")
     img.save(out, "PNG")
