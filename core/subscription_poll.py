@@ -84,25 +84,29 @@ def in_quiet(g, now_ts=None):
 def fmt_text(src, item, lang):
     kind = item.get("kind") or "news"
     alias = str(src.get("alias") or "").strip()
-    # GitHub 标题带 owner/repo 全名：同一人多仓库、同名仓库一眼分清
-    # 设了仓库显示名就用它括注（叶萝莉 更新了（MC启动器）），没设用 owner/repo
-    orig = str(src.get("repo_label") or "").strip() or (
-        src["target"] if src.get("type") == "github_releases"
-        and src.get("target") else src["name"])
+    label = str(src.get("repo_label") or "").strip()
+    orig = src["target"] if src.get("type") == "github_releases" \
+        and src.get("target") else src["name"]
+    # 推送标题说人话：人备注+仓库显示名「叶萝莉更新MC启动器了」；
+    # 只设一段用那段，都没设用 owner/repo 原名。
     if lang == "ja":
-        label = sub.KIND_LABEL_JA.get(kind, kind)
-        head = f"🔔 {orig}（{label}）"
         if kind == "live":
-            head = f"🔴 {alias or src['name']} 配信開始"
-        elif alias:  # 有备注的源：标题用备注名+更新，原名括注认源
-            head = f"🔔 {alias} 更新されました（{orig}）"
+            head = f"🔴 {alias or label or src['name']} 配信開始"
+        elif alias and label:
+            head = f"🔔 {alias}が{label}を更新しました"
+        elif alias or label:
+            head = f"🔔 {alias or label} 更新されました"
+        else:
+            head = f"🔔 {orig} 更新されました"
     else:
-        label = sub.KIND_LABEL.get(kind, kind)
-        head = f"🔔 {orig}（{label}）"
         if kind == "live":
-            head = f"🔴 {alias or src['name']} 开播了"
-        elif alias:  # 有备注的源：标题用备注名+更新了，原名括注认源
-            head = f"🔔 {alias} 更新了（{orig}）"
+            head = f"🔴 {alias or label or src['name']} 开播了"
+        elif alias and label:
+            head = f"🔔 {alias}更新{label}了"
+        elif alias or label:
+            head = f"🔔 {alias or label}更新了"
+        else:
+            head = f"🔔 {orig} 更新了"
     lines = [head, item.get("title") or ""]
     if item.get("link"):
         lines.append(item["link"])
