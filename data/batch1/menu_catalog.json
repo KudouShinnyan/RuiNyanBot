@@ -7247,5 +7247,36 @@
   ],
   "reserved": false,
   "subcategory": "小游戏"
+ },
+ {
+  "cmd": "互动剧情",
+  "aliases": [
+   "互动故事",
+   "剧情游戏",
+   "galgame"
+  ],
+  "ja": "インタラクティブストーリー",
+  "en": "interactive-story",
+  "tw": "互動劇情",
+  "icon": "📖",
+  "category": "游戏",
+  "subcategory": "小游戏",
+  "desc": "互动剧情：日常/恋爱/悬疑/经营/探险/校园/战斗多题材分支剧情，/互动剧情 恋爱 开局选A/B/C推进、数值随题材、存档续玩；群里加「投票」大家投票推进，开局/大转折/结局关键场面自动附插图（间隔几段、不刷屏）",
+  "desc_ja": "インタラクティブストーリー：日常/恋愛/ミステリー/経営/探検/学園/バトル、A/B/C選択・数値・セーブ、投票モード・画像付き可（本文は中国語）",
+  "desc_en": "Interactive story: daily/romance/mystery/business/explore/school/battle branching tales, pick A/B/C, genre stats, saved progress, group voting, optional scene art (story text in Chinese)",
+  "desc_tw": "互動劇情：日常/戀愛/懸疑/經營/探險/校園/戰鬥多題材分支劇情，/互動劇情 戀愛 開局選A/B/C推進、存檔續玩；群裡加「投票」大家投票推進，開局/大轉折/結局關鍵場面自動附插圖",
+  "example": "/互动剧情 恋爱",
+  "example_ja": "/インタラクティブストーリー 恋愛",
+  "example_en": "/interactive-story romance",
+  "example_tw": "/互動劇情 戀愛",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
  }
 ]

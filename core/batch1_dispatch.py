@@ -2311,6 +2311,10 @@ def main():
         emit(run("light_tools.py", _LIGHT_TOOLS[cmd], ctx, arg, timeout=60))
     if cmd in _LIGHT_MEDIA:
         emit(run("light_media.py", _LIGHT_MEDIA[cmd], ctx, arg, timeout=85))
+    if cmd == "互动剧情":
+        # 互动剧情: 多题材分支剧情+数值+存档+群投票, 关键场面插图;
+        # 本地状态机秒回, story.py 自带剧本库。
+        emit(run("story.py", "story", ctx, arg, timeout=30))
     if cmd == "漫剧":
         # 本地漫剧流水线: 分镜工程+立绘分层+镜头推拉+TTS字幕音效对齐,
         # 异步渲染好了另发 (manju.py 自带队列)
