@@ -10,8 +10,12 @@
 母版(有参考虚线)。配置 data/display_mode.json(0600):
   {"menu": "text|image", "panel": "text|image"}
 调用: image_mode.py show|get --ctx '<json>' --arg '<参数>'
-      image_mode.py render-menu --ctx '<json>' --arg '<菜单文本>'
+      image_mode.py render-menu --ctx '<json>' --arg ''
+      image_mode.py render-menu-page --ctx '<json>' --arg '<子菜单文本>'
       image_mode.py render-panel --ctx '<json>' --arg '<面板文本>'
+菜单图片显示覆盖主菜单与子菜单(分类/子分类/搜索/AI助手页, 2026-12-24):
+子菜单图直接按文本菜单的真实内容渲染, 可见性/语言/权限与文本版一致,
+不另维护一份目录逻辑。
 输出一行 JSON {ok, text, image_path?, mode?}。
 """
 import argparse
@@ -19,6 +23,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -270,6 +275,219 @@ def render_menu(ctx):
                        f"menu-{digest}.png")
 
 
+# ---------------------------------------------------------- 子菜单分类页
+_EMOJI_RE = re.compile(
+    "[\U0001F000-\U0001FAFF\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF"
+    "\uFE0F\u200D]")
+_PAGE_COLOR_ALIASES = {
+    "クリエイティブ": "创作", "創作": "创作", "Creation": "创作",
+    "ゲーム": "游戏", "遊戲": "游戏", "Games": "游戏",
+    "ネタ": "整活", "Fun": "整活", "経済": "经济", "經濟": "经济",
+    "Economy": "经济", "コレクション": "收集", "Collection": "收集",
+    "調べもの": "查询", "查詢": "查询", "Query": "查询",
+    "イベント": "活动", "活動": "活动", "Events": "活动",
+    "ホワサバ": "寒霜", "購読": "订阅", "訂閱": "订阅",
+    "Subscription": "订阅", "グループ機能": "群功能",
+    "モデレーション": "群管", "プラットフォーム限定": "平台独占",
+    "AIアシスタント": "AI助手", "AI Assistant": "AI助手",
+}
+
+
+def _clean_line(raw):
+    return _EMOJI_RE.sub("", raw or "").replace("•", "·").strip()
+
+
+def _page_color(title):
+    for name, color in CAT_COLORS.items():
+        if name in title:
+            return color
+    for alias, name in _PAGE_COLOR_ALIASES.items():
+        if alias in title:
+            return CAT_COLORS[name]
+    return (124, 58, 237)
+
+
+def _parse_menu_page(text):
+    """文本菜单 -> (标题, rows); rows=(kind, head, body)。
+
+    kind: entry(指令+说明) / sub(子分类+示例) / note(说明行) /
+    section(预留分组头) / reserved(预留指令, 灰显)。
+    """
+    title = None
+    rows = []
+    for raw in (text or "").splitlines():
+        if not raw.strip():
+            continue
+        clean = _clean_line(raw)
+        if not clean:
+            continue
+        # 描述续行(全角空格缩进): 并回上一条指令, 不单独成行
+        if raw[:1] in ("\u3000", "\t") and rows and \
+                rows[-1][0] in ("entry", "reserved"):
+            kind, head, body = rows[-1]
+            rows[-1] = (kind, head, (body + " " + clean).strip())
+            continue
+        if title is None:
+            if clean.startswith("※"):  # 多语提示行, 标题还没到
+                rows.append(("note", "", clean))
+                continue
+            title = clean.rstrip("：:")
+            continue
+        if raw.startswith("\U0001F4C1"):  # 📁 子分类行
+            m = re.match(r"^(.+?)[：:]\s*(.*)$", clean)
+            rows.append(("sub", m.group(1), m.group(2)) if m
+                        else ("sub", clean, ""))
+            continue
+        if raw.startswith("\U0001F32B") and clean.startswith(  # 🌫 预留分组头
+                ("预留", "預留", "予約", "Reserved")):
+            rows.append(("section", clean, ""))
+            continue
+        kind = "reserved" if raw.startswith("\U0001F32B") else "entry"
+        body_text = clean[1:].strip() if clean.startswith("·") else clean
+        m = re.match(r"^(\S+?)(?:\u3000+|\s{2,})(.+)$", body_text)
+        if m and (m.group(1).startswith("/") or clean.startswith("·")):
+            rows.append((kind, m.group(1), m.group(2).strip()))
+        elif body_text.startswith("/") and " " not in body_text:
+            rows.append((kind, body_text, ""))
+        else:
+            rows.append(("note", "", clean))
+    return title or "菜单", rows
+
+
+def _wrap(draw, text, font, max_w):
+    """按像素宽折行: 拉丁词不拆, CJK 逐字断, 超长词硬拆。"""
+    lines, cur = [], ""
+    for token in re.findall(r"[A-Za-z0-9_@#./<>\-+]+|\s+|.", text or ""):
+        if token.isspace():
+            if cur and draw.textlength(cur + " ", font=font) <= max_w:
+                cur += " "
+            continue
+        if cur.strip() and draw.textlength(cur + token, font=font) > max_w:
+            lines.append(cur.rstrip())
+            cur = ""
+        while draw.textlength(token, font=font) > max_w and len(token) > 1:
+            cut = len(token)
+            while cut > 1 and draw.textlength(token[:cut], font=font) > max_w:
+                cut -= 1
+            lines.append(token[:cut])
+            token = token[cut:]
+        cur += token
+    if cur.strip():
+        lines.append(cur.rstrip())
+    return lines or [""]
+
+
+def render_menu_page(ctx, text):
+    """子菜单分类页图片: 按文本菜单内容排版(指令列+说明列, 分类分色)。"""
+    from PIL import Image, ImageDraw
+    title, rows = _parse_menu_page(text)
+    if not rows:
+        rows = [("note", "", title)]
+        title = "菜单"
+    color = _page_color(title)
+    lang = ctx.get("menu_lang") or ctx.get("trigger_lang") or "zh"
+    subtitle = {"ja": "メニュー · 画像表示", "en": "Menu · image",
+                "zh-tw": "菜單 · 圖片顯示"}.get(lang, "菜单 · 图片显示")
+    footer = {"ja": "トップへ：/メニュー　検索：/メニュー 探す <キーワード>",
+              "en": "Main menu: /menu   Search: /menu search <keyword>",
+              "zh-tw": "回主菜單：/菜單　搜指令：/菜單 搜 <關鍵字>"}.get(
+                  lang, "回主菜单：/菜单　搜指令：/菜单 搜 <关键词>")
+    W, pad = 1080, 44
+    inner_x, inner_w = pad + 28, W - 2 * pad - 56
+    head_w = 330
+    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    # 先量高: 每行(指令列/说明列取高者) + 行距
+    laid = []
+    for kind, head, body in rows:
+        if kind == "section":
+            laid.append((kind, head, [], 64))
+            continue
+        if kind == "note":
+            body_lines = _wrap(probe, body, _font(27), inner_w)
+            laid.append((kind, "", body_lines, len(body_lines) * 38 + 14))
+            continue
+        two_col = bool(body) and \
+            probe.textlength(head, font=_font(30, True)) <= head_w
+        if two_col:
+            body_lines = _wrap(probe, body, _font(28),
+                               inner_w - head_w - 24)
+            height = max(44, len(body_lines) * 40) + 16
+        else:
+            body_lines = _wrap(probe, body, _font(28), inner_w) if body else []
+            height = 44 + (len(body_lines) * 40 + 6 if body_lines else 0) + 16
+        laid.append((kind, head, body_lines, height))
+    H = 44 + 196 + 24 + 28 + sum(h for *_, h in laid) + 24 + 84 + 44
+    img = Image.new("RGB", (W, H), (38, 32, 84))
+    d = ImageDraw.Draw(img)
+    for y in range(H):  # 与主菜单同款深紫渐变底
+        t = y / max(1, H)
+        d.line([(0, y), (W, y)], fill=(int(38 + 30 * t), int(32 + 10 * t),
+                                       int(84 + 40 * (1 - t))))
+    _rounded(d, (pad, 44, W - pad, 240), 36, fill=(255, 255, 255))
+    av = _avatar(140)
+    if av is not None:
+        mask = Image.new("L", (140, 140), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, 140, 140), radius=28,
+                                               fill=255)
+        img.paste(av, (pad + 28, 72), mask)
+    else:
+        _rounded(d, (pad + 28, 72, pad + 168, 212), 28, fill=(237, 233, 254))
+        d.text((pad + 98, 142), "锐", font=_font(64, True),
+               fill=(124, 58, 237), anchor="mm")
+    title_size = 54
+    while title_size > 32 and d.textlength(
+            title, font=_font(title_size, True)) > W - pad - 196 - 28:
+        title_size -= 4
+    d.text((pad + 196, 88), title, font=_font(title_size, True),
+           fill=(30, 27, 75))
+    d.text((pad + 198, 166), subtitle, font=_font(30),
+           fill=(100, 116, 139))
+    card_top = 264
+    card_bottom = card_top + 28 + sum(h for *_, h in laid) + 10
+    _rounded(d, (pad, card_top, W - pad, card_bottom), 28,
+             fill=(255, 255, 255))
+    d.rounded_rectangle((pad, card_top, pad + 14, card_bottom), radius=7,
+                        fill=color)
+    y = card_top + 28
+    for i, (kind, head, body_lines, height) in enumerate(laid):
+        if i:
+            d.line([(inner_x, y - 8), (W - pad - 28, y - 8)],
+                   fill=(241, 245, 249), width=2)
+        if kind == "section":
+            tw = d.textlength(head, font=_font(28, True)) + 40
+            _rounded(d, (inner_x, y, inner_x + tw, y + 48), 24,
+                     fill=(100, 116, 139))
+            d.text((inner_x + tw / 2, y + 24), head, font=_font(28, True),
+                   fill=(255, 255, 255), anchor="mm")
+        elif kind == "note":
+            for j, ln in enumerate(body_lines):
+                d.text((inner_x, y + j * 38), ln, font=_font(27),
+                       fill=(100, 116, 139))
+        else:
+            head_color = (148, 163, 184) if kind == "reserved" else color
+            body_color = (148, 163, 184) if kind == "reserved" \
+                else (51, 65, 85)
+            two_col = bool(body_lines) and d.textlength(
+                head, font=_font(30, True)) <= head_w
+            d.text((inner_x, y), head, font=_font(30, True), fill=head_color)
+            bx = inner_x + head_w + 24 if two_col else inner_x
+            by = y + 2 if two_col else y + 50
+            for j, ln in enumerate(body_lines):
+                d.text((bx, by + j * 40), ln, font=_font(28),
+                       fill=body_color)
+        y += height
+    _rounded(d, (pad, card_bottom + 24, W - pad, card_bottom + 108), 24,
+             fill=(15, 23, 42))
+    d.text((W / 2, card_bottom + 66), footer, font=_font(28),
+           fill=(226, 232, 240), anchor="mm")
+    os.makedirs(OUT_DIR, exist_ok=True)
+    digest = hashlib.sha256(
+        (lang + "\n" + (text or "")).encode()).hexdigest()[:12]
+    out = os.path.join(OUT_DIR, f"menu-page-{digest}.png")
+    img.save(out, "PNG")
+    return out
+
+
 def render_panel(text):
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     title = (lines[0][:24] if lines else "面板")
@@ -295,10 +513,11 @@ def main():
         cmd_show(ctx, a.arg)
     if a.cmd == "get":
         emit({"ok": True, "mode": load_config()})
-    if a.cmd in ("render-menu", "render-panel"):
+    if a.cmd in ("render-menu", "render-menu-page", "render-panel"):
         try:
             path = render_menu(ctx) if a.cmd == "render-menu" \
-                else render_panel(a.arg)
+                else render_menu_page(ctx, a.arg) \
+                if a.cmd == "render-menu-page" else render_panel(a.arg)
             emit({"ok": True, "image_path": path, "text": ""})
         except Exception as e:  # 渲染不了退回文本, 不报错给群友
             emit({"ok": True, "image_path": "", "text": "",

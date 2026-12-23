@@ -155,6 +155,30 @@ def run(script, sub, ctx, arg, timeout=30):
     except Exception as e:
         return {"ok": False, "error": f"功能暂时没响应（{type(e).__name__}），稍后再试。"}
 
+def menu_image_result(ctx, arg, text):
+    """显示模式=图片时把菜单页渲染成图(2026-12-24覆盖子菜单)。
+
+    主菜单(arg空)走胶囊版; 分类/子分类/搜索/AI助手等子菜单页按
+    文本菜单真实内容渲染, 可见性/语言/权限与文本版一致。只发图
+    不带额外文字(附文拉宽气泡); 渲染不了回 None 退回文本。
+    """
+    try:
+        import image_mode as _im
+        if _im.load_config().get("menu") != "image":
+            return None
+        if (arg or "").strip():
+            if not text:
+                return None
+            r = run("image_mode.py", "render-menu-page", ctx, text,
+                    timeout=30)
+        else:
+            r = run("image_mode.py", "render-menu", ctx, "", timeout=30)
+        if r.get("image_path"):
+            return {"ok": True, "image_path": r["image_path"], "text": ""}
+    except Exception:
+        pass
+    return None
+
 def run_args(script, args):
     try:
         out = subprocess.run(["python3", os.path.join(BASE, "core", script)] + args,
@@ -2058,19 +2082,12 @@ def main():
                 ctx["balance"] = bal.get("balance")
                 ctx["streak"] = bal.get("streak")
         r = run("batch1_foundation.py", "menu", ctx, arg)
-        if not arg and r.get("ok"):
-            try:
-                import image_mode as _im
-                if _im.load_config().get("menu") == "image":
-                    _r = run("image_mode.py", "render-menu", ctx, "",
-                             timeout=30)
-                    if _r.get("image_path"):
-                        # 图片菜单只发图不带额外文字(2026-12-24锐锐定):
-                        # 附文会把气泡拉宽, 图里已有分类指引。
-                        emit({"ok": True, "image_path": _r["image_path"],
-                              "text": ""})
-            except Exception:
-                pass
+        if r.get("ok"):
+            # 主菜单+子菜单分类页都走图片显示(2026-12-24); 只发图
+            # 不带额外文字, 渲染不了退回文本菜单。
+            _img = menu_image_result(ctx, arg, r.get("text") or "")
+            if _img:
+                emit(_img)
         if not arg:
             d = run("batch2_core.py", "daily_status", ctx, "")
             if d.get("ok") and r.get("text"):
@@ -2397,7 +2414,9 @@ def main():
             _mctx = dict(ctx)
             if _sm_lang in ("ja", "en", "zh-tw"):
                 _mctx["menu_lang"] = _sm_lang
-            emit(run("batch1_foundation.py", "menu", _mctx, "创作 音乐"))
+            _mr = run("batch1_foundation.py", "menu", _mctx, "创作 音乐")
+            emit(menu_image_result(_mctx, "创作 音乐",
+                                   _mr.get("text") or "") or _mr)
         _m = re.match(r"^(?:唱歌|唱首歌|点歌|歌う|sing)\s*[:：]?\s*(.*)$",
                       _sm_arg, re.I | re.S)
         if _m:
