@@ -45,7 +45,9 @@
 - `layers.x/scale` 为相对坐标（scale = 占画布高比例），`enter`：
   fade/slide_left/slide_right/hop_in/spin_in/drop_in/none；
   `flip` 表朝向，`depth` 视差深度（0 远 1 近），`idle` 待机
-  呼吸/眨眼/飘动开关（默认开）。
+  呼吸/飘动开关（默认开）。不翻车版默认：静态脸+整身柔和
+  动作+表情差分；脸部叠加 `face_anim`/肢体切层 `limb_rig`
+  默认关，工程显式 true 才开。
 - 动作层：`layers.action` 单个动作名，或 `layers.actions`
   时间轴表 `[{"name":"walk","at":0,"dur":3,"from_x":0.18,
   "to_x":0.58},{"name":"wave","at":3.2}]`。模板：walk/run
@@ -53,8 +55,8 @@
   （横向压缩翻面）、spin、jump（抛物线+挤压拉伸）、bow、
   bounce、sway、dance、crouch、stretch、recoil、peek、float、
   look_around、tiptoe、clap。常开待机：呼吸缩放、重心微晃、
-  头发/裙摆切片飘动（脚钉地）、眨眼、口型随配音 RMS 波形
-  张合。脸部锚点逐眼/逐嘴标定（`FACE_ANCHORS`，头倾斜两眼
+  头发/裙摆切片飘动（脚钉地）。眨眼/口型（`face_anim` 开时）
+  随配音 RMS 波形张合。脸部锚点逐眼/逐嘴标定（`FACE_ANCHORS`，头倾斜两眼
   分开标），眨眼口型画在立绘层上随缩放/飘动/旋转一起动，
   不贴画布（贴画布会错位）；未标定立绘只做身体动作。脸部
   拆分：眼/嘴先抠成图层、底图同区域抹皮肤色空白，再按眨眼/
@@ -117,3 +119,15 @@ python3 core/manju.py process --arg '雨天借伞'
 python3 core/manju.py process --arg '工程 雨天借伞'
 python3 core/manju.py process --arg '渲染 /path/to/project.json'
 ```
+
+
+## Spine 式骨骼原型 (core/spine_proto.py)
+
+自研骨骼 rig（非 Spine 官方运行时/格式）：分层素材+骨骼层级+
+FK 绕枢轴旋转。walk rig（侧面素材）：ponytail/head/arm_far/
+leg_far/leg_near/arm_near 绕颈/肩/髋旋转，双腿双臂反相走路、
+马尾滞后；wave rig（正面素材）：举臂绕肩挥手；idle 整身呼吸。
+`python3 core/spine_proto.py out.mp4` 渲染 9 秒样本（待机/挥手/
+走路），`--skeleton` 输出骨骼 JSON。边界：单张立绘切分、无肘/
+膝二级关节、切边近看有线、转身需另备侧面素材；素材图不入仓，
+放 data/manju_assets/ 本地建库。

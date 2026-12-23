@@ -33,7 +33,7 @@ from collections import deque
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("QQ_DATA_DIR") or os.path.join(BASE, "data")
 STATE_PATH = os.environ.get("MANJU_STATE_PATH") or os.path.join(
     DATA, "manju_state.json")
@@ -1019,32 +1019,39 @@ def draw_subtitle(img, speaker, text):
 
 
 # ---------------- 动作引擎: 模板/待机/口型/眨眼/飘动 ----------------
-# 脸部锚点 (相对立绘宽高): eyes=[(x,y),...] 逐眼标定(头倾斜时两眼
-# 高度不同), mouth=(x,y), eye_w/mouth_w 相对宽。2026-12-23 用网格
-# 叠图逐张重标: 旧版只标脸中心+半眼距且数值偏大, 眨眼/口型整体
-# 错位 (front 脸中心旧标 0.42 实际 ~0.27)。未标定的立绘不画脸。
+# 脸部锚点 (相对立绘宽高): eyes/mouth=(cx,cy,rx,ry) 逐个标定
+# 中心+真实半宽半高 (含睫毛/唇边)。2026-12-23 放大逐张定位重标:
+# 旧版只有中心+统一宽度且椭圆乘 0.68/0.72 缩小, 眼角睫毛嘴角
+# 露在抹除椭圆外, 眨眼/口型时底图残留成双眼双嘴 (shy/walk 嘴
+# 中心还偏位)。未标定的立绘不画脸。
 FACE_ANCHORS = {
-    "ruimiao_front": {"eyes": [(0.255, 0.143), (0.532, 0.138)],
-                      "mouth": (0.395, 0.185), "eye_w": 0.075,
-                      "mouth_w": 0.060},
-    "expr_happy": {"eyes": [(0.490, 0.175), (0.640, 0.165)],
-                   "mouth": (0.575, 0.218), "eye_w": 0.052,
-                   "mouth_w": 0.055},
-    "expr_thinking": {"eyes": [(0.370, 0.115), (0.540, 0.140)],
-                      "mouth": (0.380, 0.160), "eye_w": 0.058,
-                      "mouth_w": 0.032},
-    "expr_surprised": {"eyes": [(0.355, 0.130), (0.585, 0.130)],
-                       "mouth": (0.465, 0.180), "eye_w": 0.062,
-                       "mouth_w": 0.060},
-    "expr_proud": {"eyes": [(0.360, 0.125), (0.522, 0.105)],
-                   "mouth": (0.460, 0.161), "eye_w": 0.058,
-                   "mouth_w": 0.052},
-    "expr_shy": {"eyes": [(0.315, 0.165), (0.555, 0.148)],
-                 "mouth": (0.515, 0.212), "eye_w": 0.060,
-                 "mouth_w": 0.048},
-    "pose_walk": {"eyes": [(0.590, 0.115)],
-                  "mouth": (0.638, 0.176), "eye_w": 0.045,
-                  "mouth_w": 0.045},
+    "ruimiao_front": {
+        "eyes": [(0.2454, 0.1531, 0.0646, 0.0140),
+                 (0.5161, 0.1448, 0.0735, 0.0151)],
+        "mouth": (0.3960, 0.1900, 0.0430, 0.0083)},
+    "expr_happy": {
+        "eyes": [(0.4751, 0.1791, 0.0473, 0.0160),
+                 (0.6525, 0.1705, 0.0532, 0.0149)],
+        "mouth": (0.5801, 0.2200, 0.0517, 0.0154)},
+    "expr_thinking": {
+        "eyes": [(0.3656, 0.1088, 0.0470, 0.0173),
+                 (0.5457, 0.1391, 0.0537, 0.0161)],
+        "mouth": (0.3814, 0.1654, 0.0147, 0.0061)},
+    "expr_surprised": {
+        "eyes": [(0.3380, 0.1392, 0.0668, 0.0204),
+                 (0.5918, 0.1392, 0.0701, 0.0204)],
+        "mouth": (0.4639, 0.1874, 0.0591, 0.0110)},
+    "expr_proud": {
+        "eyes": [(0.3545, 0.1320, 0.0452, 0.0114),
+                 (0.5262, 0.1098, 0.0633, 0.0097)],
+        "mouth": (0.4599, 0.1580, 0.0482, 0.0081)},
+    "expr_shy": {
+        "eyes": [(0.2967, 0.1743, 0.0697, 0.0106),
+                 (0.5348, 0.1564, 0.0833, 0.0106)],
+        "mouth": (0.4735, 0.2039, 0.0493, 0.0067)},
+    "pose_walk": {
+        "eyes": [(0.5793, 0.1133, 0.0352, 0.0171)],
+        "mouth": (0.6284, 0.1640, 0.0261, 0.0124)},
 }
 
 # ---------------- 肢体分层 rig ----------------
@@ -1584,36 +1591,72 @@ def warp_sway(im, t, head_dx=0.0, wind=1.0):
     return im.transform((w, h), Image.MESH, mesh, Image.BILINEAR)
 
 
-def _skin_at(im, cx, cy):
-    """眼/嘴下方找一块真肤色 (避开透明像素与头发), 找不到用默认。"""
+def _skin_at(im, cx, cy, rx=20, ry=14):
+    """眼/嘴周围一圈采样本地肤色取中位数 (贴合该处明暗/腮红过渡,
+    避开透明/头发), 找不到用默认。远处采样曾采到过亮肤色,
+    抹除块发白露矩形边。"""
     w, h = im.size
-    best = None
-    for dy in (0.038, 0.048, 0.030, 0.058):
-        for dx in (0, -0.03, 0.03, -0.06, 0.06):
-            x = int(min(w - 1, max(0, cx + dx * w)))
-            y = int(min(h - 1, max(0, cy + dy * h)))
+    pts = []
+    for k in range(36):
+        ang = k / 36 * 2 * math.pi
+        for s in (1.35, 1.6, 1.9):
+            x = int(min(w - 1, max(0, cx + math.cos(ang) * rx * s)))
+            y = int(min(h - 1, max(0, cy + math.sin(ang) * ry * s)))
             r, g, b, a = im.getpixel((x, y))
-            if a > 200 and r > 228 and 175 < g < 240 and 18 < r - b < 75:
-                return (r, g, b)
-            if a > 200 and r > 215 and r > b + 25 and best is None:
-                best = (r, g, b)
-    return best or (252, 227, 208)
+            if a > 200 and r > 200 and 140 < g < 245 and 12 < r - b < 85:
+                pts.append((r, g, b))
+    if not pts:
+        return (252, 227, 208)
+    return tuple(sorted(p[i] for p in pts)[len(pts) // 2]
+                 for i in range(3))
 
 
 def _face_layer(im, cx, cy, rx, ry, skin):
-    """拆分脸部图层: 抠出椭圆区域(眼/嘴)成图层, 底图同区域抹
-    皮肤色空白, 返回图层图。叠回时缩放图层, 不会出现双眼双嘴。"""
+    """拆分脸部图层: 按真实范围抠出椭圆(眼/嘴)成图层, 底图抹除
+    区域比提取层再扩大一圈 (横 1.45x/纵 1.6x) 抹皮肤色空白羽化,
+    眼角睫毛/嘴角不残留。叠回缩放图层不会双眼双嘴。"""
     from PIL import Image, ImageDraw, ImageFilter
     box = (int(cx - rx), int(cy - ry), int(cx + rx), int(cy + ry))
     layer = im.crop(box).copy()
     mask = Image.new("L", layer.size, 0)
-    ImageDraw.Draw(mask).ellipse([1, 1, layer.width - 2,
-                                  layer.height - 2], fill=255)
-    mask = mask.filter(ImageFilter.GaussianBlur(1.5))
+    ImageDraw.Draw(mask).ellipse([0, 0, layer.width - 1,
+                                  layer.height - 1], fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(1.2))
     layer.putalpha(mask)
-    # 底图抹皮肤色 (同椭圆, 羽化边)
-    blank = Image.new("RGBA", layer.size, skin + (255,))
-    im.paste(blank, box[:2], mask)
+    # 底图扩大抹除: 盖住睫毛尖/唇边/描线。填充不用平色 (和脸部
+    # 渐变对不上露块边), 用抹除区上下边缘肤色做纵向渐变
+    # (额头浅 -> 脸颊腮红), 羽化边融入。
+    ex, ey = rx * 1.18 + 2, ry * 1.30 + 2
+    ebox = (int(cx - ex), int(cy - ey), int(cx + ex), int(cy + ey))
+    ew_, eh_ = ebox[2] - ebox[0], ebox[3] - ebox[1]
+
+    def _row_skin(yy):
+        pts = []
+        for xx in range(max(0, ebox[0]), min(im.width, ebox[2]), 3):
+            r, g, b, a = im.getpixel(
+                (xx, min(im.height - 1, max(0, yy))))
+            if a > 200 and r > 200 and 140 < g < 245 \
+                    and 12 < r - b < 85:
+                pts.append((r, g, b))
+        if not pts:
+            return skin
+        return tuple(sorted(p[i] for p in pts)[len(pts) // 2]
+                     for i in range(3))
+
+    top_c = _row_skin(ebox[1] - 3)
+    bot_c = _row_skin(ebox[3] + 3)
+    blank = Image.new("RGBA", (ew_, eh_))
+    bd = ImageDraw.Draw(blank)
+    for yy in range(eh_):
+        f = yy / max(1, eh_ - 1)
+        col = tuple(int(top_c[i] + (bot_c[i] - top_c[i]) * f)
+                    for i in range(3)) + (255,)
+        bd.line([(0, yy), (ew_, yy)], fill=col)
+    emask = Image.new("L", (ew_, eh_), 0)
+    ImageDraw.Draw(emask).ellipse([0, 0, ew_ - 1, eh_ - 1], fill=255)
+    emask = emask.filter(ImageFilter.GaussianBlur(
+        max(1.2, min(ex, ey) * 0.16)))
+    im.paste(blank, ebox[:2], emask)
     return layer, box
 
 
@@ -1625,24 +1668,33 @@ def draw_face(im, anchor, t, mouth_open, flip, seed=0, pad=None):
     if not anchor:
         return im
     w, h = im.size
-    if pad:  # rig 留白画布: 锚点换算到留白后坐标
+
+    def _norm(feat, dw, dh):
+        # 兼容旧锚点 (cx,cy)+统一宽; 新锚点 (cx,cy,rx,ry)
+        if len(feat) >= 4:
+            return feat[0], feat[1], feat[2], feat[3]
+        return feat[0], feat[1], dw, dh
+
+    eyes = [_norm(e, anchor.get("eye_w", 0.055), 0.014)
+            for e in anchor["eyes"]]
+    mouth_f = _norm(anchor["mouth"],
+                    anchor.get("mouth_w", 0.045), 0.011)
+    if pad:  # rig 留白画布: 中心/半径换算到留白后坐标
         px, py, pw, ph = pad
-        anchor = {"eyes": [((px + x) / pw, (py + y) / ph)
-                           for x, y in anchor["eyes"]],
-                  "mouth": ((px + anchor["mouth"][0]) / pw,
-                            (py + anchor["mouth"][1]) / ph),
-                  "eye_w": anchor.get("eye_w", 0.055) / pw,
-                  "mouth_w": anchor.get("mouth_w", 0.045) / pw}
+        eyes = [((px + x) / pw, (py + y) / ph, rx / pw, ry / ph)
+                for x, y, rx, ry in eyes]
+        mouth_f = ((px + mouth_f[0]) / pw, (py + mouth_f[1]) / ph,
+                   mouth_f[2] / pw, mouth_f[3] / ph)
     mx = (lambda x: 1 - x) if flip else (lambda x: x)
     # 眨眼系数: 每 ~3.4s 闭 0.13s
     ph = (t + seed * 1.37) % 3.4
     blink = math.sin(ph / 0.13 * math.pi) if ph < 0.13 else 0.0
-    eye_sy = 1.0 - 0.75 * blink
-    for exr, eyr in anchor["eyes"]:
-        ex, ey = mx(exr) * w, (eyr + 0.002) * h
-        ew = max(4, w * anchor.get("eye_w", 0.055) * 0.68)
-        eh = max(4, h * 0.013)
-        skin = _skin_at(im, ex, ey)
+    eye_sy = 1.0 - 0.78 * blink
+    for exr, eyr, erxr, eryr in eyes:
+        ex, ey = mx(exr) * w, eyr * h
+        ew = max(4, w * erxr)
+        eh = max(4, h * eryr)
+        skin = _skin_at(im, ex, ey, ew, eh)
         layer, box = _face_layer(im, ex, ey, ew, eh, skin)
         if eye_sy < 0.98:
             nh = max(2, int(layer.height * eye_sy))
@@ -1650,18 +1702,18 @@ def draw_face(im, anchor, t, mouth_open, flip, seed=0, pad=None):
             im.alpha_composite(layer, (box[0],
                                        int(ey - nh / 2)))
             d = ImageDraw.Draw(im, "RGBA")
-            d.arc([ex - ew * 0.8, ey - eh * 0.35,
-                   ex + ew * 0.8, ey + eh * 0.75], 15, 165,
+            d.arc([ex - ew * 0.85, ey - eh * 0.45,
+                   ex + ew * 0.85, ey + eh * 0.85], 15, 165,
                   fill=(70, 45, 35, int(255 * blink)),
                   width=max(2, int(w * 0.008)))
         else:
             im.alpha_composite(layer, box[:2])
     # 嘴图层: 说话按波形张合, 不说话收成小嘴 (原表情嘴不残留)
-    mxr, myr = anchor["mouth"]
+    mxr, myr, mrxr, mryr = mouth_f
     cx, my = mx(mxr) * w, myr * h
-    mw = max(3, w * anchor.get("mouth_w", 0.045) * 0.72)
-    mh = max(3, h * 0.014)
-    skin = _skin_at(im, cx, my)
+    mw = max(3, w * mrxr)
+    mh = max(3, h * mryr)
+    skin = _skin_at(im, cx, my, mw, mh)
     layer, box = _face_layer(im, cx, my, mw, mh, skin)
     sy = 0.78 + 0.38 * max(0.0, min(1.0, mouth_open))
     nh = max(2, int(layer.height * sy))
@@ -1720,9 +1772,9 @@ def _probe_dur(path):
 
 def _tts_line(text, pitch, work, idx):
     """返回 (wav_path, dur) 或 (None, 估时)。"""
-    tts = os.environ.get("LIGHT_TTS_CMD") or os.environ.get("TTS_CMD") or "tts"
-    voice = os.environ.get("LIGHT_TTS_VOICE") or \
-        os.environ.get("TTS_VOICE") or ""  # 私有配置填声线 ID
+    tts = os.environ.get("LIGHT_TTS_CMD") or "/opt/hatch/bin/tts"
+    voice = os.environ.get("LIGHT_TTS_VOICE",
+                           "avocado_v2:vd5007_ja_jp_34cb081f")
     est = max(1.2, len(text) * 0.21)
     if not os.path.isfile(tts):
         return None, est
@@ -1756,7 +1808,6 @@ def _silence(work, name, dur):
 
 
 def render_project(project, work):
-    sys.path.insert(0, os.path.join(BASE, "core"))
     """渲染工程 -> (mp4_path, duration, has_tts, script_text)。"""
     from PIL import Image, ImageDraw
     os.makedirs(work, exist_ok=True)
@@ -2001,16 +2052,23 @@ def render_project(project, work):
                         elif t - _ds < _dd:
                             mouth = 0.35 + 0.3 * abs(
                                 math.sin(t * 11))
-                    layer_im = compose_rigged(
-                        sp, stem, bool(layer.get("flip")),
-                        limb_angles(layer, stem, t, shot_dur)
-                        if layer.get("idle", True) else {})
-                    if layer.get("idle", True) and anchor:
+                    # 不翻车版默认: 静态脸+整身柔和动作+表情差分。
+                    # 脸部叠加(face_anim)/肢体切层rig(limb_rig)默认关,
+                    # 工程里显式 true 才开 (脸涂不干净/腿乱切的教训)。
+                    if layer.get("limb_rig"):
+                        layer_im = compose_rigged(
+                            sp, stem, bool(layer.get("flip")),
+                            limb_angles(layer, stem, t, shot_dur)
+                            if layer.get("idle", True) else {})
+                    else:
+                        layer_im = sp
+                    if layer.get("face_anim") and \
+                            layer.get("idle", True) and anchor:
                         layer_im = draw_face(
                             layer_im.copy(), anchor, t + _start,
                             mouth, bool(layer.get("flip")),
                             seed=shot_idx,
-                            pad=RIG_PAD if stem in RIGS else None)
+                            pad=RIG_PAD if (layer.get("limb_rig") and stem in RIGS) else None)
                     # 缩放/翻面/飘动 (脚底锚定)
                     if tr["flip_now"]:
                         layer_im = layer_im.transpose(
