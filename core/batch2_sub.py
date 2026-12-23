@@ -1833,8 +1833,6 @@ def cmd_rename_alias(ctx, arg):
     同名对上多个源（同名仓库/同人多仓/两段撞车）列候选不猜，
     用 owner/repo 指定改备注、/订阅 显示名 <owner/repo> 指定改显示名。
     新名写「清除」取消对应段。原 /订阅 显示名 命令保留。"""
-    if not is_admin(ctx):
-        return ok("改名" + admin_hint(ctx))
     parts = (arg or "").strip().split()
     usage = ("用法：/订阅 改名 <旧名> <新名>"
              "（旧名写用户名或现备注名改备注，如 /订阅 改名 AskaEth 叶萝莉、"
@@ -1842,6 +1840,8 @@ def cmd_rename_alias(ctx, arg):
              "如 /订阅 改名 Unlucky-Launcher MC启动器；取消对应段新名写「清除」）")
     if len(parts) < 2:
         return ok(usage)
+    if not is_admin(ctx):
+        return ok("改名" + admin_hint(ctx))
     name, new = " ".join(parts[:-1]), parts[-1][:20]
     clear = new in ("清除", "删除", "无", "クリア", "clear", "none")
 
@@ -1905,14 +1905,14 @@ def cmd_label(ctx, arg):
     """改仓库显示名：/订阅 显示名 <备注名或owner/repo或源名> <显示名>（管理员）。
     显示名分两段：人备注（仓库显示名），如 叶萝莉（MC启动器）；
     开关用备注名、显示名、原名、owner/repo 任一都能认。清除：显示名写「清除」。"""
-    if not is_admin(ctx):
-        return ok("改显示名" + admin_hint(ctx))
     parts = (arg or "").strip().split()
     usage = ("用法：/订阅 显示名 <备注名或owner/repo> <显示名>"
              "（如 /订阅 显示名 叶萝莉 MC启动器，列表显示「叶萝莉（MC启动器 · Unlucky-Launcher）」；"
              "取消：/订阅 显示名 叶萝莉 清除）")
     if len(parts) < 2:
         return ok(usage)
+    if not is_admin(ctx):
+        return ok("改显示名" + admin_hint(ctx))
     name, label = parts[0], "".join(parts[1:])[:20]
 
     def work(st):
@@ -1940,14 +1940,14 @@ def cmd_ghtype(ctx, arg):
     """GitHub 更新类型：/订阅 类型 <备注名或owner/repo> push|releases|both（管理员）。
     默认 releases 只推发布（含预发布）；push 只推默认分支新提交；
     both 两边都推、各自去重不互相吞。切换后新加的那边先建基线不推历史。"""
-    if not is_admin(ctx):
-        return ok("改订阅类型" + admin_hint(ctx))
     parts = (arg or "").strip().split()
     usage = ("用法：/订阅 类型 <备注名或owner/repo> push|releases|both"
              "（如 /订阅 类型 叶萝莉 both；默认 releases 只推发布含预发布，"
              "push 只推默认分支新提交，both 两边都推）")
     if len(parts) < 2:
         return ok(usage)
+    if not is_admin(ctx):
+        return ok("改订阅类型" + admin_hint(ctx))
     if parts[-1].lower() in GH_MODE_ALIASES:
         name, mode = " ".join(parts[:-1]), GH_MODE_ALIASES[parts[-1].lower()]
     elif parts[0].lower() in GH_MODE_ALIASES:
