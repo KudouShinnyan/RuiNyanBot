@@ -35,6 +35,11 @@ import time
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.environ.get("BATCH1_MENU_CATALOG") or os.path.join(
     BASE_DIR, "data", "batch1", "menu_catalog.json")
+if not os.path.exists(CATALOG_PATH):  # 公开仓布局: core/ 下脚本, 目录在仓根 data/
+    _alt = os.path.join(os.path.dirname(BASE_DIR), "data", "batch1",
+                        "menu_catalog.json")
+    if os.path.exists(_alt):
+        CATALOG_PATH = _alt
 LEXICON_PATH = os.environ.get("BATCH1_LEXICON_PATH") or os.path.join(
     BASE_DIR, "data", "batch1_lexicon.json")
 STYLE_PATH = os.environ.get("BATCH1_STYLE_PATH") or os.path.join(
@@ -240,11 +245,11 @@ def is_public_group_row(row):
 # ---------------------------------------------------------------------- menu
 EN_CATEGORY = {"AI助手": "AI Assistant", "创作": "Creation", "游戏": "Games", "经济": "Economy", "收集": "Collection",
                "查询": "Lookup", "整活": "Fun", "活动": "Events",
-               "攻略": "Genshin/Star Rail", "寒霜": "Whiteout",
+               "攻略": "miHoYo", "寒霜": "Whiteout",
                "订阅": "Subscribe", "群功能": "Group", "群管": "Moderation", "平台独占": "Platform"}
 TW_CATEGORY = {"AI助手": "AI助手", "创作": "創作", "游戏": "遊戲", "经济": "經濟", "收集": "收集",
                "查询": "查詢", "整活": "整活", "活动": "活動",
-               "攻略": "原神/星鐵", "寒霜": "寒霜/無盡",
+               "攻略": "米哈遊", "寒霜": "寒霜/無盡",
                "订阅": "訂閱", "群功能": "群功能", "群管": "群管", "平台独占": "平台獨佔"}
 LANGS = ("zh", "zh-tw", "ja", "en")
 
@@ -424,6 +429,10 @@ def entry_visible(entry, ctx, include_reserved=False):
         kind == "mixed" and ("acg" in groups or "wos" in groups))
 
 
+def in_category(entry, cat):
+    return entry.get("category") == cat or cat in (entry.get("also_categories") or [])
+
+
 def visible_categories(ctx, catalog):
     kind = ctx.get("group_kind") or "unknown"
     cats = []
@@ -437,7 +446,7 @@ def visible_categories(ctx, catalog):
         if cat == "AI助手":
             cats.append(cat)
             continue
-        if any(e.get("category") == cat and entry_visible(e, ctx) for e in catalog):
+        if any(in_category(e, cat) and entry_visible(e, ctx) for e in catalog):
             cats.append(cat)
     return cats
 
@@ -657,7 +666,7 @@ def menu_main(ctx, catalog):
             lines.append(f"📂 {cat_label(cat, lang)}{note}{sep}{preview}{tail}")
             continue
         entries = [e for e in catalog
-                   if e.get("category") == cat and entry_visible(e, ctx)]
+                   if in_category(e, cat) and entry_visible(e, ctx)]
         if cat in SUBCATEGORIES:
             subs = [s for s in SUBCATEGORIES[cat]
                     if any(e.get("subcategory") == s for e in entries)]
@@ -687,8 +696,13 @@ def menu_main(ctx, catalog):
 
 def menu_category(ctx, catalog, cat):
     lang = menu_lang(ctx)
-    entries = [e for e in catalog
-               if e.get("category") == cat and entry_visible(e, ctx)]
+    kind = ctx.get("group_kind") or "unknown"
+    if (kind == "wos" and cat == "攻略") or (kind == "acg" and cat == "寒霜") \
+            or (kind == "unknown" and cat in ("攻略", "寒霜")):
+        entries = []
+    else:
+        entries = [e for e in catalog
+                   if in_category(e, cat) and entry_visible(e, ctx)]
     lines = []
     hint = multilingual_hint(ctx, lang)
     if hint:
@@ -757,7 +771,7 @@ def menu_category(ctx, catalog, cat):
         lines.extend(entry_lines(e, lang, extra))
     # 预留功能单独标灰分组(2026-12-22重构): 默认关, 正常QQ号才有,
     # 不和可用指令混排; 搜索里同样带预留标注。
-    reserved = [e for e in catalog if e.get("category") == cat
+    reserved = [e for e in catalog if in_category(e, cat)
                 and e.get("reserved") and entry_visible(e, ctx, include_reserved=True)]
     if reserved:
         lines.append({

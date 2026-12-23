@@ -845,23 +845,22 @@ def _mihoyo_menu_text(text):
     if not isinstance(text, str) or not text:
         return text
     reps = [
-        ("📂 原神/星铁\n",
+        ("📂 米哈游\n",
          "📂 米哈游（原神/星铁/绝区零/崩坏三）\n"
-         "攻略/抽卡/兑换码/自动兑换四款都能用（如 /抽卡 绝区零、"
-         "/抽卡 期望 崩三 90抽）；面板/深渊/材料目前是原神/星铁的。\n"),
-        ("📂 原神/星铁（", "📂 米哈游（"),
-        ("这个群不露「原神/星铁」类", "这个群不露「米哈游」类"),
-        ("📂 原神/星鐵\n",
+         "攻略/材料/抽卡/兑换码/自动兑换/签到便签四款都能用"
+         "（如 /抽卡 绝区零、/攻略 崩三 芽衣）；面板/深渊仍是原神/星铁的。\n"),
+        ("📂 米哈遊\n",
          "📂 米哈遊（原神/星鐵/絕區零/崩壞三）\n"
-         "攻略/抽卡/兌換碼/自動兌換四款都能用；面板/深淵/材料目前是原神/星鐵的。\n"),
-        ("📂 原神/星鐵（", "📂 米哈遊（"),
-        ("📂 原神/スターレイル\n",
-         "📂 miHoYo（原神/スターレイル/ゼンゼロ/崩壊3rd）\n"),
-        ("📂 原神/スターレイル（", "📂 miHoYo（"),
-        ("📂 Genshin/Star Rail\n",
-         "📂 miHoYo (Genshin/Star Rail/ZZZ/Honkai Impact 3rd)\n"),
-        ("📂 Genshin/Star Rail (", "📂 miHoYo ("),
+         "攻略/材料/抽卡/兌換碼/自動兌換/簽到便簽四款都能用；面板/深淵仍是原神/星鐵的。\n"),
     ]
+    if (CURRENT_CTX.get("menu_lang") or CURRENT_CTX.get("trigger_lang")) == "en":
+        reps.append(("📂 miHoYo\n",
+                     "📂 miHoYo (Genshin/Star Rail/ZZZ/Honkai Impact 3rd)\n"
+                     "Guides/materials/gacha/codes/auto-redeem/sign-in cover all 4; panel/abyss are Genshin/Star Rail only.\n"))
+    else:
+        reps.append(("📂 miHoYo\n",
+                     "📂 miHoYo（原神/スターレイル/ゼンゼロ/崩壊3rd）\n"
+                     "攻略・素材・ガチャ・ギフトコード・自動交換・サインインは4作対応；パネル/深淵は原神/スタレのみ。\n"))
     for old, new in reps:
         text = text.replace(old, new)
     return text

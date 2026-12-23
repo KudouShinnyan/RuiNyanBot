@@ -418,7 +418,7 @@ def render_menu(ctx):
             items = ai_items
         else:
             items = [_cmd_display(e, lang) for e in catalog
-                     if e.get("category") == cat
+                     if (e.get("category") == cat or cat in (e.get("also_categories") or []))
                      and _entry_visible(e, ctx)][:8]
         if items:
             sections.append((_cat_label(cat, ctx),
