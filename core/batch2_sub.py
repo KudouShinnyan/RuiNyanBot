@@ -351,10 +351,19 @@ def display_name(src):
     GitHub 源括注 owner/repo 全名：同一人多个仓库、同名仓库靠它区分。"""
     alias = str(src.get("alias") or "").strip()
     label = str(src.get("repo_label") or "").strip()
-    orig = src["target"] if src.get("type") == "github_releases" \
-        and src.get("target") else src["name"]
-    # 两段显示名：人备注（仓库显示名），如 叶萝莉（MC启动器）；
-    # 没设仓库显示名时括注 owner/repo 全名区分多仓库。
+    if src.get("type") == "github_releases" and src.get("target"):
+        # 人备注可省略实际 GitHub 用户名；仓库带原名：
+        # 设了显示名「叶萝莉（MC启动器 · Unlucky-Launcher）」，
+        # 没设「叶萝莉（Unlucky-Launcher）」；都没设才露 owner/repo 全名。
+        repo = src["target"].split("/")[-1]
+        if alias and label:
+            return f"{alias}（{label} · {repo}）"
+        if alias:
+            return f"{alias}（{repo}）"
+        if label:
+            return f"{label}（{repo}）"
+        return src["target"]
+    orig = src["name"]
     if alias and label:
         return f"{alias}（{label}）"
     if alias and alias != src["name"]:
@@ -1005,16 +1014,16 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <备注名> <owner/repo>，同一个人多个仓库各加各的。改备注名：/订阅 改名 <旧名> <新备注名>（撞名拦截）；改仓库显示名：/订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名）」，开关用任一段名字都行。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <备注名> <owner/repo>，同一个人多个仓库各加各的。改备注名：/订阅 改名 <旧名> <新备注名>（撞名拦截）；改仓库显示名：/订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」，开关用任一段名字都行。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
-               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <あだ名> <owner/repo> でも可、同一人物の複数リポジトリは個別に。あだ名変更：/購読 名前変更 <旧名> <新あだ名>（重複は拒否）。表示名変更：/購読 表示名 <あだ名またはowner/repo> <表示名>、一覧は「あだ名（表示名）」、どちらでもオン/オフ可。GitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）、/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。メンバーは許可済み源のオン/オフのみ。"),
+               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <あだ名> <owner/repo> でも可、同一人物の複数リポジトリは個別に。あだ名変更：/購読 名前変更 <旧名> <新あだ名>（重複は拒否）。表示名変更：/購読 表示名 <あだ名またはowner/repo> <表示名>、一覧は「あだ名（表示名 · リポジトリ名）」、どちらでもオン/オフ可。GitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）、/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。メンバーは許可済み源のオン/オフのみ。"),
     "en": dict(title="Addable source types (admin adds, members toggle)",
                target="target", addable="addable",
-               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>; GitHub shorthand /subscribe <alias> <owner/repo>, multiple repos per owner are separate. Rename alias: /subscribe rename <old> <new alias> (collisions rejected). Repo display name: /subscribe label <alias or owner/repo> <label>, listed as alias (label), either name toggles. GitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <alias> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin). Members can only toggle approved sources."),
+               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>; GitHub shorthand /subscribe <alias> <owner/repo>, multiple repos per owner are separate. Rename alias: /subscribe rename <old> <new alias> (collisions rejected). Repo display name: /subscribe label <alias or owner/repo> <label>, listed as alias (label · repo), either name toggles. GitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <alias> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin). Members can only toggle approved sources."),
     "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
                target="目標", addable="可加",
-               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]；GitHub 簡寫 /訂閱 <備註名> <owner/repo>，同一人多個倉庫各加各的。改備註名：/訂閱 改名 <舊名> <新備註名>（撞名攔截）；改倉庫顯示名：/訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名）」，開關用任一段都行。GitHub 預設只推 Releases（含預發布、純 tag 不推），可切類型：/訂閱 類型 <備註名> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）。群友只能開關已批准源。"),
+               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]；GitHub 簡寫 /訂閱 <備註名> <owner/repo>，同一人多個倉庫各加各的。改備註名：/訂閱 改名 <舊名> <新備註名>（撞名攔截）；改倉庫顯示名：/訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名 · 倉庫原名）」，開關用任一段都行。GitHub 預設只推 Releases（含預發布、純 tag 不推），可切類型：/訂閱 類型 <備註名> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）。群友只能開關已批准源。"),
 }
 
 def addable_types(ctx, st, lang):
@@ -1842,7 +1851,7 @@ def cmd_label(ctx, arg):
         return ok("改显示名" + admin_hint(ctx))
     parts = (arg or "").strip().split()
     usage = ("用法：/订阅 显示名 <备注名或owner/repo> <显示名>"
-             "（如 /订阅 显示名 叶萝莉 MC启动器，列表显示「叶萝莉（MC启动器）」；"
+             "（如 /订阅 显示名 叶萝莉 MC启动器，列表显示「叶萝莉（MC启动器 · Unlucky-Launcher）」；"
              "取消：/订阅 显示名 叶萝莉 清除）")
     if len(parts) < 2:
         return ok(usage)
