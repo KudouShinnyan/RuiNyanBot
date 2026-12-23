@@ -721,9 +721,16 @@ def send_group(text, live, game="genshin", **kw):
 REDEEM_REGISTRY = {"hanshuang": ("wos_redeem_registry.json", "wos_redeem.py"),
                    "wujin": ("wjdr_redeem_registry.json", "wjdr_redeem.py"),
                    "genshin": ("mys_redeem_registry.json", "mys_redeem.py"),
-                   "starrail": ("mys_redeem_registry.json", "mys_redeem.py")}
+                   "starrail": ("mys_redeem_registry.json", "mys_redeem.py"),
+                   # 预留兼顾(2026-12-24): 登记表已一并存绝区零/崩坏三角色,
+                   # 但没做这两款巡查源/路由, 现在不会触发; 以后巡查源
+                   # 喂 game=zzz|bh3 候选+配路由, 推送后自动兑现成生效
+                   "zzz": ("mys_redeem_registry.json", "mys_redeem.py"),
+                   "bh3": ("mys_redeem_registry.json", "mys_redeem.py")}
 REDEEM_GAME_NAMES = {"hanshuang": "寒霜", "wujin": "无尽",
-                     "genshin": "原神", "starrail": "星铁"}
+                     "genshin": "原神", "starrail": "星铁",
+                     "zzz": "绝区零", "bh3": "崩坏三"}
+MYS_REDEEM_GAMES = ("genshin", "starrail", "zzz", "bh3")
 
 
 
@@ -774,7 +781,7 @@ def auto_redeem(code, live, game="hanshuang"):
         reg = json.load(open(reg_f))
     except Exception:
         reg = []
-    if game in ("genshin", "starrail"):
+    if game in MYS_REDEEM_GAMES:
         reg = [e for e in reg if e.get("game") == game
                and e.get("enabled", True)]
     if not reg:
@@ -790,7 +797,7 @@ def auto_redeem(code, live, game="hanshuang"):
     try:
         cmd = [sys.executable, os.path.join(BASE, "core", script),
                "redeem", "--code", code]
-        if game in ("genshin", "starrail"):
+        if game in MYS_REDEEM_GAMES:
             cmd += ["--game", game]
         p = subprocess.run(cmd,
                            capture_output=True, timeout=1800)
@@ -951,6 +958,11 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
         except Exception:
             _wr = None
     hg = _qq_hanshuang_group()
+    if game in MYS_REDEEM_GAMES:
+        hg = next((g for g in load_routing()
+                   if g.get("channel") == "qq"
+                   and game in g.get("games", [])
+                   and not g.get("no_push")), hg)
     items = []
     reg_dirty = False
     for e, (nick, tail, status, detail) in paired:
@@ -1566,7 +1578,9 @@ def run_daily(live, state, cands_by_game=None, force=False):
 MANUAL_CODE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]{5,20})(?![A-Za-z0-9])")
 MANUAL_GAME_WORDS = {"hanshuang": ("寒霜", "ホワサバ", "whiteout"),
                      "wujin": ("无尽",),
-                     "genshin": ("原神",), "starrail": ("星铁", "星穹")}
+                     "genshin": ("原神",), "starrail": ("星铁", "星穹"),
+                     # 预留: 路由里没这两款时手动码也不会认, 配了才生效
+                     "zzz": ("绝区零",), "bh3": ("崩坏三", "崩三")}
 
 
 def extract_manual_codes(text, games):

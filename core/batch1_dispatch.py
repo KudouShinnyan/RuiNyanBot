@@ -1526,7 +1526,8 @@ REDEEM_EXIT_WORDS = ("完成", "好了", "取消", "结束", "不用了", "没�
 
 
 def _mys_redeem_cmd(ctx, arg, brief=False):
-    """原神/星铁自动兑换(2026-12-22): cookie 登记邮箱最推荐/私信带绑定码
+    """米哈游自动兑换(2026-12-22, 绝区零/崩坏三2026-12-24预留兼顾):
+    cookie 登记邮箱最推荐/私信带绑定码
     也可以, 群里只做说明/状态/绑定/注销, 绝不在群里收 cookie。
     返回 dict 或 None(不归我管)。"""
     arg = (arg or "").strip()
@@ -1534,7 +1535,9 @@ def _mys_redeem_cmd(ctx, arg, brief=False):
     game = None
     rest = arg
     for word, g in (("原神", "genshin"), ("星铁", "starrail"),
-                    ("genshin", "genshin"), ("starrail", "starrail")):
+                    ("绝区零", "zzz"), ("崩坏三", "bh3"), ("崩三", "bh3"),
+                    ("genshin", "genshin"), ("starrail", "starrail"),
+                    ("zzz", "zzz"), ("bh3", "bh3")):
         if arg == word or arg.startswith(word + " "):
             game, rest = g, arg[len(word):].strip()
             break
@@ -1569,16 +1572,17 @@ def _mys_redeem_cmd(ctx, arg, brief=False):
         if game:
             args += ["--game", game]
         return {"ok": True, "text": run_mys(*args)}
-    if game or rest in ("原神星铁", "米哈游"):
+    if game or rest in ("原神星铁", "米哈游", "绝区零崩坏三"):
         if rest in ("", "查看", "状态", "说明", "登记", "帮助", "help"):
             return {"ok": True, "text": run_mys(
                 "status", "--platform",
                 "owner" if ctx.get("is_owner") else platform,
                 "--uid", uid, "--raw-hash", raw_hash,
                 *(["--brief"] if brief else []))}
-        return {"ok": True, "text": "原神/星铁自动兑换不在群里收 cookie，"
+        return {"ok": True, "text": "米哈游自动兑换不在群里收 cookie，"
                 "群里发了作废。发 /自动兑换 原神 看登记办法：邮箱最推荐，"
-                "私信带绑定码也可以（私聊平台可见）。"}
+                "私信带绑定码也可以（私聊平台可见）。"
+                "绝区零/崩坏三预留兼顾，登记时一并存、巡查到码才自动兑。"}
     return None
 
 
@@ -1670,13 +1674,15 @@ def _redeem_overview(ctx, lang, games):
     if "starrail" in games:
         subs.append("/自动兑换 星铁  星铁登记说明/状态")
     if any(g in ("genshin", "starrail") for g in games):
-        subs.append("/自动兑换 绑定码  生成绑定码（原神/星铁邮箱登记用）")
+        subs.append("/自动兑换 绝区零  预留兼顾（登记一并存，巡查到码才兑）")
+        subs.append("/自动兑换 崩坏三  预留兼顾（登记一并存，巡查到码才兑）")
+        subs.append("/自动兑换 绑定码  生成绑定码（米哈游邮箱登记用）")
     if "hanshuang" in games:
         subs.append("/自动兑换 寒霜 玩家ID 区号  登记寒霜")
     if "wujin" in games:
         subs.append("/自动兑换 无尽 角色ID 王国  登记无尽")
     if any(g in ("genshin", "starrail") for g in games):
-        subs.append("/自动兑换 注销  注销原神/星铁登记")
+        subs.append("/自动兑换 注销  注销米哈游登记（含预留款）")
     parts.append("子命令：\n" + "\n".join(subs))
     return "\n\n".join(parts)
 
