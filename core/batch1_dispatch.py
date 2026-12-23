@@ -1520,8 +1520,9 @@ def _redeem_mask(pid):
 
 
 # ---------- 自动兑换通知跟随(2026-12-24 锐锐定) ----------
-# 结果/验证码提醒发到本人最后查状态的地方; 私聊登记默认固定私信,
-# 私信里开启跟随或群里明确「通知到这里」才转群。按人+游戏系分开记,
+# 结果/验证码提醒发到本人最后查状态的地方; 按人+游戏系+登记号分开
+# 记: 私信号默认固定私信、各群号默认跟随各自登记群, 不合并拽走;
+# 私信开启跟随/固定私信、群里「通知到这里」才统一该系全部号。
 # 状态存 redeem_notify.py 的本地文件, 纯本地模式同样生效。
 def _rn():
     import redeem_notify
@@ -1591,21 +1592,48 @@ def _notify_source(ctx, family):
             return src
     return _notify_dest(ctx)
 
-def _touch_notify(ctx, family):
-    """本人查状态: follow 模式通知地跟到当前地, fixed 不动。"""
-    try:
-        return _rn().touch_check(_notify_identities(ctx), family,
-                                 _notify_dest(ctx),
-                                 _notify_source(ctx, family))
-    except Exception:
-        return None
+def _notify_accounts(ctx, family):
+    """名下该系全部登记号 -> [{key,label,source_dest}], 按号记通知。
+    label=游戏昵称…ID后4位, 状态多行显示用。"""
+    entries = _mys_mine(ctx) if family == "mys" else \
+        _redeem_mine(_redeem_load_reg(family) or [], ctx)
+    rn = _rn()
+    out = []
+    for e in entries:
+        game = e.get("game") or family
+        pid = str(e.get("player_id") or "")
+        nick = str(e.get("game_nickname") or e.get("nickname")
+                   or "").strip()
+        label = f"{nick}…{pid[-4:]}" if nick and pid else \
+            (f"…{pid[-4:]}" if pid else nick)
+        out.append({"key": rn.account_key(
+                        game, pid,
+                        f"{e.get('source_group') or ''}:{nick}"),
+                    "label": label,
+                    "source_dest": str(e.get("source_group") or "")
+                    or _notify_dest(ctx)})
+    return out
 
 def _notify_line(ctx, family, ja=False):
-    pref = _touch_notify(ctx, family)
-    if not pref:
+    """查状态顺带更新跟随号通知地; 各号一致一行, 不一致按号多行。"""
+    try:
+        accounts = _notify_accounts(ctx, family)
+        if not accounts:
+            return ""
+        got = _rn().touch_accounts(_notify_identities(ctx), family,
+                                   _notify_dest(ctx), accounts)
+    except Exception:
         return ""
-    label = _rn().pref_label(pref, _notify_dest(ctx), ja)
-    return f"通知：{label}" if not ja else f"通知先：{label}"
+    if not got:
+        return ""
+    dest = _notify_dest(ctx)
+    labels = [_rn().pref_label(pref, dest, ja) for _, pref in got]
+    if len(set(labels)) == 1:
+        return f"通知：{labels[0]}" if not ja else f"通知先：{labels[0]}"
+    return "\n".join(
+        (f"{acc['label']} 通知：{label}" if not ja
+         else f"{acc['label']} 通知先：{label}")
+        for (acc, _), label in zip(got, labels))
 
 def _notify_options(ctx, ja=False):
     """私信通知选项: 只对已登记的人展示, 没登记隐藏全部选项。"""
@@ -1677,15 +1705,16 @@ def _handle_notify_cmd(ctx, arg):
     lines = []
     for fam in targets:
         src = _notify_source(ctx, fam)
+        accounts = _notify_accounts(ctx, fam)
         if mode == "follow":
             pref = _rn().set_pref(_notify_identities(ctx), fam,
-                                  "follow", dest, src)
+                                  "follow", dest, src, accounts)
         elif mode == "private":
             pref = _rn().set_pref(_notify_identities(ctx), fam, "fixed",
-                                  f"{platform}:c2c", src)
+                                  f"{platform}:c2c", src, accounts)
         else:  # here: 固定到当前群/频道/私信
             pref = _rn().set_pref(_notify_identities(ctx), fam, "fixed",
-                                  dest, src)
+                                  dest, src, accounts)
         name = _rn().FAMILY_NAMES.get(fam, fam)
         label = _rn().pref_label(pref, dest, ja)
         lines.append(f"{name}通知：{label}" if not ja

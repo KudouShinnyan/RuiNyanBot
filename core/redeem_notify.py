@@ -3,13 +3,19 @@
 最后查状态的地方, 不再永远回登记来源。
 
 口径:
-- 按人+游戏系分别记: 米哈游系(mys)/寒霜(hanshuang)/无尽(wujin),
-  在寒霜群查状态不会把原神通知拽过去。
+- 按人+游戏系+登记号分别记: 米哈游系(mys)/寒霜(hanshuang)/
+  无尽(wujin)分开, 同一人多个号也分开——私信登记号默认 fixed 私信,
+  各群登记号默认 follow 且初始地各自登记群, 不会被先建的偏好合并
+  拽走(群登记先建 follow 也不会把私信号结果发群里)。
 - 两种模式: follow(跟随最后一次查自己状态的地方) /
-  fixed(钉在某私信/群/频道, 查状态不拽走)。
-- 默认: 群/频道登记=follow 且通知地=登记来源;
-  私聊登记=fixed 私信, 群里随手查状态不自动公开转群。
-  明确开启跟随或在群里发「通知到这里」才算本人同意公开通知。
+  fixed(钉在某私信/群/频道, 查状态不拽走)。查状态只更新 follow
+  中的号, fixed 私信的号不被群查拽走。
+- 明确设置才统一该系全部号: 私信「通知 跟随」=全部号统一跟随
+  (含原私信号, 视为同意公开); 「通知 私信」=全部固定私信;
+  群里「通知到这里」=全部固定本群。统一设置之后新登记号跟统一
+  设置, 没统一设置才按自身来源默认。
+- 兼容旧版人级偏好(families[系] 直接是 mode/dest): 读时作为该人
+  统一设置保留, 不丢。
 - 跨平台已绑定同一人共用(identities 任一命中即同一人, 新平台身份
   并入记录); 未绑定各算各的。
 - 纯本地状态文件 data/redeem_notify.json(0600), 环境变量
@@ -17,6 +23,7 @@
   没登记的人不建记录、没记录按登记来源走原逻辑。
 """
 import fcntl
+import hashlib
 import json
 import os
 import time
@@ -30,6 +37,13 @@ GAME_FAMILY = {"genshin": "mys", "starrail": "mys", "zzz": "mys",
 
 def family_of(game):
     return GAME_FAMILY.get(str(game or ""), str(game or ""))
+
+
+def account_key(game, player_id, fallback=""):
+    """登记号稳定键: 游戏+玩家ID 哈希(通知文件不存完整ID)。
+    没ID时退回 fallback(来源+昵称等)哈希。"""
+    raw = f"{game or ''}:{player_id or fallback or ''}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
 def state_path():
@@ -140,70 +154,151 @@ def _with_state(fn):
         lock_f.close()
 
 
-def _ensure(state, identities, family, source_dest=""):
-    """找/建本人该系偏好(调用方保证本人确有登记才建, 没登记不建)。"""
+def _family_struct(person, family):
+    """该系结构 {unified, accounts}; 旧版人级偏好(mode/dest 直存)
+    迁移为统一设置保留。"""
+    fams = person.setdefault("families", {})
+    cur = fams.get(family)
+    if isinstance(cur, dict) and "mode" in cur:  # 旧版人级偏好
+        cur = {"unified": cur, "accounts": {}}
+        fams[family] = cur
+    elif not isinstance(cur, dict):
+        cur = {"unified": None, "accounts": {}}
+        fams[family] = cur
+    cur.setdefault("unified", None)
+    if not isinstance(cur.get("accounts"), dict):
+        cur["accounts"] = {}
+    return cur
+
+
+def _ensure_person(state, identities):
     person = _find_person(state, identities)
     if person is None:
         person = {"identities": [], "families": {}}
         state.setdefault("people", []).append(person)
     _merge_identities(person, identities)
-    fams = person.setdefault("families", {})
-    if family not in fams:
-        fams[family] = _default_pref(source_dest)
-    elif source_dest and not fams[family].get("source_dest"):
-        fams[family]["source_dest"] = source_dest
-    return person, fams[family]
+    return person
 
 
-def peek(identities, family, source_dest=""):
-    """只读看偏好; 没记录按登记来源给默认(不落盘)。"""
+def _effective(fam, key="", source_dest=""):
+    """某号有效偏好: 统一设置优先, 其次该号自己的, 都没有按
+    该号登记来源默认。"""
+    if fam.get("unified"):
+        return fam["unified"]
+    if key and (fam.get("accounts") or {}).get(key):
+        return fam["accounts"][key]
+    return None
+
+
+def peek(identities, family, source_dest="", account_key=""):
+    """只读看偏好; 没记录按该号登记来源给默认(不落盘)。"""
     state = _load(state_path())
     if state is not None:
         person = _find_person(state, identities)
         if person is not None:
-            pref = (person.get("families") or {}).get(family)
+            fam = _family_struct(person, family)
+            pref = _effective(fam, account_key, source_dest)
             if pref:
                 return dict(pref)
     return _default_pref(source_dest)
 
 
-def touch_check(identities, family, current_dest, source_dest=""):
-    """本人查自己状态: follow 模式把通知地更新到当前地;
-    fixed 不动。返回最新偏好 dict(状态文件坏了返回默认)。"""
+def touch_accounts(identities, family, current_dest, accounts):
+    """本人查自己状态: accounts=[{key,label,source_dest}] 名下该系
+    全部号。follow 中的号通知地跟到当前地, fixed 不动; 有统一
+    设置时统一偏好 follow 才跟。返回 [(account, pref)]。"""
     def work(state):
-        _, pref = _ensure(state, identities, family, source_dest)
-        if pref.get("mode") == "follow" and current_dest and \
+        person = _ensure_person(state, identities)
+        fam = _family_struct(person, family)
+        out = []
+        if fam.get("unified"):
+            pref = fam["unified"]
+            if pref.get("mode") == "follow" and current_dest and \
+                    pref.get("dest") != current_dest:
+                pref["prev_dest"] = pref.get("dest") or ""
+                pref["dest"] = current_dest
+                pref["updated_at"] = int(time.time())
+            for acc in accounts or []:
+                fam["accounts"][acc["key"]] = dict(pref)
+                out.append((acc, dict(pref)))
+            return out, True
+        for acc in accounts or []:
+            pref = fam["accounts"].get(acc["key"])
+            if pref is None:
+                pref = _default_pref(acc.get("source_dest") or "")
+                fam["accounts"][acc["key"]] = pref
+            if pref.get("mode") == "follow" and current_dest and \
+                    pref.get("dest") != current_dest:
+                pref["prev_dest"] = pref.get("dest") or ""
+                pref["dest"] = current_dest
+                pref["updated_at"] = int(time.time())
+            out.append((acc, dict(pref)))
+        return out, True
+    got = _with_state(work)
+    if got is None:
+        return [(acc, _default_pref(acc.get("source_dest") or ""))
+                for acc in accounts or []]
+    return got
+
+
+def touch_check(identities, family, current_dest, source_dest="",
+                accounts=None):
+    """兼容旧调用: 传 accounts 时按号更新、返回第一个号偏好;
+    不传只在已有统一设置时更新它, 不新建人级偏好合并多号。"""
+    if accounts:
+        got = touch_accounts(identities, family, current_dest, accounts)
+        return got[0][1] if got else _default_pref(source_dest)
+    def work(state):
+        person = _find_person(state, identities)
+        if person is None:
+            return None, False
+        _merge_identities(person, identities)
+        fam = _family_struct(person, family)
+        pref = fam.get("unified")
+        if pref and pref.get("mode") == "follow" and current_dest and \
                 pref.get("dest") != current_dest:
             pref["prev_dest"] = pref.get("dest") or ""
             pref["dest"] = current_dest
             pref["updated_at"] = int(time.time())
-        return dict(pref), True
+            return dict(pref), True
+        return (dict(pref) if pref else None), True
     return _with_state(work) or _default_pref(source_dest)
 
 
-def set_pref(identities, family, mode, dest, source_dest=""):
-    """明确改模式: follow(开启跟随, dest=当前地, 之后查到哪跟到哪) /
-    fixed(钉在 dest)。返回最新偏好。"""
+def set_pref(identities, family, mode, dest, source_dest="",
+             accounts=None):
+    """明确设置=统一该系全部号: follow(全部跟随, dest=当前地) /
+    fixed(全部钉在 dest)。新登记号之后也跟统一设置。返回偏好。"""
     def work(state):
-        _, pref = _ensure(state, identities, family, source_dest)
-        if pref.get("dest") and pref.get("dest") != dest:
-            pref["prev_dest"] = pref["dest"]
-        pref["mode"] = mode
-        if dest:
-            pref["dest"] = dest
-        pref["updated_at"] = int(time.time())
+        person = _ensure_person(state, identities)
+        fam = _family_struct(person, family)
+        old = fam.get("unified") or {}
+        pref = {"mode": mode, "dest": dest or old.get("dest") or "",
+                "prev_dest": old.get("dest") if old.get("dest") and
+                old.get("dest") != dest else old.get("prev_dest") or "",
+                "source_dest": source_dest or old.get("source_dest") or "",
+                "updated_at": int(time.time())}
+        fam["unified"] = pref
+        for acc in accounts or []:
+            fam["accounts"][acc["key"]] = dict(pref)
         return dict(pref), True
     return _with_state(work) or _default_pref(source_dest)
 
 
-def dest_chain(identities, family, source_dest=""):
-    """结果发送兜底链: [通知地, 上一个地, 登记来源] 去重保序。
-    发不出去依次退, 不丢通知。"""
-    pref = peek(identities, family, source_dest)
+def dest_chain(identities, family, source_dest="", account_key=""):
+    """某号结果发送兜底链: [通知地, 上一个地, 该号登记来源] 去重。
+    私信号默认 fixed 私信, 链里不会出现别的群。"""
+    pref = peek(identities, family, source_dest, account_key)
     chain = []
     for d in (pref.get("dest"), pref.get("prev_dest"),
               pref.get("source_dest"), source_dest):
         d = str(d or "")
+        # 固定私信的号兜底也不进群: 来源是群但模式 fixed 私信时
+        # 只保留私信地, 发不回去进待发(调用方处理)
+        if pref.get("mode") == "fixed" and \
+                is_private_dest(pref.get("dest")) and \
+                not is_private_dest(d):
+            continue
         if d and d not in chain:
             chain.append(d)
     return chain

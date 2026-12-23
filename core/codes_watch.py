@@ -984,7 +984,7 @@ def _queue_pending_notify(text, live, why):
 
 
 def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
-    """按通知地分组发自动兑换结果(2026-12-24 通知跟随): 每人结果发到
+    """按通知地分组发自动兑换结果(2026-12-24 通知跟随): 每号结果发到
     本人最后查状态的地方(私聊登记默认固定私信, 明确开启跟随/通知到
     这里才进群), 按目的地合并一条 @ 全组, 一人多号逐号列。通知地
     发不出去沿兜底链退上一个地/登记来源, 不丢、不反复试被拒群。
@@ -1029,9 +1029,12 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
         chain = []
         if _rn is not None:
             try:
-                chain = _rn.dest_chain(e.get("identities") or [],
-                                       _rn.family_of(game),
-                                       e.get("source_group") or "")
+                chain = _rn.dest_chain(
+                    e.get("identities") or [], _rn.family_of(game),
+                    e.get("source_group") or "",
+                    _rn.account_key(game, e.get("player_id") or "",
+                                    f"{e.get('source_group') or ''}:"
+                                    f"{e.get('nickname') or ''}"))
             except Exception:
                 chain = []
         if not chain:

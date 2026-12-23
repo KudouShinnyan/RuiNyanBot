@@ -1015,8 +1015,13 @@ def _notify_dest_of(e):
     """本人米哈游系通知地(兜底链首个); 没记录按登记来源。"""
     try:
         import redeem_notify as _rn
-        chain = _rn.dest_chain(e.get("identities") or [], "mys",
-                               e.get("source_group") or "")
+        chain = _rn.dest_chain(
+            e.get("identities") or [], "mys",
+            e.get("source_group") or "",
+            _rn.account_key(e.get("game") or "mys",
+                            e.get("player_id") or "",
+                            f"{e.get('source_group') or ''}:"
+                            f"{e.get('nickname') or ''}"))
         return chain[0] if chain else str(e.get("source_group") or "")
     except Exception:
         return str(e.get("source_group") or "")
