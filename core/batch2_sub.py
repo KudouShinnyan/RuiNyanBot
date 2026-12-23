@@ -1039,7 +1039,7 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <owner/repo或链接> 先加源，备注名和仓库显示名按需用改名/显示名命令分别设，同一个人多个仓库各加各的。改名：/订阅 改名 <旧名> <新名>，旧名写用户名/现备注名改备注、写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」，开关用用户名/备注名/仓库名/仓库显示名任一都行，用户名或备注名命中同人多个仓库时一起开关。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <owner/repo或链接> 先加源，备注名和仓库显示名按需用改名/显示名命令分别设，同一个人多个仓库各加各的。改名：/订阅 改名 <旧名> <新名>，旧名写用户名/现备注名改备注、写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」，开关用用户名/备注名/仓库名/仓库显示名任一都行，用户名或备注名命中同人多个仓库时一起开关；同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
                tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <owner/repoかリンク> でまず追加し、あだ名と表示名は必要に応じて名前変更/表示名コマンドで個別に設定、同一人物の複数リポジトリは個別に。名前変更：/購読 名前変更 <旧名> <新名>、旧名がユーザー名/現あだ名ならあだ名、リポジトリ名/現表示名なら表示名を変更（重複は拒否、同名複数は候補表示）。/購読 表示名 <あだ名またはowner/repo> <表示名> でも可、一覧は「あだ名（表示名 · リポジトリ名）」、どちらでもオン/オフ可。GitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）、/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。メンバーは許可済み源のオン/オフのみ。"),
@@ -1280,6 +1280,37 @@ def _person_sources(st, ctx, name):
             out.append(src)
     return out
 
+def _repo_sources(st, ctx, name):
+    """仓库原名/仓库显示名命中的 GitHub 源(开关只动单个)。"""
+    nn=_norm_src_name(name)
+    if not nn: return []
+    out=[]
+    for src,_ in visible_sources(ctx, st):
+        if src.get("type")!="github_releases" or "/" not in str(src.get("target") or ""):
+            continue
+        repo=src["target"].split("/",1)[1]
+        if nn in (_norm_src_name(repo), _norm_src_name(src.get("repo_label") or "")):
+            out.append(src)
+    return out
+
+def _cross_segment_hint(st, ctx, name, on):
+    """同一词既是用户名/备注又是仓库名/显示名: 列候选追问哪边,不猜。
+    两边指的是同一个源时不算歧义。"""
+    person=_person_sources(st, ctx, name)
+    repo=_repo_sources(st, ctx, name)
+    if not person or not repo:
+        return ""
+    if len(person)==1 and len(repo)==1 and person[0]["id"]==repo[0]["id"]:
+        return ""
+    verb="开" if on else "关"
+    pl="、".join(display_name(x) for x in person)
+    rl="、".join(display_name(x) for x in repo)
+    return (f"「{name}」既是用户名/备注名（{pl}）又是仓库名/显示名（{rl}），"
+            f"你要{verb}哪边？{verb}这个人的全部仓库：/订阅 {verb} {name} 全部；"
+            f"只{verb}单个仓库用 owner/repo 全名指定，如 /订阅 {verb} "
+            f"{repo[0].get('target') or display_name(repo[0])}。")
+
+
 def _toggle(ctx, arg, on):
     whole = (arg or "").strip()
 
@@ -1287,8 +1318,11 @@ def _toggle(ctx, arg, on):
         gk, g = group_state(st, ctx)
         # 名字带备注括号/空格时先整串认源, 认不到再拆末尾分开关词
         name, kind = whole, ""
-        src = find_source(st, ctx, whole)
-        if not src and " " in whole:
+        force_person = False
+        if whole.endswith(" 全部") and _person_sources(st, ctx, whole[:-3].strip()):
+            name, force_person = whole[:-3].strip(), True
+        src = None if force_person else find_source(st, ctx, whole)
+        if not src and not force_person and " " in whole:
             head, _, tail = whole.rpartition(" ")
             if find_source(st, ctx, head):
                 name, kind = head.strip(), tail.strip()
@@ -1297,6 +1331,10 @@ def _toggle(ctx, arg, on):
                 name, _, kind = whole.partition(" ")
                 name, kind = name.strip(), kind.strip()
                 src = find_source(st, ctx, name)
+        if not force_person:
+            hint = _cross_segment_hint(st, ctx, name, on)
+            if hint:
+                return ok(hint)
         if not src:
             # 用户名/备注名命中同人多仓: 一起开关并列出;仓库名/显示名只动单个(同名多仓走歧义候选)
             person=_person_sources(st, ctx, name)
