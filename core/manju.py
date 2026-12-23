@@ -601,45 +601,158 @@ def _improvise(theme, seed_text=""):
     t = re.sub(r"\s+", "", theme)[:24] or "小小冒险"
     rng = random.Random(hashlib.sha256(
         f"{seed_text}|{t}|{time.time():.3f}".encode()).hexdigest())
-    # 场景连续性 (2026-12-23 主人指示例场景乱跳): 一集锁定一个
-    # 主场景, 8镜全程同背景, 变化靠镜头推拉/位置/表情/特效/
-    # 音效/转场, 不靠换背景。只有主题明确含回家/睡觉/进教室这类
-    # 转场语义 (且转场词落在主题后段) 才允许结尾2镜切对应场景,
-    # 台词也要接上; 拿不准就不切。
-    _trans = None
-    for _words, _target in (
-            (("回家", "到家", "回卧室", "进卧室", "睡觉", "睡前",
-              "晚安"), "bedroom"),
-            (("进教室", "到教室", "去教室", "回教室"), "classroom")):
-        for _w in _words:
-            _i = t.find(_w)
-            if _i >= 0 and _i >= len(t) - len(_w) - 4:
-                _trans = (_words, _target)
-                break
-        if _trans:
-            break
+    # 场景按剧情需求切 (2026-12-23 主人定, 取代一集一场景):
+    # 不硬锁一个场景, 也不乱跳——主题里按顺序出现多个地点,
+    # 且地点之间有转场语义 (去/到/回/进/出发/然后/接着/之后/
+    # 最后等, 或回家/进教室这类目的地词本身) 才切场景, 切镜
+    # 台词接上 (来到X啦/到家啦); 只是多个地点词凑在一起没有
+    # 转场语义 (教室里的雨伞) 就一个主场景, 拿不准不切。
+    # 例: 教室考试去夜市吃蛋糕=教室->街景; 放学去河边钓鱼
+    # 回家睡觉=街景->河边->卧室; 雨天借伞=街景一集。
+    _PLACE_CUES = [
+        # (词, 背景, 特效, 环境音, 道具, 台词地名)
+        ("学园祭", "classroom", "confetti", "forest", "bag", "学园祭"),
+        ("文化祭", "classroom", "confetti", "forest", "bag", "文化祭"),
+        ("去教室", "classroom", "sparkles", "forest", "bag", "教室"),
+        ("进教室", "classroom", "sparkles", "forest", "bag", "教室"),
+        ("回教室", "classroom", "sparkles", "forest", "bag", "教室"),
+        ("到教室", "classroom", "sparkles", "forest", "bag", "教室"),
+        ("教室", "classroom", "sparkles", "forest", "bag", "教室"),
+        ("学校", "classroom", "sparkles", "forest", "bag", "学校"),
+        ("上课", "classroom", "sparkles", "forest", "bag", "教室"),
+        ("考试", "classroom", "sparkles", "forest", "bag", "教室"),
+        ("社团", "classroom", "sparkles", "forest", "bag", "社团"),
+        ("回卧室", "bedroom", "stars", "crickets", None, "卧室"),
+        ("进卧室", "bedroom", "stars", "crickets", None, "卧室"),
+        ("卧室", "bedroom", "stars", "crickets", None, "卧室"),
+        ("回家", "bedroom", "stars", "crickets", None, "家"),
+        ("到家", "bedroom", "stars", "crickets", None, "家"),
+        ("睡觉", "bedroom", "stars", "crickets", None, "家"),
+        ("睡前", "bedroom", "stars", "crickets", None, "家"),
+        ("晚安", "bedroom", "stars", "crickets", None, "家"),
+        ("去河边", "riverside", "sparkles", "stream", None, "河边"),
+        ("到河边", "riverside", "sparkles", "stream", None, "河边"),
+        ("河边", "riverside", "sparkles", "stream", None, "河边"),
+        ("去海边", "riverside", "sparkles", "stream", None, "海边"),
+        ("海边", "riverside", "sparkles", "stream", None, "海边"),
+        ("湖边", "riverside", "sparkles", "stream", None, "湖边"),
+        ("海滩", "riverside", "sparkles", "stream", None, "海滩"),
+        ("钓鱼", "riverside", "sparkles", "stream", None, "河边"),
+        ("夜市", "street", "sparkles", "wind", "juice", "夜市"),
+        ("庙会", "street", "sparkles", "wind", "juice", "庙会"),
+        ("祭典", "street", "sparkles", "wind", "juice", "祭典"),
+        ("便利店", "street", "sparkles", "wind", None, "便利店"),
+        ("公园", "street", "petals", "forest", None, "公园"),
+        ("街上", "street", "petals", "wind", None, "街上"),
+        ("街道", "street", "petals", "wind", None, "街上"),
+        ("商店", "street", "sparkles", "wind", None, "商店"),
+        ("市场", "street", "sparkles", "wind", None, "市场"),
+        ("放学", "street", "petals", "wind", "bag", "放学路上"),
+    ]
+    _TRANS_MARKERS = ("出发", "赶往", "前往", "来到", "走进", "跑去",
+                      "然后", "接着", "之后", "随后", "最后", "转眼",
+                      "放学后", "下课后", "去", "到", "回", "进", "出")
     def _match(text):
         for keys, b, e, amb, pr in _SCENE_KEYS:
             if any(k in text for k in keys):
                 return b, e, amb, pr
         return None
+    # 扫地点词 (按出现顺序; 同位置长词优先, 重叠的短词丢弃)
+    _cues = []
+    for _w, _b, _e, _amb, _pr, _label in _PLACE_CUES:
+        _i = t.find(_w)
+        while _i >= 0:
+            _cues.append((_i, -len(_w), _w, _b, _e, _amb, _pr, _label))
+            _i = t.find(_w, _i + 1)
+    _cues.sort()
+    _kept, _covered = [], -1
+    for _c in _cues:
+        if _c[0] < _covered:
+            continue
+        _kept.append(_c)
+        _covered = _c[0] + len(_c[2])
+    # 贪心拼段: 下一地点与上一地点不同且之间有转场语义才成新段
+    _segs = []
+    _prev = None
+    for _c in _kept:
+        if _prev is None:
+            _segs.append(_c)
+        elif _c[3] != _segs[-1][3]:
+            _between = t[_prev[0] + len(_prev[2]):_c[0]]
+            if _c[2][0] in "回进去到" or any(
+                    m in _between for m in _TRANS_MARKERS):
+                _segs.append(_c)
+        _prev = _c
     bg, effect, ambient, prop = "street", "petals", "wind", None
-    _hit = None
-    if _trans:
-        # 转场词之外还有场景线索才拆主/尾场景 (雨天借伞回家:
-        # 主场景街景下雨, 结尾切卧室); 没有就整集一个场景
-        _main_t = t
-        for _w in _trans[0]:
-            _main_t = _main_t.replace(_w, "")
-        _hit = _match(_main_t)
-        if _hit is None:
-            _trans = None
-    if _hit is None:
-        _hit = _match(t)
+    _hit = _match(t)
     if _hit:
         bg, effect, ambient, prop = _hit
-    end_bg = _trans[1] if _trans and _trans[1] != bg else bg
-    has_trans = end_bg != bg
+    # 隐含出发地: 只有一个目的地词且不在开头, 主题线索是另一个
+    # 场景 (雨天借伞回家=街景->卧室, 雨天去教室=街景->教室),
+    # 按主场景->目的地两段切; 目的地在开头 (去河边钓鱼) 不拆
+    if len(_segs) == 1 and _segs[0][0] > 0 and \
+            _segs[0][2][0] in "回进去到" and bg != _segs[0][3]:
+        _segs = [(0, 0, "", bg, effect, ambient, prop, "")] + _segs
+    if len(_segs) < 2:
+        # 无转场: 一个主场景; 有明确地点词用第一个地点
+        # (教室里的雨伞=教室, 不被雨字带去街景), 没有才按
+        # 关键词优先级 (夜市/学园祭不被夜字带偏)
+        if _kept:
+            _c = _kept[0]
+            _e = _c[4]
+            if _c[3] in ("street", "riverside") and any(
+                    k in t for k in ("雨", "伞", "淋")):
+                _e = "rain"
+            segments = [{"bg": _c[3], "effect": _e,
+                         "ambient": _c[5], "label": _c[7],
+                         "shots": (1, 8)}]
+        else:
+            segments = [{"bg": bg, "effect": effect,
+                         "ambient": ambient, "label": "",
+                         "shots": (1, 8)}]
+    else:
+        _segs = _segs[:4]
+        # 结尾段: 卧室收尾或地点词落在主题末尾 -> 只占最后2镜;
+        # 目的地段 (去河边钓鱼这类剧情目标) 占后半段
+        _last = _segs[-1]
+        _ending = _last[3] == "bedroom" or (
+            _last[2] in ("进教室", "回教室") and
+            _last[0] + len(_last[2]) >= len(t) - 2)
+        _alloc = {2: [(1, 6), (7, 8)] if _ending else [(1, 4), (5, 8)],
+                  3: [(1, 3), (4, 6), (7, 8)] if _ending
+                     else [(1, 3), (4, 5), (6, 8)],
+                  4: [(1, 2), (3, 4), (5, 6), (7, 8)]}[len(_segs)]
+        segments = []
+        for _c, _sh in zip(_segs, _alloc):
+            _e = _c[4]
+            if _c[3] in ("street", "riverside"):
+                if any(k in t for k in ("雨", "伞", "淋")):
+                    _e = "rain"
+                elif any(k in t for k in ("雪", "圣诞")):
+                    _e = "snow"
+            segments.append({"bg": _c[3], "effect": _e,
+                             "ambient": _c[5], "label": _c[7],
+                             "shots": _sh})
+        # 道具仍按主题整体命中 (猫/奶茶等), 段道具只作兜底
+        if not prop:
+            prop = _segs[0][6]
+    def seg_of(n):
+        for _sg in segments:
+            if _sg["shots"][0] <= n <= _sg["shots"][1]:
+                return _sg
+        return segments[-1]
+    def seg_bg(n):
+        return seg_of(n)["bg"]
+    trans_shots = {sg["shots"][0] for sg in segments[1:]}
+    def bridge(n, text):
+        # 切镜台词接上: 先报到新地点再接原台词
+        if n in trans_shots:
+            _label = seg_of(n)["label"]
+            _arr = "到家啦" if _label == "家" else f"来到{_label}啦"
+            return f"{_arr}，{text}"
+        return text
+    end_bg = segments[-1]["bg"]
+    has_trans = len(segments) > 1
     # 道具只留和主题相关的: 主题命中的 prop 在相关镜出现;
     # phone 只在记录/拍下来那镜; cat 只在主题含猫时; 其余无关
     # 道具不再轮换凑丰富, 丰富度靠粒子/视差/道具浮动/镜头/
@@ -665,18 +778,16 @@ def _improvise(theme, seed_text=""):
                                 6: (0.76, 0.79, 0.24)}[shot_idx]
                     out.append(_prop(prop, x, y, sc, at=0.3))
         return out
-    def fx_for(b, fallback=None):
-        # 雨/雪/花瓣只下在室外, 切室内时换星星/闪光, 不穿帮;
-        # 室内本来的特效 (如学园祭 confetti) 保留
-        if b != bg:  # 结尾转场镜: 特效跟新场景走
-            return "stars" if b == "bedroom" else "sparkles"
-        if b in ("bedroom", "classroom") and \
-                effect in ("rain", "snow", "petals", "leaves"):
-            return "stars" if b == "bedroom" else "sparkles"
-        return fallback or effect
-    def amb_for(b):
-        return ambient if b not in ("classroom", "bedroom") \
-            else ("crickets" if b == "bedroom" else "forest")
+    def fx_for(n):
+        # 特效跟本镜所在段走; 雨/雪/花瓣只下在室外, 室内换
+        # 星星/闪光不穿帮 (学园祭 confetti 这类室内特效保留)
+        _sg = seg_of(n)
+        if _sg["bg"] in ("bedroom", "classroom") and \
+                _sg["effect"] in ("rain", "snow", "petals", "leaves"):
+            return "stars" if _sg["bg"] == "bedroom" else "sparkles"
+        return _sg["effect"]
+    def amb_for(n):
+        return seg_of(n)["ambient"]
     open_lines = [
         f"今天的故事，就从「{t}」开始。",
         f"听说今天要{t}，锐喵一大早就精神满满。",
@@ -719,70 +830,82 @@ def _improvise(theme, seed_text=""):
     def cam(a, b, x0=0.44, x1=0.5):
         return {"from": {"scale": a, "x": x0, "y": 0.47},
                 "to": {"scale": b, "x": x1, "y": 0.45}}
-    if has_trans and end_bg == "bedroom":
-        record_line = "到家啦，记下来，今天这一幕要留好。"
+    if 7 in trans_shots:
+        _label = seg_of(7)["label"]
+        record_line = ("到家啦，记下来，今天这一幕要留好。"
+                       if _label == "家" else
+                       f"来到{_label}啦，记下来，今天这一幕要留好。")
+        end_line = (rng.choice(("晚安，明天继续加油。",
+                                "今天的故事就到这里，晚安啦。"))
+                    if end_bg == "bedroom" else
+                    f"在{_label}把今天收个尾，明天见啦。")
+    elif end_bg == "bedroom" and has_trans:
+        record_line = rng.choice(record_lines)
         end_line = rng.choice(("晚安，明天继续加油。",
                                "今天的故事就到这里，晚安啦。"))
-    elif has_trans and end_bg == "classroom":
-        record_line = "到教室啦，记下来，今天这一幕要留好。"
-        end_line = "在教室里把今天收个尾，明天见啦。"
     else:
         record_line = rng.choice(record_lines)
         _ends = end_lines if bg == "bedroom" else [
             ln for ln in end_lines if "晚安" not in ln]
         end_line = rng.choice(_ends)
     shots = [
-        _shot(bg, cam(1.0, 1.14, 0.42), [],
+        _shot(seg_bg(1), cam(1.0, 1.14, 0.42), [],
               [_line("旁白", rng.choice(open_lines), "neutral", 0.92)],
-              ambient=amb_for(bg), effect=fx_for(bg),
+              ambient=amb_for(1), effect=fx_for(1),
               transition="fade_black"),
-        _shot(bg, cam(1.1, 1.24, 0.5, 0.46),
+        _shot(seg_bg(2), cam(1.1, 1.24, 0.5, 0.46),
               [_layer("front", 0.46, 0.84, enter="hop_in",
                       emotion="happy",
                       actions=[_act("wave", 0.5), _act("jump", 1.6)])],
-              [_line("锐喵", rng.choice(goal_lines), "happy")],
-              sfx=[{"name": "ding", "at": 0.1}], effect=fx_for(bg),
-              ambient=amb_for(bg), props=theme_props(2)),
-        _shot(bg, cam(1.02, 1.16, 0.4, 0.48),
+              [_line("锐喵", bridge(2, rng.choice(goal_lines)), "happy")],
+              sfx=[{"name": "ding", "at": 0.1}], effect=fx_for(2),
+              ambient=amb_for(2), transition="fade_black" if 2 in trans_shots else None,
+              props=theme_props(2)),
+        _shot(seg_bg(3), cam(1.02, 1.16, 0.4, 0.48),
               [_layer("walk", 0.44, 0.84, enter="none",
                       emotion="thinking",
                       actions=[_act("walk", 0.0, from_x=0.18,
                                     to_x=0.58)])],
-              [_line("锐喵", rng.choice(trouble_lines), "thinking")],
-              ambient=amb_for(bg), effect=fx_for(bg),
+              [_line("锐喵", bridge(3, rng.choice(trouble_lines)), "thinking")],
+              ambient=amb_for(3), effect=fx_for(3),
+              transition="fade_black" if 3 in trans_shots else None,
               props=theme_props(3)),
-        _shot(bg, cam(1.16, 1.26, 0.52, 0.46),
+        _shot(seg_bg(4), cam(1.16, 1.26, 0.52, 0.46),
               [_layer("front", 0.44, 0.86, emotion="surprised")],
-              [_line("锐喵", rng.choice(find_lines), "surprised")],
+              [_line("锐喵", bridge(4, rng.choice(find_lines)), "surprised")],
               sfx=[{"name": "ding", "at": 0.2}],
-              ambient=amb_for(bg), effect=fx_for(bg),
+              ambient=amb_for(4), effect=fx_for(4),
+              transition="fade_black" if 4 in trans_shots else None,
               props=theme_props(4)),
-        _shot(bg, cam(1.18, 1.3, 0.46, 0.54),
+        _shot(seg_bg(5), cam(1.18, 1.3, 0.46, 0.54),
               [_layer("front", 0.42, 0.86, emotion="proud",
                       actions=[_act(rng.choice(
                           ("jump", "spin", "bounce", "stretch")), 0.5)])],
-              [_line("锐喵", rng.choice(act_lines), "proud")],
-              sfx=[{"name": "levelup", "at": 0.3}], effect=fx_for(bg),
-              ambient=amb_for(bg), props=theme_props(5)),
-        _shot(bg, cam(1.14, 1.04, 0.55, 0.47),
+              [_line("锐喵", bridge(5, rng.choice(act_lines)), "proud")],
+              sfx=[{"name": "levelup", "at": 0.3}], effect=fx_for(5),
+              ambient=amb_for(5), transition="fade_black" if 5 in trans_shots else None,
+              props=theme_props(5)),
+        _shot(seg_bg(6), cam(1.14, 1.04, 0.55, 0.47),
               [_layer("front", 0.46, 0.86, enter="spin_in",
                       emotion="happy",
                       actions=[_act("dance", 0.6), _act("wave", 1.8)])],
-              [_line("锐喵", rng.choice(win_lines), "happy")],
+              [_line("锐喵", bridge(6, rng.choice(win_lines)), "happy")],
               sfx=[{"name": "coin", "at": 0.3}],
-              ambient=amb_for(bg), effect=fx_for(bg),
+              ambient=amb_for(6), effect=fx_for(6),
+              transition="fade_black" if 6 in trans_shots else None,
               props=theme_props(6)),
-        _shot(end_bg, cam(1.08, 1.18, 0.46, 0.5),
+        _shot(seg_bg(7), cam(1.08, 1.18, 0.46, 0.5),
               [_layer("front", 0.46, 0.84, emotion="happy")],
               [_line("锐喵", record_line, "happy")],
-              ambient=amb_for(end_bg), effect=fx_for(end_bg),
-              transition="fade_black" if has_trans else None,
+              ambient=amb_for(7), effect=fx_for(7),
+              transition="fade_black" if 7 in trans_shots else None,
               props=[_prop("phone", 0.74, 0.74, 0.26, at=0.3)]),
-        _shot(end_bg, cam(1.1, 1.02, 0.5, 0.46),
+        _shot(seg_bg(8), cam(1.1, 1.02, 0.5, 0.46),
               [_layer("front", 0.5, 0.82, emotion="shy",
                       actions=[_act("bow", 0.6), _act("sway", 1.8)])],
               [_line("锐喵", end_line, "shy")],
-              ambient=amb_for(end_bg), effect=fx_for(end_bg),
+              ambient=amb_for(8), effect=fx_for(8),
+              transition="fade_black" if 8 in trans_shots else None,
               props=theme_props(8), card="— 完 —"),
     ]
     return f"锐喵·{t[:14]}", shots
