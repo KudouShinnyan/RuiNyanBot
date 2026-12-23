@@ -1615,7 +1615,8 @@ def _notify_accounts(ctx, family):
     return out
 
 def _notify_line(ctx, family, ja=False):
-    """查状态顺带更新跟随号通知地; 各号一致一行, 不一致按号多行。"""
+    """查状态顺带更新跟随号通知地; 全跟随时通知地即查状态处, 整行省略;
+    含固定号才显示: 各号一致一行, 不一致按号多行。"""
     try:
         accounts = _notify_accounts(ctx, family)
         if not accounts:
@@ -1625,6 +1626,8 @@ def _notify_line(ctx, family, ja=False):
     except Exception:
         return ""
     if not got:
+        return ""
+    if all((pref or {}).get("mode") == "follow" for _, pref in got):
         return ""
     dest = _notify_dest(ctx)
     labels = [_rn().pref_label(pref, dest, ja) for _, pref in got]
