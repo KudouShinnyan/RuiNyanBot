@@ -200,7 +200,7 @@ def handle(text, name="群友", user_id=None, group=None, mentions=None,
         return run_script("guide.py", args)
     if cmd == "面板":
         if not arg:
-            return {"ok": True, "text": "发我 UID 查面板，比如 /面板 100000001 芙宁娜；星铁 /面板 星铁 UID"}
+            return {"ok": True, "text": "发我 UID 查面板，比如 /面板 123456789 芙宁娜；星铁 /面板 星铁 UID"}
         game, rest = "genshin", arg
         first, _, tail = arg.partition(" ")
         if first in ("星铁", "崩铁") and tail:
@@ -208,7 +208,7 @@ def handle(text, name="群友", user_id=None, group=None, mentions=None,
         bits = rest.split()
         uid = bits[0] if bits else ""
         if not uid.isdigit():
-            return {"ok": True, "text": "UID 要是数字，比如 /面板 100000001 芙宁娜"}
+            return {"ok": True, "text": "UID 要是数字，比如 /面板 123456789 芙宁娜"}
         if len(uid) == 8:
             return {"ok": True, "text": "这是 8 位数，UID 一般 9 位，是不是少打了一位？"}
         script = "starrail_panel.py" if game == "starrail" else "genshin_panel.py"

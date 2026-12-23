@@ -6864,9 +6864,9 @@
     "desc_en": "Generate EAN-13/UPC-A barcode (11-13 digits)",
     "desc_tw": "生成 EAN-13/UPC-A 條碼圖（11-13位數字，12位自動算校驗位）",
     "example": "/条码 123456789012",
-    "example_ja": "/バーコード 690123456789",
-    "example_en": "/barcode 690123456789",
-    "example_tw": "/條碼 690123456789",
+    "example_ja": "/バーコード 123456789012",
+    "example_en": "/barcode 123456789012",
+    "example_tw": "/條碼 123456789012",
     "groups": [
       "all"
     ],
