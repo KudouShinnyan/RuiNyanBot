@@ -391,7 +391,7 @@ def multilingual_hint(ctx, lang):
     return "※Commands work in English / 中文 / 日本語 (e.g. /menu = /菜单 = /メニュー)"
 
 
-def entry_visible(entry, ctx, include_reserved=False):
+def entry_visible(entry, ctx, include_reserved=False, explicit=False):
     if entry.get("hidden"):
         return False  # 隐藏指令: 能触发/转发, 不进菜单与搜索(与音乐菜单重复的唱歌编曲)
     # 权限条目: 只对 owner/rule_break 信任名单展示, 搜索也不露(唱歌2026-12-22已对所有人开放)
@@ -425,6 +425,9 @@ def entry_visible(entry, ctx, include_reserved=False):
         except Exception:
             return False
     # mixed兼顾群同时算acg+wos两边, 两类都露(2026-12-24补)
+    # explicit=用户明确点了分类/搜索: 跨游戏系也露(菜单主页面仍裁剪)
+    if explicit and ("acg" in groups or "wos" in groups):
+        return True
     return "all" in groups or kind in groups or (
         kind == "mixed" and ("acg" in groups or "wos" in groups))
 
@@ -778,12 +781,11 @@ def menu_main(ctx, catalog):
 def menu_category(ctx, catalog, cat):
     lang = menu_lang(ctx)
     kind = ctx.get("group_kind") or "unknown"
-    if (kind == "wos" and cat == "攻略") or (kind == "acg" and cat == "寒霜") \
-            or (kind == "unknown" and cat in ("攻略", "寒霜")):
-        entries = []
-    else:
-        entries = [e for e in catalog
-                   if in_category(e, cat) and entry_visible(e, ctx)]
+    # 明确点分类直达跨游戏系也显示; 主菜单仍按群裁剪
+    if cat in ("攻略", "寒霜"):
+        ctx = {**ctx, "group_kind": "acg" if cat == "攻略" else "wos"}
+    entries = [e for e in catalog
+               if in_category(e, cat) and entry_visible(e, ctx, explicit=True)]
     lines = []
     hint = multilingual_hint(ctx, lang)
     if hint:
@@ -870,7 +872,7 @@ def menu_subcategory(ctx, catalog, cat, sub):
     lang = menu_lang(ctx)
     entries = [e for e in catalog
                if e.get("category") == cat and e.get("subcategory") == sub
-               and entry_visible(e, ctx)]
+               and entry_visible(e, ctx, explicit=True)]
     lines = []
     hint = multilingual_hint(ctx, lang)
     if hint:
@@ -905,7 +907,7 @@ def menu_search(ctx, catalog, keyword):
                              e.get("category", ""), e.get("subcategory", ""), e.get("desc", ""),
                              e.get("desc_ja", ""), e.get("desc_en", "")]
                             + (e.get("aliases") or [])).lower()
-        if kw in haystack and entry_visible(e, ctx, include_reserved=True):
+        if kw in haystack and entry_visible(e, ctx, include_reserved=True, explicit=True):
             hits.append(e)
     ai_hits = [(t, d) for t, d in ai_capability_lines(ctx, lang)
                if kw in (t + d).lower() or kw in ("ai", "ai助手", "aiアシスタント")]

@@ -2577,12 +2577,9 @@ def gate_check(cmd, ctx):
         names = {"qq": "QQ", "tg": "Telegram", "dc": "Discord"}
         where = "/".join(names.get(p, p) for p in platforms if p in names) or "其他平台"
         return f"「/{cmd}」在这个平台用不了，去 {where} 那边玩吧。"
-    groups = entry.get("groups") or ["all"]
-    gk = ctx.get("group_kind")
-    if gk not in (None, "c2c", "unknown") and "all" not in groups and "opt-in" not in groups \
-            and gk not in groups \
-            and not (gk == "mixed" and ("acg" in groups or "wos" in groups)):
-        return f"「/{cmd}」不是这个群玩的功能，去对应的群里用吧。"
+    # 跨游戏群(2026-12-24): 菜单按群裁剪, 但具体命令直达能用
+    # (寒霜群发原神命令/原神群发寒霜命令照常回, 不推码不串群);
+    # 专属/私事由各自 handler 守, 这里不按 groups 拦。
     return None
 
 def daily_core_menu_line(ctx, daily):
