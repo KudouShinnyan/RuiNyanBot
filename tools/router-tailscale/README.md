@@ -24,8 +24,13 @@
   出口节点：SSH、Serve/Funnel、Taildrop、TUN/OS 路由等都没有。
   二进制放本仓库 Release（tag `router-tailscale-v1.106.6`，Pre-release），
   不进仓库本体。sha256：
-  `47b719b099fd0f4b3167755eadd9bbf0500f4d0633e8c7ede10aa660f4f0efd4`
-  （脚本默认校验，换版本改 `SMALL_SHA256`）。
+  `8fdcdd6602bacfb0fe40fb62a81eb7903e94c6d84489487988b11915ec7cd96b`
+  （4,320,800 字节；脚本默认校验，`/data` 里旧版 sha 对不上会自动
+  重新下载覆盖，换版本改 `SMALL_SHA256`）。保留 SOCKS5
+  （`outboundproxy` 没裁）：脚本探测 `--help` 有 `socks5-server`
+  就带 `--socks5-server=0.0.0.0:1055` 启动，使用方连路由器
+  tailnet IP:1055 经家里宽带出去；`SOCKS5_ADDR` 环境变量可改
+  地址、设空关闭，旧版二进制没这参数则不加。
 - 存放模式默认 `data`（持久）：放 `/data/tailscale-bin/`（闪存，重启还在、
   不占内存，实测机 `/data` 约剩 20MB 也够），开机自启默认这个。
   `tmp` 放 `/tmp`（RAM，重启重新下载、占内存）。

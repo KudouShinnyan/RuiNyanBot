@@ -56,7 +56,10 @@ GH_URL="https://github.com/KudouShinnyan/RuiNyanBot/releases/download/$RELEASE_T
 # 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个
 MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
 # tailscale-small 的 sha256（v1.106.6 精简版，换版本时同步改）
-SMALL_SHA256="${SMALL_SHA256:-47b719b099fd0f4b3167755eadd9bbf0500f4d0633e8c7ede10aa660f4f0efd4}"
+SMALL_SHA256="${SMALL_SHA256:-8fdcdd6602bacfb0fe40fb62a81eb7903e94c6d84489487988b11915ec7cd96b}"
+# SOCKS5 代理（保留 outboundproxy）：使用方连路由器 tailnet IP:1055
+# 经家里宽带出去。SOCKS5_ADDR 环境变量可改地址，设空关闭。
+SOCKS5_ADDR="${SOCKS5_ADDR:-0.0.0.0:1055}"
 
 log() { echo "[tailscale-start] $*" >> "$LOG"; echo "[tailscale-start] $*"; }
 mkdir -p "$BIN_DIR" "$STATE_DIR"
@@ -80,9 +83,17 @@ fetch() {
 }
 
 download_small() {
-    # /data 里的文件重启还在，已有且能执行就跳过下载
+    # /data 里的文件重启还在，已有、能执行且 sha256 对得上就跳过下载；
+    # sha 对不上说明是旧版，重新下载覆盖（换版本自动更新）
     if [ "$MODE" = "data" ] && [ -x "$DAEMON" ] && "$DAEMON" --version >/dev/null 2>&1; then
-        log "tailscale-small exists in /data, skip download"; return 0
+        if [ -z "$SMALL_SHA256" ] || ! command -v sha256sum >/dev/null 2>&1; then
+            log "tailscale-small exists in /data, skip download"; return 0
+        fi
+        got=$(sha256sum "$DAEMON" | cut -d' ' -f1)
+        if [ "$got" = "$SMALL_SHA256" ]; then
+            log "tailscale-small exists in /data, skip download"; return 0
+        fi
+        log "tailscale-small in /data is outdated (sha256 mismatch), re-download"
     fi
     round=1
     while [ "$round" -le 2 ]; do
@@ -120,9 +131,14 @@ done
 download_small || exit 1
 ln -sf "$DAEMON" "$CLI"
 
-log "starting tailscaled (userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-32MiB})"
+# 探测二进制带不带 SOCKS5（旧版裁掉了 outboundproxy 就不加参数）
+SOCKS_ARG=""
+if [ -n "$SOCKS5_ADDR" ] && "$DAEMON" --help 2>&1 | grep -q "socks5-server"; then
+    SOCKS_ARG="--socks5-server=$SOCKS5_ADDR"
+fi
+log "starting tailscaled (userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-32MiB}${SOCKS_ARG:+, socks5=$SOCKS5_ADDR})"
 GOMEMLIMIT="${GOMEMLIMIT:-32MiB}" GOGC="${GOGC:-50}" \
-    "$DAEMON" --tun=userspace-networking \
+    "$DAEMON" --tun=userspace-networking $SOCKS_ARG \
     --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
 
 i=0
