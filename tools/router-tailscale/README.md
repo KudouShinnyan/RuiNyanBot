@@ -30,8 +30,11 @@
 
 UPX 压缩的 arm64 版 `tailscale` / `tailscaled` 放在本仓库 Release：
 tag `router-tailscale-v1.106.6`。不进仓库本体，免得克隆变重；
-脚本默认从该 Release 下载，可用环境变量 `RELEASE_TAG` / `BASE_URL`
-换成自己的镜像。想校验完整性，把两个文件的 sha256 填进脚本的
+脚本默认从该 Release 下载：先直连 GitHub，不通逐个换镜像源
+（mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
+哪个能用用哪个；下载后校验体积和可执行性，不过就换下一个源。
+镜像列表可用环境变量 `MIRRORS` 覆盖（空格分隔的前缀，`DIRECT`
+表示直连），版本用 `RELEASE_TAG` 覆盖。想校验完整性，把两个文件的 sha256 填进脚本的
 `TAILSCALE_SHA256` / `TAILSCALED_SHA256`（或同名环境变量）。
 
 ## 安装开机脚本

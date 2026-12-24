@@ -5,7 +5,10 @@
 # 幂等：已在运行直接退出；下载失败重试；可反复手动执行。
 
 RELEASE_TAG="${RELEASE_TAG:-router-tailscale-v1.106.6}"
-BASE_URL="${BASE_URL:-https://github.com/KudouShinnyan/RuiNyanBot/releases/download/$RELEASE_TAG}"
+# 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个。
+# MIRRORS 是加在完整 GitHub URL 前面的前缀，空格分隔，可用环境变量覆盖。
+GH_URL="https://github.com/KudouShinnyan/RuiNyanBot/releases/download/$RELEASE_TAG"
+MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
 BIN_DIR="/tmp/tailscale-bin"
 STATE_DIR="/data/tailscale"
 SOCKET="/tmp/tailscaled.sock"
@@ -28,33 +31,48 @@ if pidof tailscaled >/dev/null 2>&1; then
     exit 0
 fi
 
+fetch() {
+    # $1=URL $2=保存路径
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL --connect-timeout 15 --max-time 300 -o "$2" "$1" 2>>"$LOG"
+    else
+        wget -T 30 -O "$2" "$1" 2>>"$LOG"
+    fi
+}
+
 download() {
     # $1=文件名 $2=期望sha256(可空)
-    name="$1"; want="$2"; dest="$BIN_DIR/$name"; try=1
-    while [ "$try" -le 5 ]; do
-        log "downloading $name (try $try)"
-        if command -v curl >/dev/null 2>&1; then
-            curl -fL --connect-timeout 15 -o "$dest.tmp" "$BASE_URL/$name" 2>>"$LOG"
-        else
-            wget -O "$dest.tmp" "$BASE_URL/$name" 2>>"$LOG"
-        fi
-        size=$(wc -c < "$dest.tmp" 2>/dev/null || echo 0)
-        if [ "$size" -gt 1000000 ]; then
+    # 逐个源尝试（直连+镜像），整轮失败再重试一轮；
+    # 校验：体积>1MB、sha256(填了才查)、能执行 --version，任一不过换下一个源
+    name="$1"; want="$2"; dest="$BIN_DIR/$name"; round=1
+    while [ "$round" -le 2 ]; do
+        for prefix in $MIRRORS; do
+            if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/$name"; else url="${prefix}${GH_URL}/$name"; fi
+            log "downloading $name from $prefix (round $round)"
+            rm -f "$dest.tmp"
+            fetch "$url" "$dest.tmp" || { log "fetch failed, next source"; continue; }
+            size=$(wc -c < "$dest.tmp" 2>/dev/null || echo 0)
+            if [ "$size" -le 1000000 ]; then
+                log "$name too small ($size bytes), next source"; continue
+            fi
             if [ -n "$want" ] && command -v sha256sum >/dev/null 2>&1; then
                 got=$(sha256sum "$dest.tmp" | cut -d' ' -f1)
                 if [ "$got" != "$want" ]; then
-                    log "$name sha256 mismatch, retry"
-                    rm -f "$dest.tmp"; try=$((try+1)); sleep 5; continue
+                    log "$name sha256 mismatch, next source"; continue
                 fi
             fi
-            mv "$dest.tmp" "$dest"; chmod +x "$dest"
-            log "$name ok ($size bytes)"
+            chmod +x "$dest.tmp"
+            if ! "$dest.tmp" --version >/dev/null 2>&1; then
+                log "$name not executable, next source"; continue
+            fi
+            mv "$dest.tmp" "$dest"
+            log "$name ok ($size bytes, via $prefix)"
             return 0
-        fi
-        log "$name download failed or too small ($size bytes), retry"
-        rm -f "$dest.tmp"; try=$((try+1)); sleep 5
+        done
+        round=$((round+1)); sleep 5
     done
-    log "$name download failed after 5 tries"
+    rm -f "$dest.tmp"
+    log "$name download failed from all sources"
     return 1
 }
 
