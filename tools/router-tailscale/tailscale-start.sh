@@ -165,8 +165,8 @@ while [ "$i" -lt 30 ]; do
 done
 [ -S "$SOCKET" ] || { log "socket not ready"; exit 1; }
 
-# 登录：默认连官方控制面，首次运行打印登录链接到日志，打开授权后
-# 在 Tailscale 后台批准出口节点。
+# 登录：默认连官方控制面，首次运行把登录链接打印到终端（同时记
+# 日志），打开授权后脚本自动继续，再在 Tailscale 后台批准出口节点。
 # 官方控制面连不上（国内直连常被挡、up 一直卡）时改用自建 Headscale：
 #   LOGIN_SERVER=https://<你的headscale地址> AUTH_KEY=hskey-auth-... \
 #     /data/tailscale-start.sh
@@ -176,20 +176,66 @@ done
 LOGIN_SERVER="${LOGIN_SERVER:-}"
 AUTH_KEY="${AUTH_KEY:-}"
 HOSTNAME_OPT="${HOSTNAME_OPT:-router}"
+# up 首次运行会卡住等授权，登录链接只出现在日志里。后台跑 up，
+# 轮询本次新增日志提取链接打到终端，免得对着没输出的 SSH 干等。
+LOG_LINES_BEFORE=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+extract_auth_url() {
+    # 只看本次 up 之后的新增日志，避免捞到上次过期的旧链接
+    tail -n "+$((LOG_LINES_BEFORE + 1))" "$LOG" 2>/dev/null | \
+        sed -n 's/.*\(https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]*\).*/\1/p' | \
+        tail -n 1
+}
 if [ -n "$LOGIN_SERVER" ]; then
     log "tailscale up --login-server $LOGIN_SERVER --advertise-exit-node"
     if [ -n "$AUTH_KEY" ]; then
         "$CLI" --socket="$SOCKET" up --login-server "$LOGIN_SERVER" \
             --authkey "$AUTH_KEY" --hostname "$HOSTNAME_OPT" \
-            --advertise-exit-node >>"$LOG" 2>&1
+            --advertise-exit-node >>"$LOG" 2>&1 &
     else
         "$CLI" --socket="$SOCKET" up --login-server "$LOGIN_SERVER" \
-            --hostname "$HOSTNAME_OPT" --advertise-exit-node >>"$LOG" 2>&1
+            --hostname "$HOSTNAME_OPT" --advertise-exit-node >>"$LOG" 2>&1 &
     fi
 else
     log "tailscale up --advertise-exit-node"
-    "$CLI" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1
+    "$CLI" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1 &
+fi
+UP_PID=$!
+PRINTED_URL=""
+WAIT_TICKS=0
+while kill -0 "$UP_PID" 2>/dev/null; do
+    AUTH_URL=$(extract_auth_url)
+    if [ -n "$AUTH_URL" ] && [ "$AUTH_URL" != "$PRINTED_URL" ]; then
+        PRINTED_URL="$AUTH_URL"
+        echo ""
+        echo "========================================"
+        echo "请打开下面链接授权登录 Tailscale："
+        echo "$AUTH_URL"
+        echo "授权完成后脚本会自动继续，请勿关闭终端。"
+        echo "========================================"
+        echo ""
+    fi
+    WAIT_TICKS=$((WAIT_TICKS + 1))
+    if [ -n "$PRINTED_URL" ] && [ $((WAIT_TICKS % 30)) -eq 0 ]; then
+        echo "[tailscale-start] 等待授权中……链接：$PRINTED_URL"
+    fi
+    sleep 2
+done
+wait "$UP_PID"
+UP_RC=$?
+# up 刚结束时链接可能还没来得及打印，补打一次
+if [ -z "$PRINTED_URL" ]; then
+    AUTH_URL=$(extract_auth_url)
+    if [ -n "$AUTH_URL" ]; then
+        echo ""
+        echo "请打开下面链接授权登录 Tailscale："
+        echo "$AUTH_URL"
+        echo ""
+    fi
 fi
 # split 模式回退双文件时：tailscale 命令用完删掉，释放 /tmp(RAM)；精简版是软链接不用删
 if [ "$USE_SMALL" = "0" ] && [ "$MODE" = "split" ]; then rm -f "$TAILSCALE_DIR/tailscale"; fi
+if [ "$UP_RC" -ne 0 ]; then
+    log "tailscale up failed (rc=$UP_RC), see $LOG"
+    exit "$UP_RC"
+fi
 log "done"
