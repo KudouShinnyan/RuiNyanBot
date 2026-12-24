@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import ja_content as _jac  # 攻略/材料/敌人/攒抽/刷取/截图 日文映射(2026-12-18)
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+BASE = os.path.dirname(os.path.abspath(__file__))
 CATALOG = os.path.join(BASE, "data", "batch1", "menu_catalog.json")
 STATE_PATH = os.environ.get("BATCH1_DISPATCH_STATE_PATH") or os.path.join(BASE, "data", "batch1_dispatch_state.json")
 TZ = ZoneInfo("Asia/Shanghai")
@@ -23,7 +23,7 @@ TW_DISTINCT = set("動態單兌換簽悶澀龜麼這們個為與國時會後來�
 CURRENT_CTX = {}
 CURRENT_CMD = ""
 CURRENT_ARG = ""
-# 无参必带参指令的追问(2026-12-19主人定): TG原生命令点选即发没法带参,
+# 无参必带参指令的追问(2026-12-19锐锐定): TG原生命令点选即发没法带参,
 # QQ/DC文字指令同理——无参回追问+prompt_cmd, 各桥按群+发送者存10分钟,
 # 下一条不带斜杠/@的消息作参数。无参有默认行为的不在此列(材料今日/
 # 兑换码/图片随机/塔罗抽牌/敲闷砖敲楼上/提醒列表/订阅列表/状态类等)。
@@ -56,13 +56,13 @@ _NO_ARG_TEMPLATES = {
     "pid": {"zh": "发玩家ID就行，我帮你查。", "zh-tw": "發玩家ID就行，我幫你查。",
             "ja": "プレイヤーIDを送ってね、調べるよ。",
             "en": "Just send the player ID and I'll look it up."},
-    "alliance": {"zh": "发区号和联盟略称就行，比如 示例区 示例盟。",
-                 "zh-tw": "發區號和聯盟略稱就行，比如 示例区 示例盟。",
-                 "ja": "鯖番号と同盟の略称を送ってね（例：示例区 示例盟）。",
-                 "en": "Just send the state number and alliance tag, e.g. 示例区 示例盟."},
-    "state": {"zh": "发区号就行，比如 示例服务器。", "zh-tw": "發區號就行，比如 示例服务器。",
-              "ja": "鯖番号を送ってね（例：示例服务器）。",
-              "en": "Just send the state number, e.g. 示例服务器."},
+    "alliance": {"zh": "发区号和联盟略称就行，比如 1548 JRX。",
+                 "zh-tw": "發區號和聯盟略稱就行，比如 1548 JRX。",
+                 "ja": "鯖番号と同盟の略称を送ってね（例：1548 JRX）。",
+                 "en": "Just send the state number and alliance tag, e.g. 1548 JRX."},
+    "state": {"zh": "发区号就行，比如 1548。", "zh-tw": "發區號就行，比如 1548。",
+              "ja": "鯖番号を送ってね（例：1548）。",
+              "en": "Just send the state number, e.g. 1548."},
 }
 def _prompt_lang():
     """追问文案语言按对方语言: owner在Discord例外日文; TG原生命令名被迫
@@ -144,7 +144,7 @@ def resolve(cmd):
 
 def run(script, sub, ctx, arg, timeout=30):
     try:
-        out = subprocess.run(["python3", os.path.join(BASE, "core", script), sub,
+        out = subprocess.run(["python3", os.path.join(BASE, script), sub,
                               "--ctx", json.dumps(ctx, ensure_ascii=False),
                               "--arg", arg or ""],
                              capture_output=True, text=True, timeout=timeout)
@@ -212,7 +212,7 @@ def page_image_result(ctx, result):
 
 def run_args(script, args):
     try:
-        out = subprocess.run(["python3", os.path.join(BASE, "core", script)] + args,
+        out = subprocess.run(["python3", os.path.join(BASE, script)] + args,
                              capture_output=True, text=True, timeout=60)
         try:
             return json.loads(out.stdout.strip())
@@ -244,11 +244,11 @@ def with_state(fn):
         os.close(fd)
 
 def today():
-    # 游戏日界凌晨4点(2026-12-18审计待定主人批准): 4点前算前一天
+    # 游戏日界凌晨4点(2026-12-18审计待定锐锐批准): 4点前算前一天
     from datetime import timedelta
     return (datetime.now(TZ) - timedelta(hours=4)).strftime("%Y-%m-%d")
 
-# 禁言文案分层(2026-12-18主人定): 判定顺序 平台/协议支不支持 -> 机器人有没有权限 -> 目标是否免疫
+# 禁言文案分层(2026-12-18锐锐定): 判定顺序 平台/协议支不支持 -> 机器人有没有权限 -> 目标是否免疫
 MUTE_HINT_NO_PERM = {  # 平台支持但机器人没管理员/禁言权限
     "zh": "可惜我不是管理员，禁言不了，只能口头敲晕。",
     "zh-tw": "可惜我不是管理員，禁言不了，只能口頭敲暈。",
@@ -591,14 +591,14 @@ BATCH4_ROUTES = {c: ("batch4_revive.py", sub, "") for c, sub in {
   "欢迎": "welcome", "群周报": "weekly", "确认回执": "rsvp", "稀有目标": "rare"}.items()}
 ROUTES.update(BATCH4_ROUTES)
 
-# 群管(2026-12-18主人定: 默认关按群开; 踢人单独开关默认关, 双开才踢)
+# 群管(2026-12-18锐锐定: 默认关按群开; 踢人单独开关默认关, 双开才踢)
 GROUP_ADMIN_ROUTES = {c: ("group_admin.py", sub, "") for c, sub in {
   "群管": "overview", "禁言": "mute", "解禁": "unmute", "敏感词": "sensitive",
   "刷屏监控": "spam", "入群审核": "join", "全员禁言": "muteall",
   "踢人": "kick"}.items()}
 ROUTES.update(GROUP_ADMIN_ROUTES)
 
-# 看氛围6项(2026-12-18主人定: 能默认关就复刻, 按群开启)
+# 看氛围6项(2026-12-18锐锐定: 能默认关就复刻, 按群开启)
 BATCH5_ROUTES = {c: ("batch5_atmosphere.py", sub, "") for c, sub in {
   "计数接龙": "count", "表情宾果": "bingo", "联谊房": "relay",
   "MiniApp": "miniapp", "高分榜": "score", "雇佣战队": "merc"}.items()}
@@ -1108,11 +1108,11 @@ def native_cmd(cmd, ctx, arg):
         elif ctx.get("platform") == "qq" and ctx.get("group_kind") != "c2c":
             target, only = ctx.get("group_key", "all"), None
         elif ctx.get("platform") == "dc":
-            target, only = "all", "hanshuang"  # 示例服务器はホワサバのみ
+            target, only = "all", "hanshuang"  # 1548はホワサバのみ
         elif ctx.get("group_kind") == "c2c":
             target, only = "all", None
         else:
-            # 与寒霜/无尽无关的群默认原神+星铁套 (2026-12-18 主人定)
+            # 与寒霜/无尽无关的群默认原神+星铁套 (2026-12-18 锐锐定)
             target, only = "all", None
         r = run_args("codes_latest.py", [target] + ([only] if only else []))
         if isinstance(r, dict) and target == "all" and not only \
@@ -2136,6 +2136,29 @@ def _mys_redeem_cmd(ctx, arg, brief=False):
             return out.stdout.strip() or "自动兑换脚本没回话，稍后再试。"
         except Exception:
             return "自动兑换脚本出错，稍后再试。"
+    if "cookie_token=" in arg or "ltoken=" in arg:
+        # cookie 三路: 邮箱(推荐)/私聊带绑定码/群里不绑提醒撤回
+        if ctx.get("group_kind") != "c2c":
+            return {"ok": True, "text": "⚠️ 不要在群里发 cookie！这条赶紧撤回，"
+                    "cookie 已经暴露、去米游社换新 cookie，旧的作废我不登记。"
+                    "登记走邮箱（最推荐）或私信带绑定码：发 /自动兑换 绑定码 生成码，"
+                    "再按说明发邮件或私信发我。"}
+        try:
+            out = subprocess.run(
+                ["python3", (os.path.join(BASE, "mys_redeem.py") if os.path.exists(os.path.join(BASE, "mys_redeem.py")) else os.path.join(BASE, "core", "mys_redeem.py")), "register-dm"],
+                input=json.dumps({"subject": arg, "body": arg,
+                                  "uid": uid, "raw_hash": raw_hash}),
+                capture_output=True, text=True, timeout=90)
+            text = out.stdout.strip() or "登记脚本没回话，稍后再试。"
+        except Exception:
+            text = "登记脚本出错，稍后再试。"
+        return {"ok": True, "text": text + "\n（提醒：私聊 cookie 平台可见，"
+                "下次推荐邮箱登记；这条消息建议删掉。）"}
+    if words and words[0] in ("绑定码", "bindcode"):
+        return {"ok": True, "text": run_mys(
+            "bindcode-gen", "--platform", platform, "--uid", uid,
+            "--raw-hash", raw_hash, "--nickname", str(ctx.get("name") or ""),
+            "--source-group", src)}
     if words and words[0] in ("绑定", "bind"):
         if len(words) < 2:
             return {"ok": True, "text": "发 /自动兑换 绑定 <登记回信里的绑定码>。"}
@@ -2341,7 +2364,7 @@ def _redeem_game_name(player_id, kid):
 
 
 def _redeem_source_group(ctx, platform):
-    """登记来源存具体群/频道, 结果才能发回登记处(2026-12-19 主人定):
+    """登记来源存具体群/频道, 结果才能发回登记处(2026-12-19 锐锐定):
     dc:<频道ID> / qq:<group_openid> / tg:<chat_id>; 私聊只存 qq:c2c
     不存 openid 原值。"""
     if ctx.get("group_kind") == "c2c":
@@ -2640,6 +2663,21 @@ def main():
     if a.cmd.strip().lstrip("/") in ("推码","推碼","コード配信","codepush","code-push"):
         import codes_push as _cp
         emit({"ok": True, "text": _cp.handle(ctx, a.arg)})
+    if a.cmd.strip().lstrip("/") in ("群迁移","群遷移","グループ移行","groupmigrate","group-migrate"):
+        import migration as _mig
+        emit({"ok": True, "text": _mig.handle(ctx, a.arg)})
+    if a.cmd.strip().lstrip("/") in ("绑定","綁定"):
+        a.cmd = "绑定账号"  # 个人迁移别名, 走既有绑定码
+    # 群同名迁移首次触发先问确认(2026-12-24), 确认/拒绝后不再问
+    if ctx.get("group_kind") != "c2c" and ctx.get("group_key"):
+        try:
+            import migration as _mig2
+            _mig2.touch(ctx)
+            _p = _mig2.prompt(ctx)
+            if _p:
+                emit({"ok": True, "text": _p})
+        except Exception:
+            pass
     if a.cmd.strip() == "__brick_step":
         emit(brick_step(ctx))
     cmd, lang = resolve(a.cmd.strip().lstrip("/"))
@@ -2748,6 +2786,8 @@ def main():
                          "圖片表情", "互動整活", "報名抽獎"):
             lang = "zh-tw"
     if cmd is None and raw_cmd in ("漫剧", "漫劇"):
+        # 漫剧改名动态漫(2026-12-23锐锐定): 现版是立绘分层动态漫,
+        # 真漫剧后续另做; /漫剧 只指引, 带主题直接给 /动态漫 主题。
         _mj_arg = (a.arg or "").strip()
         if raw_cmd == "漫劇":
             _mj = ("🎬 現在這版叫「動態漫」（立繪+鏡頭+表情道具+配音字幕），"
@@ -2791,7 +2831,7 @@ def main():
         if a.cmd in plain:
             cmd = plain[a.cmd]
         elif ctx.get("slash"):
-            # 不存在指令安静不报错(2026-12-23主人定): 群里常有其他bot
+            # 不存在指令安静不报错(2026-12-23锐锐定): 群里常有其他bot
             # 的指令(如 /startgame@werewolfbot), 回「没有这个指令」是
             # 抢话。各桥见 unknown+slash 直接吞掉不回、不进AI队列。
             emit({"ok": True, "unknown": True, "silent": True})
@@ -2814,7 +2854,7 @@ def main():
     if cmd != "绑定账号":
         ctx = canonicalize(ctx)
         # 跨平台绑定算同一人: 绑定主账号是信任名单(QQ member_openid 哈希)时
-        # 补 rule_break, TG/DC 上的指定的人与 QQ 同权(唱歌点歌/菜单展示等)
+        # 补 rule_break, TG/DC 上的鼻毛与 QQ 同权(唱歌点歌/菜单展示等)
         if not ctx.get("rule_break"):
             try:
                 trusted = (json.load(open(os.path.join(
@@ -2914,7 +2954,7 @@ def main():
                             f"要求：开头带「🎭模仿秀·学{r.get('target_name','')}：」标记，只模仿语气不冒充本人表态，不代办改数据/金钱/决定。")
         emit(r)
     if cmd in ("米游社签到", "便签", "树脂", "体力"):
-        # 私人数据只私聊本人看, 不进群(2026-12-22主人定)
+        # 私人数据只私聊本人看, 不进群(2026-12-22锐锐定)
         if ctx.get("group_kind") != "c2c":
             emit({"ok": True, "text": "这个是私人数据，私聊我看，群里不发。"})
         platform = str(ctx.get("platform") or "qq").lower()
@@ -2947,7 +2987,7 @@ def main():
                   "/米游社签到 关闭 停。先邮箱登记 cookie，办法发 /自动兑换 原神。"})
         emit({"ok": True, "text": _run_mys("note", *base_args)})
     if cmd in ("自动兑换", "无尽自动兑换", "寒霜自动兑换"):
-        # 按群类型分游戏(2026-12-20 主人定): 单游戏群直接登记该游戏,
+        # 按群类型分游戏(2026-12-20 锐锐定): 单游戏群直接登记该游戏,
         # 兼顾群/私聊没带游戏名追问选哪个, 带游戏名按游戏名。
         # 查看: 兼顾群/私聊同时显示两款; 无参/添加进连续添加追问;
         # 玩家ID+区号/王国直达本地登记; 取消登记等走AI思考。
@@ -3045,7 +3085,7 @@ def main():
         _ex = run("diss.py", "show" if cmd == "怼人设置" else "exclusive", ctx, arg)
         emit(_ex if (cmd == "怼人设置" and arg) else page_image_result(ctx, _ex))
     if cmd == "夺舍":
-        # 夺舍子菜单(2026-12-20): 只认主人本人 QQ 私聊, 指定的人/普通人/
+        # 夺舍子菜单(2026-12-20): 只认主人本人 QQ 私聊, 鼻毛/普通人/
         # 群里不露不执行. 身份核 allow.json owner_openids, 不只信 ctx.
         if ctx.get("group_kind") != "c2c" or (ctx.get("platform") or "qq") != "qq":
             emit({"ok": True, "text": "这个在私聊里设置，群里不聊这个。"})
@@ -3127,12 +3167,14 @@ def main():
                           "有引用图就贴参考图/源图，没有就按描述来；"
                           "成品抓到本地再发群里，不甩临时链接；失败如实说明不装成功。" + ("这是AI生视频，不要改走本地动态漫顶替；动态漫只有明确说动态漫才走。" if cmd == "生视频" else ""))})
     if cmd in ("巡检", "兑换码巡检", "股票巡检", "邮箱巡检"):
-        # 巡检2026-12-24并入订阅取消子菜单: 三项直达, /巡检旧名只列项
+        # 巡检2026-12-24挪专属菜单: 订阅页/群菜单/搜索不露;
+        # 三项直达指令保留权限不变, /巡检 无参只私聊指定的人列三项。
         _item = {"兑换码巡检": "兑换码", "股票巡检": "股票",
                  "邮箱巡检": "邮箱"}.get(cmd)
         _arg = ((_item + " " + arg).strip() if _item else arg)
         emit(run("watch_status.py", "cmd", ctx, _arg))
     if cmd in ("显示模式", "图片模式"):
+        # 显示模式(2026-12-24, 旧名/图片模式别名): 专属切换, 指定的人私聊可看、主人能改。
         emit(page_image_result(ctx, run("image_mode.py", "show", ctx, arg)))
     if cmd == "生成设置":
         # 生成设置(2026-12-20): 指定的人私聊可看, 只有主人能改,
@@ -3174,6 +3216,9 @@ def main():
         if raw_cmd in ("拼图", "九宫格") and not _arg.startswith(raw_cmd):
             _arg = (raw_cmd + " " + _arg).strip()
         emit(run("image_tools.py", _sub, ctx, _arg, timeout=60))
+    # 本地轻量第四批+剩余项(2026-12-22): OCR/文档/图片处理/图表/
+    # 二维码识别/条码/小工具/单位换算/背单词/文件整理/对联/打油诗/
+    # 随机生成/文字冒险/鼓机/节拍器/合唱/电台剧/变声/音频剪辑/调音器。
     _LIGHT_TOOLS = {"小工具": "tools", "单位换算": "unit", "图表": "chart",
                     "二维码识别": "qrdec", "条码": "barcode",
                     "对联": "couplet", "打油诗": "doggerel",
@@ -3189,12 +3234,13 @@ def main():
     if cmd in _LIGHT_MEDIA:
         emit(run("light_media.py", _LIGHT_MEDIA[cmd], ctx, arg, timeout=85))
     if cmd == "互动剧情":
-        # 互动剧情: 多题材分支剧情+数值+存档+群投票, 关键场面插图;
-        # 本地状态机秒回, story.py 自带剧本库。
+        # 互动剧情(2026-12-23): 多题材分支剧情+数值+存档+群投票,
+        # 配图可选贴漫剧素材; 本地状态机秒回, story.py 自带剧本库。
         emit(run("story.py", "story", ctx, arg, timeout=30))
     if cmd == "动态漫":
-        # 本地动态漫(改名+现编): 任意主题现编剧本分镜+立绘分层动作+
-        # TTS字幕音效, 异步好了另发。/漫剧 只指引(真漫剧后续另做)。
+        # 本地动态漫(2026-12-22上线/2026-12-23改名+现编): 任意主题
+        # 现编剧本分镜+立绘分层动作+TTS字幕音效, 异步好了另发。
+        # /漫剧 不是真指令, 只指引到这里(真漫剧后续另做)。
         emit(run("motion_comic.py", "motion_comic", ctx, arg, timeout=60))
     if cmd == "猜歌" and (arg or "").strip().startswith(
             ("听音", "聽音", "音频", "音頻")):

@@ -7505,5 +7505,31 @@
    "dc"
   ],
   "reserved": false
+ },
+ {
+  "category": "群管",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "perm": "admin",
+  "cmd": "群迁移",
+  "aliases": [
+   "群遷移"
+  ],
+  "ja": "グループ移行",
+  "en": "groupmigrate",
+  "tw": "群遷移",
+  "desc": "换平台/换群迁移群设置：同名检测确认/列表选旧群/手动映射（限管理员，个人数据各自绑定）",
+  "desc_ja": "グループ設定の移行（管理者のみ）",
+  "desc_en": "Migrate group settings (admins only)",
+  "desc_tw": "換平台遷移群設定（限管理員）",
+  "example": "/群迁移 列表",
+  "example_ja": "/グループ移行 一覧"
  }
 ]

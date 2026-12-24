@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""怼人模板化(项目口径): 配置 data/diss_config.json(0600)，口径见 core/diss.md。
+"""怼人模板化(2026-12-19锐锐定): 配置 data/diss_config.json(0600)。
 
 目标名单/骂词表/指代词/形式比例/按群开关都在配置里, 不再写死某个人。
-设置只走私信自然语言: 主人/信任名单私信说「以后某某骂你就怼回去」,
+设置只走私信自然语言: 锐锐/人已魔私信说「以后某某骂你就怼回去」,
 AI 理解是谁后调本脚本 CLI 落配置; 对不上账号就追问, 不硬猜。
-群里不露设置过程, 普通人无权。默认 enabled=false、无目标，
-填好 targets 后私信打开（或 diss.py on）；形式比例默认
-文字70/语音15/生图10/唱歌5，pick-form 真抽选、set-form 可改。
+群里不露设置过程, 普通人无权。
 
 CLI(供AI/维护调用, 输出JSON):
   diss.py show
@@ -22,34 +20,31 @@ add-target 不带 --hash 时从 data/chatlog.jsonl 按 sender_name 精确匹配
 """
 import argparse, json, os, random, re, sys
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.environ.get("DISS_CONFIG_PATH") or os.path.join(BASE, "data", "diss_config.json")
-CHATLOG = os.environ.get("DISS_CHATLOG_PATH") or os.path.join(BASE, "data", "chatlog.jsonl")
+CHATLOG = os.path.join(BASE, "data", "chatlog.jsonl")
+LEGACY = os.path.join(BASE, "data", "feilong_watch.json")
 
 DEFAULT_INSULT = ["笨", "蠢", "废物", "垃圾", "傻逼", "傻子", "弱智", "智障",
                   "白痴", "脑残", "没脑子", "低能", "废柴", "人工智障",
                   "不会唱歌", "唱歌难听"]
-# 指代词默认表：把 YOUR_BOT_NAME 换成你的机器人名/常用别名（见 diss.md）
-DEFAULT_REF = ["你", "你们", "AI", "ai", "bot", "机器人", "助手", "模型",
-               "YOUR_BOT_NAME"]
+DEFAULT_REF = ["AI", "muse", "缪斯", "机器人", "耗子", "老鼠", "模型"]
 
-
-# 作息查房型 watch(通用例子): 独立于骂词的语义触发——某人总盯着
+# 作息查房型 watch(2026-12-23): 独立于骂词的语义触发——某人总盯着
 # 主人作息/催睡觉/阴阳白天出现时怼。patterns 粗筛入队, AI 精准判断
 # 是不是在阴阳主人作息, 是才按 reply_templates 抽一句改口吻怼,
 # 不提任何具体旧事; 说自己没睡/正常关心/聊别人作息安静不发。
-# 用法: diss.py add-schedule-watch <昵称>(按群记录认账号哈希防冒充)
 SCHEDULE_WATCH = {
     "kind": "schedule_teasing",
     "cooldown_seconds": 300,
     "form": "text",
     "patterns": [
-        r"(群主|主人|他|你).{0,6}(还不睡|怎么还不睡|不睡觉|没睡觉|还没睡|睡不睡)",
+        r"(群主|锐锐|他|你).{0,6}(还不睡|怎么还不睡|不睡觉|没睡觉|还没睡|睡不睡)",
         r"(还不睡觉|还不睡|怎么还没睡|还没睡啊|还没睡呢|还没睡吗|不睡觉吗|睡不睡觉)",
         r"白天.{0,8}(还醒着|没睡|不睡|出现|冒泡|在群里|还在线)",
         r"(不是|以为|还以为).{0,6}白天.{0,4}睡",
-        r"(作息|熬夜|通宵).{0,6}(群主|主人|他|你)",
-        r"(群主|主人).{0,6}(作息|熬夜|通宵|白天睡)",
+        r"(作息|熬夜|通宵).{0,6}(群主|锐锐|他|你)",
+        r"(群主|锐锐).{0,6}(作息|熬夜|通宵|白天睡)",
     ],
     "reply_templates": [
         "又来查房了？群主醒着犯法啊",
@@ -57,12 +52,15 @@ SCHEDULE_WATCH = {
         "作息警察下班吧，没人给你发工资",
         "你是闹钟成精了？天天催人睡觉",
         "我白天出现你难受，那你闭眼",
+        "群主不睡你睡不着是吧",
         "白天冒泡还要跟你报备？",
+        "你熬不住就睡，别盯着别人作息找平衡",
     ],
     "note": "只怼盯作息/催睡觉/阴阳白天出现, 不提具体旧事; 一句收, 冷却内不连怼",
 }
 
 def match_schedule_watch(text, watch=None):
+    """作息查房语义粗筛: 命中返回 True。自述没睡不算。"""
     t = str(text or "").strip()
     if not t or re.match(r"^(我|俺|咱)(还)?(没睡|不睡|睡不着|熬夜|通宵)", t):
         return False
@@ -72,7 +70,7 @@ def match_schedule_watch(text, watch=None):
 
 def default_config():
     cfg = {
-        "enabled": False,  # 默认关，填好目标后再打开
+        "enabled": True,
         "targets": [],
         "insult_words": list(DEFAULT_INSULT),
         "ref_words": list(DEFAULT_REF),
@@ -81,6 +79,18 @@ def default_config():
         "note": "怼人配置(2026-12-19模板化): 私信自然语言设置, 群里不露;"
                 "目标认sender_uid哈希(sha256(member_openid)前16位)防冒充昵称",
     }
+    # 旧写死名单迁移: 大叔迁入行为不变
+    try:
+        legacy = json.load(open(LEGACY, encoding="utf-8"))
+        hashes = legacy.get("sender_uid_hashes") or []
+        names = legacy.get("nicknames") or []
+        if hashes or names:
+            cfg["targets"].append({
+                "nickname": names[0] if names else "目标",
+                "sender_uid_hashes": hashes,
+            })
+    except Exception:
+        pass
     return cfg
 
 
@@ -167,13 +177,12 @@ def render_exclusive(owner=False):
         "/唱歌 suno 主题　Suno完整编曲版点歌（默认指定的人，生成设置可改；本地音源版所有人可点）",
         "/怼人设置　怼人目标/关键词/开关（私信设置）",
     ]
-    if owner:  # 夺舍只给主人本人, 信任名单版不露
+    if owner:  # 夺舍只给主人本人, 鼻毛版不露 (2026-12-20)
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
+    lines.append("/群迁移　私信选目标群迁移旧群设置（导出/导入兜底）")
     lines.append("/生成设置　本地唱歌/Suno唱歌/生视频/生图的限制开关")
     try:
-        _core = os.path.join(BASE, "core")
-        if _core not in sys.path:
-            sys.path.insert(0, _core)
+        sys.path.insert(0, BASE)
         import local_sing
         _vs = local_sing.voice_settings()
         lines.append(f"/音源设置　默认音源 {_vs['default_name']} / "
