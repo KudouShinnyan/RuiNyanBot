@@ -109,15 +109,33 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 也可以电脑下载 `tailscale-start.sh` 用 WinSCP 传到路由器 `/data/`，
 再 `chmod +x` 后手动跑一次验证。
 
-开机自启：XMiR-Patcher 固化后一般有 `/data/auto_ssh/auto_ssh.sh`
-钩子，把下面一行加进去（没有这个文件就新建并 `chmod +x`）：
+开机自启：小米原厂固件开机时会还原 `/etc` 等核心目录，
+`/etc/rc.local`、`/data/auto_ssh/auto_ssh.sh` 这类钩子靠不住
+（实测 auto_ssh.sh 没被执行）。正确做法是利用 UCI 防火墙
+include：UCI 配置存在闪存里不被还原，防火墙启动时执行
+`/data` 下的脚本。SSH 里整段跑：
 
 ```sh
-/data/tailscale-start.sh &
+uci set firewall.tailscale=include
+uci set firewall.tailscale.type='script'
+uci set firewall.tailscale.path='/data/tailscale-start.sh'
+uci set firewall.tailscale.enabled='1'
+uci commit firewall
 ```
 
-脚本是幂等的：已在运行直接退出，下载失败自动重试 5 次，
-开机 WAN 没拨上会先等网络。日志在 `/tmp/tailscale-start.log`。
+注意 `path` 只写脚本路径本身，**不要**在引号里加 `&`
+（写成 `'/data/tailscale-start.sh &'` 是错的，防火墙找不到
+这个文件）。脚本会自己后台化：被防火墙 include 调用时
+（stdin 不是终端）先后台重跑自身、父进程立即退出，不阻塞
+防火墙和路由器启动；SSH 里手动跑保持前台，登录链接直接
+显示在终端。验证配置：`uci show firewall.tailscale`；
+重启后 `ps | grep tailscale` 应能看到进程，
+日志在 `/tmp/tailscale-start.log`。
+
+脚本是幂等的：已在运行直接退出，同一时间只允许一个
+worker（防火墙 reload 再次触发 include、或手动跑和自启
+撞上都不会重复启动），下载失败自动重试，
+开机 WAN 没拨上会先等网络。
 
 ## 首次登录授权
 
@@ -146,8 +164,10 @@ tailscale up --exit-node=<路由器设备名>
 
 ```sh
 killall tailscaled
+uci delete firewall.tailscale
+uci commit firewall
 rm -rf /data/tailscale /data/tailscale-bin /data/tailscale-swapfile /data/tailscale-start.sh
-# 再删掉 auto_ssh.sh 里那一行
+# 旧版说明加过 auto_ssh.sh 那一行的，也一并删掉
 ```
 
 `/tmp` 里的二进制和 socket 重启自动消失。

@@ -1,5 +1,34 @@
 #!/bin/sh
 # 小米路由器原厂固件 Tailscale 出口节点开机脚本
+# 自后台：被 UCI firewall include 调用时 stdin 不是终端，脚本会等
+# 网络/下载/up 授权，前台跑会阻塞防火墙启动（路由器长时间橙灯、
+# tailscale 还起不来）。所以非终端调用时先后台重跑自身、父进程
+# 立即退出；SSH 里手动跑（有终端）保持前台，登录链接直接显示。
+# 调试想强制前台：TAILSCALE_START_FOREGROUND=1 /data/tailscale-start.sh
+if [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE_START_FOREGROUND:-}" ] && [ ! -t 0 ]; then
+    case "$0" in
+        *tailscale-start.sh) SELF="$0" ;;
+        *) SELF="/data/tailscale-start.sh" ;;
+    esac
+    # 双重 fork 脱离父进程，输出进日志，父进程立刻返回不阻塞启动
+    ( TAILSCALE_START_BG=1 "$SELF" "$@" >>/tmp/tailscale-start.log 2>&1 </dev/null & )
+    exit 0
+fi
+# 防重复：同一时间只允许一个 worker（防火墙 reload 会再次触发
+# include，手动跑也可能和开机自启撞上）。锁放 /tmp，重启自动清；
+# 持有者已死（被 kill -9 等）时清掉残锁接管。
+LOCK_DIR="/tmp/tailscale-start.lock"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    OLD_PID=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+        echo "[tailscale-start] another instance running (pid $OLD_PID), skip"
+        exit 0
+    fi
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR" 2>/dev/null || exit 0
+fi
+echo $$ > "$LOCK_DIR/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT
 # 三种存放模式（MODE 环境变量或第一个参数，默认 split）：
 #   split     tailscaled 放 /data、tailscale 放 /tmp 用完删（AX3000T 默认，极限省内存）
 #   both-data 两个都放 /data（空间够时，重启不用重新下载；/tmp 是 RAM，放 /data 省内存）
