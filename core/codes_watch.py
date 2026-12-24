@@ -1208,6 +1208,15 @@ def notify_owner(text, live):
     if not live:
         print("[dry-run notify-owner]\n" + text + "\n---")
         return True
+    # 主人通知跨平台私信(2026-12-24): QQ/TG/DC/微信能发哪边发哪边
+    try:
+        import owner_ops
+        kind = "source_down" if ("源" in text and ("挂" in text or "失败" in text)) else "general"
+        r = owner_ops.notify(kind, text)
+        print("[owner-notify]", r.get("results"))
+        return bool(r.get("ok"))
+    except Exception:
+        pass
     p = _run_bridge(qq_bridge_script(), ["notify-owner"], text,
                     "RUINYAN_QQ_BRIDGE_SCRIPT")
     if p is None:

@@ -180,6 +180,12 @@ def render_exclusive(owner=False):
     if owner:  # 夺舍只给主人本人, 鼻毛版不露 (2026-12-20)
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
     lines.append("/群迁移　私信选目标群迁移旧群设置（导出/导入兜底）")
+    lines.append("/待批准群　看待批准新群，/批准群 编号 /拒绝群 编号")
+    lines.append("/信任名单　信任名单增删（加/删 昵称）")
+    lines.append("/重启桥接　重启桥接（可带 qq|tg|dc|微信）")
+    lines.append("/清缓存　清本地缓存")
+    lines.append("/备份导出　导出配置/状态备份（不含凭证）")
+    lines.append("/怼人目标　怼人目标增删（加/删 昵称）")
     lines.append("/更新　插件数据/图库/模板/Agent WeChat 更新（备份，失败自动回退）")
     lines.append("/生成设置　本地唱歌/Suno唱歌/生视频/生图的限制开关")
     try:

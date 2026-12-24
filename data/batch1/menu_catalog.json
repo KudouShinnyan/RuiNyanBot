@@ -7582,5 +7582,221 @@
    "dc"
   ],
   "reserved": false
+ },
+ {
+  "cmd": "待批准群",
+  "aliases": [],
+  "ja": "待批准群",
+  "en": "待批准群",
+  "tw": "待批准群",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "看待批准新群并批准/拒绝（指定的人私聊）",
+  "desc_ja": "看待批准新群并批准/拒绝",
+  "desc_en": "看待批准新群并批准/拒绝",
+  "desc_tw": "看待批准新群并批准/拒绝",
+  "example": "/待批准群",
+  "example_ja": "/待批准群",
+  "example_en": "/待批准群",
+  "example_tw": "/待批准群",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "批准群",
+  "aliases": [],
+  "ja": "批准群",
+  "en": "批准群",
+  "tw": "批准群",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "批准新群（指定的人私聊）",
+  "desc_ja": "批准新群",
+  "desc_en": "批准新群",
+  "desc_tw": "批准新群",
+  "example": "/批准群",
+  "example_ja": "/批准群",
+  "example_en": "/批准群",
+  "example_tw": "/批准群",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "拒绝群",
+  "aliases": [],
+  "ja": "拒绝群",
+  "en": "拒绝群",
+  "tw": "拒绝群",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "拒绝新群（指定的人私聊）",
+  "desc_ja": "拒绝新群",
+  "desc_en": "拒绝新群",
+  "desc_tw": "拒绝新群",
+  "example": "/拒绝群",
+  "example_ja": "/拒绝群",
+  "example_en": "/拒绝群",
+  "example_tw": "/拒绝群",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "信任名单",
+  "aliases": [],
+  "ja": "信任名单",
+  "en": "信任名单",
+  "tw": "信任名单",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "信任名单增删（指定的人私聊）",
+  "desc_ja": "信任名单增删",
+  "desc_en": "信任名单增删",
+  "desc_tw": "信任名单增删",
+  "example": "/信任名单",
+  "example_ja": "/信任名单",
+  "example_en": "/信任名单",
+  "example_tw": "/信任名单",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "重启桥接",
+  "aliases": [],
+  "ja": "重启桥接",
+  "en": "重启桥接",
+  "tw": "重启桥接",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "重启桥接（指定的人私聊）",
+  "desc_ja": "重启桥接",
+  "desc_en": "重启桥接",
+  "desc_tw": "重启桥接",
+  "example": "/重启桥接",
+  "example_ja": "/重启桥接",
+  "example_en": "/重启桥接",
+  "example_tw": "/重启桥接",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "清缓存",
+  "aliases": [],
+  "ja": "清缓存",
+  "en": "清缓存",
+  "tw": "清缓存",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "清本地缓存（指定的人私聊）",
+  "desc_ja": "清本地缓存",
+  "desc_en": "清本地缓存",
+  "desc_tw": "清本地缓存",
+  "example": "/清缓存",
+  "example_ja": "/清缓存",
+  "example_en": "/清缓存",
+  "example_tw": "/清缓存",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "备份导出",
+  "aliases": [],
+  "ja": "备份导出",
+  "en": "备份导出",
+  "tw": "备份导出",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "导出配置/状态备份（指定的人私聊）",
+  "desc_ja": "导出配置/状态备份",
+  "desc_en": "导出配置/状态备份",
+  "desc_tw": "导出配置/状态备份",
+  "example": "/备份导出",
+  "example_ja": "/备份导出",
+  "example_en": "/备份导出",
+  "example_tw": "/备份导出",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
+  "cmd": "怼人目标",
+  "aliases": [],
+  "ja": "怼人目标",
+  "en": "怼人目标",
+  "tw": "怼人目标",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "怼人目标增删（指定的人私聊）",
+  "desc_ja": "怼人目标增删",
+  "desc_en": "怼人目标增删",
+  "desc_tw": "怼人目标增删",
+  "example": "/怼人目标",
+  "example_ja": "/怼人目标",
+  "example_en": "/怼人目标",
+  "example_tw": "/怼人目标",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
  }
 ]

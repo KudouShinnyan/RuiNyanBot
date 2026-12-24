@@ -2666,6 +2666,9 @@ def main():
     if a.cmd.strip().lstrip("/") in ("推码频道","推碼頻道","コード配信チャンネル","codechannel","code-channel"):
         import codes_channel as _cc
         emit({"ok": True, "text": _cc.handle(ctx, a.arg)})
+    if a.cmd.strip().lstrip("/") in ("批准群","拒绝群","待批准群","新群批准","信任名单","重启桥接","清缓存","备份导出","怼人目标"):
+        import owner_ops as _ops
+        emit({"ok": True, "text": _ops.handle(ctx, a.cmd.strip().lstrip("/"), a.arg)})
     if a.cmd.strip().lstrip("/") in ("更新","アップデート","update"):
         import update_cmd as _upd
         emit({"ok": True, "text": _upd.handle(ctx, a.arg)})
