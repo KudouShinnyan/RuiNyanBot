@@ -546,6 +546,29 @@ def http_get(url, headers=None, timeout=TIMEOUT):
             last = e
             if attempt < 2:
                 time.sleep(0.6 * (attempt + 1))
+    # urllib 经本机代理会被部分站点掐连接(IncompleteRead/超时, 如
+    # api.bgm.tv / api.p2pquake.net / Epic 后端), curl 能正常抓, 作兜底。
+    # 头(含凭证)走 curl stdin config, 不进 argv。
+    import shutil, subprocess
+    if shutil.which("curl"):
+        def _esc(v):
+            return str(v).replace("\\", "\\\\").replace('"', '\\"')
+        lines = [f'url = "{_esc(url)}"', f"max-time = {timeout + 7}",
+                 "silent", "show-error", "location", "compressed",
+                 'write-out = "\\n%{http_code}"',
+                 f'header = "User-Agent: {_esc(UA)}"',
+                 'header = "Accept: */*"']
+        for k, v in (headers or {}).items():
+            lines.append(f'header = "{_esc(k)}: {_esc(v)}"')
+        try:
+            out = subprocess.run(["curl", "-K", "-"],
+                                 input="\n".join(lines).encode(),
+                                 capture_output=True, timeout=timeout + 12)
+            body, _, code = out.stdout.rpartition(b"\n")
+            if out.returncode == 0 and code.strip().isdigit():
+                return int(code.strip()), body[:2_000_000]
+        except Exception:
+            pass
     raise FetchError(f"{type(last).__name__}: {last}")
 
 
@@ -1117,7 +1140,8 @@ ADDABLE_GROUPS = [
     ("bilibili", ["bilibili_dynamic", "bilibili_live", "bilibili_bangumi"]),
     ("video", ["youtube", "niconico_rss"]),
     ("social", ["note", "misskey", "mastodon", "bluesky", "weibo_lowfreq"]),
-    ("dev", ["github_releases", "steam_news", "rss"]),
+    ("github", ["github_releases"]),
+    ("dev", ["steam_news", "rss"]),
     ("info", ["epic_free", "bangumi_calendar", "quake_p2p", "weather_alert"]),
     ("reserved", ["twitch", "discord_follow"]),
 ]
@@ -1132,10 +1156,10 @@ ADDABLE_SHORT = {
     "mastodon": dict(zh="Mastodon", ja="Mastodon", en="Mastodon", tw="Mastodon"),
     "bluesky": dict(zh="Bluesky", ja="Bluesky", en="Bluesky", tw="Bluesky"),
     "weibo_lowfreq": dict(zh="微博", ja="Weibo", en="Weibo", tw="微博"),
-    "github_releases": dict(zh="GitHub(owner/repo或链接，默认Releases可切push)",
-                            ja="GitHub(owner/repoかリンク、既定Releases・push切替可)",
-                            en="GitHub (owner/repo or link, Releases default, push optional)",
-                            tw="GitHub(owner/repo或連結，預設Releases可切push)"),
+    "github_releases": dict(zh="owner/repo或链接，默认Releases可切push；备注名/仓库显示名按需用改名/显示名命令分别设",
+                            ja="owner/repoかリンク、既定Releases・push切替可；名前/表示名は改名/表示名コマンドで個別設定",
+                            en="owner/repo or link, Releases default, push optional; set alias/repo label via rename/label commands",
+                            tw="owner/repo或連結，預設Releases可切push；備註名/倉庫顯示名按需用改名/顯示名命令分別設"),
     "steam_news": dict(zh="Steam新闻", ja="Steamニュース", en="Steam news", tw="Steam新聞"),
     "rss": dict(zh="RSS", ja="RSS", en="RSS", tw="RSS"),
     "epic_free": dict(zh="Epic喜加一", ja="Epic無料", en="Epic free", tw="Epic喜加一"),
@@ -1149,6 +1173,7 @@ ADDABLE_GROUP_LABEL = {
     "bilibili": dict(zh="B站", ja="bilibili", en="Bilibili", tw="B站"),
     "video": dict(zh="视频", ja="動画", en="Video", tw="影片"),
     "social": dict(zh="社交", ja="SNS", en="Social", tw="社交"),
+    "github": dict(zh="GitHub", ja="GitHub", en="GitHub", tw="GitHub"),
     "dev": dict(zh="开发", ja="開発", en="Dev", tw="開發"),
     "info": dict(zh="资讯", ja="情報", en="Info", tw="資訊"),
     "reserved": dict(zh="预留", ja="予約", en="Reserved", tw="預留"),
@@ -1189,10 +1214,15 @@ def addable_group_lines(ctx, st, lang):
     head = ADDABLE_HEAD.get(lang, ADDABLE_HEAD["zh"])
     detail = ADDABLE_DETAIL.get(lang, ADDABLE_DETAIL["zh"])
     # 两段一行，末尾带详情提示，总行数2-3行
+    # GitHub 单独一行(说明长, 不和别组挤); 其余两段一行
+    gh = [x for x in segs if x.startswith("GitHub：")]
+    rest_segs = [x for x in segs if not x.startswith("GitHub：")]
     lines = []
-    for i in range(0, len(segs), 2):
-        chunk = "｜".join(segs[i:i + 2])
+    for i in range(0, len(rest_segs), 2):
+        chunk = "｜".join(rest_segs[i:i + 2])
         lines.append(f"【{head}】{chunk}" if i == 0 else chunk)
+    if gh:
+        lines.append(f"【{head}】{gh[0]}" if not lines else gh[0])
     lines[-1] = lines[-1] + "；" + detail
     return lines
 
