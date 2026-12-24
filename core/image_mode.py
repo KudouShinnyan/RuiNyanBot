@@ -514,6 +514,9 @@ def _parse_menu_page(text):
     rows = []
     for raw in (text or "").splitlines():
         if not raw.strip():
+            # 空行=分段间隔(可加详情底部说明分段用), 不再吞掉
+            if title is not None and rows and rows[-1][0] != "spacer":
+                rows.append(("spacer", "", ""))
             continue
         clean = _clean_line(raw)
         if not clean or set(clean) <= set("━─—-=_"):
@@ -529,6 +532,10 @@ def _parse_menu_page(text):
                 rows.append(("note", "", clean))
                 continue
             title = clean.rstrip("：:")
+            continue
+        if re.match(r"^【[^】]{1,12}】$", clean) or \
+                re.match(r"^\[[A-Za-z ]{1,16}\]$", clean):
+            rows.append(("subhead", clean, ""))  # 【加源】式小标题
             continue
         if raw.startswith("\U0001F4C1"):  # 📁 子分类行
             m = re.match(r"^(.+?)[：:]\s*(.*)$", clean)
@@ -629,9 +636,15 @@ def render_menu_page(ctx, text):
         if kind == "section":
             laid.append((kind, head, [], 64, "section", [head]))
             continue
+        if kind == "spacer":
+            laid.append((kind, "", [], 22, "spacer", []))
+            continue
+        if kind == "subhead":
+            laid.append((kind, head, [], 56, "subhead", [head]))
+            continue
         if kind == "note":
             body_lines = _wrap(probe, body, _font(27), inner_w)
-            laid.append((kind, "", body_lines, len(body_lines) * 38 + 14,
+            laid.append((kind, "", body_lines, len(body_lines) * 42 + 16,
                          "note", []))
             continue
         head_px = probe.textlength(head, font=_head_font)
@@ -695,7 +708,8 @@ def render_menu_page(ctx, text):
     y = card_top + 28
     for i, (kind, head, body_lines, height, mode, head_lines) in \
             enumerate(laid):
-        if i:
+        if i and kind not in ("spacer", "subhead") and \
+                laid[i - 1][0] not in ("spacer", "subhead"):
             d.line([(inner_x, y - 8), (W - pad - 28, y - 8)],
                    fill=(241, 245, 249), width=2)
         if kind == "section":
@@ -704,9 +718,14 @@ def render_menu_page(ctx, text):
                      fill=(100, 116, 139))
             d.text((inner_x + tw / 2, y + 24), head, font=_font(28, True),
                    fill=(255, 255, 255), anchor="mm")
+        elif kind == "spacer":
+            pass
+        elif kind == "subhead":
+            d.text((inner_x, y + 6), head, font=_font(29, True),
+                   fill=color)
         elif kind == "note":
             for j, ln in enumerate(body_lines):
-                d.text((inner_x, y + j * 38), ln, font=_font(27),
+                d.text((inner_x, y + j * 42), ln, font=_font(27),
                        fill=(100, 116, 139))
         else:
             head_color = (148, 163, 184) if kind == "reserved" else color

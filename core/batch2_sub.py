@@ -1062,16 +1062,16 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="加源（管理员/主人）：贴链接就行 /订阅 <链接>（「加源」可省略）（直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别），也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]；GitHub 简写 /订阅 <owner/repo或链接> 先加源，备注名和仓库显示名按需用改名/显示名命令分别设，同一个人多个仓库各加各的。改名：/订阅 改名 <旧名> <新名>，旧名写用户名/现备注名改备注、写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」，开关用用户名/备注名/仓库名/仓库显示名任一都行，用户名或备注名命中同人多个仓库时一起开关；同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。GitHub 默认只推 Releases（含预发布、纯 tag 不推），可切类型：/订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="【加源】\n管理员/主人：贴链接就行 /订阅 <链接>（「加源」可省略），直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别；也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]。\n\n【改名】\nGitHub 简写 /订阅 <owner/repo或链接> 先加源，备注名和仓库显示名按需用改名/显示名命令分别设，同一个人多个仓库各加各的。\n/订阅 改名 <旧名> <新名>：旧名写用户名/现备注名改备注，写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」。\n\n【开关】\n用户名/备注名/仓库名/仓库显示名任一都行；用户名或备注名命中同人多个仓库时一起开关。同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。\n\n【类型】\nGitHub 默认只推 Releases（含预发布、纯 tag 不推）；可切 /订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
-               tail="追加（管理者）：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。GitHubは /購読 <owner/repoかリンク> でまず追加し、あだ名と表示名は必要に応じて名前変更/表示名コマンドで個別に設定、同一人物の複数リポジトリは個別に。名前変更：/購読 名前変更 <旧名> <新名>、旧名がユーザー名/現あだ名ならあだ名、リポジトリ名/現表示名なら表示名を変更（重複は拒否、同名複数は候補表示）。/購読 表示名 <あだ名またはowner/repo> <表示名> でも可、一覧は「あだ名（表示名 · リポジトリ名）」、どちらでもオン/オフ可。GitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）、/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。メンバーは許可済み源のオン/オフのみ。"),
+               tail="【追加】\n管理者：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。\n\n【名前変更】\nGitHubは /購読 <owner/repoかリンク> でまず追加し、あだ名と表示名は必要に応じて名前変更/表示名コマンドで個別に設定、同一人物の複数リポジトリは個別に。\n/購読 名前変更 <旧名> <新名>：旧名がユーザー名/現あだ名ならあだ名、リポジトリ名/現表示名なら表示名を変更（重複は拒否、同名複数は候補表示）。/購読 表示名 <あだ名またはowner/repo> <表示名> でも可、一覧は「あだ名（表示名 · リポジトリ名）」。\n\n【オン/オフ】\nユーザー名/あだ名/リポジトリ名/表示名のどれでも可。同一人物の複数リポジトリはまとめて切替。\n\n【種類】\nGitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）。/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。\n\nメンバーは許可済み源のオン/オフのみ。"),
     "en": dict(title="Addable source types (admin adds, members toggle)",
                target="target", addable="addable",
-               tail="Add (admin): /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>; GitHub shorthand /subscribe <owner/repo or link> adds the source first; set alias and repo label separately with rename/label as needed, multiple repos per owner are separate. Rename: /subscribe rename <old> <new>, old = username/current alias renames the alias, old = repo name/current label renames the repo label (collisions rejected, same-name repos list candidates); or /subscribe label <alias or owner/repo> <label>, listed as alias (label · repo), either name toggles. GitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <alias> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin). Members can only toggle approved sources."),
+               tail="[Add]\nAdmin: /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>.\n\n[Rename]\nGitHub shorthand /subscribe <owner/repo or link> adds the source first; set alias and repo label separately with rename/label as needed, multiple repos per owner are separate.\n/subscribe rename <old> <new>: old = username/current alias renames the alias, old = repo name/current label renames the repo label (collisions rejected, same-name repos list candidates); or /subscribe label <alias or owner/repo> <label>, listed as alias (label \u00b7 repo).\n\n[Toggle]\nUsername, alias, repo name or repo label all work; a username/alias matching several repos toggles them together.\n\n[Type]\nGitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <alias> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin).\n\nMembers can only toggle approved sources."),
     "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
                target="目標", addable="可加",
-               tail="加源（管理員/銳喵）：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]；GitHub 簡寫 /訂閱 <owner/repo或連結> 先加源，備註名和倉庫顯示名按需用改名/顯示名命令分別設，同一人多個倉庫各加各的。改名：/訂閱 改名 <舊名> <新名>，舊名寫用戶名/現備註名改備註、寫倉庫原名/現顯示名改倉庫顯示名（撞名攔截，同名多倉列候選）；也可 /訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名 · 倉庫原名）」，開關用任一段都行。GitHub 預設只推 Releases（含預發布、純 tag 不推），可切類型：/訂閱 類型 <備註名> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）。群友只能開關已批准源。"),
+               tail="【加源】\n管理員/銳喵：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。\n\n【改名】\nGitHub 簡寫 /訂閱 <owner/repo或連結> 先加源，備註名和倉庫顯示名按需用改名/顯示名命令分別設，同一人多個倉庫各加各的。\n/訂閱 改名 <舊名> <新名>：舊名寫用戶名/現備註名改備註、寫倉庫原名/現顯示名改倉庫顯示名（撞名攔截，同名多倉列候選）；也可 /訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名 · 倉庫原名）」。\n\n【開關】\n用戶名/備註名/倉庫名/倉庫顯示名任一都行；用戶名或備註名命中同人多個倉庫時一起開關。\n\n【類型】\nGitHub 預設只推 Releases（含預發布、純 tag 不推）；可切 /訂閱 類型 <備註名> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）。\n\n群友只能開關已批准源。"),
 }
 
 def addable_types(ctx, st, lang):
@@ -1182,10 +1182,10 @@ ADDABLE_HEAD = {
     "zh": "可加", "ja": "追加可", "en": "Addable", "zh-tw": "可加",
 }
 ADDABLE_DETAIL = {
-    "zh": "/订阅 可加 看目标格式详情",
-    "ja": "/購読 追加可能 で対象形式の詳細",
-    "en": "/subscribe addable for target formats",
-    "zh-tw": "/訂閱 可加 看目標格式詳情",
+    "zh": "/订阅 可加 查看目标格式类型",
+    "ja": "/購読 追加可能 で対象形式タイプを確認",
+    "en": "/subscribe addable for target format types",
+    "zh-tw": "/訂閱 可加 查看目標格式類型",
 }
 
 
@@ -1213,17 +1213,15 @@ def addable_group_lines(ctx, st, lang):
             (ADDABLE_SHORT.get(t) or {}).get(lang, t) for t in sorted(rest)))
     head = ADDABLE_HEAD.get(lang, ADDABLE_HEAD["zh"])
     detail = ADDABLE_DETAIL.get(lang, ADDABLE_DETAIL["zh"])
-    # 两段一行，末尾带详情提示，总行数2-3行
-    # GitHub 单独一行(说明长, 不和别组挤); 其余两段一行
+    # 【可加】自己一行带详情指令, 类型简写在下面(有可加子菜单,
+    # 这里不堆详情); GitHub 单独一行保留改名说明, 不塞详情提示
+    # (2026-12-24 锐锐截图)。
     gh = [x for x in segs if x.startswith("GitHub：")]
     rest_segs = [x for x in segs if not x.startswith("GitHub：")]
-    lines = []
+    lines = [f"【{head}】{detail}"]
     for i in range(0, len(rest_segs), 2):
-        chunk = "｜".join(rest_segs[i:i + 2])
-        lines.append(f"【{head}】{chunk}" if i == 0 else chunk)
-    if gh:
-        lines.append(f"【{head}】{gh[0]}" if not lines else gh[0])
-    lines[-1] = lines[-1] + "；" + detail
+        lines.append("｜".join(rest_segs[i:i + 2]))
+    lines.extend(gh)
     return lines
 
 
