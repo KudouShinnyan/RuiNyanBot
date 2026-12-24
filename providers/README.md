@@ -96,8 +96,10 @@ key / cookie 只存本地私有配置，不进仓（见
    completion 请求，右键「复制为 cURL」整串贴进 `paste` 字段，
    cookie 和签名参数（豆包 `msToken`/`a_bogus`/`device_id`/
    `web_id`，各站签名头、`Authorization`）自动拆好，不用逐个抄。
-   只贴 Cookie 头、只贴 completion URL、或整串直接贴进旧
-   `cookie` 字段也认。怕 JSON 转义麻烦：整串原样存成
+   只贴 Cookie 头、只贴 completion URL、PowerShell
+   `Invoke-WebRequest`、fetch 整串、或整串直接贴进旧
+   `cookie` 字段也认；键名大小写（`Cookie`/`Paste`）也认。
+   `paste` 只贴 URL 时保留单独填的 `cookie` 字段，不会覆盖。怕 JSON 转义麻烦：整串原样存成
    `providers/paste.txt`（`paste` 留空会自动读，已在 .gitignore
    里挡住不进仓），或跑 probe 时加 `--paste-file 路径`。
    旧字段 `cookie`/`extra_query`/`extra_headers`/`auth_token`
@@ -113,7 +115,11 @@ key / cookie 只存本地私有配置，不进仓（见
    # 配置不在默认位置时：--config 路径
    ```
 
-   回复打出来就是这站当前能通；报错会写停在哪一步（没配置 /
+   启动先打认到哪几项（site/enabled/cookie/签名参数，只报认到
+   没认到、不回显值）；填了却报没认到 cookie 时，报错会说清
+   是 paste 没拆出 cookie、还是填错段（要填 `capabilities.chat`，
+   不是 image 段）、还是改错文件（改 `config.json` 不是
+   `config.example.json`）。回复打出来就是这站当前能通；报错会写停在哪一步（没配置 /
    默认关 / 风控 / 过期 / 抽不到回复），遇风控或过期停下人工确认，
    不要连发重试。测完把 `enabled` 改回 `false` 并删掉 `paste.txt`，真要用再开，
    建议可牺牲小号、低频。
