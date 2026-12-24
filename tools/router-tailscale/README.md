@@ -12,8 +12,10 @@
 ## 适用情况
 
 - 小米 AX3000T（RD03）等原厂固件路由器，保留米家，不刷 OpenWrt。
-- `/data` 可用空间只有约 20MB，两个二进制（UPX 压缩后约 15+20MB）
-  塞不下，所以有三种存放模式（见下），登录状态存 `/data`。
+- `/data` 可用空间只有约 20MB。脚本优先拉精简二合一单文件
+  `tailscale-small`（约 4.3MB，直接放 `/data` 就够）；拉不到才
+  回退旧版两个二进制（UPX 压缩后约 15+20MB，塞不下，所以有
+  三种存放模式，见下）。登录状态存 `/data`。
   注意 `/tmp` 是 RAM：文件放 `/tmp` 等于占内存，放 `/data`（闪存）
   不占内存。
 - AX3000T 内存只有 256MB：实测默认 TUN 模式 tailscaled 一启动
@@ -44,18 +46,36 @@
 
 ## 二进制从哪来
 
-UPX 压缩的 arm64 版 `tailscale` / `tailscaled` 放在本仓库 Release：
-tag `router-tailscale-v1.106.6`。不进仓库本体，免得克隆变重；
+arm64 二进制放在本仓库 Release：tag `router-tailscale-v1.106.6`，
+不进仓库本体，免得克隆变重。里面有三份：
+
+- `tailscale-small`（优先，约 4.3MB）：精简二合一。官方源码
+  v1.106.6 用 `ts_include_cli` 合并命令与守护进程，再用
+  `ts_omit_*` 裁掉用不上的功能（只保留出口节点、用户态网络、
+  NAT 穿透、DNS 等必需项），`-trimpath -ldflags="-s -w"` 后
+  UPX `--best --lzma` 压缩。同一文件按文件名切换：软链接叫
+  `tailscale` 时是命令、其他名字是守护进程。sha256：
+  `47b719b099fd0f4b3167755eadd9bbf0500f4d0633e8c7ede10aa660f4f0efd4`
+  （脚本默认就校验它，换版本改 `SMALL_SHA256`）。
+  注意裁剪版只做出口节点这一件事：SSH、Serve/Funnel、Taildrop、
+  TUN/OS 路由等功能都没有，内存大的机器想用全功能走旧版双文件。
+- `tailscale` / `tailscaled`（回退，UPX 后约 15+20MB）：官方
+  静态版原样压缩，精简版拉不到时脚本自动回退用这套。
+
 脚本默认从该 Release 下载：先直连 GitHub，不通逐个换镜像源
 （mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
-哪个能用用哪个；下载后校验体积和可执行性，不过就换下一个源。
-镜像列表可用环境变量 `MIRRORS` 覆盖（空格分隔的前缀，`DIRECT`
-表示直连），版本用 `RELEASE_TAG` 覆盖。想校验完整性，把两个文件的 sha256 填进脚本的
+哪个能用用哪个；下载后校验体积、sha256 和可执行性，不过就换
+下一个源。镜像列表可用环境变量 `MIRRORS` 覆盖（空格分隔的
+前缀，`DIRECT` 表示直连），版本用 `RELEASE_TAG` 覆盖。
+回退双文件想校验完整性，把 sha256 填进脚本的
 `TAILSCALE_SHA256` / `TAILSCALED_SHA256`（或同名环境变量）。
 
-## 三种存放模式
+## 三种存放模式（回退双文件时）
 
-脚本第一个参数或 `MODE` 环境变量选，默认 `split`：
+精简版单文件约 4.3MB，默认直接放 `/data/tailscale-bin/`，
+不用选模式（`both-tmp` 时放 `/tmp`）。下面三种模式只在回退
+旧版双文件时生效，脚本第一个参数或 `MODE` 环境变量选，
+默认 `split`：
 
 | 模式 | tailscaled | tailscale | 取舍 |
 |---|---|---|---|

@@ -13,6 +13,10 @@ MODE="${1:-${MODE:-split}}"
 # 所以固定用户态网络（--tun=userspace-networking，不建 TUN、不改
 # 防火墙），并用 GOMEMLIMIT 压住 Go 堆内存。用户态出口节点只
 # 转发 TCP/UDP（和 ping），微信长连是 TCP，够用。
+# 优先拉精简二合一单文件 tailscale-small（裁剪功能+UPX，约4.3MB，
+# 同一文件按文件名切换：叫 tailscale 是命令、其他名字是守护进程），
+# 直接放 /data 就够；拉不到才回退旧版 tailscale+tailscaled 双文件
+# （三种存放模式只对回退双文件生效）。
 
 RELEASE_TAG="${RELEASE_TAG:-router-tailscale-v1.106.6}"
 # 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个。
@@ -33,12 +37,18 @@ LOG="/tmp/tailscale-start.log"
 # 可选校验：填上 Release 里两个文件的 sha256 后自动校验，留空只做体积检查
 TAILSCALE_SHA256="${TAILSCALE_SHA256:-}"
 TAILSCALED_SHA256="${TAILSCALED_SHA256:-}"
+# 精简二合一单文件的 sha256（v1.106.6 精简版，换版本时同步改）
+SMALL_SHA256="${SMALL_SHA256:-47b719b099fd0f4b3167755eadd9bbf0500f4d0633e8c7ede10aa660f4f0efd4}"
 
 log() { echo "[tailscale-start] $*" >> "$LOG"; echo "[tailscale-start] $*"; }
 
 mkdir -p "$TAILSCALED_DIR" "$TAILSCALE_DIR" "$STATE_DIR"
 
 # 已在运行就不重复启动
+if [ -x /data/tailscale-bin/tailscale ] && /data/tailscale-bin/tailscale --socket="$SOCKET" status >/dev/null 2>&1; then
+    log "already running, skip"
+    exit 0
+fi
 if [ -x "$TAILSCALE_DIR/tailscale" ] && "$TAILSCALE_DIR/tailscale" --socket="$SOCKET" status >/dev/null 2>&1; then
     log "already running, skip"
     exit 0
@@ -62,7 +72,9 @@ download() {
     # 逐个源尝试（直连+镜像），整轮失败再重试一轮；
     # 校验：体积>1MB、sha256(填了才查)、能执行 --version，任一不过换下一个源
     name="$1"; want="$2"; round=1
-    if [ "$name" = "tailscaled" ]; then dest="$TAILSCALED_DIR/$name"; else dest="$TAILSCALE_DIR/$name"; fi
+    if [ -n "$3" ]; then dest="$3"
+    elif [ "$name" = "tailscaled" ]; then dest="$TAILSCALED_DIR/$name"; else dest="$TAILSCALE_DIR/$name"; fi
+    mkdir -p "$(dirname "$dest")"
     # /data 里的文件重启还在，已有且能执行就跳过下载
     case "$dest" in /data/*)
         if [ -x "$dest" ] && "$dest" --version >/dev/null 2>&1; then log "$name exists in /data, skip download"; return 0; fi ;;
@@ -105,8 +117,21 @@ while [ "$i" -lt 30 ]; do
     i=$((i+1)); sleep 2
 done
 
-download tailscaled "$TAILSCALED_SHA256" || exit 1
-download tailscale "$TAILSCALE_SHA256" || exit 1
+# 优先精简二合一单文件（约4.3MB，放 /data 不占 RAM；both-tmp 模式放 /tmp）
+if [ "$MODE" = "both-tmp" ]; then SMALL_DIR="/tmp/tailscale-bin"; else SMALL_DIR="/data/tailscale-bin"; fi
+USE_SMALL=0
+if download tailscale-small "$SMALL_SHA256" "$SMALL_DIR/tailscale-small"; then
+    USE_SMALL=1
+    # 同一文件按文件名切换：软链接叫 tailscale 当命令用
+    ln -sf "$SMALL_DIR/tailscale-small" "$SMALL_DIR/tailscale"
+    DAEMON="$SMALL_DIR/tailscale-small"; CLI="$SMALL_DIR/tailscale"
+    log "using small combined binary"
+else
+    log "small binary unavailable, fallback to tailscale+tailscaled"
+    download tailscaled "$TAILSCALED_SHA256" || exit 1
+    download tailscale "$TAILSCALE_SHA256" || exit 1
+    DAEMON="$TAILSCALED_DIR/tailscaled"; CLI="$TAILSCALE_DIR/tailscale"
+fi
 
 # 可选 swap
 if [ "$SWAP_MB" -gt 0 ] 2>/dev/null && ! grep -q tailscale-swapfile /proc/swaps 2>/dev/null; then
@@ -119,7 +144,7 @@ fi
 
 log "starting tailscaled (mode=$MODE, userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-32MiB})"
 GOMEMLIMIT="${GOMEMLIMIT:-32MiB}" GOGC="${GOGC:-50}" \
-    "$TAILSCALED_DIR/tailscaled" --tun=userspace-networking \
+    "$DAEMON" --tun=userspace-networking \
     --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
 
 # 等 socket 起来
@@ -132,7 +157,7 @@ done
 
 # 首次运行会打印登录链接到日志，打开授权后在 Tailscale 后台批准出口节点
 log "tailscale up --advertise-exit-node"
-"$TAILSCALE_DIR/tailscale" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1
-# split 模式：tailscale 命令用完删掉，释放 /tmp(RAM)
-if [ "$MODE" = "split" ]; then rm -f "$TAILSCALE_DIR/tailscale"; fi
+"$CLI" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1
+# split 模式回退双文件时：tailscale 命令用完删掉，释放 /tmp(RAM)；精简版是软链接不用删
+if [ "$USE_SMALL" = "0" ] && [ "$MODE" = "split" ]; then rm -f "$TAILSCALE_DIR/tailscale"; fi
 log "done"
