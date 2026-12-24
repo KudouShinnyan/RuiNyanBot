@@ -203,11 +203,12 @@ def poll(args):
                 kinds_on = gsub.get("kinds") or {}
                 seen = by_group.setdefault(gk, {})
                 first_run = not seen and not args.push_first
-                # ID 方案变化/基线对不上: 已有 seen 但本批条目全没见过且数量多,
+                # 基线对不上: 已有 seen 但本批未见条目>=5 (含部分重叠: 上次抓取
+                # 只拿到1条建了残缺基线, 下次抓全10条时9条未见1条重叠),
                 # 当基线重建不推历史, 防历史刷屏 (真一次出5+新条目极罕见)
                 real = [it for it in items if it.get("title") and not it.get("empty")]
-                if seen and len(real) >= 5 and not any(it["id"] in seen for it in real) \
-                        and not args.push_first:
+                unseen = [it for it in real if it["id"] not in seen]
+                if seen and len(unseen) >= 5 and not args.push_first:
                     first_run = True
                     log.append(f"{sid}->{gk}: 基线对不上, 重建基线不推历史")
                 today = datetime.now(ZoneInfo(g.get("tz") or "Asia/Shanghai")
