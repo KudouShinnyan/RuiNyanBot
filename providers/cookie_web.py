@@ -120,10 +120,15 @@ def _paste_from_header(line, out):
     if ":" not in line:
         return
     raw_name, value = line.split(":", 1)
-    name = raw_name.strip().lower()
+    # cmd/shlex 拆坏时头名可能带残留引号/脱字符（"x-uskey），先剥干净
+    name = raw_name.strip().strip("'\"^\\").strip().lower()
     value = value.strip().strip("'\"^").strip()
-    if not value or len(value) > 4096 or name in _PASTE_HEADER_DROP \
-            and name not in ("cookie", "authorization"):
+    # cmd 的 ^\^" / ^" 与 bash 的 \" 是引号转义，还原成普通引号
+    value = value.replace('^\\^"', '"').replace('^"', '"') \
+        .replace('\\"', '"').rstrip("^").strip().strip("'\"").strip()
+    if not value or len(value) > 4096 or (
+            name in _PASTE_HEADER_DROP
+            and name not in ("cookie", "authorization")):
         if name == "cookie" and _looks_like_cookie(value):
             out["cookie"] = _clean_cookie(value)
         elif name == "authorization" and value:
@@ -222,6 +227,35 @@ def _paste_scan_kv_headers(text, out):
         _paste_from_header(f"{m.group(1)}: {m.group(2)}", out)
 
 
+_PASTE_KNOWN_SIG_HEADERS = (
+    "x-uskey", "x-bus-params-md5", "x-timestamp", "x-hy92", "x-hy93",
+    "x-device-id", "x-agentid", "x-agent-id", "x-webversion",
+    "x-commit-tag", "x-traceparent", "bx-ua", "bx-umidtoken",
+    "x-ds-pow-response")
+
+
+def _paste_scan_curl_headers(text, out):
+    """不依赖 shlex 分词、直接正则扫整串里的 -H/--header 头。
+
+    cmd cURL 里 sec-ch-ua 的 ^\\^" 转义、请求体里的单引号都会把
+    shlex 拆错位：前面几个头认到了、后面的 QIMEI 签名头整串丢，
+    probe 就报「签名参数=无」。所以每次都全量扫一遍合并，
+    不能只在 extra_headers 全空时才兜底。大小写、-H 后无空格、
+    --header=、cmd ^" 包裹都认；最后再按已知签名头名裸扫一遍，
+    任何形状里只要出现 x-uskey: 值 就能捞到。只报名不回显。"""
+    t = text or ""
+    for pat in (r'(?i)(?:-H|--header)\s*=?\s*"([A-Za-z][\w-]*\s*:[^"]*)"',
+                r"(?i)(?:-H|--header)\s*=?\s*'([A-Za-z][\w-]*\s*:[^']*)'",
+                r'(?i)(?:-H|--header)\s*=?\s*\^"([A-Za-z][\w-]*\s*:[^^]*)',
+                r'(?i)(?:-H|--header)([A-Za-z][\w-]*:[^\s"\']+)'):
+        for m in re.finditer(pat, t):
+            _paste_from_header(m.group(1), out)
+    for m in re.finditer(
+            r"(?i)\b(" + "|".join(_PASTE_KNOWN_SIG_HEADERS) +
+            r")\s*[:=]\s*\\?\^?[\"']?([A-Za-z0-9%._\-+/=]{2,})", t):
+        _paste_from_header(f"{m.group(1)}: {m.group(2)}", out)
+
+
 def parse_paste(text):
     """把一整串粘贴拆成配置片段 dict（cookie/extra_query/
     extra_headers/auth_token/site，缺的就不给）。认形状：
@@ -242,6 +276,7 @@ def parse_paste(text):
         if u:
             _paste_from_url(u.group(0), out)
         _paste_scan_kv_headers(text, out)
+        _paste_scan_curl_headers(text, out)
         _paste_bot_id(text, out)
         _paste_agent_id(text, out)
         return out
@@ -273,12 +308,10 @@ def parse_paste(text):
             m = re.search(r"https?://[^\s'\"]+", flat)
             if m:
                 _paste_from_url(m.group(0), out)
-        if not out["extra_headers"]:
-            # shlex 拆坏（cmd 转义等）时正则兜底捞 -H 头，别把
-            # QIMEI 签名头整串丢掉只剩 cookie
-            for m in re.finditer(
-                    r"""(?i)-H\s+["']([^"']+:[^"']*)["']""", flat):
-                _paste_from_header(m.group(1), out)
+        # 不管 shlex 认到几个头都再全量正则扫一遍：cmd 转义拆错位
+        # 时常常是前面认到、后面 QIMEI 全丢，只在全空时兜底不够
+        _paste_scan_curl_headers(text, out)
+        _paste_scan_kv_headers(text, out)
         _paste_bot_id(flat, out)
         _paste_agent_id(flat, out)
         return out
@@ -293,6 +326,7 @@ def parse_paste(text):
     if header_lines:
         for ln in header_lines:
             _paste_from_header(ln, out)
+        _paste_scan_curl_headers(text, out)
         for ln in lines:
             if ln.startswith(("http://", "https://")):
                 _paste_from_url(ln.strip("'\""), out)
@@ -364,6 +398,15 @@ def normalize_chat_config(cfg):
         if not cfg["cookie"]:
             diag.append("cookie 字段填了但不像 cookie 串"
                         "（应是 name=value; name=value 形状）或还是占位符")
+    paste_txt = str(cfg.pop("_paste_txt", "") or "")
+    if paste_txt.strip() and not _is_placeholder(paste_txt):
+        # paste.txt 是最新复制的整串，放最后合并、覆盖 config 里
+        # 旧 paste 的 cookie/签名头（旧 paste 没留空时 paste.txt
+        # 以前会被整串忽略，换了新 cURL 也还是旧签名/没签名）
+        if sources:
+            diag.append("config 里 paste 和 paste.txt 都有，"
+                        "以 paste.txt 最新整串为准")
+        sources.append(paste_txt)
     paste_cookie = False
     for src in sources:
         got = parse_paste(src)
@@ -1773,10 +1816,21 @@ def load_chat_config(path):
         if not os.path.isabs(paste_path):
             paste_path = os.path.join(
                 os.path.dirname(os.path.abspath(path)), paste_path)
-        if not cfg.get("paste") and os.path.exists(paste_path):
+        if os.path.exists(paste_path):
+            # paste.txt 只要存在就读（config 里旧 paste 没留空也不能
+            # 把新复制的整串挡掉）；记事本可能存 UTF-16/ANSI，逐个试
             try:
-                with open(paste_path, encoding="utf-8") as f:
-                    cfg = dict(cfg, paste=f.read())
+                with open(paste_path, "rb") as f:
+                    raw_paste = f.read()
+                encs = ("utf-16",) if raw_paste[:2] in (
+                    b"\xff\xfe", b"\xfe\xff") else (
+                    "utf-8-sig", "gb18030")
+                for enc in encs:
+                    try:
+                        cfg = dict(cfg, _paste_txt=raw_paste.decode(enc))
+                        break
+                    except (UnicodeDecodeError, LookupError):
+                        continue
             except OSError:
                 pass
         if cfg.get("site"):
@@ -2076,6 +2130,47 @@ def _selftest():
     _yfgot = parse_paste(_yfetch)
     assert _yfgot["extra_headers"].get("X-Uskey") == "USKTEST"
     assert _yfgot["extra_headers"].get("X-HY92") == "HY92TEST"
+    # api/chat 的 cmd cURL：sec-ch-ua 的 ^\^" 转义 + 请求体单引号
+    # 把 shlex 拆错位时，QIMEI 头仍须全认到（真机报过签名参数=无）；
+    # 头名大小写、-H 后无空格也认
+    _ycmd2 = (
+        'curl "https://yuanbao.tencent.com/api/chat/conv-9" ^\n'
+        '  -H "cookie: ' + _yck + '" ^\n'
+        '  -H "referer: https://yuanbao.tencent.com/chat/'
+        'agentABC123/conv-9" ^\n'
+        '  -H "sec-ch-ua: ^\\^"Chromium^\\^";v=^\\^"130^\\^"" ^\n'
+        "  --data-raw \"{^\"prompt^\":^\"it's me^\"}\" ^\n"
+        '  -H "X-USKEY: USKUPPER" ^\n'
+        '  -H"x-hy92: HY92NOSPACE" ^\n'
+        '  --header "x-hy93: HY93HDR" ^\n'
+        '  -H "x-device-id: DEV2" -H "x-bus-params-md5: MD52" '
+        '-H "x-timestamp: ' + _yts + '"')
+    _ygot2 = parse_paste(_ycmd2)
+    assert _ygot2["extra_headers"].get("X-Uskey") == "USKUPPER", _ygot2
+    assert _ygot2["extra_headers"].get("X-HY92") == "HY92NOSPACE"
+    assert _ygot2["extra_headers"].get("X-HY93") == "HY93HDR"
+    assert _ygot2["extra_headers"].get("X-device-id") == "DEV2"
+    _ycfg3 = normalize_chat_config(
+        {"provider": "cookie_web", "site": "yuanbao", "enabled": True,
+         "paste": _ycmd2})
+    assert not any("QIMEI" in d for d in _ycfg3["_diag"]), _ycfg3["_diag"]
+    assert "X-Uskey" in signature_param_names(_ycfg3)
+    # config 里旧 paste 没留空 + paste.txt 新整串：以 paste.txt 为准
+    # （旧 paste 只有 cookie 时以前 paste.txt 被忽略、签名恒为无）；
+    # paste.txt 记事本 UTF-16 保存也认
+    import os as _os2, tempfile as _tf2
+    with _tf2.TemporaryDirectory() as _td:
+        _cfgp = _os2.path.join(_td, "config.json")
+        with open(_cfgp, "w", encoding="utf-8") as _f:
+            json.dump({"capabilities": {"chat": {
+                "provider": "cookie_web", "site": "yuanbao",
+                "enabled": True, "paste": "cookie: " + _yck}}}, _f)
+        with open(_os2.path.join(_td, "paste.txt"), "wb") as _f:
+            _f.write(_ycmd2.encode("utf-16"))
+        _loaded = load_chat_config(_cfgp)
+    assert _loaded["extra_headers"].get("X-Uskey") == "USKUPPER", _loaded
+    assert any("paste.txt" in d for d in _loaded["_diag"])
+    assert not any("QIMEI" in d for d in _loaded["_diag"])
     # 只贴 cookie：诊断明说缺 QIMEI；服务繁忙报错带站点原话
     _ycfg2 = normalize_chat_config(
         {"provider": "cookie_web", "site": "yuanbao", "enabled": True,

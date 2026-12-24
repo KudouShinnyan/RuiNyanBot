@@ -93,8 +93,9 @@ key / cookie 只存本地私有配置，不进仓（见
    `"cookie_web"`，`site` 填 `doubao` / `yuanbao` / `kimi` /
    `deepseek` / `qwen` 之一，`enabled` 改 `true`，剩下整串粘贴：
    浏览器登录该站网页版随便发一句话，F12「网络」页找到发消息的
-   请求（豆包叫 `completion`；元宝没有 completion，找
-   `create`（建会话）或它后面名字是一串 id 的 chat 请求），
+   请求（豆包叫 `completion`；元宝没有 completion，过滤
+   `api/chat` 找名字是一串对话 id 的 chat 请求优先复制，
+   `create`（建会话）兜底），
    右键「复制为 cURL」整串贴进 `paste` 字段，
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
    `web_id`/`fp` 等）、请求体里的 `bot_id`/`agentId`、浏览器
@@ -111,8 +112,11 @@ key / cookie 只存本地私有配置，不进仓（见
    `Invoke-WebRequest`、fetch 整串、或整串直接贴进旧
    `cookie` 字段也认；键名大小写（`Cookie`/`Paste`）也认。
    `paste` 只贴 URL 时保留单独填的 `cookie` 字段，不会覆盖。怕 JSON 转义麻烦：整串原样存成
-   `providers/paste.txt`（`paste` 留空会自动读，已在 .gitignore
-   里挡住不进仓），或跑 probe 时加 `--paste-file 路径`。
+   `providers/paste.txt`（已在 .gitignore 里挡住不进仓；
+   config 里旧 `paste` 没留空也不怕，`paste.txt` 最新整串
+   优先覆盖，记事本 UTF-16 保存也认），或跑 probe 时加
+   `--paste-file 路径`。cmd cURL 的 `^\^"` 转义、头名大小写、
+   `-H` 后无空格都认，签名头不会因分词拆错位被丢。
    旧字段 `cookie`/`extra_query`/`extra_headers`/`auth_token`
    仍可单独填，粘贴解析出的值优先。签名参数会过期，过期重新
    复制一串覆盖即可，本仓不生成也不绕过。
