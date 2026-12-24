@@ -2626,6 +2626,9 @@ def main():
     if a.cmd.strip().lstrip("/") in ("群类型","群類型","グループ種別","grouptype","group-type"):
         import group_kind as _gk
         emit({"ok": True, "text": _gk.handle(ctx, a.arg)})
+    if a.cmd.strip().lstrip("/") in ("推码","推碼","コード配信","codepush","code-push"):
+        import codes_push as _cp
+        emit({"ok": True, "text": _cp.handle(ctx, a.arg)})
     if a.cmd.strip() == "__brick_step":
         emit(brick_step(ctx))
     cmd, lang = resolve(a.cmd.strip().lstrip("/"))

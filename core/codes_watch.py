@@ -733,8 +733,17 @@ def route_push(game, text, live, code=None, expiry=None, revive=False,
     """按路由把一条文案发到所有订阅该游戏的群。任一成功即 True。
     路由条目 lang=ja 且为寒霜时，单独生成日语文案。"""
     # no_push 群只配功能/菜单裁剪/默认查询，不主动推码（项目口径）
-    targets = [g for g in load_routing()
-               if game in g.get("games", []) and not g.get("no_push")]
+    import codes_push as _cp
+    targets = []
+    for g in load_routing():
+        ch, tid = g.get("channel"), g.get("group_openid") or g.get("channel_id") or g.get("name", "")
+        platform = {"qq": "qq", "discord": "dc"}.get(ch, ch)
+        gk = tid if ch != "discord" else f"dc:{tid}"
+        if _cp.effective(platform, gk, game, routed=(game in g.get("games", []) and not g.get("no_push"))):
+            targets.append(g)
+    routed_keys = {(g.get("channel"), g.get("group_openid") or g.get("channel_id"))
+                   for g in load_routing()}
+    targets += _cp.synth_targets(game, routed_keys)
     if not targets:
         print(f"[no route] {game}", file=sys.stderr)
         return False
