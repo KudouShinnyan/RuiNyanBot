@@ -180,6 +180,7 @@ def render_exclusive(owner=False):
     if owner:  # 夺舍只给主人本人, 鼻毛版不露 (2026-12-20)
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
     lines.append("/群迁移　私信选目标群迁移旧群设置（导出/导入兜底）")
+    lines.append("/更新　插件数据/图库/模板/Agent WeChat 更新（备份，失败自动回退）")
     lines.append("/生成设置　本地唱歌/Suno唱歌/生视频/生图的限制开关")
     try:
         sys.path.insert(0, BASE)

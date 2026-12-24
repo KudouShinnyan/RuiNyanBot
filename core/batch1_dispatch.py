@@ -2666,6 +2666,9 @@ def main():
     if a.cmd.strip().lstrip("/") in ("推码频道","推碼頻道","コード配信チャンネル","codechannel","code-channel"):
         import codes_channel as _cc
         emit({"ok": True, "text": _cc.handle(ctx, a.arg)})
+    if a.cmd.strip().lstrip("/") in ("更新","アップデート","update"):
+        import update_cmd as _upd
+        emit({"ok": True, "text": _upd.handle(ctx, a.arg)})
     if a.cmd.strip().lstrip("/") in ("群迁移","群遷移","グループ移行","groupmigrate","group-migrate"):
         import migration as _mig
         emit({"ok": True, "text": _mig.handle(ctx, a.arg)})

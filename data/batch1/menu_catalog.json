@@ -7553,5 +7553,34 @@
   "desc_tw": "換平台遷移群設定（限管理員）",
   "example": "/群迁移 列表",
   "example_ja": "/グループ移行 一覧"
+ },
+ {
+  "cmd": "更新",
+  "aliases": [
+   "微信更新"
+  ],
+  "ja": "アップデート",
+  "en": "update",
+  "tw": "更新",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "统一更新：插件数据/图库/模板/Agent WeChat（指定的人私聊，备份失败自动回退）",
+  "desc_ja": "データ/画像/テンプレート/Agent WeChat更新（指定の人のみ）",
+  "desc_en": "Update plugin data/gallery/templates/Agent WeChat (designated people, DM)",
+  "desc_tw": "統一更新：插件數據/圖庫/模板/Agent WeChat（指定的人私聊）",
+  "example": "/更新",
+  "example_ja": "/アップデート",
+  "example_en": "/update",
+  "example_tw": "/更新",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
  }
 ]
