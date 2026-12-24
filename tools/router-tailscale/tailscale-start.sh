@@ -3,6 +3,10 @@
 # /data 空间小：二进制每次开机从 GitHub Release 拉到 /tmp 执行，
 # 登录状态存 /data/tailscale/state，重启不用重新授权。
 # 幂等：已在运行直接退出；下载失败重试；可反复手动执行。
+# AX3000T 只有 256MB 内存，默认 TUN 模式一启动路由器就重启，
+# 所以固定用户态网络（--tun=userspace-networking，不建 TUN、不改
+# 防火墙），并用 GOMEMLIMIT 压住 Go 堆内存。用户态出口节点只
+# 转发 TCP/UDP（和 ping），微信长连是 TCP，够用。
 
 RELEASE_TAG="${RELEASE_TAG:-router-tailscale-v1.106.6}"
 # 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个。
@@ -86,8 +90,10 @@ done
 download tailscaled "$TAILSCALED_SHA256" || exit 1
 download tailscale "$TAILSCALE_SHA256" || exit 1
 
-log "starting tailscaled"
-"$BIN_DIR/tailscaled" --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
+log "starting tailscaled (userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-64MiB})"
+GOMEMLIMIT="${GOMEMLIMIT:-64MiB}" GOGC="${GOGC:-50}" \
+    "$BIN_DIR/tailscaled" --tun=userspace-networking \
+    --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
 
 # 等 socket 起来
 i=0

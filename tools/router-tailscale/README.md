@@ -14,6 +14,13 @@
 - 小米 AX3000T（RD03）等原厂固件路由器，保留米家，不刷 OpenWrt。
 - `/data` 可用空间只有约 20MB，塞不下两个二进制，所以开机时从
   GitHub Release 拉 UPX 压缩版到 `/tmp` 执行，登录状态存 `/data`。
+- AX3000T 内存只有 256MB：实测默认 TUN 模式 tailscaled 一启动
+  路由器就重启。脚本固定用用户态网络
+  （`--tun=userspace-networking`，不建 TUN、不改防火墙），并设
+  `GOMEMLIMIT=64MiB`（可用同名环境变量覆盖）压住内存。
+  用户态出口节点只转发 TCP/UDP（和 ping），其他 IP 协议不过；
+  微信长连是 TCP，够用。内存大的路由器想用 TUN 模式，
+  自己改脚本去掉这个参数。
 - 已刷 OpenWrt 的不用这套：直接 `opkg install tailscale` 或用
   LuCI 的 Tailscale 插件，状态和开机自启都由系统管。
 
