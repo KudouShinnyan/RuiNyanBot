@@ -107,13 +107,14 @@ key / cookie 只存本地私有配置，不进仓（见
    签名里的时间戳那组放久会过期，复制完整串覆盖 `paste.txt`
    后立刻跑 probe，别隔一阵再跑。复制的是 api/chat 请求时
    会复用整串里的 conversationId/chatModelId 只发一发（签名
-   不先拿去建会话用两次，否则站点回「无法回答」）；请求体按
-   真机形状发（`plugin:"Adaptive"`、
-   `chatModelId:"hunyuan_omnipotent"`、
-   `options.imageIntention.intentionStatus:"true"` 字符串、
-   `chatModelExtInfo` 内层 `modelId:"hunyuan_gpt_175B_0404"`
-   + `agentModeModelSetting`，整串里捞到什么用什么、没捞到
-   用这套默认）；cmd 整串
+   不先拿去建会话用两次，否则站点回「无法回答」）；请求体
+   直接用整串 `--data-raw` 的真机原样 JSON 当模板、只换
+   `prompt`/`displayPrompt`/`conversationId`，其余字段逐字
+   保留（解析不出模板才退回构造形状）；`Content-Type`/
+   `Accept`/`chat_version`/`X-Traceparent`/`X-Agentid` 也以
+   整串原值为准，不写死猜、不改格式重造（头名下划线不会被
+   清洗剥掉，`chat_version` 不会变成 `chatversion` 重复发）；
+   cmd 整串
    头名带的 `^` 残留会自动清洗去重，不会原样发出去。只贴
    Cookie/URL 拆不出 `bot_id` 时用豆包默认助手 `bot_id` 兜底
    （空值站点回 invalid param），整串 cURL 最稳；cmd 的 `^"`
