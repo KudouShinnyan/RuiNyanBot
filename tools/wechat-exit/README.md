@@ -12,10 +12,65 @@ QQ 等走官方接口的渠道一般不受影响，不必跟着绕。
 
 最稳的是把家里路由器变成 Tailscale 出口节点，微信流量经家里
 宽带出去，拿到国内宽带出口 IP，相对稳定、不用频繁重登。
-小米原厂固件（保米家不刷机）的完整做法见
+支持 SSH 的小空间路由器（实测小米 AX3000T 原厂固件、保米家
+不刷机）的完整做法见
 [`../router-tailscale/README.md`](../router-tailscale/README.md)；
 已刷 OpenWrt 的直接装 Tailscale 插件。
 没有公网 IP 也没关系，Tailscale 出口节点在 NAT 后面也能用。
+
+### 本地模式怎么连路由器 SOCKS（实测拉码已通）
+
+路由器脚本启动时带 `--socks5-server=0.0.0.0:1055`，即路由器在
+tailnet 里开了一个 SOCKS5。跑微信的那台机器（本地模式/纯本地
+都一样，不依赖智能体）这样连：
+
+1. 这台机器装 Tailscale、加入和路由器同一个 tailnet
+   （第一次加入要主人批准，见 router-tailscale 说明第 3 节）。
+   在 Tailscale 后台或 `tailscale status` 看路由器的
+   tailnet IP（`100.x.x.x`）。
+2. 先验 SOCKS 通不通、出口是不是家里宽带：
+
+   ```sh
+   curl --socks5-hostname <路由器tailnet IP>:1055 https://ifconfig.me
+   ```
+
+   返回家里宽带的公网 IP 就对了。`--socks5-hostname` 是远程
+   解析域名，别用本地解析（本地 DNS 可能给假地址）。
+3. 微信协议端直连 TCP、**不认** `ALL_PROXY`/`HTTPS_PROXY`
+   之类代理环境变量，只设代理没用，要把它的流量硬塞进 SOCKS，
+   两条路选一：
+   - **全机走出口节点**（最简单）：`tailscale up
+     --exit-node=<路由器设备名>`，整台机器流量都经家里宽带。
+     代价是其他流量也绕一圈。
+   - **只让微信走**：用本目录的
+     [`wx_chain_preload.c`](wx_chain_preload.c)，`LD_PRELOAD`
+     钩住协议端的 `connect()`/`getaddrinfo()`，微信域名先记成
+     假 IP、连接时按域名经路由器 SOCKS5 远程解析拨出；
+     回环/本地连接不钩，连不上 SOCKS 时直接失败、不回落到
+     被拒的直连出口。编译和启动：
+
+     ```sh
+     gcc -shared -fPIC -O2 -o wx_chain_preload.so wx_chain_preload.c -ldl -pthread
+     WX_CHAIN_ROUTER=<路由器tailnet IP>:1055 \
+     LD_PRELOAD=$PWD/wx_chain_preload.so ./wx daemon start
+     ```
+
+     daemon 必须带 preload 启动；已经在跑的没带 preload 的
+     daemon 先停掉重起。之后照常扫码登录（`/微信登录` 或
+     `wx auth login --strategy qr`），登录 CLI 和 daemon 之间
+     是本地回环、不受影响。
+   - 本机不能直达 tailnet、只能经一个 HTTP 代理 CONNECT
+     过去的环境（比如某些智能体沙箱）：preload 再加
+     `WX_CHAIN_TUNNEL=<代理host:port>`，链路变成
+     wx → HTTP 代理 CONNECT 路由器:1055 → SOCKS5 → 微信服务器。
+     本地模式能直达 tailnet 的不用填这个。
+4. 实测状态：这条链路已能拉出扫码登录二维码（说明微信服务器
+   接受了家里宽带出口）；完整扫码登录等账号安全保护限制解除
+   后验证，别把「能拉码」说成「已登录跑通」。
+
+SOCKS5 无认证，只应让 tailnet 内的设备连到；不要把 1055
+映射到公网，tailnet 里有不信任的设备时用 ACL 限制谁能连
+路由器这个端口。
 
 ## 备选：免费隧道（实测记录，不保证可行）
 
@@ -62,9 +117,9 @@ Route64 给 IPv6 隧道出口，微信长连走不走 IPv6 不确定，
 
 ## 真试登录要注意
 
-- 协议端长连大概率直连 TCP、不认代理设置。真试时要用 TUN
-  把微信域名/IP 的路由塞进隧道（如 usque 的 nativetun，
-  或 sing-box tun 转 SOCKS），只开 SOCKS 代理没用。
+- 协议端长连直连 TCP、不认代理设置。只设代理环境变量没用，
+  要用 exit node、TUN，或上面的 `LD_PRELOAD` preload 把流量
+  硬塞进隧道/SOCKS；SOCKS 本身能用，前提是流量真进了 SOCKS。
 - 出口 IP 老变微信容易踢、甚至触发风控；固定节点、别频繁换。
 - 非官方协议本身有封号风险，换出口不证明风险更低；
   真试优先用可牺牲小号、低频，不要拿主力号探路。
