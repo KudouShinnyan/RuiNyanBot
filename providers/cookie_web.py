@@ -28,6 +28,7 @@ messages 进、回复出。没有 function calling，靠 prompts/ 的催眠词
 离线自测（假 transport，不联网、不登录）：
   python3 providers/cookie_web.py --selftest
 """
+import base64
 import json
 import os
 import re
@@ -741,7 +742,8 @@ def signature_param_names(cfg):
     seen = {str(n).lower() for n in names}
     for k in (cfg.get("extra_headers") or {}):
         clean = _clean_header_name(k)
-        if clean.lower() not in ("user-agent", "referer", "origin",
+        if clean.lower() != "x-ds-pow-response" and \
+                clean.lower() not in ("user-agent", "referer", "origin",
                                  "accept-language", "sec-ch-ua",
                                  "sec-ch-ua-mobile",
                                  "sec-ch-ua-platform") \
@@ -2086,6 +2088,140 @@ def make_kimi_adapter(cfg):
         extra_headers=cfg.get("extra_headers") or {})
 
 
+
+# ---- DeepSeekHashV1 PoW 本地求解（纯标准库）----
+# 算法：Keccak-f[1600] 只跑第 1..23 轮（跳过第 0 轮）、rate=136、
+# SHA-3 填充 0x06..0x80、取前 32 字节；输入
+# f"{salt}_{expire_at}_{nonce}"，nonce 在 [0, difficulty) 里找
+# 摘要等于 challenge 的那个。difficulty 常见 144000，纯 Python
+# 单核平均约十几秒（最坏约半分钟），挑战有效期几分钟够用。
+_DS_KECCAK_RC = (
+    0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
+    0x000000000000808B, 0x0000000080000001, 0x8000000080008081,
+    0x8000000000008009, 0x000000000000008A, 0x0000000000000088,
+    0x0000000080008009, 0x000000008000000A, 0x000000008000808B,
+    0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
+    0x8000000000008002, 0x8000000000000080, 0x000000000000800A,
+    0x800000008000000A, 0x8000000080008081, 0x8000000000008080,
+    0x0000000080000001, 0x8000000080008008)
+_DS_KECCAK_RHO_PI = tuple(zip(
+    (0, 10, 20, 5, 15, 16, 1, 11, 21, 6, 7, 17, 2, 12, 22,
+     23, 8, 18, 3, 13, 14, 24, 9, 19, 4),
+    (0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39,
+     41, 45, 15, 21, 8, 18, 2, 61, 56, 14)))
+
+
+def deepseek_hash_v1(data):
+    """DeepSeekHashV1 摘要（bytes -> 32 bytes）。"""
+    rate = 136
+    a = [0] * 25
+    padded = bytearray(data)
+    if len(padded) % rate == rate - 1:
+        padded.append(0x86)
+    else:
+        padded.append(0x06)
+        while len(padded) % rate != rate - 1:
+            padded.append(0)
+        padded.append(0x80)
+    for off in range(0, len(padded), rate):
+        blk = padded[off:off + rate]
+        for i in range(rate // 8):
+            a[i] ^= int.from_bytes(blk[i * 8:i * 8 + 8], "little")
+        _ds_keccak_f23(a)
+    return b"".join(a[i].to_bytes(8, "little") for i in range(4))
+
+
+def _ds_keccak_f23(a):
+    mask = (1 << 64) - 1
+    for rc in _DS_KECCAK_RC:
+        c0 = a[0] ^ a[5] ^ a[10] ^ a[15] ^ a[20]
+        c1 = a[1] ^ a[6] ^ a[11] ^ a[16] ^ a[21]
+        c2 = a[2] ^ a[7] ^ a[12] ^ a[17] ^ a[22]
+        c3 = a[3] ^ a[8] ^ a[13] ^ a[18] ^ a[23]
+        c4 = a[4] ^ a[9] ^ a[14] ^ a[19] ^ a[24]
+        d0 = c4 ^ (((c1 << 1) | (c1 >> 63)) & mask)
+        d1 = c0 ^ (((c2 << 1) | (c2 >> 63)) & mask)
+        d2 = c1 ^ (((c3 << 1) | (c3 >> 63)) & mask)
+        d3 = c2 ^ (((c4 << 1) | (c4 >> 63)) & mask)
+        d4 = c3 ^ (((c0 << 1) | (c0 >> 63)) & mask)
+        a[0] ^= d0; a[5] ^= d0; a[10] ^= d0; a[15] ^= d0; a[20] ^= d0
+        a[1] ^= d1; a[6] ^= d1; a[11] ^= d1; a[16] ^= d1; a[21] ^= d1
+        a[2] ^= d2; a[7] ^= d2; a[12] ^= d2; a[17] ^= d2; a[22] ^= d2
+        a[3] ^= d3; a[8] ^= d3; a[13] ^= d3; a[18] ^= d3; a[23] ^= d3
+        a[4] ^= d4; a[9] ^= d4; a[14] ^= d4; a[19] ^= d4; a[24] ^= d4
+        b = [0] * 25
+        for src, (dst, r) in enumerate(_DS_KECCAK_RHO_PI):
+            x = a[src]
+            b[dst] = (((x << r) | (x >> (64 - r))) & mask) if r else x
+        for y in range(0, 25, 5):
+            r0, r1, r2, r3, r4 = b[y], b[y + 1], b[y + 2], b[y + 3], b[y + 4]
+            a[y] = r0 ^ ((~r1) & r2)
+            a[y + 1] = r1 ^ ((~r2) & r3)
+            a[y + 2] = r2 ^ ((~r3) & r4)
+            a[y + 3] = r3 ^ ((~r4) & r0)
+            a[y + 4] = r4 ^ ((~r0) & r1)
+        a[0] ^= rc
+    return a
+
+
+def solve_deepseek_pow(challenge):
+    """解一条 PoW 挑战，返回 answer（int）；解不出返回 None。
+
+    challenge 须含 challenge(hex)/salt/expire_at/difficulty。
+    输入恒在一个 rate 块内时走预填状态快路，否则退回通用摘要。
+    """
+    try:
+        target = bytes.fromhex(str(challenge["challenge"]))
+        salt = str(challenge["salt"])
+        expire_at = int(challenge["expire_at"])
+        difficulty = int(challenge["difficulty"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if len(target) != 32 or difficulty <= 0:
+        return None
+    prefix = f"{salt}_{expire_at}_".encode("utf-8")
+    if len(prefix) + len(str(difficulty)) >= 135:
+        for nonce in range(difficulty):
+            if deepseek_hash_v1(prefix + str(nonce).encode()) == target:
+                return nonce
+        return None
+    lanes = [int.from_bytes(target[i * 8:i * 8 + 8], "little")
+             for i in range(4)]
+    states = {}
+    for nonce in range(difficulty):
+        digits = str(nonce).encode()
+        st = states.get(len(digits))
+        if st is None:
+            blk = bytearray(136)
+            blk[:len(prefix)] = prefix
+            blk[len(prefix) + len(digits)] = 0x06
+            blk[135] = 0x80
+            st = [int.from_bytes(blk[i * 8:i * 8 + 8], "little")
+                  for i in range(17)] + [0] * 8
+            states[len(digits)] = st
+        a = st[:]
+        for j, ch in enumerate(digits):
+            pos = len(prefix) + j
+            a[pos // 8] ^= ch << ((pos % 8) * 8)
+        _ds_keccak_f23(a)
+        if a[0] == lanes[0] and a[1] == lanes[1] and \
+                a[2] == lanes[2] and a[3] == lanes[3]:
+            return nonce
+    return None
+
+
+def build_deepseek_pow_header(challenge, answer,
+                              target_path="/api/v0/chat/completion"):
+    payload = {"algorithm": challenge.get("algorithm")
+               or "DeepSeekHashV1",
+               "challenge": challenge["challenge"],
+               "salt": challenge["salt"], "answer": int(answer),
+               "signature": challenge["signature"],
+               "target_path": target_path}
+    return base64.b64encode(json.dumps(
+        payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
+
+
 class DeepSeekAdapter(CookieSiteAdapter):
     """DeepSeek 网页版适配器（实验，默认关，未真 cookie 验证）。
 
@@ -2098,16 +2234,21 @@ class DeepSeekAdapter(CookieSiteAdapter):
     鉴权不是纯 cookie：网页 userToken 作 Authorization Bearer，
     cookie（ds_session_id 等）一并带上；两者都由使用者填本地
     私有配置（auth_token + cookie），不提取不回显不落日志。
-    每条 completion 还要 PoW：先 create_pow_challenge 再解
-    DeepSeekHashV1，纯本地无可靠求解器——本类不实现求解、
-    不绕过，只能私有配置 extra_headers 临时填当前
-    X-Ds-Pow-Response；缺 PoW 被拒如实停下。临时测试后关
+    每条 completion 还要 PoW：先 POST
+    /api/v0/chat/create_pow_challenge {target_path} 拿挑战，
+    本地纯 Python 解 DeepSeekHashV1（见 solve_deepseek_pow），
+    组 base64 JSON 作 X-Ds-Pow-Response 头；每发新挑战新解，
+    整串里复制来的旧 X-Ds-Pow-Response 一律丢弃不用。
+    解不出/挑战接口变了如实停下不重试。临时测试后关
     enabled 删配置。
     """
     site = "deepseek"
     endpoint = "https://chat.deepseek.com/api/v0/chat/completion"
     create_endpoint = ("https://chat.deepseek.com"
                        "/api/v0/chat_session/create")
+    pow_endpoint = ("https://chat.deepseek.com"
+                    "/api/v0/chat/create_pow_challenge")
+    pow_target_path = "/api/v0/chat/completion"
 
     def __init__(self, *a, auth_token="", model_type="default",
                  thinking=False, search=False, extra_headers=None, **kw):
@@ -2116,11 +2257,15 @@ class DeepSeekAdapter(CookieSiteAdapter):
         self.model_type = model_type or "default"
         self.thinking = bool(thinking)
         self.search = bool(search)
+        # 整串复制来的 X-Ds-Pow-Response 是上一发的旧答案，
+        # 每发必须新解，旧值丢弃（其余签名/版本头保留）。
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
-                              if v not in (None, "")}
+                              if v not in (None, "")
+                              and str(k).lower() != "x-ds-pow-response"}
+        self._pow_header = ""
 
-    def _headers(self):
+    def _headers(self, pow_header=None):
         h = {"Content-Type": "application/json",
              "Accept": "text/event-stream",
              "Origin": "https://chat.deepseek.com",
@@ -2132,6 +2277,9 @@ class DeepSeekAdapter(CookieSiteAdapter):
         if self.auth_token:
             h["Authorization"] = f"Bearer {self.auth_token}"
         h.update(self.extra_headers)
+        ph = self._pow_header if pow_header is None else pow_header
+        if ph:
+            h["X-Ds-Pow-Response"] = ph
         return h
 
     def build_create_request(self):
@@ -2208,12 +2356,66 @@ class DeepSeekAdapter(CookieSiteAdapter):
         reply = "".join(parts).strip()
         if not reply:
             raise ProviderError(
-                "DeepSeek 响应抽不到回复：可能缺 PoW/userToken 过期/"
+                "DeepSeek 响应抽不到回复：可能 PoW 被拒（INVALID_POW_RESPONSE）/userToken 过期/"
                 "接口已变，已停下不重试；人工打开网页确认后再决定。",
                 kind="bad_response")
         if msg_id:
             session_id = f"{session_id or ''}:{msg_id}"
         return reply, session_id
+
+    @staticmethod
+    def _find_pow_challenge(obj):
+        if isinstance(obj, dict):
+            if obj.get("challenge") and obj.get("salt") and \
+                    obj.get("signature"):
+                return obj
+            for v in obj.values():
+                r = DeepSeekAdapter._find_pow_challenge(v)
+                if r:
+                    return r
+        elif isinstance(obj, list):
+            for v in obj:
+                r = DeepSeekAdapter._find_pow_challenge(v)
+                if r:
+                    return r
+        return None
+
+    def _fetch_pow_header(self):
+        """拿一条新挑战本地解，返回 X-Ds-Pow-Response 头值。"""
+        headers = self._headers(pow_header="")
+        headers.setdefault("Cookie", self.cookie)
+        body = json.dumps({"target_path": self.pow_target_path}).encode()
+        status, text = self.transport("POST", self.pow_endpoint,
+                                      headers, body)
+        self._record_response(status, text)
+        check_response_text(text)
+        if status >= 400:
+            kind = "rate_limited" if status == 429 else \
+                "expired" if status in (401, 403) else "upstream"
+            raise ProviderError(
+                f"DeepSeek PoW 挑战接口返回 HTTP {status}，已停下不重试。",
+                kind=kind)
+        try:
+            challenge = self._find_pow_challenge(json.loads(text))
+        except ValueError:
+            challenge = None
+        if not challenge:
+            raise ProviderError(
+                "DeepSeek PoW 挑战抽不到（challenge/salt/signature "
+                "缺失）：接口可能已变，已停下不重试。",
+                kind="bad_response")
+        algo = str(challenge.get("algorithm") or "DeepSeekHashV1")
+        if algo != "DeepSeekHashV1":
+            raise ProviderError(
+                f"DeepSeek PoW 算法变成 {algo}，本地求解器不认识，"
+                "已停下不重试。", kind="bad_response")
+        answer = solve_deepseek_pow(challenge)
+        if answer is None:
+            raise ProviderError(
+                "DeepSeek PoW 本地没解出（difficulty 内无匹配或"
+                "挑战字段不全），已停下不重试。", kind="bad_response")
+        return build_deepseek_pow_header(challenge, answer,
+                                         self.pow_target_path)
 
     def chat_text(self, prompt_text, group_key="default"):
         if not self.enabled or not self.cookie or \
@@ -2243,7 +2445,11 @@ class DeepSeekAdapter(CookieSiteAdapter):
                     kind="bad_response")
             self.sessions.get(group_key)["session_id"] = sid
         before = self.sessions.get(group_key)["session_id"]
-        reply = super().chat_text(prompt_text, group_key=group_key)
+        self._pow_header = self._fetch_pow_header()
+        try:
+            reply = super().chat_text(prompt_text, group_key=group_key)
+        finally:
+            self._pow_header = ""
         cur = self.sessions.get(group_key)["session_id"] or ""
         if cur.startswith(":") and before:
             self.sessions.get(group_key)["session_id"] = \
@@ -3200,12 +3406,34 @@ def _selftest():
         ds.chat_text("hi"); raise AssertionError("DeepSeek 默认关应报错")
     except ProviderError as e:
         assert e.kind == "not_configured"
+    # PoW 求解器：自造挑战（answer 已知）能解回，摘要形状对
+    _pow_ch = {"algorithm": "DeepSeekHashV1", "salt": "salttest",
+               "expire_at": 1893456000000, "difficulty": 5000,
+               "signature": "sigtest"}
+    _pow_ch["challenge"] = deepseek_hash_v1(
+        b"salttest_1893456000000_1234").hex()
+    assert solve_deepseek_pow(_pow_ch) == 1234
+    assert solve_deepseek_pow({**_pow_ch, "difficulty": 100}) is None
+    _pow_hdr = json.loads(base64.b64decode(
+        build_deepseek_pow_header(_pow_ch, 1234)))
+    assert _pow_hdr["answer"] == 1234
+    assert _pow_hdr["target_path"] == "/api/v0/chat/completion"
     seen5 = []
     def fake5(m, u, h, b):
-        seen5.append((m, u, h.get("Authorization"), json.loads(b.decode())))
+        seen5.append((m, u, h.get("Authorization"),
+                      json.loads(b.decode()),
+                      h.get("X-Ds-Pow-Response")))
         if u.endswith("/chat_session/create"):
             return 200, json.dumps({"data": {"biz_data": {
                 "chat_session": {"id": "sess-ds"}}}})
+        if u.endswith("/chat/create_pow_challenge"):
+            assert json.loads(b.decode()) == {
+                "target_path": "/api/v0/chat/completion"}
+            return 200, json.dumps({"data": {"biz_data": {
+                "challenge": _pow_ch}}})
+        # completion 必须带新解的 PoW 头，不是整串里的旧值
+        _sent = json.loads(base64.b64decode(seen5[-1][4]))
+        assert _sent["answer"] == 1234 and _sent["salt"] == "salttest"
         return 200, ('data: {"response":{"message_id":7,"fragments":'
                      '[{"type":"THINK","content":"想"},'
                      '{"type":"RESPONSE","content":"好"}]}}\n'
@@ -3213,13 +3441,15 @@ def _selftest():
                      '"v":"呀～"}\n')
     ds = DeepSeekAdapter(cookie=test_ck, auth_token="tok-"+"test",
                          enabled=True, min_interval_seconds=0,
-                         transport=fake5)
+                         transport=fake5,
+                         extra_headers={"X-Ds-Pow-Response": "OLDSTALE"})
     assert ds.chat_text("唱一句") == "好呀～"
-    assert seen5[1][3]["chat_session_id"] == "sess-ds"
-    assert seen5[1][3]["prompt"] == "唱一句"
-    assert seen5[1][2] == "Bearer tok-"+"test"
+    assert seen5[2][3]["chat_session_id"] == "sess-ds"
+    assert seen5[2][3]["prompt"] == "唱一句"
+    assert seen5[2][2] == "Bearer tok-"+"test"
     ds.chat_text("然后呢")
-    assert len(seen5) == 3 and seen5[2][3]["parent_message_id"] == 7
+    # 每发 completion 前都新拿挑战：create+pow+completion+pow+completion
+    assert len(seen5) == 5 and seen5[4][3]["parent_message_id"] == 7
 
     # 千问：默认关 + 建会话→SSE（phase=think 不进正文、parent 链）
     q = QwenAdapter()
@@ -3548,6 +3778,10 @@ if __name__ == "__main__":
                 f"conversation={'复用整串会话' if _cfg.get('conversation_id') else '新建'}，"
                 f"model={_cfg.get('model') or '默认'}"
                 if _cfg.get("site") == "yuanbao" else
+                "auth=" + ("认到了" if _cfg.get("auth_token")
+                           else "没认到（会 401，重新复制 completion 整串）")
+                + "，pow=本地求解（约十几秒）"
+                if _cfg.get("site") == "deepseek" else
                 "bot_id=" + ("用默认" if _cfg.get("_bot_id_default")
                              else "认到了" if _cfg.get("bot_id")
                              else "没认到"))

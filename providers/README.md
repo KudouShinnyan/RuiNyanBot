@@ -44,7 +44,7 @@ key / cookie 只存本地私有配置，不进仓（见
 |---|---|
 | `base.py` | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
 | `openai_compat.py` | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
-| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/Kimi/DeepSeek/千问适配器（实验、默认关，cookie 本地私有填，临时测试后关；DeepSeek PoW、千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填），DeepSeek 另填 auth_token=userToken）+ 元宝适配器（**实验不可用，代码保留**，原因见下「元宝：实验不可用」） |
+| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/Kimi/DeepSeek/千问适配器（实验、默认关，cookie 本地私有填，临时测试后关；千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填）；DeepSeek 每发先 create_pow_challenge 拿挑战、本地纯 Python 解 DeepSeekHashV1 PoW（约十几秒），鉴权靠整串拆出的 Authorization userToken）+ 元宝适配器（**实验不可用，代码保留**，原因见下「元宝：实验不可用」） |
 | `media.py` | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
 | `action_parse.py` | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天）；判断类专用解析：怼人 `parse_diss_reply`（名单/冷却校验）、无 @ `parse_ambient_judge`（更严阈值拍板）、推送文案 `validate_push_copy`（码逐字校验）/ `polish_push_copy_or_fallback`（不过回退本地模板） |
 | `ambient.py` | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
@@ -159,6 +159,16 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    refresh_token，约 15 分钟过期就得重新复制，所以全新弄
    优先上面的控制台 token 对。也可以在 `capabilities.chat`
    里单独填 `"refresh_token"`。
+
+   DeepSeek 走「网络」页：过滤 `completion` 复制发消息的
+   请求整串贴 `paste.txt`（`site` 填 `deepseek`），
+   `Authorization` userToken 和 cookie 自动拆，启动行
+   `auth=认到了，pow=本地求解` 就是对的；整串里的旧
+   `X-Ds-Pow-Response` 不用管、会被丢弃，每发 completion
+   前自动新拿 PoW 挑战本地解（纯 Python 约十几秒，probe
+   会慢一会儿不是卡死），不用自己填 PoW。回
+   `INVALID_POW_RESPONSE` 多半是旧版没本地求解，拉最新再跑；
+   还回就把启动行+响应摘要发回来（不含 cookie/token）。
 
    其他站：浏览器登录该站网页版随便发一句话，F12「网络」页
    找到发消息的请求（豆包过滤 `completion`；下面元宝的
