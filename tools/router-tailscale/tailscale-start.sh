@@ -142,10 +142,20 @@ if [ "$SWAP_MB" -gt 0 ] 2>/dev/null && ! grep -q tailscale-swapfile /proc/swaps 
     swapon /data/tailscale-swapfile 2>>"$LOG" && log "swap on" || log "swap failed, continue"
 fi
 
+# 可选 SOCKS5：SOCKS5_ADDR=0.0.0.0:1055 时用户态网络额外开 SOCKS5 代理，
+# 对端连不上出口节点模式时可经 tailnet IP:1055 走路由器出口（无认证，
+# 只在 tailnet/局域网内用，不要映射到公网）。
+SOCKS5_ADDR="${SOCKS5_ADDR:-}"
 log "starting tailscaled (mode=$MODE, userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-32MiB})"
-GOMEMLIMIT="${GOMEMLIMIT:-32MiB}" GOGC="${GOGC:-50}" \
-    "$DAEMON" --tun=userspace-networking \
-    --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
+if [ -n "$SOCKS5_ADDR" ]; then
+    GOMEMLIMIT="${GOMEMLIMIT:-32MiB}" GOGC="${GOGC:-50}" \
+        "$DAEMON" --tun=userspace-networking --socks5-server="$SOCKS5_ADDR" \
+        --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
+else
+    GOMEMLIMIT="${GOMEMLIMIT:-32MiB}" GOGC="${GOGC:-50}" \
+        "$DAEMON" --tun=userspace-networking \
+        --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
+fi
 
 # 等 socket 起来
 i=0
@@ -155,9 +165,31 @@ while [ "$i" -lt 30 ]; do
 done
 [ -S "$SOCKET" ] || { log "socket not ready"; exit 1; }
 
-# 首次运行会打印登录链接到日志，打开授权后在 Tailscale 后台批准出口节点
-log "tailscale up --advertise-exit-node"
-"$CLI" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1
+# 登录：默认连官方控制面，首次运行打印登录链接到日志，打开授权后
+# 在 Tailscale 后台批准出口节点。
+# 官方控制面连不上（国内直连常被挡、up 一直卡）时改用自建 Headscale：
+#   LOGIN_SERVER=https://<你的headscale地址> AUTH_KEY=hskey-auth-... \
+#     /data/tailscale-start.sh
+# AUTH_KEY 是 Headscale 的 preauth key，凭证，不要写进仓库/群聊；
+# 也可以把这两个值写进 /data/tailscale/login.env（chmod 600）开机自启时读。
+[ -f "$STATE_DIR/login.env" ] && . "$STATE_DIR/login.env"
+LOGIN_SERVER="${LOGIN_SERVER:-}"
+AUTH_KEY="${AUTH_KEY:-}"
+HOSTNAME_OPT="${HOSTNAME_OPT:-router}"
+if [ -n "$LOGIN_SERVER" ]; then
+    log "tailscale up --login-server $LOGIN_SERVER --advertise-exit-node"
+    if [ -n "$AUTH_KEY" ]; then
+        "$CLI" --socket="$SOCKET" up --login-server "$LOGIN_SERVER" \
+            --authkey "$AUTH_KEY" --hostname "$HOSTNAME_OPT" \
+            --advertise-exit-node >>"$LOG" 2>&1
+    else
+        "$CLI" --socket="$SOCKET" up --login-server "$LOGIN_SERVER" \
+            --hostname "$HOSTNAME_OPT" --advertise-exit-node >>"$LOG" 2>&1
+    fi
+else
+    log "tailscale up --advertise-exit-node"
+    "$CLI" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1
+fi
 # split 模式回退双文件时：tailscale 命令用完删掉，释放 /tmp(RAM)；精简版是软链接不用删
 if [ "$USE_SMALL" = "0" ] && [ "$MODE" = "split" ]; then rm -f "$TAILSCALE_DIR/tailscale"; fi
 log "done"
