@@ -739,11 +739,27 @@ def route_push(game, text, live, code=None, expiry=None, revive=False,
         ch, tid = g.get("channel"), g.get("group_openid") or g.get("channel_id") or g.get("name", "")
         platform = {"qq": "qq", "discord": "dc"}.get(ch, ch)
         gk = tid if ch != "discord" else f"dc:{tid}"
+        # 群开关关了不推码也不攒码(2026-12-24)
+        try:
+            import group_switch as _gs
+            if not _gs.is_enabled(platform, gk):
+                continue
+        except Exception:
+            pass
         if _cp.effective(platform, gk, game, routed=(game in g.get("games", []) and not g.get("no_push"))):
             targets.append(g)
     routed_keys = {(g.get("channel"), g.get("group_openid") or g.get("channel_id"))
                    for g in load_routing()}
-    targets += _cp.synth_targets(game, routed_keys)
+    for _t in _cp.synth_targets(game, routed_keys):
+        _ch = _t.get("channel"); _tid = _t.get("group_openid") or _t.get("channel_id")
+        try:
+            import group_switch as _gs
+            if not _gs.is_enabled("qq" if _ch == "qq" else "dc",
+                                  _tid if _ch == "qq" else f"dc:{_tid}"):
+                continue
+        except Exception:
+            pass
+        targets.append(_t)
     if not targets:
         print(f"[no route] {game}", file=sys.stderr)
         return False

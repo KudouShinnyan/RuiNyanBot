@@ -2623,6 +2623,17 @@ def main():
     except Exception:
         emit({"ok": False, "error": "ctx 不是合法 JSON"})
     CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
+    if a.cmd.strip().lstrip("/") in ("群开关","群開關","グループスイッチ","groupswitch","group-switch"):
+        import group_switch as _gs
+        emit({"ok": True, "text": _gs.handle(ctx, a.arg)})
+    # 群开关关了: 除开关命令外一律安静(不回复), 三桥同口径(2026-12-24)
+    if ctx.get("group_kind") != "c2c" and ctx.get("group_key"):
+        try:
+            import group_switch as _gs2
+            if not _gs2.is_enabled(ctx.get("platform"), ctx.get("group_key")):
+                emit({"ok": True, "text": ""})
+        except Exception:
+            pass
     if a.cmd.strip().lstrip("/") in ("群类型","群類型","グループ種別","grouptype","group-type"):
         import group_kind as _gk
         emit({"ok": True, "text": _gk.handle(ctx, a.arg)})

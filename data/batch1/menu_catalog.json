@@ -6548,6 +6548,30 @@
   "example_ja": "/コード配信 原神 オン"
  },
  {
+  "category": "群管",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "perm": "admin",
+  "cmd": "群开关",
+  "aliases": [],
+  "ja": "グループスイッチ",
+  "en": "groupswitch",
+  "tw": "群開關",
+  "desc": "本群锐喵总开关：开/关（关了不回复不推码，限管理员）",
+  "desc_ja": "このグループのオン/オフ（オフで返信・コード配信停止、管理者のみ）",
+  "desc_en": "Group on/off switch: off = no replies, no code push (admins only)",
+  "desc_tw": "本群銳喵總開關：開/關（關了不回覆不推碼，限管理員）",
+  "example": "/群开关 关",
+  "example_ja": "/グループスイッチ オフ"
+ },
+ {
   "cmd": "计数接龙",
   "aliases": [
    "数数接龙"
