@@ -108,6 +108,8 @@ key / cookie 只存本地私有配置，不进仓（见
 
    ```bash
    python3 providers/cookie_web.py --probe "你好，请只回一句：收到"
+
+> Windows 上 `python3` 没输出就换 `python providers/cookie_web.py --probe "你好"`（Store 别名可能静默退出）。正常会先打 `probe：读配置 …`，没这行就是 Python 本身没跑起来。
    # 配置不在默认位置时：--config 路径
    ```
 

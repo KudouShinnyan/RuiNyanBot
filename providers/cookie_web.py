@@ -1590,17 +1590,33 @@ if __name__ == "__main__":
             else:
                 prompt_parts.append(args[i])
                 i += 1
+        for _stream in (sys.stdout, sys.stderr):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+        print(f"probe：读配置 {cfg_path} …", file=sys.stderr, flush=True)
         try:
             _cfg = load_chat_config(cfg_path)
             if paste_file:
                 with open(paste_file, encoding="utf-8") as _f:
                     _cfg = normalize_chat_config(
                         dict(_cfg, paste=_f.read()))
-            reply = probe_once(_cfg,
-                               " ".join(prompt_parts).strip())
+            _prompt = " ".join(prompt_parts).strip() or "你好"
+            print(f"probe：site={_cfg.get('site') or '（按粘贴识别）'}，"
+                  f"发一条「{_prompt}」…", file=sys.stderr, flush=True)
+            reply = probe_once(_cfg, _prompt)
         except ProviderError as e:
-            print(f"没测成（{e.kind}）：{e}", file=sys.stderr)
+            print(f"没测成（{e.kind}）：{e}", file=sys.stderr, flush=True)
             sys.exit(1)
-        print(reply)
+        except Exception as e:  # 不许静默退出，什么错都打出来
+            print(f"没测成（{type(e).__name__}）：{e}",
+                  file=sys.stderr, flush=True)
+            sys.exit(1)
+        if reply and reply.strip():
+            print(reply, flush=True)
+        else:
+            print("测通了但回复是空的（接口返回了空内容，"
+                  "多半签名参数过期，重新复制一整串再试）", flush=True)
         sys.exit(0)
     print(__doc__)
