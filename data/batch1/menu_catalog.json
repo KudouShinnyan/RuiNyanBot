@@ -6500,6 +6500,54 @@
   "example_ja": "/キック オン"
  },
  {
+  "category": "群管",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "perm": "admin",
+  "cmd": "群类型",
+  "aliases": [],
+  "ja": "グループ種別",
+  "en": "grouptype",
+  "tw": "群類型",
+  "desc": "设本群游戏类型：米哈游/寒霜/兼顾/未定（菜单显隐与推码默认，限管理员）",
+  "desc_ja": "グループ種別設定：miHoYo/ホワサバ/両方/未定（管理者のみ）",
+  "desc_en": "Set group game type: miHoYo/Whiteout/both/unset (admins only)",
+  "desc_tw": "設本群遊戲類型：米哈遊/寒霜/兼顧/未定（限管理員）",
+  "example": "/群类型 米哈游",
+  "example_ja": "/グループ種別 miHoYo"
+ },
+ {
+  "category": "群管",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "perm": "admin",
+  "cmd": "推码",
+  "aliases": [],
+  "ja": "コード配信",
+  "en": "codepush",
+  "tw": "推碼",
+  "desc": "兑换码按游戏推码开关：六款分别开/关/默认（限管理员）",
+  "desc_ja": "ギフトコード配信のゲーム別オン/オフ（管理者のみ）",
+  "desc_en": "Per-game redeem-code push switches (admins only)",
+  "desc_tw": "兌換碼按遊戲推碼開關：六款分別開/關/預設（限管理員）",
+  "example": "/推码 原神 开",
+  "example_ja": "/コード配信 原神 オン"
+ },
+ {
   "cmd": "计数接龙",
   "aliases": [
    "数数接龙"

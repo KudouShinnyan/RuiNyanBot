@@ -371,6 +371,9 @@ def _entry_visible(entry, ctx):
         return False
     if entry.get("perm") == "owner_or_trusted" and not is_designated(ctx):
         return False
+    if entry.get("perm") == "admin" and not (
+            ctx.get("is_owner") or ctx.get("is_admin") or ctx.get("rule_break")):
+        return False
     if entry.get("perm") == "owner_private" and not (
             (ctx.get("group_kind") or "") == "c2c" and is_designated(ctx)):
         return False

@@ -399,6 +399,10 @@ def entry_visible(entry, ctx, include_reserved=False, explicit=False):
             ctx.get("is_owner") or ctx.get("rule_break")):
         return False
     # 巡检三项全专属: 只私聊+指定的人露, 群菜单/搜索不出现
+    # 群设置(群类型/推码): 管理员可见, 普通人不露(2026-12-24)
+    if entry.get("perm") == "admin" and not (
+            ctx.get("is_owner") or ctx.get("is_admin") or ctx.get("rule_break")):
+        return False
     if entry.get("perm") == "owner_private" and not (
             (ctx.get("group_kind") or "") == "c2c"
             and (ctx.get("is_owner") or ctx.get("rule_break"))):
