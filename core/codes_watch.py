@@ -68,6 +68,7 @@ UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
 ROUTING_F = os.path.join(DATA, "codes_routing.json")
 WECHAT_QUEUE_F = os.path.join(DATA, "wechat_push_queue.jsonl")
 PROACTIVE_F = os.path.join(DATA, "group_proactive.json")
+STASH_F = os.path.join(DATA, "codes_stash.json")
 # 主动发言被拒的错误码（群主未开「机器人主动在群聊内发言」等）
 PROACTIVE_REJECT_CODES = {40034105}
 
@@ -382,6 +383,24 @@ def _run_bridge(script, args, text, env_name):
 #   2) 其他形式 send-group* 成功、group_proactive 记 ok -> 自动清 paused，
 #      按路由原 games 恢复推送（games 本身从未改动）。
 # Discord/微信不受影响。
+
+def stash_for_group(gid, game, code, text, expiry=None, kind="code"):
+    """主动推送发不出去的码/结果按群攒存, 下次该群@回复时附带(只附一次,
+    过期/超24h/已有人发过在附带时丢弃)。"""
+    if not gid or not text: return False
+    try: data=json.load(open(STASH_F))
+    except Exception: data={}
+    lst=data.setdefault(gid,[])
+    key=(game,normalize_code(code or ""),kind)
+    if any((e.get("game"),normalize_code(e.get("code") or ""),e.get("kind"))==key and kind=="code" for e in lst):
+        return True
+    lst.append({"game":game,"code":code,"text":text,"expiry":expiry,
+                "kind":kind,"ts":time.time()})
+    data[gid]=[e for e in lst if time.time()-float(e.get("ts") or 0)<24*3600][-20:]
+    _atomic_write_json(STASH_F,data)
+    print(f"[codes-stash] 攒存 {game} {code or kind} -> 群{gid[-6:]}")
+    return True
+
 
 def proactive_status(gid):
     try:
@@ -721,11 +740,13 @@ def route_push(game, text, live, code=None, expiry=None, revive=False,
             # 主动推送失败自动暂停的群直接跳过，不试发（2026-12-22项目口径）；
             # dry-run 也跳过并明说，免得模拟结果误导。恢复见 qq_push_paused。
             if qq_push_paused(g):
-                print(f"[codes-pause] {g.get('name','')} 已暂停主动推送，跳过"
-                      "（主人说开或确认能主动发言后自动恢复）")
+                print(f"[codes-pause] {g.get('name','')} 已暂停主动推送，攒到下次@附带")
+                if live: stash_for_group(g.get("group_openid"),game,code,text,expiry,kind)
                 continue
-            ok = send_qq_group(text, live, g.get("group_openid"),
-                               g.get("name", "")) or ok
+            sent = send_qq_group(text, live, g.get("group_openid"), g.get("name", ""))
+            if not sent and live:
+                stash_for_group(g.get("group_openid"),game,code,text,expiry,kind)
+            ok = sent or ok
         elif g.get("channel") == "wechat":
             ok = queue_wechat(text, live, g.get("name", ""), game) or ok
         elif g.get("channel") == "discord":
@@ -1109,6 +1130,8 @@ def send_redeem_results_by_source(code, out, reg, live, game="hanshuang"):
             elif dest[0] == "qq":
                 ok = send_qq_group(text, live, dest[1],
                                    qq_names.get(dest[1], "qq群"))
+                if not ok and live:
+                    ok = stash_for_group(dest[1], game, code, text, kind="result")
             elif dest[0] == "wechat":
                 ok = queue_wechat(text, live, dest[1], game)
                 print(f"[auto-redeem] 微信群「{dest[1]}」结果进待发队列"
