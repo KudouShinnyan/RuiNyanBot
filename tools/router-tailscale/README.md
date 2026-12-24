@@ -1,0 +1,87 @@
+# 路由器 Tailscale 出口节点（小米原厂固件）
+
+把家里路由器变成 Tailscale 出口节点：外地/国外机器加入同一 tailnet 后，
+流量经家里宽带出去，拿到的是家里宽带的国内出口 IP。
+
+**什么时候需要**：机器人跑在国外机器上、出口 IP 被国内服务（如微信协议端）
+拒绝时才走这条路。机器本身在国内、能直连的，不用折腾这个。
+
+## 适用情况
+
+- 小米 AX3000T（RD03）等原厂固件路由器，保留米家，不刷 OpenWrt。
+- `/data` 可用空间只有约 20MB，塞不下两个二进制，所以开机时从
+  GitHub Release 拉 UPX 压缩版到 `/tmp` 执行，登录状态存 `/data`。
+- 已刷 OpenWrt 的不用这套：直接 `opkg install tailscale` 或用
+  LuCI 的 Tailscale 插件，状态和开机自启都由系统管。
+
+## 准备：原厂固件开 SSH 并固化
+
+1. 电脑连路由器 Wi-Fi/网线，下载 XMiR-Patcher
+   （GitHub 搜 `openwrt-xiaomi/xmir-patcher`），运行 `run.bat`。
+2. 选「连接设备」，输入路由器后台密码，工具会开启 SSH（22 端口）。
+3. 再选「固化 SSH / Permanent SSH patch」，重启后 SSH 还在。
+4. 验证：`ssh root@<路由器IP>`，密码默认 `root` 或后台改过的密码。
+   WinSCP 选 SCP 协议也能连。
+
+这一步不刷机、不影响米家；只是多了一个 root SSH，局域网内使用，
+不要把 22 端口映射到公网。
+
+## 二进制从哪来
+
+UPX 压缩的 arm64 版 `tailscale` / `tailscaled` 放在本仓库 Release：
+tag `router-tailscale-v1.106.6`。不进仓库本体，免得克隆变重；
+脚本默认从该 Release 下载，可用环境变量 `RELEASE_TAG` / `BASE_URL`
+换成自己的镜像。想校验完整性，把两个文件的 sha256 填进脚本的
+`TAILSCALE_SHA256` / `TAILSCALED_SHA256`（或同名环境变量）。
+
+## 安装开机脚本
+
+把 `tailscale-start.sh` 传到路由器 `/data/`，然后：
+
+```sh
+chmod +x /data/tailscale-start.sh
+/data/tailscale-start.sh   # 先手动跑一次验证
+```
+
+开机自启：XMiR-Patcher 固化后一般有 `/data/auto_ssh/auto_ssh.sh`
+钩子，把下面一行加进去（没有这个文件就新建并 `chmod +x`）：
+
+```sh
+/data/tailscale-start.sh &
+```
+
+脚本是幂等的：已在运行直接退出，下载失败自动重试 5 次，
+开机 WAN 没拨上会先等网络。日志在 `/tmp/tailscale-start.log`。
+
+## 首次登录授权
+
+第一次跑，`tailscale up` 会打印一个登录链接（在终端输出和
+`/tmp/tailscale-start.log` 里），浏览器打开用你的 Tailscale 账号授权。
+然后到 Tailscale 管理后台，找到这台路由器设备，
+在 Exit Node 处批准它当出口节点（Edit route settings →
+勾选 Use as exit node）。
+
+之后状态存在 `/data/tailscale/state`，重启自动拉二进制、自动上线，
+不用再授权。出口 IP 是家里宽带的、相对稳定，不用频繁重登；
+宽带 IP 老变才容易被踢。
+
+## 使用方（国外机器）
+
+同一 tailnet 的机器上：
+
+```sh
+tailscale up --exit-node=<路由器设备名>
+```
+
+或在后台/客户端里选这台路由器为出口节点。只让特定程序走出口的，
+按各自工具的代理/路由设置来，不必全机流量都绕。
+
+## 卸载
+
+```sh
+killall tailscaled
+rm -rf /data/tailscale /data/tailscale-start.sh
+# 再删掉 auto_ssh.sh 里那一行
+```
+
+`/tmp` 里的二进制和 socket 重启自动消失。
