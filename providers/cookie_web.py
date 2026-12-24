@@ -130,16 +130,24 @@ def _clean_cookie(value):
     return v if _looks_like_cookie(v) else ""
 
 
+DOUBAO_DEFAULT_BOT_ID = "7338286299411103781"
+
+
 def _paste_bot_id(text, out):
     """从整串请求体里捞 bot_id（豆包 client_meta.bot_id）。
 
     只贴 URL/Cookie 时没有；复制为 cURL 的整串带 --data-raw，
-    bot_id 为空时站点可能只回错误/空流，所以必须带上。兼容
-    JSON、cmd 的 ^" 转义和 PowerShell 形状。不回显值。"""
-    m = re.search(r'bot_id\\?"?\s*[:=]\s*\\?"?([0-9A-Za-z_\-]{6,})',
-                  text or "")
-    if m and not _is_placeholder(m.group(1)):
-        out["bot_id"] = m.group(1)
+    bot_id 为空时站点回 invalid param，所以必须带上。兼容
+    JSON、bash 的 \\" 转义、cmd 的 ^" 转义（Chrome Copy as
+    cURL (cmd) 就是这种，之前漏了 ^ 没认到）和 PowerShell
+    形状。字段名 bot_id/botId 都认，空值跳过。不回显值。"""
+    t = (text or "").replace('^"', '"').replace('\\"', '"')
+    for m in re.finditer(
+            r'(?:bot_id|botId|assistant_id)"?\s*[:=]\s*"?'
+            r'([0-9A-Za-z_\-]{6,})', t):
+        if not _is_placeholder(m.group(1)):
+            out["bot_id"] = m.group(1)
+            return
 
 
 def parse_paste(text):
@@ -290,6 +298,11 @@ def normalize_chat_config(cfg):
                 merged.update({k: v for k, v in got[key].items()
                                if v and not _is_placeholder(v)})
                 cfg[key] = merged
+    if (cfg.get("site") == "doubao" and not cfg.get("bot_id")):
+        # 整串里没 bot_id（只贴 URL/Cookie 或请求体没带）时用
+        # 豆包默认助手 bot_id 兜底，空 bot_id 站点回 invalid param
+        cfg["bot_id"] = DOUBAO_DEFAULT_BOT_ID
+        cfg["_bot_id_default"] = True
     if sources and not paste_cookie:
         diag.append("paste 填了但没拆出 cookie"
                     "（可能只贴了 URL，或整串里没有 cookie 头）")
@@ -520,7 +533,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                  extra_headers=None, **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
-        self.bot_id = bot_id or ""
+        self.bot_id = bot_id or DOUBAO_DEFAULT_BOT_ID
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
                               if v not in (None, "")}
@@ -1889,6 +1902,21 @@ def _selftest():
     assert _seen_ua == [("TestBrowser/1.0", "bot123456")]
     assert _diag["status"] == 200 and "HTTP 200" in _diag["summary"]
     assert test_ck not in _diag["summary"]
+    # Chrome Copy as cURL (cmd)：请求体是 ^" 转义，bot_id 要认到
+    _curl_cmd = ('curl "' + _url + '" ^\n'
+                 '  -H "cookie: ' + _ck + '" ^\n'
+                 '  --data-raw "^{^"client_meta^":{^"bot_id^":'
+                 '^"7330000000000000001^"^}}"')
+    assert parse_paste(_curl_cmd).get("bot_id") == \
+        "7330000000000000001", parse_paste(_curl_cmd)
+    # 整串没 bot_id 时默认助手 bot_id 兜底，不发空值
+    _cfg3 = normalize_chat_config(
+        {"provider": "cookie_web", "site": "doubao", "enabled": True,
+         "cookie": _ck})
+    assert _cfg3["bot_id"] == DOUBAO_DEFAULT_BOT_ID
+    assert _cfg3.get("_bot_id_default")
+    assert DoubaoAdapter(cookie=_ck, enabled=True).bot_id == \
+        DOUBAO_DEFAULT_BOT_ID
 
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
           "会话复用、风控/过期停下、本地摘要重置、一发测试入口校验、整串粘贴解析"
@@ -1941,7 +1969,7 @@ if __name__ == "__main__":
             print(f"probe：site={_cfg.get('site') or '（按粘贴识别）'}，"
                   f"enabled={'开' if _cfg.get('enabled') else '关'}，"
                   f"cookie={'认到了' if _cfg.get('cookie') else '没认到'}，"
-                  f"bot_id={'认到了' if _cfg.get('bot_id') else '没认到'}，"
+                  f"bot_id={'用默认' if _cfg.get('_bot_id_default') else '认到了' if _cfg.get('bot_id') else '没认到'}，"
                   f"签名参数={_eq or '无'}，发一条「{_prompt}」…",
                   file=sys.stderr, flush=True)
             for _d in _cfg.get("_diag") or []:

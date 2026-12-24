@@ -97,7 +97,9 @@ key / cookie 只存本地私有配置，不进仓（见
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
    `web_id`/`fp` 等）、请求体里的 `bot_id`、浏览器 `User-Agent`、
    各站签名头、`Authorization` 自动拆好，不用逐个抄。只贴
-   Cookie/URL 拆不出 `bot_id`，豆包可能只回错误，整串 cURL 最稳。
+   Cookie/URL 拆不出 `bot_id` 时用豆包默认助手 `bot_id` 兜底
+   （空值站点回 invalid param），整串 cURL 最稳；cmd 的 `^"`
+   转义也认。
    只贴 Cookie 头、只贴 completion URL、PowerShell
    `Invoke-WebRequest`、fetch 整串、或整串直接贴进旧
    `cookie` 字段也认；键名大小写（`Cookie`/`Paste`）也认。
