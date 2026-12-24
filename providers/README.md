@@ -44,7 +44,7 @@ key / cookie 只存本地私有配置，不进仓（见
 |---|---|
 | `base.py` | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
 | `openai_compat.py` | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
-| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/元宝/Kimi/DeepSeek/千问适配器（实验、默认关、未真 cookie 验证，cookie 本地私有填，临时测试后关；元宝 QIMEI、DeepSeek PoW、千问 WAF 签名头走私有配置 extra_headers，DeepSeek 另填 auth_token=userToken） |
+| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/元宝/Kimi/DeepSeek/千问适配器（实验、默认关、未真 cookie 验证，cookie 本地私有填，临时测试后关；元宝 QIMEI、DeepSeek PoW、千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填），DeepSeek 另填 auth_token=userToken） |
 | `media.py` | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
 | `action_parse.py` | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天）；判断类专用解析：怼人 `parse_diss_reply`（名单/冷却校验）、无 @ `parse_ambient_judge`（更严阈值拍板）、推送文案 `validate_push_copy`（码逐字校验）/ `polish_push_copy_or_fallback`（不过回退本地模板） |
 | `ambient.py` | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
@@ -92,11 +92,18 @@ key / cookie 只存本地私有配置，不进仓（见
 2. 改 `capabilities.chat` 段，只动四处：`provider` 是
    `"cookie_web"`，`site` 填 `doubao` / `yuanbao` / `kimi` /
    `deepseek` / `qwen` 之一，`enabled` 改 `true`，剩下整串粘贴：
-   浏览器登录该站网页版随便发一句话，F12「网络」页找到
-   completion 请求，右键「复制为 cURL」整串贴进 `paste` 字段，
+   浏览器登录该站网页版随便发一句话，F12「网络」页找到发消息的
+   请求（豆包叫 `completion`；元宝没有 completion，找
+   `create`（建会话）或它后面名字是一串 id 的 chat 请求），
+   右键「复制为 cURL」整串贴进 `paste` 字段，
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
-   `web_id`/`fp` 等）、请求体里的 `bot_id`、浏览器 `User-Agent`、
-   各站签名头、`Authorization` 自动拆好，不用逐个抄。只贴
+   `web_id`/`fp` 等）、请求体里的 `bot_id`/`agentId`、浏览器
+   `User-Agent`、各站签名头整串保留（元宝 QIMEI 全套
+   `X-Uskey`/`X-Bus-Params-Md5`/`X-Timestamp`/`X-HY92`/`X-HY93`/
+   `X-device-id` 缺一都可能回「服务繁忙，请稍后再试」；只贴
+   cookie 不够）、`Authorization` 自动拆好，不用逐个抄。元宝
+   签名里的时间戳那组放久会过期，复制完整串覆盖 `paste.txt`
+   后立刻跑 probe，别隔一阵再跑。只贴
    Cookie/URL 拆不出 `bot_id` 时用豆包默认助手 `bot_id` 兜底
    （空值站点回 invalid param），整串 cURL 最稳；cmd 的 `^"`
    转义也认。
@@ -128,8 +135,9 @@ key / cookie 只存本地私有配置，不进仓（见
 
    `providers/prompt.txt` 已在 .gitignore 里，不进仓；自己写多行 prompt 也是存这个文件（记事本存的 BOM 也认）。回复里标记前有一句话、末尾有完整的 `[[action:sing]]...[[/action]]`（含 title/tempo/style/chords/notes 逐字音符），就是催眠词动作标记验通；只有标记没前文、或 notes 格式乱，就是半通过。豆包回复是 SSE 增量下发（`STREAM_CHUNK` 补丁片段 + `CHUNK_DELTA` 裸片段），适配器按序拼接、完整消息快照只补尾不重复拼，长回复不会只剩一片。
 
-   启动先打认到哪几项（site/enabled/cookie/bot_id/签名参数，只报认到
-   没认到、不回显值）；填了却报没认到 cookie 时，报错会说清
+   启动先打认到哪几项（site/enabled/cookie/bot_id 或元宝
+   agent_id/签名参数——签名头也算、只报头名不回显值；元宝
+   QIMEI 头缺哪个、签名时间戳是不是太旧也会先提醒）；填了却报没认到 cookie 时，报错会说清
    是 paste 没拆出 cookie、还是填错段（要填 `capabilities.chat`，
    不是 image 段）、还是改错文件（改 `config.json` 不是
    `config.example.json`）。回复打出来就是这站当前能通；发完还会打响应状态和前 200 字脱敏摘要（`probe：HTTP 200，响应前200字（脱敏）：…`，不含 cookie），抽不到回复时靠它看站点到底回了什么。报错会写停在哪一步（没配置 /
