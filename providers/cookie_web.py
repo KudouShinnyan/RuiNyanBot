@@ -615,80 +615,190 @@ class DoubaoAdapter(CookieSiteAdapter):
                 json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
     def extract_reply(self, status, text):
-        """抽回复：兼容新旧形状。
+        """抽回复：增量拼接为主，快照只作覆盖/兜底。
 
-        新：SSE data: {"event_data": {...}|"JSON字符串",
-        "patch_op":[{"patch_value":{...content_block[]...}}]}，
-        content_block[].content.text_block.text 为累计快照，
-        content_v2 有时是 JSON 字符串要展开。
-        旧：event_data JSON 字符串 -> message.content（JSON 字符串
-        {"text": ...} 或 dict），content_type 2001/2008。
-        增量字段 delta/delta_content/text_delta 拼接优先，
-        没有增量用最长快照。错误 JSON（code/message）如实报。"""
-        deltas, snapshots, errors = [], [], []
+        真机形状（2026-12-24 probe 实测截断后确认）：命名 SSE
+        事件 SSE_ACK / STREAM_MSG_NOTIFY（完整消息）/
+        STREAM_CHUNK（对消息的增量补丁，patch_op[].patch_value.
+        content_block[].content.text_block.text 是增量片段，
+        不是累计快照）/ CHUNK_DELTA（裸 {"text": 片段}）/
+        SSE_REPLY_END。旧实现把 text_block 当快照取最长一片，
+        长回复只剩最长的一块（如 [[action:sing]]\\ntitle）。
+        现在：STREAM_CHUNK/CHUNK_DELTA/delta 字段按序拼接；
+        片段若以已拼全文为前缀且更长，判定累计快照只补后缀
+        （兼容快照式下发）；STREAM_MSG_NOTIFY 与旧 event_data
+        形状只作快照候选——增量为空时用它，或它以增量全文为
+        前缀时用它补全，绝不与增量重复拼接（notify 也可能
+        是用户消息回显，与增量不一致时信增量）。
+        content 与 content_v2 同块重复表示只取一份；思考块
+        block_type=10040 及其子块（parent_id 指向思考块）
+        不进正文。错误 JSON 如实报。"""
+        errors, snapshots = [], []
         session_id = None
+        acc = ""
+        thinking_ids = set()
 
-        def walk(o, depth=0):
+        def loads_maybe(v):
+            if isinstance(v, str) and v.strip()[:1] in ("{", "["):
+                try:
+                    return json.loads(v)
+                except ValueError:
+                    return None
+            return v if isinstance(v, (dict, list)) else None
+
+        def scan_meta(o, depth=0):
             nonlocal session_id
             if depth > 12:
                 return
-            if isinstance(o, str):
-                t = o.strip()
-                if t[:1] in ("{", "["):
-                    try:
-                        walk(json.loads(t), depth + 1)
-                    except ValueError:
-                        pass
-                return
+            o = loads_maybe(o) if isinstance(o, str) else o
             if isinstance(o, list):
                 for v in o:
-                    walk(v, depth + 1)
-                return
-            if not isinstance(o, dict):
-                return
-            for k in ("conversation_id", "thread_id"):
-                if o.get(k) and str(o[k]) not in ("0", ""):
-                    session_id = str(o[k])
-            code = o.get("code", o.get("status_code"))
-            msg = o.get("message") or o.get("msg") or o.get("error")
-            if code not in (None, 0, "0", "") and isinstance(msg, str):
-                errors.append(f"code={code} message={msg[:120]}")
+                    scan_meta(v, depth + 1)
+            elif isinstance(o, dict):
+                for k in ("conversation_id", "thread_id"):
+                    if o.get(k) and str(o[k]) not in ("0", ""):
+                        session_id = str(o[k])
+                code = o.get("error_code", o.get(
+                    "code", o.get("status_code")))
+                msg = (o.get("error_msg") or o.get("message")
+                       or o.get("msg") or o.get("error"))
+                if code not in (None, 0, "0", "") \
+                        and isinstance(msg, str) and msg:
+                    item = f"code={code} message={msg[:120]}"
+                    if item not in errors:
+                        errors.append(item)
+                for v in o.values():
+                    scan_meta(v, depth + 1)
+
+        def block_text(block):
+            """一个 content_block 的正文片段；思考/非文本块回 None。
+            content.text_block 与 content_v2 是同块两种表示，
+            只取一份防重复拼接。"""
+            if not isinstance(block, dict):
+                return None
+            bt = block.get("block_type")
+            bid = str(block.get("block_id") or block.get("id") or "")
+            if bt not in (None, 10000, "10000"):
+                if bid:
+                    thinking_ids.add(bid)
+                return None
+            if str(block.get("parent_id") or "") in thinking_ids:
+                return None
+            content = block.get("content")
+            if isinstance(content, dict):
+                tb = content.get("text_block")
+                if isinstance(tb, dict) and isinstance(
+                        tb.get("text"), str) and tb["text"]:
+                    return tb["text"]
+                if isinstance(content.get("text"), str) \
+                        and content["text"]:
+                    return content["text"]
+            v2 = loads_maybe(block.get("content_v2"))
+            if isinstance(v2, dict):
+                tb = v2.get("text_block")
+                if isinstance(tb, dict) and isinstance(
+                        tb.get("text"), str) and tb["text"]:
+                    return tb["text"]
+                if isinstance(v2.get("text"), str) and v2["text"]:
+                    return v2["text"]
+                inner = v2.get("content")
+                if isinstance(inner, dict):
+                    return block_text({"content": inner})
+            if isinstance(content, str) and content:
+                cj = loads_maybe(content)
+                if isinstance(cj, dict) and isinstance(
+                        cj.get("text"), str) and cj["text"]:
+                    return cj["text"]
+                if cj is None:
+                    return content
+            return None
+
+        def blocks_text(blocks):
+            out = []
+            if isinstance(blocks, list):
+                for b in blocks:
+                    t = block_text(b)
+                    if t and (not out or out[-1] != t):
+                        out.append(t)
+            return out
+
+        def event_pieces(obj, ev_name):
+            """返回 (增量片段列表, 快照候选列表)。"""
+            if not isinstance(obj, dict):
+                return [], []
+            # CHUNK_DELTA 裸增量 {"text": 片段}
+            if ev_name == "CHUNK_DELTA" and isinstance(
+                    obj.get("text"), str) and obj["text"]:
+                return [obj["text"]], []
+            pieces, snaps = [], []
+            # STREAM_CHUNK 增量补丁
+            if isinstance(obj.get("patch_op"), list):
+                for op in obj["patch_op"]:
+                    pv = op.get("patch_value") if isinstance(
+                        op, dict) else None
+                    if isinstance(pv, dict):
+                        pieces += blocks_text(pv.get("content_block"))
+                        if not pieces and isinstance(
+                                pv.get("text"), str) and pv["text"]:
+                            pieces.append(pv["text"])
+                if pieces:
+                    return pieces, snaps
+            # event_data / message 完整消息形状 -> 快照候选
+            for holder in (loads_maybe(obj.get("event_data")), obj):
+                if not isinstance(holder, dict):
+                    continue
+                msg = holder.get("message")
+                if isinstance(msg, dict):
+                    snaps += blocks_text(msg.get("content_block"))
+                    c = msg.get("content")
+                    cj = loads_maybe(c)
+                    if isinstance(cj, dict) and isinstance(
+                            cj.get("text"), str) and cj["text"]:
+                        snaps.append(cj["text"])
+                    elif isinstance(c, str) and c and cj is None and \
+                            msg.get("content_type") in (
+                                2001, 2008, "2001", "2008", None):
+                        snaps.append(c)
+                snaps += blocks_text(holder.get("content_block"))
+            # delta 字段增量
             for k in ("delta", "delta_content", "text_delta",
                       "content_delta"):
-                v = o.get(k)
+                v = obj.get(k)
                 if isinstance(v, str) and v:
-                    deltas.append(v)
+                    pieces.append(v)
                 elif isinstance(v, dict) and isinstance(
                         v.get("content"), str) and v["content"]:
-                    deltas.append(v["content"])
-            tb = o.get("text_block")
-            if isinstance(tb, dict) and isinstance(tb.get("text"), str) \
-                    and tb["text"]:
-                snapshots.append(tb["text"])
-            content = o.get("content")
-            if isinstance(content, str) and content.strip()[:1] == "{":
-                try:
-                    _cj = json.loads(content)
-                except ValueError:
-                    _cj = None
-                if isinstance(_cj, dict) and isinstance(
-                        _cj.get("text"), str) and _cj["text"]:
-                    snapshots.append(_cj["text"])
-            if isinstance(content, dict) and isinstance(
-                    content.get("text"), str) and content["text"]:
-                snapshots.append(content["text"])
-            elif isinstance(content, str) and content and \
-                    content.strip()[:1] != "{" and \
-                    o.get("content_type") in (2001, 2008, "2001", "2008"):
-                snapshots.append(content)
-            for v in o.values():
-                walk(v, depth + 1)
+                    pieces.append(v["content"])
+            if pieces or snaps:
+                return pieces, snaps
+            # 通用兜底：递归捞 text_block（同事件内连续重复只留一）
+            found = []
 
-        # SSE：data: 行按空行分事件拼接；非 SSE 整段当一个 JSON
-        # 每条 data: 先单独当事件（无空行分隔也认）；单独解析不了
-        # 才和后续 data: 行拼（多行 JSON 事件）。
-        events, buf = [], ""
+            def walk(o, depth=0):
+                if depth > 12:
+                    return
+                o = loads_maybe(o) if isinstance(o, str) else o
+                if isinstance(o, list):
+                    for v in o:
+                        walk(v, depth + 1)
+                elif isinstance(o, dict):
+                    t = block_text(o) if (
+                        "content" in o or "content_v2" in o) else None
+                    if t and (not found or found[-1] != t):
+                        found.append(t)
+                    for v in o.values():
+                        walk(v, depth + 1)
+            walk(obj)
+            return found, []
+
+        # SSE 解析：保留 event 名；空行分事件，无空行时每条
+        # data: 单独成事件（多行 JSON 拼到能解析为止）。
+        events, ev_name, buf = [], "", ""
         for line in (text or "").splitlines():
+            line = line.rstrip("\r")
+            if line.startswith("event:"):
+                ev_name = line[6:].strip()
+                continue
             if not line.startswith("data:"):
                 continue
             chunk = line[5:].strip()
@@ -698,27 +808,56 @@ class DoubaoAdapter(CookieSiteAdapter):
                     json.loads(buf)
                 except ValueError:
                     continue
-                events.append(buf); buf = ""
+                events.append((ev_name, buf)); buf = ""
                 continue
             try:
                 json.loads(chunk)
-                events.append(chunk)
+                events.append((ev_name, chunk))
             except ValueError:
                 buf = chunk
         if buf:
-            events.append(buf)
+            events.append((ev_name, buf))
         if not events and (text or "").strip():
-            events = [(text or "").strip()]
-        for ev in events:
-            if not ev or ev == "[DONE]":
+            events = [("", (text or "").strip())]
+
+        prev_raw = None
+        for ev_name, raw in events:
+            if not raw or raw == "[DONE]":
                 continue
+            if raw == prev_raw and ev_name in (
+                    "STREAM_CHUNK", "CHUNK_DELTA"):
+                continue  # 整事件原样重播，不重复拼接
+            prev_raw = raw
             try:
-                walk(json.loads(ev))
+                obj = json.loads(raw)
             except ValueError:
-                walk(ev)
-        reply = "".join(deltas).strip()
-        if not reply and snapshots:
-            reply = max(snapshots, key=len).strip()
+                continue
+            scan_meta(obj)
+            pieces, snaps = event_pieces(obj, ev_name)
+            if ev_name == "STREAM_MSG_NOTIFY":
+                # 完整消息只作快照候选，不与增量重复拼
+                snaps = ["".join(pieces)] + snaps if pieces else snaps
+                pieces = []
+            for snap in snaps:
+                if snap and snap not in snapshots:
+                    snapshots.append(snap)
+            for piece in pieces:
+                if not piece:
+                    continue
+                if acc and piece.startswith(acc) \
+                        and len(piece) > len(acc):
+                    acc = piece  # 累计快照式下发：只补后缀
+                elif acc and piece == acc:
+                    continue  # 全文原样重发
+                else:
+                    acc += piece
+        reply = acc.strip()
+        if snapshots:
+            best = max(snapshots, key=len).strip()
+            if not reply:
+                reply = best
+            elif best.startswith(reply) and len(best) > len(reply):
+                reply = best  # 快照比增量更全（增量漏了尾巴）
         if not reply:
             detail = ("；站点返回错误：" + errors[0]) if errors else ""
             raise ProviderError(
@@ -727,7 +866,6 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "覆盖 paste 再试，或人工打开网页确认。" + detail,
                 kind="bad_response")
         return reply, session_id
-
 def urllib_transport(timeout=60):
     """标准库 transport 工厂。cookie 只进请求头，不进日志/异常。"""
     def send(method, url, headers, body):
@@ -1886,6 +2024,45 @@ def _selftest():
         "content_block": [{"content": {"content_v2": json.dumps(
             {"text_block": {"text": "新形状"}})}}]}}]}) + "\n\n")
     assert _d.extract_reply(200, _patch)[0] == "新形状"
+    # STREAM_CHUNK 是增量补丁不是快照：多片按序拼接（真机曾只剩
+    # 最长一片 [[action:sing]]\ntitle）；content/content_v2 同块
+    # 重复表示只拼一份；思考块不进正文
+    def _chunk(t, bt=10000, v2=False, parent=""):
+        blk = {"block_type": bt, "block_id": "b" + str(bt),
+               "parent_id": parent,
+               "content": {"text_block": {"text": t}}}
+        if v2:
+            blk["content_v2"] = json.dumps(
+                {"text_block": {"text": t}})
+        return ("event: STREAM_CHUNK\ndata: " + json.dumps(
+            {"patch_op": [{"patch_value": {
+                "content_block": [blk]}}]}) + "\n\n")
+    _stream = (_chunk("想一下", bt=10040)
+               + _chunk("思考正文", parent="b10040")
+               + _chunk("[[action:sing]]\ntitle", v2=True)
+               + _chunk(": 夸锐锐\ntempo: 120\n")
+               + _chunk("notes:\n锐 E4 1\n[[/action]]"))
+    assert _d.extract_reply(200, _stream)[0] == (
+        "[[action:sing]]\ntitle: 夸锐锐\ntempo: 120\n"
+        "notes:\n锐 E4 1\n[[/action]]")
+    # 累计快照式下发：后片以已拼全文为前缀，只补后缀不重复
+    _snap_stream = _chunk("你好") + _chunk("你好呀") + _chunk("你好呀～")
+    assert _d.extract_reply(200, _snap_stream)[0] == "你好呀～"
+    # CHUNK_DELTA 裸增量 {"text": 片段} 按序拼接
+    _bare = "".join(
+        "event: CHUNK_DELTA\ndata: " + json.dumps({"text": t}) + "\n\n"
+        for t in ("好", "呀", "～"))
+    assert _d.extract_reply(200, _bare)[0] == "好呀～"
+    # STREAM_MSG_NOTIFY 完整消息不与增量重复拼；快照更全时补尾
+    _notify = ("event: STREAM_MSG_NOTIFY\ndata: " + json.dumps(
+        {"message": {"content_block": [{"block_type": 10000,
+         "content": {"text_block": {"text": "好呀～完整版"}}}]}})
+        + "\n\n")
+    assert _d.extract_reply(200, _chunk("好呀") + _notify)[0] == \
+        "好呀～完整版"
+    assert _d.extract_reply(
+        200, _notify + _chunk("好呀") + _chunk("～完整版"))[0] == \
+        "好呀～完整版"
     try:
         _d.extract_reply(200, '{"code":710022002,"message":"参数错误"}')
         raise AssertionError("错误 JSON 应报 bad_response 带 code")

@@ -126,7 +126,7 @@ key / cookie 只存本地私有配置，不进仓（见
    python providers/cookie_web.py --probe-file providers/prompt.txt
    ```
 
-   `providers/prompt.txt` 已在 .gitignore 里，不进仓；自己写多行 prompt 也是存这个文件（记事本存的 BOM 也认）。回复里标记前有一句话、末尾有完整的 `[[action:sing]]...[[/action]]`（含 title/tempo/style/chords/notes 逐字音符），就是催眠词动作标记验通；只有标记没前文、或 notes 格式乱，就是半通过。
+   `providers/prompt.txt` 已在 .gitignore 里，不进仓；自己写多行 prompt 也是存这个文件（记事本存的 BOM 也认）。回复里标记前有一句话、末尾有完整的 `[[action:sing]]...[[/action]]`（含 title/tempo/style/chords/notes 逐字音符），就是催眠词动作标记验通；只有标记没前文、或 notes 格式乱，就是半通过。豆包回复是 SSE 增量下发（`STREAM_CHUNK` 补丁片段 + `CHUNK_DELTA` 裸片段），适配器按序拼接、完整消息快照只补尾不重复拼，长回复不会只剩一片。
 
    启动先打认到哪几项（site/enabled/cookie/bot_id/签名参数，只报认到
    没认到、不回显值）；填了却报没认到 cookie 时，报错会说清
