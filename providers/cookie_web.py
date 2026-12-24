@@ -58,6 +58,7 @@ EXPIRED_MARKERS = ("请先登录", "登录已过期", "未登录", "login requir
 # 只解析、不回显；解析结果只进内存配置，不落日志。
 _PASTE_QUERY_KEYS = ("msToken", "a_bogus", "device_id", "web_id")
 _PASTE_HEADER_KEYS = {
+    "user-agent": "User-Agent", "referer": "Referer",
     "x-uskey": "X-Uskey", "x-bus-params-md5": "X-Bus-Params-Md5",
     "x-timestamp": "X-Timestamp",
     "x-ds-pow-response": "X-Ds-Pow-Response",
@@ -79,10 +80,12 @@ def _paste_site(url):
 
 
 def _paste_from_url(url, out):
+    # 原请求 query 尽量整串保留（aid/fp/设备参数等都可能被站点校验，
+    # 只挑签名四件套会和浏览器请求对不上）；只进内存配置不回显。
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    for k in _PASTE_QUERY_KEYS:
-        if qs.get(k) and qs[k][0]:
-            out["extra_query"][k] = qs[k][0]
+    for k, vals in qs.items():
+        if vals and vals[0] and len(vals[0]) <= 512:
+            out["extra_query"][k] = vals[0]
     site = _paste_site(url)
     if site:
         out["site"] = site
@@ -92,7 +95,7 @@ def _paste_from_header(line, out):
     if ":" not in line:
         return
     name, value = line.split(":", 1)
-    name, value = name.strip().lower(), value.strip().strip("'\"")
+    name, value = name.strip().lower(), value.strip().strip("'\"^")
     if name == "cookie" and _looks_like_cookie(value):
         out["cookie"] = _clean_cookie(value)
     elif name == "authorization" and value:
@@ -123,8 +126,20 @@ def _looks_like_cookie(value):
 
 def _clean_cookie(value):
     v = re.sub(r"(?i)^cookie\s*[:=]\s*", "",
-               str(value or "").strip()).strip().strip("'\"").strip()
+               str(value or "").strip()).strip().strip("'\"^").strip()
     return v if _looks_like_cookie(v) else ""
+
+
+def _paste_bot_id(text, out):
+    """从整串请求体里捞 bot_id（豆包 client_meta.bot_id）。
+
+    只贴 URL/Cookie 时没有；复制为 cURL 的整串带 --data-raw，
+    bot_id 为空时站点可能只回错误/空流，所以必须带上。兼容
+    JSON、cmd 的 ^" 转义和 PowerShell 形状。不回显值。"""
+    m = re.search(r'bot_id\\?"?\s*[:=]\s*\\?"?([0-9A-Za-z_\-]{6,})',
+                  text or "")
+    if m and not _is_placeholder(m.group(1)):
+        out["bot_id"] = m.group(1)
 
 
 def parse_paste(text):
@@ -146,6 +161,7 @@ def parse_paste(text):
         u = re.search(r"https?://[^\s'\"]+", text)
         if u:
             _paste_from_url(u.group(0), out)
+        _paste_bot_id(text, out)
         return out
     # curl 续行：bash 反斜杠 / Windows cmd ^ / PowerShell `
     flat = re.sub(r"[\\^`]\s*\n", " ", text)
@@ -175,6 +191,7 @@ def parse_paste(text):
             m = re.search(r"https?://[^\s'\"]+", flat)
             if m:
                 _paste_from_url(m.group(0), out)
+        _paste_bot_id(flat, out)
         return out
     if text.startswith(("http://", "https://")) and "\n" not in text:
         _paste_from_url(text.strip("'\""), out)
@@ -263,6 +280,8 @@ def normalize_chat_config(cfg):
             paste_cookie = True
         if got.get("auth_token"):
             cfg["auth_token"] = got["auth_token"]
+        if got.get("bot_id") and not cfg.get("bot_id"):
+            cfg["bot_id"] = got["bot_id"]
         if got.get("site") and not cfg.get("_site_explicit"):
             cfg["site"] = got["site"]
         for key in ("extra_query", "extra_headers"):
@@ -280,6 +299,27 @@ def normalize_chat_config(cfg):
     cfg.pop("paste", None)
     cfg["_diag"] = list(dict.fromkeys(diag))
     return cfg
+
+
+def response_summary(status, text, secrets=()):
+    """响应状态 + 前 200 字脱敏摘要，供 probe 定位 bad_response。
+
+    绝不带 cookie：已知凭证值逐个抹掉，sessionid/token/Bearer/
+    长串 token/URL query 一并打码，只留结构和错误信息。"""
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    for sec in secrets or ():
+        for part in str(sec or "").split(";"):
+            val = part.split("=", 1)[-1].strip()
+            if len(val) >= 6:
+                s = s.replace(val, "<redacted>")
+    s = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]+", r"\1<redacted>", s)
+    s = re.sub(r"(?i)((?:sessionid|cookie|token|authorization|"
+               r"msToken|a_bogus)[\"']?\s*[:=]\s*[\"']?)"
+               r"[^\s;,&\"'}]+", r"\1<redacted>", s)
+    s = re.sub(r"[A-Za-z0-9._\-+/=]{32,}", "<redacted>", s)
+    if not s:
+        return f"HTTP {status}，响应为空"
+    return f"HTTP {status}，响应前200字（脱敏）：{s[:200]}"
 
 
 def check_response_text(text):
@@ -362,6 +402,15 @@ class CookieSiteAdapter:
         self.transport = transport
         self._limiter = RateLimiter(min_interval_seconds)
         self.sessions = SessionStore()
+        self.last_status = None
+        self.last_summary = ""
+
+    def _record_response(self, status, text):
+        self.last_status = status
+        self.last_summary = response_summary(
+            status, text,
+            secrets=(self.cookie, getattr(self, "auth_token", "")))
+        return self.last_summary
 
     def build_request(self, prompt_text, session_id=None):
         """组装请求，返回 (method, url, headers, body_bytes)。子类覆写。"""
@@ -396,14 +445,20 @@ class CookieSiteAdapter:
         headers = dict(headers)
         headers.setdefault("Cookie", self.cookie)
         status, text = self.transport(method, url, headers, body)
+        summary = self._record_response(status, text)
         check_response_text(text)
         if status >= 400:
             kind = "rate_limited" if status == 429 else \
                 "expired" if status in (401, 403) else "upstream"
             raise ProviderError(
-                f"网页版（{self.site}）返回 HTTP {status}，已停下不重试。",
-                kind=kind)
-        reply, new_session = self.extract_reply(status, text)
+                f"网页版（{self.site}）返回 HTTP {status}，已停下不重试。"
+                f"{summary}", kind=kind)
+        try:
+            reply, new_session = self.extract_reply(status, text)
+        except ProviderError as e:
+            if summary not in str(e):
+                raise ProviderError(f"{e} {summary}", kind=e.kind) from e
+            raise
         self.sessions.record(group_key, prompt_text[-200:],
                              session_id=new_session or session_id)
         return reply.strip()
@@ -461,10 +516,14 @@ class DoubaoAdapter(CookieSiteAdapter):
     site = "doubao"
     endpoint = "https://www.doubao.com/chat/completion"
 
-    def __init__(self, *a, extra_query=None, bot_id="", **kw):
+    def __init__(self, *a, extra_query=None, bot_id="",
+                 extra_headers=None, **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
         self.bot_id = bot_id or ""
+        self.extra_headers = {str(k): str(v) for k, v in
+                              (extra_headers or {}).items()
+                              if v not in (None, "")}
 
     def build_request(self, prompt_text, session_id=None):
         q = {"aid": "497858", "device_platform": "web",
@@ -528,69 +587,133 @@ class DoubaoAdapter(CookieSiteAdapter):
             "Origin": "https://www.doubao.com",
             "Referer": "https://www.doubao.com/chat/",
             "Agw-Js-Conv": "str",
+            # urllib 默认 UA 一眼假，站点可能回错误/空流；整串粘贴
+            # 带了浏览器 UA 就用那个（extra_headers 覆盖），没带给
+            # 一个普通浏览器 UA 兜底。
+            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                           "AppleWebKit/537.36 (KHTML, like Gecko) "
+                           "Chrome/131.0.0.0 Safari/537.36"),
         }
+        for k, v in self.extra_headers.items():
+            if k.lower() not in ("cookie", "content-type", "host",
+                                 "content-length"):
+                headers[k] = v
         return ("POST", url, headers,
                 json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
-    @staticmethod
-    def _texts(obj, out, key=""):
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                DoubaoAdapter._texts(v, out, k)
-        elif isinstance(obj, list):
-            for v in obj:
-                DoubaoAdapter._texts(v, out, key)
-        elif isinstance(obj, str) and key in (
-                "delta", "text_delta", "content_delta"):
-            out.append(obj)
-
     def extract_reply(self, status, text):
-        deltas, snapshots, session_id = [], [], None
+        """抽回复：兼容新旧形状。
 
-        def walk(o):
+        新：SSE data: {"event_data": {...}|"JSON字符串",
+        "patch_op":[{"patch_value":{...content_block[]...}}]}，
+        content_block[].content.text_block.text 为累计快照，
+        content_v2 有时是 JSON 字符串要展开。
+        旧：event_data JSON 字符串 -> message.content（JSON 字符串
+        {"text": ...} 或 dict），content_type 2001/2008。
+        增量字段 delta/delta_content/text_delta 拼接优先，
+        没有增量用最长快照。错误 JSON（code/message）如实报。"""
+        deltas, snapshots, errors = [], [], []
+        session_id = None
+
+        def walk(o, depth=0):
             nonlocal session_id
-            if isinstance(o, dict):
-                for k in ("conversation_id", "thread_id"):
-                    if o.get(k) and str(o[k]) not in ("0", ""):
-                        session_id = str(o[k])
-                tb = o.get("text_block")
-                if isinstance(tb, dict) and isinstance(tb.get("text"), str):
-                    snapshots.append(tb["text"])
-                # event_data 有时是 JSON 字符串，展开再走
-                ed = o.get("event_data")
-                if isinstance(ed, str) and ed.strip().startswith("{"):
+            if depth > 12:
+                return
+            if isinstance(o, str):
+                t = o.strip()
+                if t[:1] in ("{", "["):
                     try:
-                        walk(json.loads(ed))
+                        walk(json.loads(t), depth + 1)
                     except ValueError:
                         pass
-                for v in o.values():
-                    walk(v)
-            elif isinstance(o, list):
+                return
+            if isinstance(o, list):
                 for v in o:
-                    walk(v)
+                    walk(v, depth + 1)
+                return
+            if not isinstance(o, dict):
+                return
+            for k in ("conversation_id", "thread_id"):
+                if o.get(k) and str(o[k]) not in ("0", ""):
+                    session_id = str(o[k])
+            code = o.get("code", o.get("status_code"))
+            msg = o.get("message") or o.get("msg") or o.get("error")
+            if code not in (None, 0, "0", "") and isinstance(msg, str):
+                errors.append(f"code={code} message={msg[:120]}")
+            for k in ("delta", "delta_content", "text_delta",
+                      "content_delta"):
+                v = o.get(k)
+                if isinstance(v, str) and v:
+                    deltas.append(v)
+                elif isinstance(v, dict) and isinstance(
+                        v.get("content"), str) and v["content"]:
+                    deltas.append(v["content"])
+            tb = o.get("text_block")
+            if isinstance(tb, dict) and isinstance(tb.get("text"), str) \
+                    and tb["text"]:
+                snapshots.append(tb["text"])
+            content = o.get("content")
+            if isinstance(content, str) and content.strip()[:1] == "{":
+                try:
+                    _cj = json.loads(content)
+                except ValueError:
+                    _cj = None
+                if isinstance(_cj, dict) and isinstance(
+                        _cj.get("text"), str) and _cj["text"]:
+                    snapshots.append(_cj["text"])
+            if isinstance(content, dict) and isinstance(
+                    content.get("text"), str) and content["text"]:
+                snapshots.append(content["text"])
+            elif isinstance(content, str) and content and \
+                    content.strip()[:1] != "{" and \
+                    o.get("content_type") in (2001, 2008, "2001", "2008"):
+                snapshots.append(content)
+            for v in o.values():
+                walk(v, depth + 1)
 
+        # SSE：data: 行按空行分事件拼接；非 SSE 整段当一个 JSON
+        # 每条 data: 先单独当事件（无空行分隔也认）；单独解析不了
+        # 才和后续 data: 行拼（多行 JSON 事件）。
+        events, buf = [], ""
         for line in (text or "").splitlines():
-            line = line.strip()
-            if line.startswith("data:"):
-                line = line[5:].strip()
-            if not line or line == "[DONE]" or line.startswith("event:"):
+            if not line.startswith("data:"):
+                continue
+            chunk = line[5:].strip()
+            if buf:
+                buf += chunk
+                try:
+                    json.loads(buf)
+                except ValueError:
+                    continue
+                events.append(buf); buf = ""
                 continue
             try:
-                data = json.loads(line)
+                json.loads(chunk)
+                events.append(chunk)
             except ValueError:
+                buf = chunk
+        if buf:
+            events.append(buf)
+        if not events and (text or "").strip():
+            events = [(text or "").strip()]
+        for ev in events:
+            if not ev or ev == "[DONE]":
                 continue
-            self._texts(data, deltas)
-            walk(data)
+            try:
+                walk(json.loads(ev))
+            except ValueError:
+                walk(ev)
         reply = "".join(deltas).strip()
         if not reply and snapshots:
             reply = max(snapshots, key=len).strip()
         if not reply:
+            detail = ("；站点返回错误：" + errors[0]) if errors else ""
             raise ProviderError(
-                "豆包响应抽不到回复：可能签名参数缺失/接口已变/被限流，"
-                "已停下不重试；人工打开网页确认后再决定是否更新适配器。",
+                "豆包响应抽不到回复：可能签名参数过期/bot_id 没认到/"
+                "接口已变/被限流，已停下不重试；重新复制一整串 cURL "
+                "覆盖 paste 再试，或人工打开网页确认。" + detail,
                 kind="bad_response")
         return reply, session_id
-
 
 def urllib_transport(timeout=60):
     """标准库 transport 工厂。cookie 只进请求头，不进日志/异常。"""
@@ -616,7 +739,8 @@ def make_doubao_adapter(cfg):
         min_interval_seconds=cfg.get("min_interval_seconds", 8),
         transport=urllib_transport(cfg.get("timeout_seconds", 60)),
         extra_query=cfg.get("extra_query") or {},
-        bot_id=cfg.get("bot_id", ""))
+        bot_id=cfg.get("bot_id", ""),
+        extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
     """腾讯元宝网页版适配器（实验，默认关，未真 cookie 验证）。
@@ -746,6 +870,7 @@ class YuanbaoAdapter(CookieSiteAdapter):
             method, url, headers, body = self.build_create_request()
             headers = dict(headers); headers.setdefault("Cookie", self.cookie)
             status, text = self.transport(method, url, headers, body)
+            self._record_response(status, text)
             check_response_text(text)
             if status >= 400:
                 kind = "rate_limited" if status == 429 else \
@@ -1050,6 +1175,7 @@ class DeepSeekAdapter(CookieSiteAdapter):
             headers = dict(headers)
             headers.setdefault("Cookie", self.cookie)
             status, text = self.transport(method, url, headers, body)
+            self._record_response(status, text)
             check_response_text(text)
             if status >= 400:
                 kind = "rate_limited" if status == 429 else \
@@ -1228,6 +1354,7 @@ class QwenAdapter(CookieSiteAdapter):
             headers = dict(headers)
             headers.setdefault("Cookie", self.cookie)
             status, text = self.transport(method, url, headers, body)
+            self._record_response(status, text)
             check_response_text(text)
             if status >= 400:
                 kind = "rate_limited" if status == 429 else \
@@ -1348,7 +1475,7 @@ def load_chat_config(path):
     return cfg
 
 
-def probe_once(cfg, prompt_text, transport=None):
+def probe_once(cfg, prompt_text, transport=None, diag_out=None):
     """按本地配置真发一发：建对应站适配器、发一条、返回回复文本。
 
     这是给使用者自己验证 cookie 适配器的一次性入口：enabled 没开、
@@ -1386,7 +1513,12 @@ def probe_once(cfg, prompt_text, transport=None):
     adapter = factory(cfg)
     if transport is not None:
         adapter.transport = transport
-    return adapter.chat_text(prompt_text or "你好，请只回一句：收到")
+    try:
+        return adapter.chat_text(prompt_text or "你好，请只回一句：收到")
+    finally:
+        if diag_out is not None:
+            diag_out["status"] = adapter.last_status
+            diag_out["summary"] = adapter.last_summary
 
 
 class CookieChatProvider(ChatProvider):
@@ -1664,8 +1796,9 @@ def _selftest():
              "  --data-raw '{\"x\":1}'")
     got = parse_paste(_curl)
     assert got["cookie"] == _ck and got["site"] == "doubao"
-    assert got["extra_query"] == {"msToken": "MT1", "a_bogus": "AB1",
-                                  "device_id": "D1", "web_id": "W1"}
+    assert got["extra_query"] == {"aid": "497858", "msToken": "MT1",
+                                  "a_bogus": "AB1", "device_id": "D1",
+                                  "web_id": "W1"}
     got = parse_paste(_url)
     assert "cookie" not in got and got["extra_query"]["a_bogus"] == "AB1"
     got = parse_paste("Cookie: " + _ck + "\nAuthorization: Bearer tok9")
@@ -1708,6 +1841,54 @@ def _selftest():
         raise AssertionError("只贴 URL 应报没认到 cookie")
     except ProviderError as e:
         assert "没拆出 cookie" in str(e) and "capabilities.chat" in str(e)
+
+    # 豆包新旧响应形状 + 错误 JSON + 脱敏摘要（不联网）
+    _d = DoubaoAdapter(cookie=test_ck, enabled=True,
+                       min_interval_seconds=0)
+    _old = ("data: " + json.dumps({"event_type": 2001, "event_data":
+            json.dumps({"message": {"content_type": 2001, "content":
+                        json.dumps({"text": "旧形状"})}})}) + "\n")
+    assert _d.extract_reply(200, _old)[0] == "旧形状"
+    _patch = ("data: " + json.dumps({"patch_op": [{"patch_value": {
+        "content_block": [{"content": {"content_v2": json.dumps(
+            {"text_block": {"text": "新形状"}})}}]}}]}) + "\n\n")
+    assert _d.extract_reply(200, _patch)[0] == "新形状"
+    try:
+        _d.extract_reply(200, '{"code":710022002,"message":"参数错误"}')
+        raise AssertionError("错误 JSON 应报 bad_response 带 code")
+    except ProviderError as e:
+        assert e.kind == "bad_response" and "710022002" in str(e)
+    _sum = response_summary(
+        200, "sessionid=SECRETVALUE123 token=abc "
+             "https://x/?msToken=MTSECRET " + "A" * 40,
+        secrets=("sessionid=SECRETVALUE123",))
+    assert "SECRETVALUE123" not in _sum and "MTSECRET" not in _sum
+    assert _sum.startswith("HTTP 200") and len(_sum) < 260
+    # 整串 cURL 里的 bot_id / User-Agent / query 整串保留
+    _curl2 = ('curl "' + _url + '&fp=FP1" ^\n'
+              '  -H "user-agent: TestBrowser/1.0" ^\n'
+              '  -H "cookie: ' + _ck + '" ^\n'
+              '  --data-raw "{\\"client_meta\\":{\\"bot_id\\":'
+              '\\"bot123456\\"}}"')
+    _got2 = parse_paste(_curl2)
+    assert _got2.get("bot_id") == "bot123456", _got2
+    assert _got2["extra_headers"].get("User-Agent") == "TestBrowser/1.0"
+    assert _got2["extra_query"].get("fp") == "FP1"
+    _cfg2 = normalize_chat_config(
+        {"provider": "cookie_web", "site": "doubao", "enabled": True,
+         "paste": _curl2, "min_interval_seconds": 0})
+    assert _cfg2["bot_id"] == "bot123456"
+    _seen_ua = []
+    def _fake_ua(m, u, h, b):
+        _seen_ua.append((h.get("User-Agent"),
+                         json.loads(b.decode())["client_meta"]["bot_id"]))
+        return 200, sse
+    _diag = {}
+    assert probe_once(_cfg2, "你好", transport=_fake_ua,
+                      diag_out=_diag) == "好呀～"
+    assert _seen_ua == [("TestBrowser/1.0", "bot123456")]
+    assert _diag["status"] == 200 and "HTTP 200" in _diag["summary"]
+    assert test_ck not in _diag["summary"]
 
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
           "会话复用、风控/过期停下、本地摘要重置、一发测试入口校验、整串粘贴解析"
@@ -1760,11 +1941,18 @@ if __name__ == "__main__":
             print(f"probe：site={_cfg.get('site') or '（按粘贴识别）'}，"
                   f"enabled={'开' if _cfg.get('enabled') else '关'}，"
                   f"cookie={'认到了' if _cfg.get('cookie') else '没认到'}，"
+                  f"bot_id={'认到了' if _cfg.get('bot_id') else '没认到'}，"
                   f"签名参数={_eq or '无'}，发一条「{_prompt}」…",
                   file=sys.stderr, flush=True)
             for _d in _cfg.get("_diag") or []:
                 print(f"probe：注意：{_d}", file=sys.stderr, flush=True)
-            reply = probe_once(_cfg, _prompt)
+            _diag = {}
+            try:
+                reply = probe_once(_cfg, _prompt, diag_out=_diag)
+            finally:
+                if _diag.get("summary"):
+                    print(f"probe：{_diag['summary']}",
+                          file=sys.stderr, flush=True)
         except ProviderError as e:
             print(f"没测成（{e.kind}）：{e}", file=sys.stderr, flush=True)
             sys.exit(1)
