@@ -44,7 +44,7 @@ key / cookie 只存本地私有配置，不进仓（见
 |---|---|
 | `base.py` | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
 | `openai_compat.py` | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
-| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/元宝/Kimi/DeepSeek/千问适配器（实验、默认关、未真 cookie 验证，cookie 本地私有填，临时测试后关；元宝 QIMEI、DeepSeek PoW、千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填），DeepSeek 另填 auth_token=userToken） |
+| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/Kimi/DeepSeek/千问适配器（实验、默认关，cookie 本地私有填，临时测试后关；DeepSeek PoW、千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填），DeepSeek 另填 auth_token=userToken）+ 元宝适配器（**实验不可用，代码保留**，原因见下「元宝：实验不可用」） |
 | `media.py` | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
 | `action_parse.py` | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天）；判断类专用解析：怼人 `parse_diss_reply`（名单/冷却校验）、无 @ `parse_ambient_judge`（更严阈值拍板）、推送文案 `validate_push_copy`（码逐字校验）/ `polish_push_copy_or_fallback`（不过回退本地模板） |
 | `ambient.py` | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
@@ -78,9 +78,34 @@ key / cookie 只存本地私有配置，不进仓（见
 - 全部骨架离线可测、未绑死任何一家；真接哪家，按该家当前接口
   改字段映射后自行验证，再打开 enabled。
 
+## 元宝：实验不可用（代码保留，别反复试）
+
+元宝网页版适配器保留在 `cookie_web.py` 里（整串 cURL 解析、
+QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在），
+但**标实验不可用，不要拿它当半智能体大脑，也不用反复复制
+整串试**。原因已真机验证：
+
+- 元宝 `api/chat` 强制 QIMEI 动态签名
+  （`X-Uskey`/`X-Bus-Params-Md5`/`X-Timestamp` 一组，外加
+  `X-HY93`/`X-device-id` 等设备指纹头）。这组签名**绑定原
+  请求体**（`X-Bus-Params-Md5` 就是对请求参数算的摘要），
+  不是拿到一组就能随便换内容发。
+- 实测把浏览器 `api/chat/<对话id>` 请求整串复制下来、签名头
+  齐全且新鲜、复用整串的 conversationId/chatModelId、请求体
+  用真机原样 JSON 当模板只换 `prompt`/`displayPrompt`，
+  站点仍回 HTTP 400 空响应（形状不对时回「服务繁忙」
+  /「抱歉，我无法回答这个问题」）。换了 prompt，签名就对不上
+  新请求体，透传旧签名发不了新问题。
+- 签名纯本地无法可靠生成，本仓也不绕过/伪造签名；没有合法的
+  签名生成方式之前，元宝 cookie 档发不了任意新 prompt，
+  等于不可用。站点以后改签名方式、或有合法生成路径时，
+  再按下面一发真测重新验证，通了再改回可用。
+- 这只影响元宝 cookie 网页版档；官方 API 档走腾讯混元
+  （`openai_compat.py` 自填 base_url+key）不受影响。
+
 ## cookie 档一发真测（填完 cookie 只发一条验证）
 
-适配器默认关、未真 cookie 验证。想自己验一站通不通，不用先把
+适配器默认关（元宝实验不可用，见上，别选它试）。想自己验一站通不通，不用先把
 整套半智能体接起来，三步：
 
 1. 复制模板为本地私有配置（不进仓）：
@@ -90,12 +115,12 @@ key / cookie 只存本地私有配置，不进仓（见
    ```
 
 2. 改 `capabilities.chat` 段，只动四处：`provider` 是
-   `"cookie_web"`，`site` 填 `doubao` / `yuanbao` / `kimi` /
-   `deepseek` / `qwen` 之一，`enabled` 改 `true`，剩下整串粘贴：
+   `"cookie_web"`，`site` 填 `doubao` / `kimi` /
+   `deepseek` / `qwen` 之一（`yuanbao` 代码保留但实验不可用，
+   签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴：
    浏览器登录该站网页版随便发一句话，F12「网络」页找到发消息的
-   请求（豆包叫 `completion`；元宝没有 completion，过滤
-   `api/chat` 找名字是一串对话 id 的 chat 请求优先复制，
-   `create`（建会话）兜底），
+   请求（豆包叫 `completion`；下面元宝的过滤/签名细节是保留
+   代码的解析说明、不是推荐试法，元宝实验不可用见上），
    右键「复制为 cURL」整串贴进 `paste` 字段，
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
    `web_id`/`fp` 等）、请求体里的 `bot_id`/`agentId`、浏览器

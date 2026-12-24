@@ -578,6 +578,10 @@ def normalize_chat_config(cfg):
     if cfg.get("extra_headers"):
         cfg["extra_headers"] = clean_extra_headers(cfg["extra_headers"])
     if cfg.get("site") == "yuanbao":
+        diag.append(
+            "元宝实验不可用：动态签名绑定原请求体，换 prompt 后"
+            "签名失效（实测 HTTP 400 空响应），代码保留、"
+            "别反复复制整串试；要用混元走官方 API 档")
         # QIMEI 签名头缺失/过期是元宝回「服务繁忙」的头号原因，
         # 发请求前先把认到哪几个说清（只报头名、不回显值）。
         have = {str(k).lower() for k in (cfg.get("extra_headers") or {})}
@@ -1208,7 +1212,15 @@ def make_doubao_adapter(cfg):
         extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
-    """腾讯元宝网页版适配器（实验，默认关，未真 cookie 验证）。
+    """腾讯元宝网页版适配器（实验不可用，默认关，代码保留）。
+
+    不可用原因（真机验证）：QIMEI 动态签名绑定原请求体
+    （X-Bus-Params-Md5 是请求参数摘要），整串复制 api/chat
+    请求、签名齐全新鲜、复用 conversationId/chatModelId、
+    请求体真机原样只换 prompt/displayPrompt，仍回 HTTP 400
+    空响应——换 prompt 签名即失效，透传旧签名发不了新问题；
+    签名纯本地无法可靠生成、不绕过。保留解析/透传/SSE/
+    诊断代码，站点改签名或有合法生成路径时再重新验证。
 
     公开逆向形状：先 POST /api/user/agent/conversation/create
     {agentId} 建会话，再 POST /api/chat/{conversation_id}，body 含
@@ -1995,7 +2007,7 @@ def make_qwen_adapter(cfg):
 
 
 # 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
-KNOWN_SITES_TODO = ()  # 豆包/元宝/Kimi/DeepSeek/千问已加适配器（实验/默认关，未真 cookie 验证）
+KNOWN_SITES_TODO = ()  # 豆包/Kimi/DeepSeek/千问实验/默认关；元宝实验不可用（签名绑定请求体，代码保留）
 
 SITE_FACTORIES = {
     "doubao": make_doubao_adapter,
