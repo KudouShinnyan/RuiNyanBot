@@ -259,20 +259,40 @@ def _paste_yuanbao_context(text, out):
     签名去 conversation/create 建新会话再发 chat——签名被用两次/
     会话对不上，站点就回「抱歉，我无法回答这个问题」。
     chatModelId 同理用整串里的（浏览器当前选的模型），别拿
-    适配器默认 deep_seek_v3 和 agent/会话的模型设置打架。"""
-    t = (text or "").replace('^"', '"').replace('\\"', '"')
+    适配器默认 hunyuan_omnipotent 和 agent/会话模型设置打架。
+    plugin 与 chatModelExtInfo 内层 modelId 也一并捞：真机
+    plugin="Adaptive"、chatModelId=hunyuan_omnipotent、
+    ext modelId=hunyuan_gpt_175B_0404，三者不是一回事。"""
+    # cmd 真机转义有 ^" 与 ^\^"（chatModelExtInfo 内层）两种，
+    # 先还原再捞；正则再放宽允许键/冒号/值之间残留 ^ \ "，
+    # 免得整串明明有 chatModelId 却报 model=默认
+    t = (text or "").replace('^\\^"', '"').replace('^"', '"') \
+        .replace('\\"', '"')
+    esc = r'[\\^"\'\s]*'
     if not out.get("conversation_id"):
         m = re.search(r"yuanbao\.tencent\.com/api/chat/"
                       r"([0-9A-Za-z_\-]{4,})", t) or re.search(
-            r'(?:conversationId|conversation_id)"?\s*[:=]\s*"'
-            r'([0-9A-Za-z_\-]{4,})"', t)
+            r'(?:conversationId|conversation_id)' + esc +
+            r'[:=]' + esc + r'([0-9A-Za-z_\-]{4,})', t)
         if m and not _is_placeholder(m.group(1)):
             out["conversation_id"] = m.group(1)
     if not out.get("model"):
-        m = re.search(r'chatModelId"?\s*[:=]\s*"'
-                      r'([0-9A-Za-z_\-]{2,})"', t)
+        m = re.search(r'chatModelId' + esc + r'[:=]' + esc +
+                      r'([0-9A-Za-z_\-]{2,})', t)
         if m and not _is_placeholder(m.group(1)):
             out["model"] = m.group(1)
+    if not out.get("plugin"):
+        m = re.search(r'plugin' + esc + r'[:=]' + esc +
+                      r'([0-9A-Za-z_\-]{2,})', t)
+        if m and not _is_placeholder(m.group(1)):
+            out["plugin"] = m.group(1)
+    if not out.get("ext_model_id"):
+        i = t.find("chatModelExtInfo")
+        if i >= 0:
+            m = re.search(r'modelId' + esc + r'[:=]' + esc +
+                          r'([0-9A-Za-z_\-]{2,})', t[i:])
+            if m and not _is_placeholder(m.group(1)):
+                out["ext_model_id"] = m.group(1)
 
 
 def _paste_scan_kv_headers(text, out):
@@ -419,7 +439,8 @@ def _canonical_keys(cfg):
         canon = _KEY_ALIASES.get(low, low if low in (
             "provider", "site", "enabled", "paste", "cookie",
             "extra_query", "extra_headers", "auth_token", "bot_id",
-            "agent_id", "conversation_id", "model", "scenario", "thinking", "search",
+            "agent_id", "conversation_id", "model", "plugin",
+            "ext_model_id", "scenario", "thinking", "search",
             "model_type", "min_interval_seconds", "timeout_seconds",
             "paste_file") else key)
         if canon not in out or out[canon] in (None, "", False):
@@ -486,6 +507,10 @@ def normalize_chat_config(cfg):
             cfg["conversation_id"] = got["conversation_id"]
         if got.get("model"):
             cfg["model"] = got["model"]
+        if got.get("plugin"):
+            cfg["plugin"] = got["plugin"]
+        if got.get("ext_model_id"):
+            cfg["ext_model_id"] = got["ext_model_id"]
         if got.get("site") and not cfg.get("_site_explicit"):
             cfg["site"] = got["site"]
         for key in ("extra_query", "extra_headers"):
@@ -1156,18 +1181,25 @@ class YuanbaoAdapter(CookieSiteAdapter):
                        "/api/user/agent/conversation/create")
     # chatModelId 是浏览器当前选的模型 id（整串里捞到优先）；
     # model 字段固定 gpt_175B_0404、与 chatModelId 不是一回事。
-    MODEL_MAP = {"hunyuan": "hunyuan_gpt_175B_0404",
+    MODEL_MAP = {"hunyuan": "hunyuan_omnipotent",
+                 "hunyuan_omnipotent": "hunyuan_omnipotent",
                  "hunyuan_gpt_175b_0404": "hunyuan_gpt_175B_0404",
                  "deepseek-v3": "deep_seek_v3",
                  "deepseek-r1": "deep_seek",
                  "deep_seek_v3": "deep_seek_v3",
                  "deep_seek": "deep_seek"}
 
-    def __init__(self, *a, agent_id="naQivTmsDa", model="deepseek-v3",
-                 conversation_id="", extra_headers=None, **kw):
+    def __init__(self, *a, agent_id="naQivTmsDa",
+                 model="hunyuan_omnipotent", conversation_id="",
+                 plugin=None, ext_model_id="",
+                 extra_headers=None, **kw):
         super().__init__(*a, **kw)
         self.agent_id = agent_id or "naQivTmsDa"
-        self.model = model or "deepseek-v3"
+        # 真机默认 agent 的 chatModelId 是 hunyuan_omnipotent，
+        # 整串捞到什么用什么，没捞到也别拿 deep_seek_v3 打架
+        self.model = model or "hunyuan_omnipotent"
+        self.plugin = plugin
+        self.ext_model_id = ext_model_id or ""
         self.extra_headers = clean_extra_headers(extra_headers)
         if conversation_id:
             # 整串复制的是 api/chat/<id>：复用该会话只发一发，
@@ -1230,18 +1262,25 @@ class YuanbaoAdapter(CookieSiteAdapter):
         offset = datetime.datetime.now().astimezone().utcoffset()
         offset_min = int(offset.total_seconds() // 60) if offset else 0
         chat_model_id = self._chat_model_id()
-        # 新版网页请求体（2.83.x 形状）：chatModelExtInfo 是 JSON
-        # 字符串、supportFunctions/projectId/isTemporary 等缺了
-        # 站点判请求体不合规，回「无法回答」而不是明确报错。
+        # 真机请求体形状（2026-12-24 截图核对）：plugin 是
+        # "Adaptive" 不是空串，options.imageIntention.
+        # intentionStatus 是字符串 "true"，chatModelExtInfo 内层
+        # modelId 与 chatModelId 分开（hunyuan_gpt_175B_0404 vs
+        # hunyuan_omnipotent）且带 agentModeModelSetting/version。
+        # 形状对不上站点只回「无法回答」，不给明确报错。
+        ext_model_id = self.ext_model_id or (
+            "hunyuan_gpt_175B_0404"
+            if chat_model_id == "hunyuan_omnipotent" else chat_model_id)
         payload = {
             "model": "gpt_175B_0404",
             "prompt": prompt_text,
-            "plugin": "",
+            "plugin": self.plugin if self.plugin is not None
+                      else "Adaptive",
             "displayPrompt": prompt_text,
             "displayPromptType": 1,
             "options": {"imageIntention": {"needIntentionModel": True,
                                            "backendUpdateFlag": 2,
-                                           "intentionStatus": True}},
+                                           "intentionStatus": "true"}},
             "multimedia": [],
             "agentId": self.agent_id,
             "projectId": "",
@@ -1249,10 +1288,12 @@ class YuanbaoAdapter(CookieSiteAdapter):
             "docOpenid": "",
             "applicationIdList": [],
             "chatModelExtInfo": json.dumps({
-                "modelId": chat_model_id,
-                "subModelId": "",
-                "supportFunctions": {"internetSearch": ""},
-                "internetSearch": "autoInternetSearch",
+                "modelId": ext_model_id,
+                "agentModeModelSetting": {
+                    "modelId": chat_model_id,
+                    "supportFunctions": {
+                        "internetSearch": "autoInternetSearch"}},
+                "version": "v2",
             }, ensure_ascii=False),
             "supportHint": 1,
             "version": "v2",
@@ -1378,8 +1419,10 @@ def make_yuanbao_adapter(cfg):
         min_interval_seconds=cfg.get("min_interval_seconds", 8),
         transport=urllib_transport(cfg.get("timeout_seconds", 60)),
         agent_id=cfg.get("agent_id", "naQivTmsDa"),
-        model=cfg.get("model", "deepseek-v3"),
+        model=cfg.get("model") or "hunyuan_omnipotent",
         conversation_id=cfg.get("conversation_id", ""),
+        plugin=cfg.get("plugin"),
+        ext_model_id=cfg.get("ext_model_id", ""),
         extra_headers=cfg.get("extra_headers") or {})
 
 
@@ -2177,7 +2220,10 @@ def _selftest():
     assert seen3[0][4] == {"agentId": "naQivTmsDa"}
     assert seen3[1][1].endswith("/api/chat/conv-1")
     assert seen3[1][4]["prompt"] == "唱一句"
-    assert seen3[1][4]["chatModelId"] == "deep_seek_v3"
+    assert seen3[1][4]["chatModelId"] == "hunyuan_omnipotent"
+    assert seen3[1][4]["plugin"] == "Adaptive"
+    assert seen3[1][4]["options"]["imageIntention"][
+        "intentionStatus"] == "true"
     assert seen3[1][4]["version"] == "v2"
     assert y.sessions.get("default")["session_id"] == "conv-1"
     y.chat_text("然后呢")
@@ -2242,7 +2288,7 @@ def _selftest():
     assert _yseen[1][1]["Content-Type"] == "text/plain;charset=UTF-8"
     assert _yseen[1][1]["chat_version"] == "v1"
     assert len(_yseen[1][1]["X-Traceparent"]) == 32
-    assert _yseen[1][2]["plugin"] == ""
+    assert _yseen[1][2]["plugin"] == "Adaptive"
     assert _yseen[1][2]["conversationId"] == "conv-9"
     assert _yseen[1][2]["agentId"] == "agentABC123"
     # fetch 形状的头也不能只拆 cookie 把签名头丢了
@@ -2321,14 +2367,28 @@ def _selftest():
         '  -H "x-device-id: DEV3" ^\n'
         '  -H "referer: https://yuanbao.tencent.com/chat/'
         'agentABC123/conv-77" ^\n'
-        '  --data-raw "{^"agentId^":^"agentABC123^",'
-        '^"conversationId^":^"conv-77^",'
-        '^"chatModelId^":^"hunyuan_gpt_175B_0404^"}"')
+        '  --data-raw ^"^{^"model^":^"gpt_175B_0404^",'
+        '^"plugin^":^"Adaptive^",'
+        '^"agentId^":^"agentABC123^",'
+        '^"chatModelId^":^"hunyuan_omnipotent^",'
+        '^"options^":{^"imageIntention^":{'
+        '^"needIntentionModel^":true,^"backendUpdateFlag^":2,'
+        '^"intentionStatus^":^"true^"}},'
+        '^"chatModelExtInfo^":^"^{^\\^"modelId^\\^":'
+        '^\\^"hunyuan_gpt_175B_0404^\\^",'
+        '^\\^"agentModeModelSetting^\\^":{^\\^"modelId^\\^":'
+        '^\\^"hunyuan_omnipotent^\\^",'
+        '^\\^"supportFunctions^\\^":{^\\^"internetSearch^\\^":'
+        '^\\^"autoInternetSearch^\\^"}},'
+        '^\\^"version^\\^":^\\^"v2^\\^"}^",'
+        '^"conversationId^":^"conv-77^"}^"')
     _ycfg4 = normalize_chat_config(
         {"provider": "cookie_web", "site": "yuanbao", "enabled": True,
          "paste": _ycmd3, "min_interval_seconds": 0})
     assert _ycfg4["conversation_id"] == "conv-77", _ycfg4
-    assert _ycfg4["model"] == "hunyuan_gpt_175B_0404"
+    assert _ycfg4["model"] == "hunyuan_omnipotent", _ycfg4
+    assert _ycfg4["plugin"] == "Adaptive"
+    assert _ycfg4["ext_model_id"] == "hunyuan_gpt_175B_0404"
     assert not any(k.startswith("^") for k in _ycfg4["extra_headers"])
     assert [k for k in _ycfg4["extra_headers"]
             if k.lower() == "x-exp-params"] == ["x-exp-params"]
@@ -2344,9 +2404,16 @@ def _selftest():
     assert _yu.endswith("/api/chat/conv-77")
     assert not any(k.startswith("^") for k in _yh)
     assert _yb["model"] == "gpt_175B_0404"
-    assert _yb["chatModelId"] == "hunyuan_gpt_175B_0404"
-    assert json.loads(_yb["chatModelExtInfo"])["modelId"] == \
-        "hunyuan_gpt_175B_0404"
+    assert _yb["chatModelId"] == "hunyuan_omnipotent"
+    assert _yb["plugin"] == "Adaptive"
+    assert _yb["options"]["imageIntention"]["intentionStatus"] == "true"
+    _ext = json.loads(_yb["chatModelExtInfo"])
+    assert _ext["modelId"] == "hunyuan_gpt_175B_0404"
+    assert _ext["agentModeModelSetting"]["modelId"] == \
+        "hunyuan_omnipotent"
+    assert _ext["agentModeModelSetting"]["supportFunctions"] == \
+        {"internetSearch": "autoInternetSearch"}
+    assert _ext["version"] == "v2"
     assert _yb["supportFunctions"] == ["openAutoSearchSwitch",
                                        "autoInternetSearch"]
     assert _yb["projectId"] == "" and _yb["isTemporary"] is False
