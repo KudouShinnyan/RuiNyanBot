@@ -29,6 +29,7 @@ messages 进、回复出。没有 function calling，靠 prompts/ 的催眠词
   python3 providers/cookie_web.py --selftest
 """
 import json
+import os
 import re
 import shlex
 import sys
@@ -301,6 +302,24 @@ def _paste_yuanbao_context(text, out):
                 out["ext_model_id"] = m.group(1)
 
 
+def _paste_kimi_chat_id(text, out):
+    """从整串捞 Kimi chat_id（在已有会话里续聊时请求体带的）。
+
+    复制的是续聊那一发的 Chat 请求时，整串里就有当前会话 id，
+    捞到直接复用、不用再新建一个会话；复制的是新会话第一发
+    时没有，靠响应 chat.id 落盘复用（见 KimiAdapter）。
+    Connect 分帧二进制经 cmd 转义后 chat_id 字样仍在，正则
+    裸扫即可；空值跳过。不回显。"""
+    if out.get("chat_id"):
+        return
+    t = (text or "").replace('^\\^"', '"').replace('^"', '"') \
+        .replace('\\"', '"')
+    m = re.search(r'(?:chat_id|chatId)"?\s*[:=]\s*"'
+                  r'([0-9A-Za-z_\-]{8,})"', t)
+    if m and not _is_placeholder(m.group(1)):
+        out["chat_id"] = m.group(1)
+
+
 def _paste_kimi_scenario(text, out):
     """从整串捞 Kimi scenario（Chat 请求体里的 SCENARIO_*）。
 
@@ -425,6 +444,7 @@ def parse_paste(text):
         _paste_bot_id(text, out)
         _paste_agent_id(text, out)
         _paste_yuanbao_context(text, out)
+        _paste_kimi_chat_id(text, out)
         _paste_kimi_scenario(text, out)
         _paste_body_template(text, out)
         return out
@@ -463,6 +483,7 @@ def parse_paste(text):
         _paste_bot_id(flat, out)
         _paste_agent_id(flat, out)
         _paste_yuanbao_context(flat, out)
+        _paste_kimi_chat_id(flat, out)
         _paste_kimi_scenario(flat, out)
         _paste_body_template(text, out)
         return out
@@ -483,6 +504,7 @@ def parse_paste(text):
                 _paste_from_url(ln.strip("'\""), out)
         _paste_agent_id(text, out)
         _paste_yuanbao_context(text, out)
+        _paste_kimi_chat_id(text, out)
         _paste_kimi_scenario(text, out)
         _paste_body_template(text, out)
         return out
@@ -516,7 +538,8 @@ def _canonical_keys(cfg):
             "ext_model_id", "body_template", "content_type", "accept",
             "scenario", "thinking", "search",
             "model_type", "min_interval_seconds", "timeout_seconds",
-            "paste_file") else key)
+            "paste_file", "chat_id", "session_file",
+            "reuse_session") else key)
         if canon not in out or out[canon] in (None, "", False):
             out[canon] = v
     return out
@@ -587,6 +610,10 @@ def normalize_chat_config(cfg):
             cfg["ext_model_id"] = got["ext_model_id"]
         if got.get("scenario"):
             cfg["scenario"] = got["scenario"]
+        if got.get("chat_id"):
+            # 整串是续聊请求时带当前会话 id，最新整串为准，
+            # 直接复用那个会话、不再新建（只 Kimi 用得上）
+            cfg["chat_id"] = got["chat_id"]
         for _k in ("body_template", "content_type", "accept"):
             if got.get(_k):
                 cfg[_k] = got[_k]
@@ -1558,6 +1585,53 @@ def make_yuanbao_adapter(cfg):
         accept=cfg.get("accept", ""))
 
 
+def _valid_kimi_chat_id(value):
+    v = str(value or "").strip()
+    return v if re.match(r"^[0-9A-Za-z][0-9A-Za-z_\-]{7,127}$", v) \
+        else ""
+
+
+def _read_kimi_session_file(path):
+    """读已存 Kimi 会话 id（group_key -> chat_id）。文件不存在/
+    坏了/形状不对都返回空 dict 当没存过，不抛错、不回显值。"""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    raw = data.get("sessions") if isinstance(
+        data.get("sessions"), dict) else data
+    out = {}
+    for k, v in raw.items():
+        cid = _valid_kimi_chat_id(v)
+        if cid:
+            out[str(k)] = cid
+    if not out and _valid_kimi_chat_id(data.get("chat_id")):
+        out["default"] = _valid_kimi_chat_id(data.get("chat_id"))
+    return out
+
+
+def _kimi_session_file_for_cfg(cfg):
+    """Kimi 会话 id 落盘位置：配置 session_file 优先（相对路径
+    按 config.json 同目录算），没填就 config 同目录
+    kimi_session.local.json（.gitignore 已挡 *.local.json）。
+    reuse_session=false 时返回空串=不复用、每次新建。"""
+    cfg = cfg or {}
+    reuse = cfg.get("reuse_session", True)
+    if isinstance(reuse, str):
+        reuse = _truthy(reuse)
+    if not reuse:
+        return ""
+    path = str(cfg.get("session_file") or "").strip()
+    base = str(cfg.get("_config_dir") or "") or os.path.dirname(
+        os.path.abspath(__file__))
+    if not path:
+        return os.path.join(base, "kimi_session.local.json")
+    return path if os.path.isabs(path) else os.path.join(base, path)
+
+
 class KimiAdapter(CookieSiteAdapter):
     """Kimi 网页版适配器（实验，默认关，未真 cookie 验证）。
 
@@ -1575,6 +1649,14 @@ class KimiAdapter(CookieSiteAdapter):
     cookie 里 kimi-auth > 裸 JWT cookie。使用者把整串/完整 cookie
     填本地私有配置，本类不提取到日志、不回显。scenario 默认
     SCENARIO_K2D5，整串里捞到 SCENARIO_* 时用整串的。
+    会话复用：响应事件 chat.id 是新建会话的 id（真机形状
+    {"op":"set","chat":{"id":...}}），抽出来带 chat_id 续聊；
+    probe 每跑一次是新进程、内存会话留不住，所以 chat id 按
+    group_key 落盘 session_file（默认 config 同目录
+    kimi_session.local.json，不进仓），下次启动先读回来复用、
+    不每次新建一个会话把网页会话列表刷满。整串是续聊请求时
+    请求体里的 chat_id 也直接复用。想开新会话删掉那个文件，
+    或配置 reuse_session=false（每次新建、不落盘）。
     命中风控/限流停下不绕过。临时测试后关 enabled 删配置。
     """
     site = "kimi"
@@ -1582,7 +1664,8 @@ class KimiAdapter(CookieSiteAdapter):
                 "kimi.gateway.chat.v1.ChatService/Chat")
 
     def __init__(self, *a, scenario="SCENARIO_K2D5", thinking=False,
-                 extra_headers=None, auth_token="", **kw):
+                 extra_headers=None, auth_token="", chat_id="",
+                 session_file=None, **kw):
         super().__init__(*a, **kw)
         self.auth_token = (auth_token or "").strip()
         self.scenario = scenario or "SCENARIO_K2D5"
@@ -1590,6 +1673,12 @@ class KimiAdapter(CookieSiteAdapter):
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
                               if v not in (None, "")}
+        # 整串/配置里给的当前会话 id（续聊请求捞的），优先于落盘的
+        self.chat_id = _valid_kimi_chat_id(chat_id)
+        # None=不落盘（直接构造/自测）；工厂按配置给默认路径
+        self.session_file = session_file or None
+        self.reused_session = False
+        self.session_save_error = ""
 
     def _jwt(self):
         # 整串 Authorization 头拆出的 auth_token 最优先（浏览器
@@ -1690,12 +1779,19 @@ class KimiAdapter(CookieSiteAdapter):
             if not isinstance(ev, dict):
                 continue
             for k in ("chat_id", "chatId", "conversation_id"):
-                if ev.get(k):
-                    session_id = str(ev[k])
+                if _valid_kimi_chat_id(ev.get(k)):
+                    session_id = _valid_kimi_chat_id(ev[k])
+            # 真机新建会话事件：{"op":"set","chat":{"id":...,
+            # "name":"未命名会话"}}，id 在 chat.id 里、不叫
+            # chat_id——以前没抽它，每发都当没会话新建一个
+            chat_obj = ev.get("chat") if isinstance(
+                ev.get("chat"), dict) else {}
+            if _valid_kimi_chat_id(chat_obj.get("id")):
+                session_id = _valid_kimi_chat_id(chat_obj["id"])
             msg = ev.get("message") if isinstance(
                 ev.get("message"), dict) else {}
-            if msg.get("chat_id"):
-                session_id = str(msg["chat_id"])
+            if _valid_kimi_chat_id(msg.get("chat_id")):
+                session_id = _valid_kimi_chat_id(msg["chat_id"])
             op, mask = str(ev.get("op", "")), str(ev.get("mask", ""))
             block = ev.get("block") if isinstance(
                 ev.get("block"), dict) else {}
@@ -1713,6 +1809,55 @@ class KimiAdapter(CookieSiteAdapter):
                 kind="bad_response")
         return reply, session_id
 
+    def _saved_chat_id(self, group_key):
+        if self.chat_id and group_key == "default":
+            return self.chat_id
+        if self.session_file:
+            return _read_kimi_session_file(
+                self.session_file).get(group_key, "")
+        return ""
+
+    def _persist_chat_id(self, group_key, chat_id):
+        if not self.session_file:
+            return
+        sessions = _read_kimi_session_file(self.session_file)
+        if chat_id:
+            sessions[group_key] = chat_id
+        else:
+            # 本地摘要重置把会话清了，落盘的也清掉，
+            # 不然下次启动又把旧会话捞回来
+            sessions.pop(group_key, None)
+        tmp = self.session_file + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"site": "kimi", "sessions": sessions}, f,
+                          ensure_ascii=False)
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, self.session_file)
+            self.session_save_error = ""
+        except OSError as e:
+            # 回复已经拿到了，落盘失败不把整发打成失败；
+            # 记下来供 probe 提示，下次会再新建一个会话
+            self.session_save_error = str(e.strerror or e)
+
+    def chat_text(self, prompt_text, group_key="default"):
+        s = self.sessions.get(group_key)
+        if not s["session_id"]:
+            saved = self._saved_chat_id(group_key)
+            if saved:
+                s["session_id"] = saved
+                self.reused_session = True
+        reply = super().chat_text(prompt_text, group_key=group_key)
+        cur = _valid_kimi_chat_id(
+            self.sessions.get(group_key)["session_id"])
+        self._persist_chat_id(group_key, cur)
+        if cur:
+            self.chat_id = cur
+        return reply
+
 
 def make_kimi_adapter(cfg):
     cfg = cfg or {}
@@ -1723,6 +1868,8 @@ def make_kimi_adapter(cfg):
         scenario=cfg.get("scenario", "SCENARIO_K2D5"),
         thinking=cfg.get("thinking", False),
         auth_token=cfg.get("auth_token", ""),
+        chat_id=cfg.get("chat_id", ""),
+        session_file=_kimi_session_file_for_cfg(cfg) or None,
         extra_headers=cfg.get("extra_headers") or {})
 
 
@@ -2167,6 +2314,9 @@ def load_chat_config(path):
                 pass
         if cfg.get("site"):
             cfg = dict(cfg, _site_explicit=True)
+        # Kimi 会话 id 落盘放 config 同目录（kimi_session.local.json）
+        cfg = dict(cfg, _config_dir=os.path.dirname(
+            os.path.abspath(path)))
         cfg = normalize_chat_config(cfg)
     if not isinstance(cfg, dict) or not cfg:
         raise ProviderError(
@@ -2240,6 +2390,10 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
         if diag_out is not None:
             diag_out["status"] = adapter.last_status
             diag_out["summary"] = adapter.last_summary
+            diag_out["session_reused"] = bool(
+                getattr(adapter, "reused_session", False))
+            diag_out["session_save_error"] = getattr(
+                adapter, "session_save_error", "")
 
 
 class CookieChatProvider(ChatProvider):
@@ -2635,7 +2789,12 @@ def _selftest():
     def frame(obj):
         raw = json.dumps(obj, ensure_ascii=False).encode()
         return (b"\x00" + len(raw).to_bytes(4, "big") + raw).decode("latin-1")
-    kimi_sse = (frame({"op": "set", "mask": "block.think",
+    # 真机新建会话先回 {"op":"set","chat":{"id":...}} 事件，
+    # id 在 chat.id 里（不叫 chat_id），抽不到就每发新建会话
+    kimi_sse = (frame({"op": "set", "eventOffset": 1,
+                       "chat": {"id": "chat-kimi-1",
+                                "name": "未命名会话"}}) +
+                frame({"op": "set", "mask": "block.think",
                        "block": {"think": {"content": "想"}}}) +
                 frame({"op": "set", "mask": "block.text",
                        "block": {"text": {"content": "好"}}}) +
@@ -2657,6 +2816,11 @@ def _selftest():
     _kp = json.loads(seen4[0][4][5:].decode())
     assert _kp["scenario"] == "SCENARIO_K2D5"
     assert _kp["message"]["blocks"][0]["text"]["content"] == "唱一句"
+    assert "chat_id" not in _kp  # 第一发没会话才新建
+    assert k.sessions.get("default")["session_id"] == "chat-kimi-1"
+    assert k.chat_text("然后呢") == "好呀～"
+    _kp2 = json.loads(seen4[1][4][5:].decode())
+    assert _kp2["chat_id"] == "chat-kimi-1"  # 同进程续聊带 chat_id
     # Kimi 401 回归：整串只有 Authorization Bearer、cookie 里没有
     # kimi-auth 时也必须带上 Bearer 并补 kimi-auth cookie
     # （以前 auth_token 解析出来却没接进适配器，一发不带鉴权）
@@ -2695,6 +2859,44 @@ def _selftest():
     _kcfg2 = normalize_chat_config(
         {"site": "kimi", "enabled": True, "cookie": "_ga=GA1"})
     assert any("401" in d for d in _kcfg2["_diag"])
+    # 会话跨进程复用：chat id 落盘 kimi_session.local.json，
+    # 新适配器（=新跑一次 probe）读回来带 chat_id、不新建
+    import tempfile as _tf2
+    with _tf2.TemporaryDirectory() as _ktd:
+        _ksf = _os2.path.join(_ktd, "kimi_session.local.json")
+        _kseen = []
+        def _kfake(m, u, h, b):
+            _kseen.append(json.loads(b[5:].decode()))
+            return 200, kimi_sse
+        _ka = KimiAdapter(cookie=f"kimi-auth={jwt}", enabled=True,
+                          min_interval_seconds=0, transport=_kfake,
+                          session_file=_ksf)
+        assert _ka.chat_text("第一句") == "好呀～"
+        assert "chat_id" not in _kseen[0]
+        assert _read_kimi_session_file(_ksf) == \
+            {"default": "chat-kimi-1"}
+        _kb = KimiAdapter(cookie=f"kimi-auth={jwt}", enabled=True,
+                          min_interval_seconds=0, transport=_kfake,
+                          session_file=_ksf)
+        assert _kb.chat_text("第二句") == "好呀～"
+        assert _kseen[1]["chat_id"] == "chat-kimi-1"
+        assert _kb.reused_session
+        # 坏文件当没存过、不抛错；reuse_session=false 不落盘
+        with open(_ksf, "w", encoding="utf-8") as _f:
+            _f.write("{坏了")
+        assert _read_kimi_session_file(_ksf) == {}
+        assert _kimi_session_file_for_cfg(
+            {"reuse_session": False}) == ""
+        assert _kimi_session_file_for_cfg(
+            {"_config_dir": _ktd}).endswith(
+                "kimi_session.local.json")
+    # 整串是续聊请求时 chat_id 直接捞出来复用
+    _kcmd2 = _kcmd.replace(
+        '--data-raw ^"SCENARIO_K2D5^"',
+        '--data-raw ^"{^\\^"chat_id^\\^":'
+        '^\\^"chat-kimi-9^\\^"} SCENARIO_K2D5^"')
+    assert parse_paste(_kcmd2).get("chat_id") == "chat-kimi-9", \
+        parse_paste(_kcmd2)
 
     # DeepSeek：默认关 + 建会话→fragments SSE（THINK 不进正文）
     ds = DeepSeekAdapter()
@@ -3026,11 +3228,21 @@ if __name__ == "__main__":
                 _prompt = " ".join(prompt_parts).strip() or "你好"
                 _prompt_desc = f"「{_prompt}」"
             _eq = ",".join(signature_param_names(_cfg))
+            _kimi_sess_file = _kimi_session_file_for_cfg(_cfg) \
+                if _cfg.get("site") == "kimi" else ""
+            _kimi_sess_desc = (
+                "每次新建（reuse_session=false）"
+                if not _kimi_sess_file else
+                "复用整串会话" if _cfg.get("chat_id") else
+                "复用已存会话" if _read_kimi_session_file(
+                    _kimi_sess_file).get("default") else
+                "新建后保存复用")
             _id_desc = (
                 "auth=" + ("认到了" if (_cfg.get("auth_token")
                                         or "kimi-auth=" in str(
                                             _cfg.get("cookie") or ""))
                            else "没认到（会 401）")
+                + f"，session={_kimi_sess_desc}"
                 if _cfg.get("site") == "kimi" else
                 f"agent_id={'认到了' if _cfg.get('agent_id') else '用默认'}，"
                 f"conversation={'复用整串会话' if _cfg.get('conversation_id') else '新建'}，"
@@ -3053,6 +3265,11 @@ if __name__ == "__main__":
             finally:
                 if _diag.get("summary"):
                     print(f"probe：{_diag['summary']}",
+                          file=sys.stderr, flush=True)
+                if _diag.get("session_save_error"):
+                    print("probe：注意：Kimi 会话 id 没存下来"
+                          f"（{_diag['session_save_error']}），"
+                          "下次还会新建一个会话",
                           file=sys.stderr, flush=True)
         except ProviderError as e:
             print(f"没测成（{e.kind}）：{e}", file=sys.stderr, flush=True)
