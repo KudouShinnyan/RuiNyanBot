@@ -4,6 +4,9 @@
 #   split     tailscaled 放 /data、tailscale 放 /tmp 用完删（AX3000T 默认，极限省内存）
 #   both-data 两个都放 /data（空间够时，重启不用重新下载；/tmp 是 RAM，放 /data 省内存）
 #   both-tmp  两个都放 /tmp（/data 实在没空间时，但 /tmp 占 RAM，内存紧慎用）
+# 选模式：改下面这行的默认值，或传参 ./tailscale-start.sh both-data，
+# 或环境变量 MODE=both-data ./tailscale-start.sh（传参优先于环境变量）。
+MODE="${1:-${MODE:-split}}"
 # 登录状态存 /data/tailscale/state，重启不用重新授权。
 # 幂等：已在运行直接退出；下载失败重试；可反复手动执行。
 # AX3000T 只有 256MB 内存，默认 TUN 模式一启动路由器就重启，
@@ -16,7 +19,6 @@ RELEASE_TAG="${RELEASE_TAG:-router-tailscale-v1.106.6}"
 # MIRRORS 是加在完整 GitHub URL 前面的前缀，空格分隔，可用环境变量覆盖。
 GH_URL="https://github.com/KudouShinnyan/RuiNyanBot/releases/download/$RELEASE_TAG"
 MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
-MODE="${1:-${MODE:-split}}"
 case "$MODE" in
     split)     TAILSCALED_DIR="/data/tailscale-bin"; TAILSCALE_DIR="/tmp/tailscale-bin" ;;
     both-data) TAILSCALED_DIR="/data/tailscale-bin"; TAILSCALE_DIR="/data/tailscale-bin" ;;
