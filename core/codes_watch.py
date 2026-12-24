@@ -402,6 +402,22 @@ def stash_for_group(gid, game, code, text, expiry=None, kind="code"):
     return True
 
 
+def stash_appendix(gid):
+    """取该群攒存并拼补发文案(只发一次,过期/超24h丢弃)。
+    补发时带引导:群主开主动发言。"""
+    try: data=json.load(open(STASH_F))
+    except Exception: return ""
+    lst=data.pop(gid,[])
+    if not lst: return ""
+    _atomic_write_json(STASH_F,data)
+    now=time.time()
+    keep=[e for e in lst if now-float(e.get("ts") or 0)<24*3600
+          and not (e.get("expiry") and float(e["expiry"])<now)]
+    if not keep: return ""
+    return ("之前主动推送没发出去，攒到现在一起发（过期就别兑了）：\n"
+            + "\n".join(e.get("text","") for e in keep)
+            + "\n群主开一下主动发言，下次新码就能直接推了。")
+
 def proactive_status(gid):
     try:
         rec = (json.load(open(PROACTIVE_F)).get("groups") or {}).get(gid) or {}
