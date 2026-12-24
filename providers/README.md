@@ -89,14 +89,20 @@ key / cookie 只存本地私有配置，不进仓（见
    cp providers/config.example.json providers/config.json
    ```
 
-2. 改 `capabilities.chat` 段：`provider` 改 `"cookie_web"`，
-   `site` 填 `doubao` / `yuanbao` / `kimi` / `deepseek` / `qwen`
-   之一，`cookie` 填你自己登录该站网页版后的 cookie，
-   `enabled` 改 `true`。各站多填的：豆包签名参数填 `extra_query`
-   （`a_bogus`/`msToken` 等，缺了大概率被拒）；元宝 QIMEI 签名头、
-   DeepSeek 的 PoW 头、千问 WAF 头填 `extra_headers`，DeepSeek
-   另填 `auth_token`。这些签名头会过期，填的是当前值、过期重填，
-   本仓不生成也不绕过。
+2. 改 `capabilities.chat` 段，只动四处：`provider` 是
+   `"cookie_web"`，`site` 填 `doubao` / `yuanbao` / `kimi` /
+   `deepseek` / `qwen` 之一，`enabled` 改 `true`，剩下整串粘贴：
+   浏览器登录该站网页版随便发一句话，F12「网络」页找到
+   completion 请求，右键「复制为 cURL」整串贴进 `paste` 字段，
+   cookie 和签名参数（豆包 `msToken`/`a_bogus`/`device_id`/
+   `web_id`，各站签名头、`Authorization`）自动拆好，不用逐个抄。
+   只贴 Cookie 头、只贴 completion URL、或整串直接贴进旧
+   `cookie` 字段也认。怕 JSON 转义麻烦：整串原样存成
+   `providers/paste.txt`（`paste` 留空会自动读，已在 .gitignore
+   里挡住不进仓），或跑 probe 时加 `--paste-file 路径`。
+   旧字段 `cookie`/`extra_query`/`extra_headers`/`auth_token`
+   仍可单独填，粘贴解析出的值优先。签名参数会过期，过期重新
+   复制一串覆盖即可，本仓不生成也不绕过。
 3. 只发一发看回复（cookie 不回显；enabled 没开、没填 cookie、
    site 写错都在发请求前报错，不会乱发）：
 
@@ -107,7 +113,7 @@ key / cookie 只存本地私有配置，不进仓（见
 
    回复打出来就是这站当前能通；报错会写停在哪一步（没配置 /
    默认关 / 风控 / 过期 / 抽不到回复），遇风控或过期停下人工确认，
-   不要连发重试。测完把 `enabled` 改回 `false`，真要用再开，
+   不要连发重试。测完把 `enabled` 改回 `false` 并删掉 `paste.txt`，真要用再开，
    建议可牺牲小号、低频。
 
 ## 自测（全部离线，不联网、不登录任何站）

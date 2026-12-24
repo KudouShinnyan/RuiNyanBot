@@ -29,6 +29,8 @@ messages 进、回复出。没有 function calling，靠 prompts/ 的催眠词
   python3 providers/cookie_web.py --selftest
 """
 import json
+import re
+import shlex
 import sys
 import time
 import urllib.parse
@@ -46,6 +48,153 @@ except ImportError:
 RISK_MARKERS = ("验证码", "captcha", "人机验证", "安全验证",
                 "访问过于频繁", "操作太频繁", "账号异常", "风险")
 EXPIRED_MARKERS = ("请先登录", "登录已过期", "未登录", "login required")
+
+
+
+# ---- 整串粘贴解析：Cookie 头 / completion URL / curl 命令 ----
+# 使用者不用再逐个字段抄：浏览器开发者工具里对 completion 请求
+# 「复制为 cURL」整串贴进配置 paste 字段（或存 providers/paste.txt，
+# 或直接贴进 cookie 字段），这里自动拆 cookie / 签名 query / 签名头。
+# 只解析、不回显；解析结果只进内存配置，不落日志。
+_PASTE_QUERY_KEYS = ("msToken", "a_bogus", "device_id", "web_id")
+_PASTE_HEADER_KEYS = {
+    "x-uskey": "X-Uskey", "x-bus-params-md5": "X-Bus-Params-Md5",
+    "x-timestamp": "X-Timestamp",
+    "x-ds-pow-response": "X-Ds-Pow-Response",
+    "bx-ua": "bx-ua", "bx-umidtoken": "bx-umidtoken",
+}
+_PASTE_SITE_HOSTS = (("doubao.com", "doubao"),
+                     ("yuanbao.tencent.com", "yuanbao"),
+                     ("kimi.com", "kimi"), ("moonshot.cn", "kimi"),
+                     ("deepseek.com", "deepseek"),
+                     ("qwen.ai", "qwen"), ("qianwen.com", "qwen"))
+
+
+def _paste_site(url):
+    host = urllib.parse.urlparse(url).netloc.lower()
+    for suffix, site in _PASTE_SITE_HOSTS:
+        if host == suffix or host.endswith("." + suffix):
+            return site
+    return ""
+
+
+def _paste_from_url(url, out):
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    for k in _PASTE_QUERY_KEYS:
+        if qs.get(k) and qs[k][0]:
+            out["extra_query"][k] = qs[k][0]
+    site = _paste_site(url)
+    if site:
+        out["site"] = site
+
+
+def _paste_from_header(line, out):
+    if ":" not in line:
+        return
+    name, value = line.split(":", 1)
+    name, value = name.strip().lower(), value.strip().strip("'\"")
+    if name == "cookie" and value:
+        out["cookie"] = value
+    elif name == "authorization" and value:
+        out["auth_token"] = re.sub(r"(?i)^bearer\s+", "", value)
+    elif name in _PASTE_HEADER_KEYS and value:
+        out["extra_headers"][_PASTE_HEADER_KEYS[name]] = value
+
+
+def parse_paste(text):
+    """把一整串粘贴拆成配置片段 dict（cookie/extra_query/
+    extra_headers/auth_token/site，缺的就不给）。认四种形状：
+    curl 命令（-H 头、-b/--cookie、URL 里的签名参数）、
+    单个 URL、请求头块（多行 Name: value）、裸 Cookie 串
+    （可带 Cookie: 前缀）。认不出返回空 dict，不抛错不回显原文。"""
+    out = {"extra_query": {}, "extra_headers": {}}
+    text = (text or "").strip()
+    if not text or text.startswith("YOUR_"):
+        return out
+    # curl 续行：bash 反斜杠 / Windows cmd ^ / PowerShell `
+    flat = re.sub(r"[\\^`]\s*\n", " ", text)
+    if re.match(r"(?i)curl(\.exe)?\b", flat):
+        try:
+            tokens = shlex.split(flat)
+        except ValueError:
+            tokens = flat.split()
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in ("-H", "--header") and i + 1 < len(tokens):
+                _paste_from_header(tokens[i + 1], out); i += 2; continue
+            if tok in ("-b", "--cookie") and i + 1 < len(tokens):
+                if "=" in tokens[i + 1]:
+                    out["cookie"] = tokens[i + 1].strip("'\"")
+                i += 2; continue
+            if tok.startswith(("http://", "https://")):
+                _paste_from_url(tok.strip("'\""), out)
+            i += 1
+        # shlex 拆坏时兜底：正则再捞一遍头和 URL
+        if not out.get("cookie"):
+            m = re.search(r"(?i)cookie:\s*([^'\"\n]+)", flat)
+            if m:
+                out["cookie"] = m.group(1).strip()
+        if not out["extra_query"]:
+            m = re.search(r"https?://[^\s'\"]+", flat)
+            if m:
+                _paste_from_url(m.group(0), out)
+        return out
+    if text.startswith(("http://", "https://")) and "\n" not in text:
+        _paste_from_url(text.strip("'\""), out)
+        return out
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    header_lines = [ln for ln in lines
+                    if re.match(r"(?i)(cookie|authorization|bx-|x-)[\w-]*\s*:", ln)]
+    if header_lines:
+        for ln in header_lines:
+            _paste_from_header(ln, out)
+        for ln in lines:
+            if ln.startswith(("http://", "https://")):
+                _paste_from_url(ln.strip("'\""), out)
+        return out
+    if "=" in text:  # 裸 cookie 串
+        out["cookie"] = re.sub(r"(?i)^cookie:\s*", "", text).strip()
+    return out
+
+
+def _looks_like_paste(value):
+    v = (value or "").strip()
+    return bool(re.match(r"(?i)(curl(\.exe)?\b|cookie\s*:|https?://)", v)
+                or "\n" in v)
+
+
+def normalize_chat_config(cfg):
+    """把 paste / paste.txt 内容 / 贴进 cookie 字段的整串拆开合并。
+
+    粘贴解析出的值覆盖同名字段（贴新串就是想换新值）；只贴 URL
+    没 cookie 时保留原 cookie 字段。site 没填或还是模板默认时
+    按 URL 域名认。原 dict 不改，返回新 dict。"""
+    cfg = dict(cfg or {})
+    sources = []
+    if cfg.get("paste"):
+        sources.append(str(cfg["paste"]))
+    cookie = cfg.get("cookie") or ""
+    if _looks_like_paste(cookie):
+        sources.append(cookie)
+        cfg["cookie"] = ""
+    elif cookie:
+        cfg["cookie"] = re.sub(r"(?i)^cookie:\s*", "", cookie.strip())
+    for src in sources:
+        got = parse_paste(src)
+        if got.get("cookie"):
+            cfg["cookie"] = got["cookie"]
+        if got.get("auth_token"):
+            cfg["auth_token"] = got["auth_token"]
+        if got.get("site") and not cfg.get("_site_explicit"):
+            cfg["site"] = got["site"]
+        for key in ("extra_query", "extra_headers"):
+            if got.get(key):
+                merged = dict(cfg.get(key) or {})
+                merged.update({k: v for k, v in got[key].items() if v})
+                cfg[key] = merged
+    cfg.pop("paste", None)
+    return cfg
 
 
 def check_response_text(text):
@@ -1062,6 +1211,22 @@ def load_chat_config(path):
         raise ProviderError(f"本地配置 {path} 读不了（{e}），"
                             "检查是不是合法 JSON。", kind="not_configured")
     cfg = ((data.get("capabilities") or {}).get("chat") or {})
+    if isinstance(cfg, dict) and cfg:
+        # paste.txt 与 config.json 同目录：整串 curl 存那里免 JSON 转义
+        paste_path = cfg.get("paste_file") or os.path.join(
+            os.path.dirname(os.path.abspath(path)), "paste.txt")
+        if not os.path.isabs(paste_path):
+            paste_path = os.path.join(
+                os.path.dirname(os.path.abspath(path)), paste_path)
+        if not cfg.get("paste") and os.path.exists(paste_path):
+            try:
+                with open(paste_path, encoding="utf-8") as f:
+                    cfg = dict(cfg, paste=f.read())
+            except OSError:
+                pass
+        if cfg.get("site"):
+            cfg = dict(cfg, _site_explicit=True)
+        cfg = normalize_chat_config(cfg)
     if not isinstance(cfg, dict) or not cfg:
         raise ProviderError(
             f"本地配置 {path} 里没有 capabilities.chat 段，"
@@ -1078,7 +1243,7 @@ def probe_once(cfg, prompt_text, transport=None):
     遇风控/过期按框架口径停下不重试。transport 仅供离线自测注入
     假发送层，正常使用不传、走 urllib 真发。绝不打印 cookie。
     """
-    cfg = dict(cfg or {})
+    cfg = normalize_chat_config(cfg)
     provider = cfg.get("provider", "cookie_web")
     if provider != "cookie_web":
         raise ProviderError(
@@ -1362,8 +1527,37 @@ def _selftest():
     except ProviderError as e:
         assert "config.example.json" in str(e)
 
+    # 整串粘贴解析：curl / URL / 头块 / 裸 cookie / 贴进 cookie 字段
+    _ck = "sessionid=abc123; ttwid=xyz"
+    _url = ("https://www.doubao.com/chat/completion?aid=497858"
+            "&msToken=MT1&a_bogus=AB1&device_id=D1&web_id=W1")
+    _curl = ("curl '" + _url + "' \\\n"
+             "  -H 'accept: text/event-stream' \\\n"
+             "  -H 'cookie: " + _ck + "' \\\n"
+             "  --data-raw '{\"x\":1}'")
+    got = parse_paste(_curl)
+    assert got["cookie"] == _ck and got["site"] == "doubao"
+    assert got["extra_query"] == {"msToken": "MT1", "a_bogus": "AB1",
+                                  "device_id": "D1", "web_id": "W1"}
+    got = parse_paste(_url)
+    assert "cookie" not in got and got["extra_query"]["a_bogus"] == "AB1"
+    got = parse_paste("Cookie: " + _ck + "\nAuthorization: Bearer tok9")
+    assert got["cookie"] == _ck and got["auth_token"] == "tok9"
+    assert parse_paste(_ck)["cookie"] == _ck
+    assert parse_paste("YOUR_COOKIE") == {"extra_query": {},
+                                          "extra_headers": {}}
+    _cfg = normalize_chat_config(
+        {"provider": "cookie_web", "enabled": True,
+         "cookie": _curl, "min_interval_seconds": 0})
+    assert _cfg["cookie"] == _ck and _cfg["site"] == "doubao"
+    assert _cfg["extra_query"]["msToken"] == "MT1"
+    probe_seen.clear()
+    out = probe_once(_cfg, "你好", transport=fake_probe)
+    assert out == "好呀～" and "msToken=MT1" in probe_seen[0]
+    assert "a_bogus=AB1" in probe_seen[0]
+
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
-          "会话复用、风控/过期停下、本地摘要重置、一发测试入口校验"
+          "会话复用、风控/过期停下、本地摘要重置、一发测试入口校验、整串粘贴解析"
           "（未联网、未登录任何站）")
     return 0
 
@@ -1382,6 +1576,7 @@ if __name__ == "__main__":
         cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "config.json")
         prompt_parts = []
+        paste_file = ""
         i = 0
         while i < len(args):
             if args[i] == "--probe":
@@ -1389,11 +1584,19 @@ if __name__ == "__main__":
             elif args[i] == "--config" and i + 1 < len(args):
                 cfg_path = args[i + 1]
                 i += 2
+            elif args[i] == "--paste-file" and i + 1 < len(args):
+                paste_file = args[i + 1]
+                i += 2
             else:
                 prompt_parts.append(args[i])
                 i += 1
         try:
-            reply = probe_once(load_chat_config(cfg_path),
+            _cfg = load_chat_config(cfg_path)
+            if paste_file:
+                with open(paste_file, encoding="utf-8") as _f:
+                    _cfg = normalize_chat_config(
+                        dict(_cfg, paste=_f.read()))
+            reply = probe_once(_cfg,
                                " ".join(prompt_parts).strip())
         except ProviderError as e:
             print(f"没测成（{e.kind}）：{e}", file=sys.stderr)

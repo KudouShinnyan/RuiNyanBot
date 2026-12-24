@@ -1,47 +1,22 @@
 {
-  "_说明": "复制为 providers/config.json（本地私有，不进仓）再改占位符；或放进私有覆盖层，见 docs/private-overlay.md。key/cookie 只存本地，绝不提交。provider 填 none/local/agent 表示用纯本地实现或智能体自身能力。",
+  "_说明": "复制为 providers/config.json（本地私有，不进仓）。cookie 档只需改 capabilities.chat 四处：provider/site/enabled/paste。paste 整串粘贴即可（见下），不用逐个字段抄。key/cookie 只存本地，绝不提交。",
+  "mode": "semi",
   "capabilities": {
     "chat": {
-      "_备选": "cookie 网页版档把 provider 改为 cookie_web 并填 site/cookie/enabled（默认关，实验性质，见 cookie_web.py）；site 可选 doubao/yuanbao/kimi/deepseek/qwen，均未真 cookie 验证；base_url 可换官方 OpenAI 兼容端点，以官方文档为准",
-      "api_key": "YOUR_API_KEY",
-      "base_url": "https://api.deepseek.com",
-      "bot_id": "",
-      "cookie": "YOUR_COOKIE",
-      "enabled": false,
-      "extra_query": {
-        "a_bogus": "",
-        "device_id": "",
-        "msToken": "",
-        "web_id": ""
-      },
-      "min_interval_seconds": 2,
-      "model": "deepseek-chat",
-      "provider": "openai_compat",
+      "_paste说明": "整串粘贴：浏览器 F12 网络页对 completion 请求右键「复制为 cURL」整串贴这里，自动拆 cookie/msToken/a_bogus/device_id/web_id；只贴 Cookie 头或 completion URL 也认。怕 JSON 转义麻烦就把整串存成同目录 paste.txt，这里留空会自动读。官方 API 档把 provider 改 openai_compat 并加 api_key/base_url/model；cookie/extra_query/extra_headers/auth_token 等旧字段仍可单独填，paste 解析值优先。",
+      "provider": "cookie_web",
       "site": "doubao",
-      "timeout_seconds": 60,
-      "agent_id": "",
-      "extra_headers": {
-        "X-Uskey": "",
-        "X-Bus-Params-Md5": "",
-        "X-Timestamp": "",
-        "X-Ds-Pow-Response": "",
-        "bx-ua": "",
-        "bx-umidtoken": ""
-      },
-      "auth_token": "",
-      "scenario": "",
-      "model_type": "default",
-      "thinking": false,
-      "search": false
+      "enabled": false,
+      "paste": ""
     },
     "image": {
       "_说明": "生图走单独生图 provider 不走语言 API；cookie 站点可带参考图。enabled 打开前确认按次费用与限流，骨架未真机验证",
-      "api_key": "YOUR_API_KEY",
-      "cookie": "YOUR_COOKIE",
-      "enabled": false,
-      "poll_url": "https://YOUR_IMAGE_SERVICE.example/poll/{task_id}",
       "provider": "task_media",
-      "submit_url": "https://YOUR_IMAGE_SERVICE.example/submit"
+      "enabled": false,
+      "submit_url": "https://YOUR_IMAGE_SERVICE.example/submit",
+      "poll_url": "https://YOUR_IMAGE_SERVICE.example/poll/{task_id}",
+      "api_key": "YOUR_API_KEY",
+      "cookie": "YOUR_COOKIE"
     },
     "video": {
       "_说明": "none = 用智能体自身能力或纯本地实现；切外接时同 image 填法",
@@ -51,6 +26,5 @@
       "_说明": "local = 本地 TTS；也可切 agent（智能体自身）或 api（自填服务地址与 key）",
       "provider": "local"
     }
-  },
-  "mode": "semi"
+  }
 }
