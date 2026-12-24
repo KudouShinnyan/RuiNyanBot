@@ -89,7 +89,7 @@ def fmt_text(src, item, lang):
         and src.get("target") else src["name"]
     if src.get("type") == "github_releases" and src.get("target") and not alias:
         alias = src["target"].split("/", 1)[0]  # 没设备注推送标题用 GitHub 用户名
-    # 推送标题说人话：人备注+仓库显示名「叶萝莉更新MC启动器了」；
+    # 推送标题说人话：人备注+仓库显示名「备注名更新显示名了」；
     # 只设一段用那段，都没设用 owner/repo 原名。
     if lang == "ja":
         if kind == "live":
