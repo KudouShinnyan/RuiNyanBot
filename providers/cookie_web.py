@@ -301,12 +301,27 @@ def _paste_yuanbao_context(text, out):
                 out["ext_model_id"] = m.group(1)
 
 
+def _paste_kimi_scenario(text, out):
+    """从整串捞 Kimi scenario（Chat 请求体里的 SCENARIO_*）。
+
+    适配器默认 SCENARIO_K2D5 是旧逆向形状；站点换 scenario 时
+    整串里带的是浏览器当前值，捞到就用整串的，别拿默认值打架。
+    请求体是 Connect 分帧二进制、cmd 转义后 scenario 字样仍在，
+    正则裸扫即可。不回显。"""
+    if out.get("scenario"):
+        return
+    m = re.search(r"\b(SCENARIO_[A-Z0-9_]{2,})\b", text or "")
+    if m:
+        out["scenario"] = m.group(1)
+
+
 def _paste_scan_kv_headers(text, out):
     """fetch/PowerShell 形状里 "x-...": "..." / "x-..."="..."
     的头逐个捞（整串只拆 cookie 会把 QIMEI 签名头全丢）。"""
     for m in re.finditer(
             r"""(?i)["']((?:x-|bx-)[a-z0-9-]+|user-agent|referer|"""
-            r"""origin|chat_version)["']\s*[:=]\s*["']([^"']+)["']""",
+            r"""origin|chat_version|authorization)["']"""
+            r"""\s*[:=]\s*["']([^"']+)["']""",
             text or ""):
         _paste_from_header(f"{m.group(1)}: {m.group(2)}", out)
 
@@ -338,6 +353,15 @@ def _paste_scan_curl_headers(text, out):
             r"(?i)\b(" + "|".join(_PASTE_KNOWN_SIG_HEADERS) +
             r")\s*[:=]\s*\\?\^?[\"']?([A-Za-z0-9%._\-+/=]{2,})", t):
         _paste_from_header(f"{m.group(1)}: {m.group(2)}", out)
+    # Authorization 裸扫兜底：Kimi Chat 请求鉴权全靠 Bearer JWT，
+    # shlex/cmd 转义拆错位时头可能丢，整串里只要出现
+    # authorization: Bearer <token> 任何形状都要捞到（不回显值）。
+    # 已有 auth_token 时不覆盖（前面正经头解析的更可信）。
+    if not out.get("auth_token"):
+        m = re.search(r"(?i)\bauthorization\b[^A-Za-z0-9._\-]{0,8}"
+                      r"bearer\s+([A-Za-z0-9._\-+/=]{8,})", t)
+        if m and not _is_placeholder(m.group(1)):
+            out["auth_token"] = m.group(1)
 
 
 def _paste_body_template(text, out):
@@ -401,6 +425,7 @@ def parse_paste(text):
         _paste_bot_id(text, out)
         _paste_agent_id(text, out)
         _paste_yuanbao_context(text, out)
+        _paste_kimi_scenario(text, out)
         _paste_body_template(text, out)
         return out
     # curl 续行：bash 反斜杠 / Windows cmd ^ / PowerShell `
@@ -438,6 +463,7 @@ def parse_paste(text):
         _paste_bot_id(flat, out)
         _paste_agent_id(flat, out)
         _paste_yuanbao_context(flat, out)
+        _paste_kimi_scenario(flat, out)
         _paste_body_template(text, out)
         return out
     if text.startswith(("http://", "https://")) and "\n" not in text:
@@ -457,6 +483,7 @@ def parse_paste(text):
                 _paste_from_url(ln.strip("'\""), out)
         _paste_agent_id(text, out)
         _paste_yuanbao_context(text, out)
+        _paste_kimi_scenario(text, out)
         _paste_body_template(text, out)
         return out
     if _looks_like_cookie(re.sub(r"(?i)^cookie\s*[:=]\s*", "", text)):
@@ -558,6 +585,8 @@ def normalize_chat_config(cfg):
             cfg["plugin"] = got["plugin"]
         if got.get("ext_model_id"):
             cfg["ext_model_id"] = got["ext_model_id"]
+        if got.get("scenario"):
+            cfg["scenario"] = got["scenario"]
         for _k in ("body_template", "content_type", "accept"):
             if got.get(_k):
                 cfg[_k] = got[_k]
@@ -577,6 +606,17 @@ def normalize_chat_config(cfg):
         cfg["_bot_id_default"] = True
     if cfg.get("extra_headers"):
         cfg["extra_headers"] = clean_extra_headers(cfg["extra_headers"])
+    if cfg.get("site") == "kimi":
+        # Kimi 鉴权靠 Authorization Bearer JWT（= cookie 里
+        # kimi-auth 同一个值），只认到普通 cookie 不够：整串里
+        # 两个都没有就必 401 unauthenticated，发请求前先说清。
+        _ck = str(cfg.get("cookie") or "")
+        if not cfg.get("auth_token") and "kimi-auth=" not in _ck:
+            diag.append(
+                "Kimi 没认到 Authorization Bearer / cookie 里 "
+                "kimi-auth：只贴普通 cookie 会回 HTTP 401 "
+                "unauthenticated；F12 过滤 Chat 找 Chat 请求"
+                "「复制为 cURL」整串覆盖 paste.txt 再跑")
     if cfg.get("site") == "yuanbao":
         diag.append(
             "元宝实验不可用：动态签名绑定原请求体，换 prompt 后"
@@ -1529,9 +1569,12 @@ class KimiAdapter(CookieSiteAdapter):
     scenario}, options:{thinking, enable_plugin}}；响应是
     Connect 分帧 JSON 事件，op=set/append + mask=block.text(.content)
     为正文、block.think(.content) 为思考（不进正文）。
-    鉴权：cookie 里 kimi-auth=<JWT>，同时作 Authorization Bearer；
-    使用者把完整 cookie（或只 JWT）填本地私有配置，本类不提取
-    到日志、不回显。scenario 默认 SCENARIO_K2D5，可私有配置覆盖。
+    鉴权：Authorization Bearer <JWT> + Cookie kimi-auth=<同一 JWT>
+    两个都要带（只带普通 cookie 回 401 unauthenticated）。JWT 来源
+    优先级：整串 cURL 拆出的 auth_token（Authorization 头）>
+    cookie 里 kimi-auth > 裸 JWT cookie。使用者把整串/完整 cookie
+    填本地私有配置，本类不提取到日志、不回显。scenario 默认
+    SCENARIO_K2D5，整串里捞到 SCENARIO_* 时用整串的。
     命中风控/限流停下不绕过。临时测试后关 enabled 删配置。
     """
     site = "kimi"
@@ -1539,8 +1582,9 @@ class KimiAdapter(CookieSiteAdapter):
                 "kimi.gateway.chat.v1.ChatService/Chat")
 
     def __init__(self, *a, scenario="SCENARIO_K2D5", thinking=False,
-                 extra_headers=None, **kw):
+                 extra_headers=None, auth_token="", **kw):
         super().__init__(*a, **kw)
+        self.auth_token = (auth_token or "").strip()
         self.scenario = scenario or "SCENARIO_K2D5"
         self.thinking = bool(thinking)
         self.extra_headers = {str(k): str(v) for k, v in
@@ -1548,6 +1592,16 @@ class KimiAdapter(CookieSiteAdapter):
                               if v not in (None, "")}
 
     def _jwt(self):
+        # 整串 Authorization 头拆出的 auth_token 最优先（浏览器
+        # 当前在用的就是它）；以前适配器根本没接 auth_token，
+        # cookie 里没 kimi-auth 时一发都不带 Authorization，
+        # 站点直接 401 unauthenticated。
+        t = (self.auth_token or "").strip()
+        t = re.sub(r"(?i)^bearer\s+", "", t).strip().strip("'\"^")
+        if t.startswith("kimi-auth="):
+            t = t[len("kimi-auth="):].strip()
+        if t and " " not in t and ";" not in t:
+            return t
         c = (self.cookie or "").strip()
         for part in c.split(";"):
             part = part.strip()
@@ -1575,13 +1629,32 @@ class KimiAdapter(CookieSiteAdapter):
                    "Accept": "*/*",
                    "Origin": "https://www.kimi.com",
                    "Referer": "https://www.kimi.com/",
-                   "Connect-Protocol-Version": "1"}
+                   "Connect-Protocol-Version": "1",
+                   "x-msh-platform": "web",
+                   # urllib 默认 UA 一眼假；整串带了浏览器 UA 就用
+                   # 那个（extra_headers 覆盖），没带给普通 UA 兜底
+                   "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; "
+                                  "Win64; x64) AppleWebKit/537.36 "
+                                  "(KHTML, like Gecko) "
+                                  "Chrome/131.0.0.0 Safari/537.36")}
+        for k, v in self.extra_headers.items():
+            # 鉴权/分帧头不许被 extra_headers 覆盖或大小写重复发
+            if k.lower() not in ("authorization", "cookie",
+                                 "content-type", "host",
+                                 "content-length",
+                                 "connect-protocol-version"):
+                headers[k] = v
         jwt = self._jwt()
         if jwt:
             headers["Authorization"] = f"Bearer {jwt}"
-            if "kimi-auth=" not in (self.cookie or ""):
-                headers["Cookie"] = f"kimi-auth={jwt}"
-        headers.update(self.extra_headers)
+            # Cookie 里 kimi-auth 必须与 Bearer 同一个 JWT：
+            # cookie 没有就补、是旧值就换成当前 JWT，其余
+            # cookie 原样保留
+            parts = [x.strip() for x in (self.cookie or "").split(";")
+                     if x.strip()
+                     and not x.strip().startswith("kimi-auth=")]
+            parts.append(f"kimi-auth={jwt}")
+            headers["Cookie"] = "; ".join(parts)
         return ("POST", self.endpoint, headers, body)
 
     @staticmethod
@@ -1649,6 +1722,7 @@ def make_kimi_adapter(cfg):
         transport=urllib_transport(cfg.get("timeout_seconds", 60)),
         scenario=cfg.get("scenario", "SCENARIO_K2D5"),
         thinking=cfg.get("thinking", False),
+        auth_token=cfg.get("auth_token", ""),
         extra_headers=cfg.get("extra_headers") or {})
 
 
@@ -2583,6 +2657,44 @@ def _selftest():
     _kp = json.loads(seen4[0][4][5:].decode())
     assert _kp["scenario"] == "SCENARIO_K2D5"
     assert _kp["message"]["blocks"][0]["text"]["content"] == "唱一句"
+    # Kimi 401 回归：整串只有 Authorization Bearer、cookie 里没有
+    # kimi-auth 时也必须带上 Bearer 并补 kimi-auth cookie
+    # （以前 auth_token 解析出来却没接进适配器，一发不带鉴权）
+    _kjwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sigpart"
+    _kcmd = ('curl ^"https://www.kimi.com/apiv2/'
+             'kimi.gateway.chat.v1.ChatService/Chat^" ^\n'
+             '  -H ^"authorization: Bearer ' + _kjwt + '^" ^\n'
+             '  -H ^"cookie: _ga=GA1; other=1^" ^\n'
+             '  -H ^"x-msh-device-id: dev1^" ^\n'
+             '  -H ^"x-msh-shield-data: shield1^" ^\n'
+             '  --data-raw ^"SCENARIO_K2D5^"')
+    _kcfg = normalize_chat_config(
+        {"site": "kimi", "enabled": True, "_paste_txt": _kcmd})
+    assert _kcfg["auth_token"] == _kjwt and _kcfg["scenario"] == \
+        "SCENARIO_K2D5"
+    _kh = make_kimi_adapter(_kcfg).build_request("你好")[2]
+    assert _kh["Authorization"] == f"Bearer {_kjwt}"
+    assert f"kimi-auth={_kjwt}" in _kh["Cookie"]
+    assert "_ga=GA1" in _kh["Cookie"]
+    assert _kh["x-msh-device-id"] == "dev1"
+    # fetch 形状的 authorization 也认；extra_headers 不许覆盖鉴权
+    _kfetch = ('fetch("https://www.kimi.com/apiv2/'
+               'kimi.gateway.chat.v1.ChatService/Chat", '
+               '{"headers": {"authorization": "Bearer ' + _kjwt +
+               '", "cookie": "_ga=GA1"}, "method": "POST"})')
+    assert parse_paste(_kfetch)["auth_token"] == _kjwt
+    _kh2 = KimiAdapter(cookie="_ga=GA1; kimi-auth=oldjwt",
+                       auth_token=_kjwt, enabled=True,
+                       extra_headers={"authorization": "Bearer evil",
+                                      "x-msh-platform": "web"}
+                       ).build_request("hi")[2]
+    assert _kh2["Authorization"] == f"Bearer {_kjwt}"
+    assert "oldjwt" not in _kh2["Cookie"]
+    assert f"kimi-auth={_kjwt}" in _kh2["Cookie"]
+    # 两个鉴权来源都没有时发请求前诊断说清会 401
+    _kcfg2 = normalize_chat_config(
+        {"site": "kimi", "enabled": True, "cookie": "_ga=GA1"})
+    assert any("401" in d for d in _kcfg2["_diag"])
 
     # DeepSeek：默认关 + 建会话→fragments SSE（THINK 不进正文）
     ds = DeepSeekAdapter()
@@ -2915,6 +3027,11 @@ if __name__ == "__main__":
                 _prompt_desc = f"「{_prompt}」"
             _eq = ",".join(signature_param_names(_cfg))
             _id_desc = (
+                "auth=" + ("认到了" if (_cfg.get("auth_token")
+                                        or "kimi-auth=" in str(
+                                            _cfg.get("cookie") or ""))
+                           else "没认到（会 401）")
+                if _cfg.get("site") == "kimi" else
                 f"agent_id={'认到了' if _cfg.get('agent_id') else '用默认'}，"
                 f"conversation={'复用整串会话' if _cfg.get('conversation_id') else '新建'}，"
                 f"model={_cfg.get('model') or '默认'}"

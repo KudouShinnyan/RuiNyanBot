@@ -119,7 +119,11 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    `deepseek` / `qwen` 之一（`yuanbao` 代码保留但实验不可用，
    签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴：
    浏览器登录该站网页版随便发一句话，F12「网络」页找到发消息的
-   请求（豆包叫 `completion`；下面元宝的过滤/签名细节是保留
+   请求（豆包过滤 `completion`；Kimi 过滤 `chat` 找名字叫
+   `Chat` 的那个请求——鉴权靠它的 `Authorization: Bearer` JWT
+   加 cookie 里 `kimi-auth` 同一个值，整串复制会自动拆好，
+   只贴普通 cookie 会回 HTTP 401 `unauthenticated`，启动行
+   `auth=认到了` 才算带上；下面元宝的过滤/签名细节是保留
    代码的解析说明、不是推荐试法，元宝实验不可用见上），
    右键「复制为 cURL」整串贴进 `paste` 字段，
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
@@ -175,8 +179,9 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
 
    `providers/prompt.txt` 已在 .gitignore 里，不进仓；自己写多行 prompt 也是存这个文件（记事本存的 BOM 也认）。回复里标记前有一句话、末尾有完整的 `[[action:sing]]...[[/action]]`（含 title/tempo/style/chords/notes 逐字音符），就是催眠词动作标记验通；只有标记没前文、或 notes 格式乱，就是半通过。豆包回复是 SSE 增量下发（`STREAM_CHUNK` 补丁片段 + `CHUNK_DELTA` 裸片段），适配器按序拼接、完整消息快照只补尾不重复拼，长回复不会只剩一片。
 
-   启动先打认到哪几项（site/enabled/cookie/bot_id 或元宝
-   agent_id/签名参数——签名头也算、只报头名不回显值；元宝
+   启动先打认到哪几项（site/enabled/cookie/bot_id，Kimi 看
+   `auth=认到了/没认到（会 401）`，元宝 agent_id/签名参数——
+   签名头也算、只报头名不回显值；元宝
    QIMEI 头缺哪个、签名时间戳是不是太旧也会先提醒）；填了却报没认到 cookie 时，报错会说清
    是 paste 没拆出 cookie、还是填错段（要填 `capabilities.chat`，
    不是 image 段）、还是改错文件（改 `config.json` 不是
