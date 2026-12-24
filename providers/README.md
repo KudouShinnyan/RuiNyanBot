@@ -100,11 +100,15 @@ key / cookie 只存本地私有配置，不进仓（见
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
    `web_id`/`fp` 等）、请求体里的 `bot_id`/`agentId`、浏览器
    `User-Agent`、各站签名头整串保留（元宝 QIMEI 全套
-   `X-Uskey`/`X-Bus-Params-Md5`/`X-Timestamp`/`X-HY92`/`X-HY93`/
-   `X-device-id` 缺一都可能回「服务繁忙，请稍后再试」；只贴
+   `X-Uskey`/`X-Bus-Params-Md5`/`X-Timestamp`/`X-HY93`/
+   `X-device-id`（`X-HY92` 有就带、真机 api/chat 整串不一定有）
+   缺了可能回「服务繁忙，请稍后再试」；只贴
    cookie 不够）、`Authorization` 自动拆好，不用逐个抄。元宝
    签名里的时间戳那组放久会过期，复制完整串覆盖 `paste.txt`
-   后立刻跑 probe，别隔一阵再跑。只贴
+   后立刻跑 probe，别隔一阵再跑。复制的是 api/chat 请求时
+   会复用整串里的 conversationId/chatModelId 只发一发（签名
+   不先拿去建会话用两次，否则站点回「无法回答」）；cmd 整串
+   头名带的 `^` 残留会自动清洗去重，不会原样发出去。只贴
    Cookie/URL 拆不出 `bot_id` 时用豆包默认助手 `bot_id` 兜底
    （空值站点回 invalid param），整串 cURL 最稳；cmd 的 `^"`
    转义也认。

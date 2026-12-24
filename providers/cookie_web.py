@@ -87,8 +87,10 @@ _PASTE_HEADER_DROP = {
     "priority", "te", "upgrade-insecure-requests",
 }
 # 元宝 QIMEI 必备头（小写名），probe/诊断只报认到哪几个、不回显值
+# 真机 api/chat 整串里不一定有 x-hy92（有 x-hy93/x-device-id
+# 就够指纹），必备只算动态三件套 + 设备指纹，hy92 有就带上。
 YUANBAO_QIMEI_HEADERS = ("x-uskey", "x-bus-params-md5", "x-timestamp",
-                         "x-hy92", "x-hy93", "x-device-id")
+                         "x-hy93", "x-device-id")
 _PASTE_SITE_HOSTS = (("doubao.com", "doubao"),
                      ("yuanbao.tencent.com", "yuanbao"),
                      ("kimi.com", "kimi"), ("moonshot.cn", "kimi"),
@@ -114,6 +116,37 @@ def _paste_from_url(url, out):
     site = _paste_site(url)
     if site:
         out["site"] = site
+
+
+def _clean_header_name(raw):
+    """头名清洗：cmd cURL 分词残留的 ^ / 引号 / 反斜杠剥掉，
+    只留合法头名字符。^X-Exp-Params 这类残留名真发出去是
+    非法头，站点可能整请求判不合规回「无法回答」。"""
+    name = str(raw or "").strip().strip("'\"^\\").strip()
+    name = re.sub(r"[^A-Za-z0-9-]", "", name)
+    return name
+
+
+def _set_extra_header(out, name, value):
+    """extra_headers 按清洗后头名大小写不敏感去重写入：
+    同一头只留一份（后写覆盖），不许 X-Foo 与 ^X-Foo 并存。"""
+    clean = _clean_header_name(name)
+    if not clean or value in (None, ""):
+        return
+    headers = out.setdefault("extra_headers", {})
+    for k in list(headers):
+        if _clean_header_name(k).lower() == clean.lower():
+            del headers[k]
+    headers[clean] = value
+
+
+def clean_extra_headers(headers):
+    """配置里手填/旧解析的 extra_headers 同样清洗去重。"""
+    out = {"extra_headers": {}}
+    for k, v in (headers or {}).items():
+        if v not in (None, ""):
+            _set_extra_header(out, k, str(v))
+    return out["extra_headers"]
 
 
 def _paste_from_header(line, out):
@@ -144,13 +177,14 @@ def _paste_from_header(line, out):
         agent = value.split("/", 1)[0].strip()
         if agent and not _is_placeholder(agent):
             out["agent_id"] = agent
-            out["extra_headers"]["X-Agentid"] = agent
+            _set_extra_header(out, "X-Agentid", agent)
     elif name in _PASTE_HEADER_KEYS:
-        out["extra_headers"][_PASTE_HEADER_KEYS[name]] = value
+        _set_extra_header(out, _PASTE_HEADER_KEYS[name], value)
     elif re.match(r"^(x-|bx-)[a-z0-9-]+$", name):
         # 其余 x-* 签名/版本头整串泛保留：白名单漏一个就可能被
         # 站点判「服务繁忙」，新版加头不用再改代码才认。
-        out["extra_headers"][raw_name.strip()] = value
+        # 头名必须清洗（raw_name 可能带 ^ 残留）且去重。
+        _set_extra_header(out, raw_name, value)
 
 
 def _is_placeholder(value):
@@ -217,6 +251,30 @@ def _paste_agent_id(text, out):
         out["agent_id"] = m.group(1)
 
 
+def _paste_yuanbao_context(text, out):
+    """从整串捞元宝 conversationId 与 chatModelId。
+
+    复制的是 api/chat/<对话id> 请求时，签名是为那一发准备的：
+    必须复用同一 conversationId 只发 chat 一发，不能先拿同一组
+    签名去 conversation/create 建新会话再发 chat——签名被用两次/
+    会话对不上，站点就回「抱歉，我无法回答这个问题」。
+    chatModelId 同理用整串里的（浏览器当前选的模型），别拿
+    适配器默认 deep_seek_v3 和 agent/会话的模型设置打架。"""
+    t = (text or "").replace('^"', '"').replace('\\"', '"')
+    if not out.get("conversation_id"):
+        m = re.search(r"yuanbao\.tencent\.com/api/chat/"
+                      r"([0-9A-Za-z_\-]{4,})", t) or re.search(
+            r'(?:conversationId|conversation_id)"?\s*[:=]\s*"'
+            r'([0-9A-Za-z_\-]{4,})"', t)
+        if m and not _is_placeholder(m.group(1)):
+            out["conversation_id"] = m.group(1)
+    if not out.get("model"):
+        m = re.search(r'chatModelId"?\s*[:=]\s*"'
+                      r'([0-9A-Za-z_\-]{2,})"', t)
+        if m and not _is_placeholder(m.group(1)):
+            out["model"] = m.group(1)
+
+
 def _paste_scan_kv_headers(text, out):
     """fetch/PowerShell 形状里 "x-...": "..." / "x-..."="..."
     的头逐个捞（整串只拆 cookie 会把 QIMEI 签名头全丢）。"""
@@ -279,6 +337,7 @@ def parse_paste(text):
         _paste_scan_curl_headers(text, out)
         _paste_bot_id(text, out)
         _paste_agent_id(text, out)
+        _paste_yuanbao_context(text, out)
         return out
     # curl 续行：bash 反斜杠 / Windows cmd ^ / PowerShell `
     flat = re.sub(r"[\\^`]\s*\n", " ", text)
@@ -314,6 +373,7 @@ def parse_paste(text):
         _paste_scan_kv_headers(text, out)
         _paste_bot_id(flat, out)
         _paste_agent_id(flat, out)
+        _paste_yuanbao_context(flat, out)
         return out
     if text.startswith(("http://", "https://")) and "\n" not in text:
         _paste_from_url(text.strip("'\""), out)
@@ -331,6 +391,7 @@ def parse_paste(text):
             if ln.startswith(("http://", "https://")):
                 _paste_from_url(ln.strip("'\""), out)
         _paste_agent_id(text, out)
+        _paste_yuanbao_context(text, out)
         return out
     if _looks_like_cookie(re.sub(r"(?i)^cookie\s*[:=]\s*", "", text)):
         out["cookie"] = _clean_cookie(text)  # 裸 cookie 串
@@ -358,7 +419,7 @@ def _canonical_keys(cfg):
         canon = _KEY_ALIASES.get(low, low if low in (
             "provider", "site", "enabled", "paste", "cookie",
             "extra_query", "extra_headers", "auth_token", "bot_id",
-            "agent_id", "model", "scenario", "thinking", "search",
+            "agent_id", "conversation_id", "model", "scenario", "thinking", "search",
             "model_type", "min_interval_seconds", "timeout_seconds",
             "paste_file") else key)
         if canon not in out or out[canon] in (None, "", False):
@@ -419,6 +480,12 @@ def normalize_chat_config(cfg):
             cfg["bot_id"] = got["bot_id"]
         if got.get("agent_id") and not cfg.get("agent_id"):
             cfg["agent_id"] = got["agent_id"]
+        # 整串里的会话/模型以最新整串为准（paste.txt 放最后）：
+        # 签名和 conversationId/chatModelId 是一套，不能拆开用
+        if got.get("conversation_id"):
+            cfg["conversation_id"] = got["conversation_id"]
+        if got.get("model"):
+            cfg["model"] = got["model"]
         if got.get("site") and not cfg.get("_site_explicit"):
             cfg["site"] = got["site"]
         for key in ("extra_query", "extra_headers"):
@@ -426,12 +493,15 @@ def normalize_chat_config(cfg):
                 merged = dict(cfg.get(key) or {})
                 merged.update({k: v for k, v in got[key].items()
                                if v and not _is_placeholder(v)})
-                cfg[key] = merged
+                cfg[key] = (clean_extra_headers(merged)
+                            if key == "extra_headers" else merged)
     if (cfg.get("site") == "doubao" and not cfg.get("bot_id")):
         # 整串里没 bot_id（只贴 URL/Cookie 或请求体没带）时用
         # 豆包默认助手 bot_id 兜底，空 bot_id 站点回 invalid param
         cfg["bot_id"] = DOUBAO_DEFAULT_BOT_ID
         cfg["_bot_id_default"] = True
+    if cfg.get("extra_headers"):
+        cfg["extra_headers"] = clean_extra_headers(cfg["extra_headers"])
     if cfg.get("site") == "yuanbao":
         # QIMEI 签名头缺失/过期是元宝回「服务繁忙」的头号原因，
         # 发请求前先把认到哪几个说清（只报头名、不回显值）。
@@ -470,13 +540,17 @@ def signature_param_names(cfg):
     """probe 启动行报的签名参数名：query + 签名头都算（元宝签名
     全在头里，只看 extra_query 会误报「签名参数=无」）。只报名。"""
     names = list((cfg.get("extra_query") or {}).keys())
+    seen = {str(n).lower() for n in names}
     for k in (cfg.get("extra_headers") or {}):
-        if str(k).lower() not in ("user-agent", "referer", "origin",
-                                  "accept-language", "sec-ch-ua",
-                                  "sec-ch-ua-mobile",
-                                  "sec-ch-ua-platform"):
-            names.append(str(k))
-    return sorted(dict.fromkeys(names))
+        clean = _clean_header_name(k)
+        if clean.lower() not in ("user-agent", "referer", "origin",
+                                 "accept-language", "sec-ch-ua",
+                                 "sec-ch-ua-mobile",
+                                 "sec-ch-ua-platform") \
+                and clean.lower() not in seen:
+            seen.add(clean.lower())
+            names.append(clean)
+    return sorted(names)
 
 
 def response_summary(status, text, secrets=()):
@@ -1080,18 +1154,30 @@ class YuanbaoAdapter(CookieSiteAdapter):
     endpoint = "https://yuanbao.tencent.com/api/chat"
     create_endpoint = ("https://yuanbao.tencent.com"
                        "/api/user/agent/conversation/create")
-    MODEL_MAP = {"hunyuan": "hunyuan", "deepseek-v3": "deep_seek_v3",
-                 "deepseek-r1": "deep_seek", "deep_seek_v3": "deep_seek_v3",
+    # chatModelId 是浏览器当前选的模型 id（整串里捞到优先）；
+    # model 字段固定 gpt_175B_0404、与 chatModelId 不是一回事。
+    MODEL_MAP = {"hunyuan": "hunyuan_gpt_175B_0404",
+                 "hunyuan_gpt_175b_0404": "hunyuan_gpt_175B_0404",
+                 "deepseek-v3": "deep_seek_v3",
+                 "deepseek-r1": "deep_seek",
+                 "deep_seek_v3": "deep_seek_v3",
                  "deep_seek": "deep_seek"}
 
     def __init__(self, *a, agent_id="naQivTmsDa", model="deepseek-v3",
-                 extra_headers=None, **kw):
+                 conversation_id="", extra_headers=None, **kw):
         super().__init__(*a, **kw)
         self.agent_id = agent_id or "naQivTmsDa"
         self.model = model or "deepseek-v3"
-        self.extra_headers = {str(k): str(v) for k, v in
-                              (extra_headers or {}).items()
-                              if v not in (None, "")}
+        self.extra_headers = clean_extra_headers(extra_headers)
+        if conversation_id:
+            # 整串复制的是 api/chat/<id>：复用该会话只发一发，
+            # 不先建会话把同一组签名用两次（见 _paste_yuanbao_context）
+            self.sessions.get("default")["session_id"] = \
+                str(conversation_id)
+
+    def _chat_model_id(self):
+        return self.MODEL_MAP.get(str(self.model).lower(),
+                                  str(self.model))
 
     def _headers(self, chat=False):
         # 整串透传的签名/版本头全带上（extra_headers），但逐跳头
@@ -1105,8 +1191,15 @@ class YuanbaoAdapter(CookieSiteAdapter):
                             "AppleWebKit/537.36 (KHTML, like Gecko) "
                             "Chrome/131.0.0.0 Safari/537.36")}
         for k, v in self.extra_headers.items():
-            if k.lower() not in _PASTE_HEADER_DROP:
-                h[k] = v
+            clean = _clean_header_name(k)
+            if clean and clean.lower() not in _PASTE_HEADER_DROP:
+                for old in list(h):
+                    if old.lower() == clean.lower():
+                        del h[old]
+                h[clean] = v
+        for old in list(h):
+            if old.lower() == "x-agentid":
+                del h[old]
         h["X-Agentid"] = self.agent_id
         h["Origin"] = "https://yuanbao.tencent.com"
         if chat:
@@ -1114,9 +1207,11 @@ class YuanbaoAdapter(CookieSiteAdapter):
             h.setdefault("chat_version", "v1")
             h.setdefault("X-Input-Type", "text")
             h.setdefault("X-Event-Input-Type", "11")
-            if not any(k.lower() == "x-traceparent" for k in h):
-                h["X-Traceparent"] = (
-                    f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01")
+            # trace id 每发新生成（整串里复制的是上一发的，别复用）
+            for old in list(h):
+                if old.lower() == "x-traceparent":
+                    del h[old]
+            h["X-Traceparent"] = uuid.uuid4().hex
         else:
             h["Content-Type"] = "application/json"
         return h
@@ -1134,29 +1229,47 @@ class YuanbaoAdapter(CookieSiteAdapter):
         import datetime
         offset = datetime.datetime.now().astimezone().utcoffset()
         offset_min = int(offset.total_seconds() // 60) if offset else 0
+        chat_model_id = self._chat_model_id()
+        # 新版网页请求体（2.83.x 形状）：chatModelExtInfo 是 JSON
+        # 字符串、supportFunctions/projectId/isTemporary 等缺了
+        # 站点判请求体不合规，回「无法回答」而不是明确报错。
         payload = {
             "model": "gpt_175B_0404",
             "prompt": prompt_text,
-            # 新版网页 plugin 是空串（旧 "Adaptive" 会被判请求体
-            # 不合规、同样回「服务繁忙」）
             "plugin": "",
             "displayPrompt": prompt_text,
             "displayPromptType": 1,
             "options": {"imageIntention": {"needIntentionModel": True,
                                            "backendUpdateFlag": 2,
-                                           "intentionModel": True}},
+                                           "intentionStatus": True}},
             "multimedia": [],
             "agentId": self.agent_id,
-            "conversationId": session_id,
+            "projectId": "",
+            "isTemporary": False,
+            "docOpenid": "",
+            "applicationIdList": [],
+            "chatModelExtInfo": json.dumps({
+                "modelId": chat_model_id,
+                "subModelId": "",
+                "supportFunctions": {"internetSearch": ""},
+                "internetSearch": "autoInternetSearch",
+            }, ensure_ascii=False),
             "supportHint": 1,
             "version": "v2",
-            "chatModelId": self.MODEL_MAP.get(
-                str(self.model).lower(), str(self.model)),
-            "offsetOfHour": offset_min // 60,
-            "offsetOfMinute": offset_min % 60,
+            "chatModelId": chat_model_id,
+            "supportFunctions": ["openAutoSearchSwitch",
+                                 "autoInternetSearch"],
+            "extReportParams": None,
+            "isAtomInput": False,
+            "conversationId": session_id,
+            "offsetOfHour": int(offset_min / 60),
+            "offsetOfMinute": offset_min - int(offset_min / 60) * 60,
         }
+        headers = self._headers(chat=True)
+        headers["Referer"] = (f"https://yuanbao.tencent.com/chat/"
+                              f"{self.agent_id}/{session_id}")
         return ("POST", f"{self.endpoint}/{session_id}",
-                self._headers(chat=True),
+                headers,
                 json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
     @staticmethod
@@ -1205,13 +1318,22 @@ class YuanbaoAdapter(CookieSiteAdapter):
         reply = "".join(parts).strip()
         if not reply:
             detail = ("站点返回：" + errors[0] + "。") if errors else ""
-            raise ProviderError(
-                "元宝响应抽不到回复。" + detail
-                + "「服务繁忙」多半是 QIMEI 签名头缺失/过期或请求体"
-                "不合规：重新对元宝 create 或 chat 请求「复制为 cURL」"
-                "整串覆盖 paste.txt（要带 X-Uskey/X-HY92/X-HY93/"
-                "X-device-id），复制完立刻再跑；已停下不重试，"
-                "人工打开网页确认账号正常。", kind="bad_response")
+            if errors and "无法回答" in errors[0]:
+                hint = ("签名已过建会话/聊天入口但被判请求不合规："
+                        "多半 conversationId/chatModelId 与整串签名"
+                        "不是一套（复制 api/chat 请求却新建会话、或"
+                        "模型对不上）、头名带 ^ 残留、或内容被过滤。"
+                        "重新过滤 api/chat 复制对话 id 那个请求整串"
+                        "覆盖 paste.txt 后立刻跑（会复用该会话只发"
+                        "一发）；还这样把启动行发回来。已停下不重试。")
+            else:
+                hint = ("「服务繁忙」多半是 QIMEI 签名头缺失/过期或"
+                        "请求体不合规：重新对元宝 api/chat 请求"
+                        "「复制为 cURL」整串覆盖 paste.txt（要带 "
+                        "X-Uskey/X-HY93/X-device-id），复制完立刻"
+                        "再跑；已停下不重试，人工打开网页确认账号正常。")
+            raise ProviderError("元宝响应抽不到回复。" + detail + hint,
+                                kind="bad_response")
         return reply, session_id
 
     def chat_text(self, prompt_text, group_key="default"):
@@ -1257,6 +1379,7 @@ def make_yuanbao_adapter(cfg):
         transport=urllib_transport(cfg.get("timeout_seconds", 60)),
         agent_id=cfg.get("agent_id", "naQivTmsDa"),
         model=cfg.get("model", "deepseek-v3"),
+        conversation_id=cfg.get("conversation_id", ""),
         extra_headers=cfg.get("extra_headers") or {})
 
 
@@ -2118,7 +2241,7 @@ def _selftest():
         assert "Accept-Encoding" not in _h
     assert _yseen[1][1]["Content-Type"] == "text/plain;charset=UTF-8"
     assert _yseen[1][1]["chat_version"] == "v1"
-    assert _yseen[1][1]["X-Traceparent"].startswith("00-")
+    assert len(_yseen[1][1]["X-Traceparent"]) == 32
     assert _yseen[1][2]["plugin"] == ""
     assert _yseen[1][2]["conversationId"] == "conv-9"
     assert _yseen[1][2]["agentId"] == "agentABC123"
@@ -2175,7 +2298,7 @@ def _selftest():
     _ycfg2 = normalize_chat_config(
         {"provider": "cookie_web", "site": "yuanbao", "enabled": True,
          "cookie": _yck})
-    assert any("QIMEI" in d and "x-hy92" in d for d in _ycfg2["_diag"])
+    assert any("QIMEI" in d and "x-uskey" in d for d in _ycfg2["_diag"])
     try:
         YuanbaoAdapter(cookie=_yck, enabled=True).extract_reply(
             200, 'event: error\ndata: {"type":"error",'
@@ -2183,8 +2306,61 @@ def _selftest():
         raise AssertionError("服务繁忙应报 bad_response 带原话")
     except ProviderError as e:
         assert e.kind == "bad_response" and "服务繁忙" in str(e)
-        assert "X-HY92" in str(e)
+        assert "X-HY93" in str(e)
 
+
+    # api/chat 整串：复用 conversationId 只发一发（签名不用两次）、
+    # chatModelId 用整串的、^ 头名残留清洗去重、新版请求体字段齐
+    _ycmd3 = (
+        'curl "https://yuanbao.tencent.com/api/chat/conv-77" ^\n'
+        '  -H "cookie: ' + _yck + '" ^\n'
+        '  -H "^X-Exp-Params: EXP1" ^\n'
+        '  -H "x-exp-params: EXP1" ^\n'
+        '  -H "x-uskey: USK3" -H "x-bus-params-md5: MD53" ^\n'
+        '  -H "x-timestamp: ' + _yts + '" -H "x-hy93: HY933" ^\n'
+        '  -H "x-device-id: DEV3" ^\n'
+        '  -H "referer: https://yuanbao.tencent.com/chat/'
+        'agentABC123/conv-77" ^\n'
+        '  --data-raw "{^"agentId^":^"agentABC123^",'
+        '^"conversationId^":^"conv-77^",'
+        '^"chatModelId^":^"hunyuan_gpt_175B_0404^"}"')
+    _ycfg4 = normalize_chat_config(
+        {"provider": "cookie_web", "site": "yuanbao", "enabled": True,
+         "paste": _ycmd3, "min_interval_seconds": 0})
+    assert _ycfg4["conversation_id"] == "conv-77", _ycfg4
+    assert _ycfg4["model"] == "hunyuan_gpt_175B_0404"
+    assert not any(k.startswith("^") for k in _ycfg4["extra_headers"])
+    assert [k for k in _ycfg4["extra_headers"]
+            if k.lower() == "x-exp-params"] == ["x-exp-params"]
+    assert not any("^" in n for n in signature_param_names(_ycfg4))
+    assert not any("QIMEI" in d for d in _ycfg4["_diag"]), _ycfg4["_diag"]
+    _yseen4 = []
+    def _yfake4(m, u, h, b):
+        _yseen4.append((u, dict(h), json.loads(b.decode())))
+        return 200, 'data: {"type":"text","msg":"好呀～"}\n'
+    assert probe_once(_ycfg4, "你好", transport=_yfake4) == "好呀～"
+    assert len(_yseen4) == 1, "复用整串会话不应先建会话"
+    _yu, _yh, _yb = _yseen4[0]
+    assert _yu.endswith("/api/chat/conv-77")
+    assert not any(k.startswith("^") for k in _yh)
+    assert _yb["model"] == "gpt_175B_0404"
+    assert _yb["chatModelId"] == "hunyuan_gpt_175B_0404"
+    assert json.loads(_yb["chatModelExtInfo"])["modelId"] == \
+        "hunyuan_gpt_175B_0404"
+    assert _yb["supportFunctions"] == ["openAutoSearchSwitch",
+                                       "autoInternetSearch"]
+    assert _yb["projectId"] == "" and _yb["isTemporary"] is False
+    assert _yb["conversationId"] == "conv-77"
+    assert _yh["Referer"].endswith("/chat/agentABC123/conv-77")
+    # 无法回答报错要说清是请求不合规、不是服务繁忙那套
+    try:
+        YuanbaoAdapter(cookie=_yck, enabled=True).extract_reply(
+            200, 'event: error\ndata: {"type":"error","msg":'
+                 '"抱歉，我无法回答这个问题，让我们换个话题再聊聊吧。",'
+                 '"error":{}}\n')
+        raise AssertionError("无法回答应报 bad_response")
+    except ProviderError as e:
+        assert "无法回答" in str(e) and "conversationId" in str(e)
 
     # Kimi：默认关 + Connect 分帧假 transport（think 不进正文）
     k = KimiAdapter()
@@ -2549,7 +2725,9 @@ if __name__ == "__main__":
                 _prompt_desc = f"「{_prompt}」"
             _eq = ",".join(signature_param_names(_cfg))
             _id_desc = (
-                f"agent_id={'认到了' if _cfg.get('agent_id') else '用默认'}"
+                f"agent_id={'认到了' if _cfg.get('agent_id') else '用默认'}，"
+                f"conversation={'复用整串会话' if _cfg.get('conversation_id') else '新建'}，"
+                f"model={_cfg.get('model') or '默认'}"
                 if _cfg.get("site") == "yuanbao" else
                 "bot_id=" + ("用默认" if _cfg.get("_bot_id_default")
                              else "认到了" if _cfg.get("bot_id")
