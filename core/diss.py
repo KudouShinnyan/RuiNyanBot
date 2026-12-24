@@ -187,6 +187,7 @@ def render_exclusive(owner=False):
     lines.append("/备份导出　导出配置/状态备份（不含凭证）")
     lines.append("/怼人目标　怼人目标增删（加/删 昵称）")
     lines.append("/更新　插件数据/图库/模板/Agent WeChat 更新（备份，失败自动回退）")
+    lines.append("/微信登录　拉 Agent WeChat 扫码二维码（重推 开|关，默认关）")
     lines.append("/生成设置　本地唱歌/Suno唱歌/生视频/生图的限制开关")
     try:
         sys.path.insert(0, BASE)

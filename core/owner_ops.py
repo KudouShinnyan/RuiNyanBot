@@ -56,12 +56,13 @@ def _run(cmd, text, timeout=60):
         return "sent" if r.returncode == 0 else f"exit{r.returncode}"
     except subprocess.TimeoutExpired: return "timeout_uncertain"
     except Exception as e: return type(e).__name__
-def _senders(text, file=None):
+def _senders(text, file=None, force=False):
     """各平台主人私信出口; 没配/没绑定就跳过(能发哪边发哪边)。"""
     out = []
     if os.path.exists(os.path.join(QQ_DIR, "qq.mjs")):
         cmd = ["node", os.path.join(QQ_DIR, "qq.mjs"), "notify-owner"]
         if file: cmd += ["--file", file]
+        if force: cmd += ["--owner-initiated"]
         out.append(("qq", cmd))
     cred = _load(os.path.join(TG_DIR, "data", "credentials.json"), {})
     if cred.get("owner_id") and os.path.exists(os.path.join(TG_DIR, "telegram.py")):
@@ -77,15 +78,16 @@ def _senders(text, file=None):
         if file: cmd += ["--file", file]
         out.append(("wx", cmd))
     return out
-def notify(kind, text, file=None, platforms=None):
+def notify(kind, text, file=None, platforms=None, force=False):
+    # force=主人主动指令拉的(如/微信登录), 绕过 paused 拦截; 自动催扫码仍拦
     kind = kind if kind in KINDS else "general"
-    if kind == "qr" and os.path.exists(os.path.join(ROOT, "wechat-desktop", "paused.flag")):
+    if kind == "qr" and not force and os.path.exists(os.path.join(ROOT, "wechat-desktop", "paused.flag")):
         _log(kind, "-", "blocked_wechat_paused")
         return {"ok": False, "status": "blocked_wechat_paused", "results": {}}
     cfg = _load(os.path.join(DATA, "owner_notify.json"), {})
     want = platforms or cfg.get("platforms") or ["qq", "tg", "dc", "wx"]
     results = {}
-    for plat, cmd in _senders(text, file):
+    for plat, cmd in _senders(text, file, force):
         if plat not in want: continue
         # 图片只 QQ/微信出口支持; TG/DC 发文字说明, 不丢通知
         results[plat] = _run(cmd, text)

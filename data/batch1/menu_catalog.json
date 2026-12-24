@@ -7584,6 +7584,33 @@
   "reserved": false
  },
  {
+  "cmd": "微信登录",
+  "aliases": [],
+  "ja": "微信ログイン",
+  "en": "wxlogin",
+  "tw": "微信登入",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "拉 Agent WeChat 扫码二维码推私信，掉线重推开关默认关（指定的人私聊）",
+  "desc_ja": "Agent WeChatログインQR取得、再送スイッチ既定オフ（指定の人のみ）",
+  "desc_en": "Fetch Agent WeChat login QR, repush toggle off by default (designated people, DM)",
+  "desc_tw": "拉 Agent WeChat 掃碼二維碼推私信，掉線重推開關默認關（指定的人私聊）",
+  "example": "/微信登录",
+  "example_ja": "/微信ログイン",
+  "example_en": "/wxlogin",
+  "example_tw": "/微信登入",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
   "cmd": "待批准群",
   "aliases": [],
   "ja": "待批准群",

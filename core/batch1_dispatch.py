@@ -2672,6 +2672,9 @@ def main():
     if a.cmd.strip().lstrip("/") in ("更新","アップデート","update"):
         import update_cmd as _upd
         emit({"ok": True, "text": _upd.handle(ctx, a.arg)})
+    if a.cmd.strip().lstrip("/") in ("微信登录","微信登入","微信ログイン","wxlogin","wechat-login"):
+        import wx_login as _wxl
+        emit({"ok": True, "text": _wxl.handle(ctx, a.arg)})
     if a.cmd.strip().lstrip("/") in ("群迁移","群遷移","グループ移行","groupmigrate","group-migrate"):
         import migration as _mig
         emit({"ok": True, "text": _mig.handle(ctx, a.arg)})
