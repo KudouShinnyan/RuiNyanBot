@@ -2623,6 +2623,9 @@ def main():
     except Exception:
         emit({"ok": False, "error": "ctx 不是合法 JSON"})
     CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
+    if a.cmd.strip().lstrip("/") in ("群类型","群類型","グループ種別","grouptype","group-type"):
+        import group_kind as _gk
+        emit({"ok": True, "text": _gk.handle(ctx, a.arg)})
     if a.cmd.strip() == "__brick_step":
         emit(brick_step(ctx))
     cmd, lang = resolve(a.cmd.strip().lstrip("/"))
