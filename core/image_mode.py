@@ -598,7 +598,7 @@ def render_menu_page(ctx, text):
     _set_font_lang(lang)
     subtitle = {"ja": "メニュー · 画像表示", "en": "Menu · image",
                 "zh-tw": "菜單 · 圖片顯示"}.get(lang, "菜单 · 图片显示")
-    if title in ("订阅", "訂閱", "購読", "Subscription"):
+    if title.startswith(("订阅", "訂閱", "購読", "Subscription")):
         subtitle = {"ja": "購読 · 画像表示", "en": "Subscription · image",
                     "zh-tw": "訂閱 · 圖片顯示"}.get(lang, "订阅 · 图片显示")
     footer = {"ja": "トップへ：/メニュー　検索：/メニュー 探す <キーワード>",

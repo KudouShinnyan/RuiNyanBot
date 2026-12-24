@@ -3248,11 +3248,17 @@ def main():
         _r = run(script, sub, ctx, (prefix + arg).strip() if prefix else arg)
         # 订阅图片覆盖(2026-12-24锐锐定): 图片模式只管成页内容,
         # 订阅列表/状态/可加走图片; 开关这类短确认直接文本不走图片。
-        _sub_head = (arg or "").strip().split(None, 1)[0] if (arg or "").strip() else ""
-        if cmd in ("订阅", "B站订阅", "GitHub订阅") and _sub_head in (
+        _sub_parts = (arg or "").strip().split()
+        _sub_head = _sub_parts[0] if _sub_parts else ""
+        # 改名/显示名/类型无参用法页同口径跟随显示模式(2026-12-24锐锐定);
+        # 带参是短确认/报错, 仍文本。
+        _sub_usage_page = len(_sub_parts) == 1 and _sub_head in (
+            "改名", "名前変更", "rename", "显示名", "顯示名", "表示名",
+            "label", "类型", "類型", "種類", "type")
+        if cmd in ("订阅", "B站订阅", "GitHub订阅") and (_sub_usage_page or _sub_head in (
                 "", "列表", "list", "一覧", "清單", "清单", "状态", "status",
                 "状態", "狀態", "可加", "addable", "追加可能", "可加源",
-                "タイプ", "types", "可加類型"):
+                "タイプ", "types", "可加類型")):
             _r = page_image_result(ctx, _r)
         finish(_r, cmd, ctx, arg)
     r = existing_fast(cmd, ctx, arg)
