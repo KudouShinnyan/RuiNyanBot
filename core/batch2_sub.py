@@ -1142,16 +1142,16 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="【加源】\n管理员/主人：贴链接就行 /订阅 <链接>（「加源」可省略），直播间/番剧ss页/UP主主页/b23短链/YouTube频道/Steam商店页等自动识别；也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]。\nGitHub：/订阅 <备注名> <owner/repo或链接> <仓库显示名>，备注名/仓库显示名按需指定，只写一段也行。\n\n【改名】\n/订阅 改名 <用户名> <备注名>\n/订阅 显示名 <仓库原名或owner/repo> <显示名>\n同名会列候选，不乱改。\n\n【开关】\n用户名/备注名/仓库名/仓库显示名任一都行；用户名或备注名命中同人多个仓库时一起开关。同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。\n\n【类型】\nGitHub 默认只推 Releases（含预发布、纯 tag 不推）；可切 /订阅 类型 <用户名/备注名/仓库名/显示名/owner/repo> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）；用户名/备注名命中同人多仓且类型不一样时列候选追问，全部一起切写 /订阅 类型 <名字> 全部 push，仓库名同名多用户用 owner/repo 指定。\n\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="【加源】\n管理员/主人：贴链接就行 /订阅 <链接>（「加源」可省略），直播间/番剧ss页/UP主主页/b23短链/YouTube频道/Steam商店页等自动识别；也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]。\nGitHub：/订阅 <备注名> <owner/repo或链接> <仓库显示名>，备注名/仓库显示名按需指定，只写一段也行。\n\n【改名】\n/订阅 改名 <用户名> <备注名>\n/订阅 改名 <仓库原名或owner/repo> <仓库显示名>\n同名会列候选，不乱改。\n\n【开关】\n用户名/备注名/仓库名/仓库显示名任一都行；用户名或备注名命中同人多个仓库时一起开关。同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。\n\n【类型】\nGitHub 默认只推 Releases（含预发布、纯 tag 不推）；可切 /订阅 类型 <用户名/备注名/仓库名/显示名/owner/repo> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）；用户名/备注名命中同人多仓且类型不一样时列候选追问，全部一起切写 /订阅 类型 <名字> 全部 push，仓库名同名多用户用 owner/repo 指定。\n\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
-               tail="【追加】\n管理者：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/YouTubeなど）。\nGitHub：/購読 <あだ名> <owner/repoまたはリンク> <リポジトリ表示名>、あだ名/リポジトリ表示名は必要に応じて指定（片方だけでも可）。\n\n【名前変更】\n/購読 名前変更 <ユーザー名> <あだ名>\n/購読 表示名 <リポジトリ名またはowner/repo> <表示名>\n同名は候補を表示します。\n\n【オン/オフ】\nユーザー名/あだ名/リポジトリ名/表示名のどれでも可。同一人物の複数リポジトリはまとめて切替。\n\n【種類】\nGitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）。/購読 種類 <ユーザー名/あだ名/リポジトリ名/表示名/owner/repo> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。同一人物の複数リポジトリで種類が違う場合は候補を表示して確認し、全部まとめて切り替える場合は /購読 種類 <名前> 全部 push、同名リポジトリは owner/repo で指定。\n\nメンバーは許可済み源のオン/オフのみ。"),
+               tail="【追加】\n管理者：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/YouTubeなど）。\nGitHub：/購読 <あだ名> <owner/repoまたはリンク> <リポジトリ表示名>、あだ名/リポジトリ表示名は必要に応じて指定（片方だけでも可）。\n\n【名前変更】\n/購読 名前変更 <ユーザー名> <あだ名>\n/購読 名前変更 <リポジトリ名またはowner/repo> <リポジトリ表示名>\n同名は候補を表示します。\n\n【オン/オフ】\nユーザー名/あだ名/リポジトリ名/表示名のどれでも可。同一人物の複数リポジトリはまとめて切替。\n\n【種類】\nGitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）。/購読 種類 <ユーザー名/あだ名/リポジトリ名/表示名/owner/repo> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。同一人物の複数リポジトリで種類が違う場合は候補を表示して確認し、全部まとめて切り替える場合は /購読 種類 <名前> 全部 push、同名リポジトリは owner/repo で指定。\n\nメンバーは許可済み源のオン/オフのみ。"),
     "en": dict(title="Addable source types (admin adds, members toggle)",
                target="target", addable="addable",
-               tail="[Add]\nAdmin: /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>.\nGitHub: /subscribe <alias> <owner/repo or link> <repo label>; alias/repo label optional, either one alone works.\n\n[Rename]\n/subscribe rename <username> <alias>\n/subscribe label <repo or owner/repo> <label>\nSame names list candidates.\n\n[Toggle]\nUsername, alias, repo name or repo label all work; a username/alias matching several repos toggles them together.\n\n[Type]\nGitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <username/alias/repo/label/owner/repo> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin); a username/alias matching several repos with different types lists candidates instead of guessing, write /subscribe type <name> all push to switch them all, same-name repos need owner/repo.\n\nMembers can only toggle approved sources."),
+               tail="[Add]\nAdmin: /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>.\nGitHub: /subscribe <alias> <owner/repo or link> <repo label>; alias/repo label optional, either one alone works.\n\n[Rename]\n/subscribe rename <username> <alias>\n/subscribe rename <repo or owner/repo> <repo label>\nSame names list candidates.\n\n[Toggle]\nUsername, alias, repo name or repo label all work; a username/alias matching several repos toggles them together.\n\n[Type]\nGitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <username/alias/repo/label/owner/repo> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin); a username/alias matching several repos with different types lists candidates instead of guessing, write /subscribe type <name> all push to switch them all, same-name repos need owner/repo.\n\nMembers can only toggle approved sources."),
     "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
                target="目標", addable="可加",
-               tail="【加源】\n管理員/主人：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。\nGitHub：/訂閱 <備註名> <owner/repo或連結> <倉庫顯示名>，備註名/倉庫顯示名按需指定，只寫一段也行。\n\n【改名】\n/訂閱 改名 <用戶名> <備註名>\n/訂閱 顯示名 <倉庫原名或owner/repo> <顯示名>\n同名會列候選，不亂改。\n\n【開關】\n用戶名/備註名/倉庫名/倉庫顯示名任一都行；用戶名或備註名命中同人多個倉庫時一起開關。\n\n【類型】\nGitHub 預設只推 Releases（含預發布、純 tag 不推）；可切 /訂閱 類型 <用戶名/備註名/倉庫名/顯示名/owner/repo> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）；用戶名/備註名命中同人多倉且類型不一樣時列候選追問，全部一起切寫 /訂閱 類型 <名字> 全部 push，倉庫名同名多用戶用 owner/repo 指定。\n\n群友只能開關已批准源。"),
+               tail="【加源】\n管理員/主人：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。\nGitHub：/訂閱 <備註名> <owner/repo或連結> <倉庫顯示名>，備註名/倉庫顯示名按需指定，只寫一段也行。\n\n【改名】\n/訂閱 改名 <用戶名> <備註名>\n/訂閱 改名 <倉庫原名或owner/repo> <倉庫顯示名>\n同名會列候選，不亂改。\n\n【開關】\n用戶名/備註名/倉庫名/倉庫顯示名任一都行；用戶名或備註名命中同人多個倉庫時一起開關。\n\n【類型】\nGitHub 預設只推 Releases（含預發布、純 tag 不推）；可切 /訂閱 類型 <用戶名/備註名/倉庫名/顯示名/owner/repo> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）；用戶名/備註名命中同人多倉且類型不一樣時列候選追問，全部一起切寫 /訂閱 類型 <名字> 全部 push，倉庫名同名多用戶用 owner/repo 指定。\n\n群友只能開關已批准源。"),
 }
 
 def addable_types(ctx, st, lang):
@@ -1236,10 +1236,10 @@ ADDABLE_SHORT = {
     "mastodon": dict(zh="Mastodon", ja="Mastodon", en="Mastodon", tw="Mastodon"),
     "bluesky": dict(zh="Bluesky", ja="Bluesky", en="Bluesky", tw="Bluesky"),
     "weibo_lowfreq": dict(zh="微博", ja="Weibo", en="Weibo", tw="微博"),
-    "github_releases": dict(zh="owner/repo或链接，默认Releases可切push；备注名（给用户名起名）/仓库显示名（给仓库起名）按需用改名/显示名命令分别设",
-                            ja="owner/repoかリンク、既定Releases・push切替可；あだ名（ユーザー名に付ける名前）/表示名（リポジトリに付ける名前）は名前変更/表示名コマンドで個別設定",
-                            en="owner/repo or link, Releases default, push optional; alias names the username, repo label names the repo, set via rename/label commands",
-                            tw="owner/repo或連結，預設Releases可切push；備註名（給用戶名起名）/倉庫顯示名（給倉庫起名）按需用改名/顯示名命令分別設"),
+    "github_releases": dict(zh="owner/repo或链接，默认Releases可切push；备注名（给用户名起名）/仓库显示名（给仓库起名）按需用改名命令设",
+                            ja="owner/repoかリンク、既定Releases・push切替可；あだ名（ユーザー名に付ける名前）/表示名（リポジトリに付ける名前）は名前変更コマンドで個別設定",
+                            en="owner/repo or link, Releases default, push optional; alias names the username, repo label names the repo, set via the rename command",
+                            tw="owner/repo或連結，預設Releases可切push；備註名（給用戶名起名）/倉庫顯示名（給倉庫起名）按需用改名命令設"),
     "steam_news": dict(zh="Steam新闻", ja="Steamニュース", en="Steam news", tw="Steam新聞"),
     "rss": dict(zh="RSS", ja="RSS", en="RSS", tw="RSS"),
     "epic_free": dict(zh="Epic喜加一", ja="Epic無料", en="Epic free", tw="Epic喜加一"),
@@ -1913,7 +1913,7 @@ def cmd_add(ctx, arg):
         return ok("加源" + admin_hint(ctx) + "（白名单防刷屏），群友可以开关已批准的源，想订谁 @锐喵 说一声。")
     parts = (arg or "").strip().split()
     usage = ("用法：/订阅 <链接> [名字] [acg/wos/all]（贴页面链接自动识别，「加源」可省略；"
-             "GitHub 也可简写 /订阅 <owner/repo或链接> 先加源，备注名是给用户名起的名、仓库显示名是给仓库起的名，按需用改名/显示名命令分别设，同一个人多个仓库各加各的）\n"
+             "GitHub 也可简写 /订阅 <owner/repo或链接> 先加源，备注名是给用户名起的名、仓库显示名是给仓库起的名，按需用改名命令设，同一个人多个仓库各加各的）\n"
              "或 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]\n"
              f"类型：{'、'.join(SOURCE_TYPES)}\n" + _LINK_USAGE)
     if not parts:
@@ -2144,7 +2144,19 @@ def cmd_rename_alias(ctx, arg):
                 seg.append((src, "alias"))
             if nn in (_norm_src_name(repo), _norm_src_name(label)) and nn:
                 seg.append((src, "label"))
-        if len(seg) > 1:
+        # owner/repo 精准指定仓库段：改仓库显示名（备注名用用户名改）
+        exact_gh = [src for src, _ in visible_sources(ctx, st)
+                    if src.get("type") == "github_releases"
+                    and _norm_src_name(src.get("target") or "") == nn]
+        multi_alias = []
+        if len(exact_gh) == 1:
+            src, field = exact_gh[0], "label"
+        elif len(seg) > 1 and all(k == "alias" for _, k in seg) and len(
+                {s["target"].split("/", 1)[0] for s, _ in seg}) == 1:
+            # 同一个人多个仓库共用备注名：改备注名一起改
+            multi_alias = [s for s, _ in seg]
+            src, field = multi_alias[0], "alias"
+        elif len(seg) > 1:
             lst = "、".join(
                 f"{display_name(s)}（{s['target']}，"
                 f"{'备注名' if k == 'alias' else '仓库显示名'}）"
@@ -2152,13 +2164,13 @@ def cmd_rename_alias(ctx, arg):
             kinds = {k for _, k in seg}
             ask = ("你要改哪边？" if len(kinds) > 1
                    else "你要改哪个？")
-            return ok(f"「{name}」对上多个：{lst}。{ask}改备注用 "
-                      "/订阅 改名 <owner/repo> <新备注名>，改仓库显示名用 "
-                      "/订阅 显示名 <owner/repo> <新显示名> 指定。")
-        if seg:
+            return ok(f"「{name}」对上多个：{lst}。{ask}改备注名用 "
+                      "/订阅 改名 <用户名> <新备注名>，改仓库显示名用 "
+                      "/订阅 改名 <owner/repo> <新仓库显示名> 指定。")
+        elif seg:
             src, field = seg[0]
         else:
-            # 非 GitHub 源 / owner/repo 全名 / 完整显示名：旧口径改备注名
+            # 非 GitHub 源 / 完整显示名：旧口径改备注名
             src = find_source(st, ctx, name)
             if not src:
                 return ok(_ambig_hint(st, ctx, name)
@@ -2167,10 +2179,11 @@ def cmd_rename_alias(ctx, arg):
         seg_name = "备注名" if field == "alias" else "仓库显示名"
         key = "alias" if field == "alias" else "repo_label"
         if clear:
-            src.pop(key, None)
+            for _s in (multi_alias or [src]):
+                _s.pop(key, None)
             return ok(f"已清除「{display_name(src)}」的{seg_name}。")
         for other, _g in visible_sources(ctx, st):
-            if other["id"] == src["id"]:
+            if other["id"] in {x["id"] for x in (multi_alias or [src])}:
                 continue
             taken = [other["name"],
                      str(other.get("alias") or "").strip(),
@@ -2180,7 +2193,8 @@ def cmd_rename_alias(ctx, arg):
             if _norm_src_name(new) in [_norm_src_name(t) for t in taken if t]:
                 return ok(f"{seg_name}「{new}」和另一个源撞了，换一个。")
         old_disp = display_name(src)
-        src[key] = new
+        for _s in (multi_alias or [src]):
+            _s[key] = new
         return ok(f"已改{seg_name}「{old_disp}」→「{display_name(src)}」，"
                   f"开关认新{seg_name}。")
     return with_state(work)
@@ -2188,15 +2202,15 @@ def cmd_rename_alias(ctx, arg):
 
 def cmd_label(ctx, arg):
     """改仓库显示名（管理员）。精准写法：
-    /订阅 显示名 <仓库原名或owner/repo> <显示名>；
+    /订阅 改名 <仓库原名或owner/repo> <仓库显示名>；
     写用户名/备注名只在该人只有一个仓库时认，多仓列候选不猜；
     写现显示名/源名也认（兼容不收紧）。同名仓库列候选、用 owner/repo 指定。
     列表显示「备注名（显示名 · 仓库原名）」。清除：显示名写「清除」。"""
     parts = (arg or "").strip().split()
-    usage = ("用法：/订阅 显示名 <仓库原名或owner/repo> <显示名>"
+    usage = ("用法：/订阅 改名 <仓库原名或owner/repo> <仓库显示名>"
              "（写用户名/备注名只在该人只有一个仓库时认，多仓列候选；"
              "列表显示「备注名（显示名 · 仓库原名）」；"
-             "取消：/订阅 显示名 <仓库原名> 清除）")
+             "取消：/订阅 改名 <仓库原名> 清除）")
     if len(parts) < 2:
         return ok(usage)
     if not is_admin(ctx):
@@ -2219,16 +2233,16 @@ def cmd_label(ctx, arg):
             return ok(f"「{name}」既是用户名/备注名（{cand_lst(person)}）"
                       f"又是仓库名/显示名（{cand_lst(repo)}），你要改哪个？"
                       "用仓库原名或 owner/repo 指定，如 "
-                      f"/订阅 显示名 {repo[0].get('target')} <显示名>。")
+                      f"/订阅 改名 {repo[0].get('target')} <仓库显示名>。")
         if len(person) > 1:
             return ok(f"「{name}」这个人有 {len(person)} 个仓库："
                       f"{cand_lst(person)}。改哪个仓库的显示名，"
                       "用仓库原名或 owner/repo 指定，如 "
-                      f"/订阅 显示名 {person[0].get('target')} <显示名>。")
+                      f"/订阅 改名 {person[0].get('target')} <仓库显示名>。")
         if len(repo) > 1:
             return ok(f"「{name}」是多个用户的同名仓库：{cand_lst(repo)}。"
                       "用 owner/repo 指定，如 "
-                      f"/订阅 显示名 {repo[0].get('target')} <显示名>。")
+                      f"/订阅 改名 {repo[0].get('target')} <仓库显示名>。")
         seg = person or repo
         if seg and exact and exact["id"] != seg[0]["id"]:
             return ok(_ambig_hint(st, ctx, name)
