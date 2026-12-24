@@ -21,8 +21,12 @@
 
 1. 电脑连路由器 Wi-Fi/网线，下载 XMiR-Patcher
    （GitHub 搜 `openwrt-xiaomi/xmir-patcher`），运行 `run.bat`。
-2. 选「连接设备」，输入路由器后台密码，工具会开启 SSH（22 端口）。
-3. 再选「固化 SSH / Permanent SSH patch」，重启后 SSH 还在。
+2. 选 2「连接设备」（`2 - Connect to device (install exploit)`），
+   输入路由器后台密码，工具会开启 SSH（22 端口）。
+   路由器 IP 不是默认的，先选 1 改
+   （`1 - Set IP-address`）。
+3. 再选 6「固化 SSH」（`6 - Install permanent SSH`），
+   重启后 SSH 还在。完事选 0 退出（`0 - Exit`）。
 4. 验证：`ssh root@<路由器IP>`，密码默认 `root` 或后台改过的密码。
    WinSCP 选 SCP 协议也能连。
 
