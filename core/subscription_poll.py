@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""统一订阅中心轮询脚本（配套 core/batch2_sub.py 的订阅中心）。
+"""统一订阅中心轮询脚本（第二批模块D-1 配套）。
 
 协调者决定调度（本脚本不自加 cron、不重启桥、不直接发群）:
   python3 subscription_poll.py [--dry-run] [--source <id>] [--sim]
@@ -203,6 +203,13 @@ def poll(args):
                 kinds_on = gsub.get("kinds") or {}
                 seen = by_group.setdefault(gk, {})
                 first_run = not seen and not args.push_first
+                # ID 方案变化/基线对不上: 已有 seen 但本批条目全没见过且数量多,
+                # 当基线重建不推历史, 防历史刷屏 (真一次出5+新条目极罕见)
+                real = [it for it in items if it.get("title") and not it.get("empty")]
+                if seen and len(real) >= 5 and not any(it["id"] in seen for it in real) \
+                        and not args.push_first:
+                    first_run = True
+                    log.append(f"{sid}->{gk}: 基线对不上, 重建基线不推历史")
                 today = datetime.now(ZoneInfo(g.get("tz") or "Asia/Shanghai")
                                      ).strftime("%Y-%m-%d")
                 hour_key = f"{sid}:{int(time.time()) // 3600}"

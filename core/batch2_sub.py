@@ -38,7 +38,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+BASE = os.path.dirname(os.path.abspath(__file__))
 STATE_PATH = os.environ.get("BATCH2_STATE") or os.path.join(
     BASE, "data", "batch2", "sub_state.json")
 QUEUE_PATH = os.environ.get("BATCH2_QUEUE") or os.path.join(
@@ -142,11 +142,6 @@ SEED_SOURCES = [
          type="discord_follow", target="", groups=["wos", "all"]),
     dict(id="x-official", name="X官方号", type="x_api",
          target="", groups=["all"]),
-    # 公开仓自带：锐喵仓库订阅种子，默认关（群里 /订阅 开 锐喵 才推），
-    # 类型 push 只推新提交，列表「锐喵（RuiNyanBot）·push」，推送标题「锐喵更新了」。
-    dict(id="ruinyanbot-repo", name="RuiNyanBot", type="github_releases",
-         target="KudouShinnyan/RuiNyanBot", alias="锐喵",
-         gh_mode="push", groups=["all"]),
 ]
 KIND_LABEL = {"dynamic": "动态", "live": "直播", "video": "新作",
               "news": "新闻", "alert": "预警", "digest": "摘要"}
@@ -729,7 +724,7 @@ def _fetch_gh_releases(target):
         data = http_json(f"https://api.github.com/repos/{target}/releases?per_page=10",
                          {"Accept": "application/vnd.github+json"})
         if isinstance(data, list):
-            return [{"id": hashlib.sha1(str(r.get("id")).encode()).hexdigest()[:20],
+            return [{"id": hashlib.sha1(("release:" + target + ":" + str(r.get("tag_name") or r.get("id"))).encode()).hexdigest()[:20],
                      "raw_id": str(r.get("id")), "gh_kind": "release",
                      "title": ((r.get("name") or r.get("tag_name") or "新发布")
                                + ("（预发布）" if r.get("prerelease") else ""))[:200],
@@ -741,6 +736,10 @@ def _fetch_gh_releases(target):
     items = fetch_feed_url(f"https://github.com/{target}/releases.atom", "news")
     for it in items:
         it["gh_kind"] = "release"
+        m = re.search(r"/releases/tag/(.+)$", it.get("link") or "")
+        if m:  # 与 API 路同 ID, 切换抓取路不把历史当新推
+            it["id"] = hashlib.sha1(
+                ("release:" + target + ":" + m.group(1)).encode()).hexdigest()[:20]
     return items
 
 
@@ -768,7 +767,9 @@ def _fetch_gh_commits(target):
     items = fetch_feed_url(f"https://github.com/{target}/commits.atom", "news")
     for it in items:
         it["gh_kind"] = "push"
-        it["id"] = hashlib.sha1(("commit:" + it["raw_id"]).encode()).hexdigest()[:20]
+        m = re.search(r"/commit/([0-9a-f]{40})", it.get("link") or "")
+        it["id"] = hashlib.sha1(
+            ("commit:" + (m.group(1) if m else it["raw_id"])).encode()).hexdigest()[:20]
     return items
 
 
@@ -1061,7 +1062,7 @@ def fetch_twitch(src):
 def _batch3_fetch(name, src):
     import importlib.util
     spec = importlib.util.spec_from_file_location(
-        "batch3_platform", os.path.join(BASE, "core", "batch3_platform.py"))
+        "batch3_platform", os.path.join(BASE, "batch3_platform.py"))
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     return getattr(mod, name)(src)
 
@@ -1142,7 +1143,7 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="【加源】\n管理员/主人：贴链接就行 /订阅 <链接>（「加源」可省略），直播间/番剧ss页/UP主主页/b23短链/YouTube频道/Steam商店页等自动识别；也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]。\nGitHub：/订阅 <备注名> <owner/repo或链接> <仓库显示名>，备注名/仓库显示名按需指定，只写一段也行。\n\n【改名】\n/订阅 改名 <用户名或现备注名> <新备注名>\n/订阅 改名 <仓库原名或现仓库显示名或owner/repo> <新仓库显示名>\n同名会列候选，不乱改。\n\n【开关】\n用户名/备注名/仓库名/仓库显示名任一都行；用户名或备注名命中同人多个仓库时一起开关。同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。\n\n【类型】\nGitHub 默认只推 Releases（含预发布、纯 tag 不推）；可切 /订阅 类型 <用户名/备注名/仓库名/显示名/owner/repo> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）；用户名/备注名命中同人多仓且类型不一样时列候选追问，全部一起切写 /订阅 类型 <名字> 全部 push，仓库名同名多用户用 owner/repo 指定。\n\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="【加源】\n管理员/锐锐：贴链接就行 /订阅 <链接>（「加源」可省略），直播间/番剧ss页/UP主主页/b23短链/YouTube频道/Steam商店页等自动识别；也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]。\nGitHub：/订阅 <备注名> <owner/repo或链接> <仓库显示名>，备注名/仓库显示名按需指定，只写一段也行。\n\n【改名】\n/订阅 改名 <用户名或现备注名> <新备注名>\n/订阅 改名 <仓库原名或现仓库显示名或owner/repo> <新仓库显示名>\n同名会列候选，不乱改。\n\n【开关】\n用户名/备注名/仓库名/仓库显示名任一都行；用户名或备注名命中同人多个仓库时一起开关。同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。\n\n【类型】\nGitHub 默认只推 Releases（含预发布、纯 tag 不推）；可切 /订阅 类型 <用户名/备注名/仓库名/显示名/owner/repo> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）；用户名/备注名命中同人多仓且类型不一样时列候选追问，全部一起切写 /订阅 类型 <名字> 全部 push，仓库名同名多用户用 owner/repo 指定。\n\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
                tail="【追加】\n管理者：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/YouTubeなど）。\nGitHub：/購読 <あだ名> <owner/repoまたはリンク> <リポジトリ表示名>、あだ名/リポジトリ表示名は必要に応じて指定（片方だけでも可）。\n\n【名前変更】\n/購読 名前変更 <ユーザー名または現在のあだ名> <新しいあだ名>\n/購読 名前変更 <リポジトリ名または現在の表示名またはowner/repo> <新しいリポジトリ表示名>\n同名は候補を表示します。\n\n【オン/オフ】\nユーザー名/あだ名/リポジトリ名/表示名のどれでも可。同一人物の複数リポジトリはまとめて切替。\n\n【種類】\nGitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）。/購読 種類 <ユーザー名/あだ名/リポジトリ名/表示名/owner/repo> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。同一人物の複数リポジトリで種類が違う場合は候補を表示して確認し、全部まとめて切り替える場合は /購読 種類 <名前> 全部 push、同名リポジトリは owner/repo で指定。\n\nメンバーは許可済み源のオン/オフのみ。"),
@@ -1151,7 +1152,7 @@ ADDABLE_TXT = {
                tail="[Add]\nAdmin: /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>.\nGitHub: /subscribe <alias> <owner/repo or link> <repo label>; alias/repo label optional, either one alone works.\n\n[Rename]\n/subscribe rename <username or current alias> <new alias>\n/subscribe rename <repo or current repo label or owner/repo> <new repo label>\nSame names list candidates.\n\n[Toggle]\nUsername, alias, repo name or repo label all work; a username/alias matching several repos toggles them together.\n\n[Type]\nGitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <username/alias/repo/label/owner/repo> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin); a username/alias matching several repos with different types lists candidates instead of guessing, write /subscribe type <name> all push to switch them all, same-name repos need owner/repo.\n\nMembers can only toggle approved sources."),
     "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
                target="目標", addable="可加",
-               tail="【加源】\n管理員/主人：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。\nGitHub：/訂閱 <備註名> <owner/repo或連結> <倉庫顯示名>，備註名/倉庫顯示名按需指定，只寫一段也行。\n\n【改名】\n/訂閱 改名 <用戶名或現備註名> <新備註名>\n/訂閱 改名 <倉庫原名或現倉庫顯示名或owner/repo> <新倉庫顯示名>\n同名會列候選，不亂改。\n\n【開關】\n用戶名/備註名/倉庫名/倉庫顯示名任一都行；用戶名或備註名命中同人多個倉庫時一起開關。\n\n【類型】\nGitHub 預設只推 Releases（含預發布、純 tag 不推）；可切 /訂閱 類型 <用戶名/備註名/倉庫名/顯示名/owner/repo> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）；用戶名/備註名命中同人多倉且類型不一樣時列候選追問，全部一起切寫 /訂閱 類型 <名字> 全部 push，倉庫名同名多用戶用 owner/repo 指定。\n\n群友只能開關已批准源。"),
+               tail="【加源】\n管理員/銳喵：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。\nGitHub：/訂閱 <備註名> <owner/repo或連結> <倉庫顯示名>，備註名/倉庫顯示名按需指定，只寫一段也行。\n\n【改名】\n/訂閱 改名 <用戶名或現備註名> <新備註名>\n/訂閱 改名 <倉庫原名或現倉庫顯示名或owner/repo> <新倉庫顯示名>\n同名會列候選，不亂改。\n\n【開關】\n用戶名/備註名/倉庫名/倉庫顯示名任一都行；用戶名或備註名命中同人多個倉庫時一起開關。\n\n【類型】\nGitHub 預設只推 Releases（含預發布、純 tag 不推）；可切 /訂閱 類型 <用戶名/備註名/倉庫名/顯示名/owner/repo> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）；用戶名/備註名命中同人多倉且類型不一樣時列候選追問，全部一起切寫 /訂閱 類型 <名字> 全部 push，倉庫名同名多用戶用 owner/repo 指定。\n\n群友只能開關已批准源。"),
 }
 
 def addable_types(ctx, st, lang):
