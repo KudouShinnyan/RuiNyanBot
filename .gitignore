@@ -15,6 +15,7 @@ data/onebot_token.txt
 private/
 providers/config.json
 providers/paste.txt
+providers/prompt.txt
 providers/*.local.json
 
 # 运行时状态（首次运行自动创建，含用户数据，不要提交）

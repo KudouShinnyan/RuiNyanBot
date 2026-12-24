@@ -1488,6 +1488,26 @@ def load_chat_config(path):
     return cfg
 
 
+def read_probe_prompt(path):
+    """从文件读 probe 的 prompt（多行催眠词用，避免 Windows
+    命令行多行粘贴被拆成一条条命令）。utf-8-sig 兼容记事本
+    存的 BOM；文件不存在/为空在发请求前如实报错。"""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+    except OSError as e:
+        raise ProviderError(
+            f"prompt 文件读不到：{path}（{e.strerror or e}）。"
+            "先新建这个文件、把多行 prompt 整段粘进去再跑，"
+            "例如 providers/prompt.txt。", kind="not_configured")
+    text = text.strip()
+    if not text:
+        raise ProviderError(
+            f"prompt 文件是空的：{path}。把多行 prompt 整段粘进去"
+            "保存后再跑。", kind="not_configured")
+    return text
+
+
 def probe_once(cfg, prompt_text, transport=None, diag_out=None):
     """按本地配置真发一发：建对应站适配器、发一条、返回回复文本。
 
@@ -1918,6 +1938,22 @@ def _selftest():
     assert DoubaoAdapter(cookie=_ck, enabled=True).bot_id == \
         DOUBAO_DEFAULT_BOT_ID
 
+    # --probe-file：多行 prompt 从文件读（BOM/空/不存在都处理）
+    import os as _os, tempfile as _tf
+    with _tf.TemporaryDirectory() as _td:
+        _pf = _os.path.join(_td, "prompt.txt")
+        with open(_pf, "wb") as _f:
+            _f.write("﻿第一行\n[[action:sing]]\nnotes:\n锐 E4 1".encode("utf-8"))
+        assert read_probe_prompt(_pf) == "第一行\n[[action:sing]]\nnotes:\n锐 E4 1"
+        with open(_pf, "w", encoding="utf-8") as _f:
+            _f.write("  \n")
+        for _bad in (_pf, _os.path.join(_td, "nope.txt")):
+            try:
+                read_probe_prompt(_bad)
+                raise AssertionError("空/不存在的 prompt 文件应报错")
+            except ProviderError as e:
+                assert e.kind == "not_configured"
+
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
           "会话复用、风控/过期停下、本地摘要重置、一发测试入口校验、整串粘贴解析"
           "（未联网、未登录任何站）")
@@ -1927,10 +1963,15 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(_selftest())
-    if "--probe" in sys.argv:
+    if "--probe" in sys.argv or any(
+            a == "--probe-file" or a.startswith("--probe-file=")
+            or a == "--prompt-file" or a.startswith("--prompt-file=")
+            for a in sys.argv):
         # 一发真测（使用者本地填好 cookie 后自己跑，只发一条）：
         #   python3 providers/cookie_web.py --probe "你好"
-        #   python3 providers/cookie_web.py --probe "你好" --config 路径
+        #   python3 providers/cookie_web.py --probe-file providers/prompt.txt
+        # 多行催眠词存文件用 --probe-file，别往 Windows 命令行
+        # 多行粘贴（会被拆成一条条命令）。
         # 默认读本文件同目录 config.json；回复打到 stdout，
         # cookie 不回显；失败退出码 1 并说明停在哪一步。
         import os
@@ -1939,9 +1980,22 @@ if __name__ == "__main__":
                                 "config.json")
         prompt_parts = []
         paste_file = ""
+        probe_file = ""
         i = 0
         while i < len(args):
             if args[i] == "--probe":
+                i += 1
+            elif args[i] in ("--probe-file", "--prompt-file"):
+                if i + 1 >= len(args):
+                    print("没测成（not_configured）：--probe-file 后面"
+                          "要跟 prompt 文件路径，例如 "
+                          "--probe-file providers/prompt.txt",
+                          file=sys.stderr, flush=True)
+                    sys.exit(1)
+                probe_file = args[i + 1]
+                i += 2
+            elif args[i].startswith(("--probe-file=", "--prompt-file=")):
+                probe_file = args[i].split("=", 1)[1]
                 i += 1
             elif args[i] == "--config" and i + 1 < len(args):
                 cfg_path = args[i + 1]
@@ -1959,18 +2013,26 @@ if __name__ == "__main__":
                 pass
         print(f"probe：读配置 {cfg_path} …", file=sys.stderr, flush=True)
         try:
+            _prompt = _prompt_desc = ""
+            if probe_file:
+                _prompt = read_probe_prompt(probe_file)
+                _prompt_desc = (f"prompt 文件 {probe_file}"
+                                f"（{len(_prompt)} 字/"
+                                f"{_prompt.count(chr(10)) + 1} 行）")
             _cfg = load_chat_config(cfg_path)
             if paste_file:
                 with open(paste_file, encoding="utf-8") as _f:
                     _cfg = normalize_chat_config(
                         dict(_cfg, paste=_f.read()))
-            _prompt = " ".join(prompt_parts).strip() or "你好"
+            if not probe_file:
+                _prompt = " ".join(prompt_parts).strip() or "你好"
+                _prompt_desc = f"「{_prompt}」"
             _eq = ",".join(sorted((_cfg.get("extra_query") or {}).keys()))
             print(f"probe：site={_cfg.get('site') or '（按粘贴识别）'}，"
                   f"enabled={'开' if _cfg.get('enabled') else '关'}，"
                   f"cookie={'认到了' if _cfg.get('cookie') else '没认到'}，"
                   f"bot_id={'用默认' if _cfg.get('_bot_id_default') else '认到了' if _cfg.get('bot_id') else '没认到'}，"
-                  f"签名参数={_eq or '无'}，发一条「{_prompt}」…",
+                  f"签名参数={_eq or '无'}，发一条{_prompt_desc}…",
                   file=sys.stderr, flush=True)
             for _d in _cfg.get("_diag") or []:
                 print(f"probe：注意：{_d}", file=sys.stderr, flush=True)
