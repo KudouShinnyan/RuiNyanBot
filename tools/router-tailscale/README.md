@@ -1,4 +1,4 @@
-# 路由器 Tailscale 出口节点（小米原厂固件）
+# 路由器 Tailscale 出口节点（原厂固件 / 小空间路由器）
 
 把家里路由器变成 Tailscale 出口节点：外地/国外机器加入同一 tailnet 后，
 流量经家里宽带出去，拿到家里宽带的国内出口 IP。
@@ -10,8 +10,12 @@
 
 ## 适用情况
 
-- **测试设备：小米 AX3000T（RD03）原厂固件**，保留米家、不刷 OpenWrt，
-  以下流程在这台上实测跑通。其他小米原厂固件设备可参考，差异自担。
+- 通用条件：路由器原厂固件（或类 OpenWrt 底子）能开 SSH、有 `/data`
+  之类持久目录、闪存/内存小装不下官方 tailscale。满足这些的设备
+  都可按本流程参考，差异自担。
+- **实测例子：小米 AX3000T（RD03）原厂固件**，保留米家、不刷 OpenWrt，
+  以下流程在这台上实测跑通；文中具体数字（/data 剩余、256MB 内存、
+  橙灯转蓝等）是这台的实测值，其他设备按自身情况调整。
 - 只有精简二合一单文件 `tailscale-small`（约 4.3MB）：官方源码 v1.106.6
   用 `ts_include_cli` 合并命令与守护进程，`ts_omit_*` 裁掉用不上的功能
   （只留出口节点、用户态网络、NAT 穿透、DNS 等必需项），
@@ -23,10 +27,10 @@
   `47b719b099fd0f4b3167755eadd9bbf0500f4d0633e8c7ede10aa660f4f0efd4`
   （脚本默认校验，换版本改 `SMALL_SHA256`）。
 - 两套存放：默认放 `/data/tailscale-bin/`（闪存，重启还在、不占内存，
-  AX3000T `/data` 约剩 20MB 也够）；`/data` 没空间时传参 `tmp`
+  实测机 `/data` 约剩 20MB 也够）；`/data` 没空间时传参 `tmp`
   放 `/tmp`（RAM，重启重新下载、占内存）。
   登录状态存 `/data/tailscale/state`。
-- AX3000T 内存 256MB：实测默认 TUN 模式一启动路由器就重启。脚本固定
+- 小内存机（实测机 256MB）：实测默认 TUN 模式一启动路由器就重启。脚本固定
   用户态网络（`--tun=userspace-networking`，不建 TUN、不改防火墙），
   `GOMEMLIMIT=32MiB`（可同名环境变量覆盖）压内存。用户态出口只转发
   TCP/UDP（和 ping），微信长连是 TCP，够用。
@@ -34,7 +38,7 @@
 
 ## 流程（实测跑通）
 
-### 1. 原厂固件开 SSH 并固化
+### 1. 原厂固件开 SSH 并固化（小米实测例子）
 
 1. 电脑连路由器 Wi-Fi/网线，下载 XMiR-Patcher
    （GitHub 搜 `openwrt-xiaomi/xmir-patcher`），运行 `run.bat`。
@@ -45,7 +49,9 @@
 4. 验证：`ssh root@<路由器IP>`，密码默认 `root` 或后台改过的。
    WinSCP 选 SCP 也能连。
 
-不刷机、不影响米家；只是多一个 root SSH，不要把 22 端口映射到公网。
+不刷机、不影响原厂功能（实测机米家照常）；只是多一个 root SSH，
+不要把 22 端口映射到公网。其他品牌原厂固件按各自开 SSH 的方法来，
+拿到 root SSH 后后面的步骤通用。
 
 ### 2. curl 拉脚本并首次运行
 
@@ -85,7 +91,7 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 
 ### 4. UCI firewall include 开机自启
 
-小米原厂固件开机还原 `/etc` 等核心目录，`/etc/rc.local`、
+不少原厂固件（实测的小米即如此）开机还原 `/etc` 等核心目录，`/etc/rc.local`、
 `/data/auto_ssh/auto_ssh.sh` 钩子靠不住（实测 auto_ssh.sh 没被执行）。
 用 UCI 防火墙 include：UCI 配置存闪存不被还原，防火墙启动时执行
 `/data` 脚本。SSH 整段跑：
@@ -103,7 +109,7 @@ uci commit firewall
 SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/手动撞自启
 不会重复启动），开机 WAN 没拨上会等网络。
 
-验证：`uci show firewall.tailscale`；重启路由器（橙灯转蓝稍久属正常），
+验证：`uci show firewall.tailscale`；重启路由器（实测机橙灯转蓝稍久属正常），
 `ps | grep tailscale` 应有进程，日志 `/tmp/tailscale-start.log`。
 
 ## 使用方（国外机器）
