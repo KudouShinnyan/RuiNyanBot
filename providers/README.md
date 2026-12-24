@@ -117,35 +117,54 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
 2. 改 `capabilities.chat` 段，只动四处：`provider` 是
    `"cookie_web"`，`site` 填 `doubao` / `kimi` /
    `deepseek` / `qwen` 之一（`yuanbao` 代码保留但实验不可用，
-   签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴：
-   浏览器登录该站网页版随便发一句话，F12「网络」页找到发消息的
-   请求（豆包过滤 `completion`；Kimi 过滤 `chat` 找名字叫
-   `Chat` 的那个请求——鉴权靠它的 `Authorization: Bearer` JWT
-   加 cookie 里 `kimi-auth` 同一个值，整串复制会自动拆好，
-   只贴普通 cookie 会回 HTTP 401 `unauthenticated`，启动行
-   `auth=认到了` 才算带上；Kimi 会话默认复用不每次新建：
-   响应里的 `chat.id` 会存到 `providers/kimi_session.local.json`
-   （不进仓），之后每次 probe/调用都带 `chat_id` 续聊同一个
-   会话，启动行 `session=复用已存会话`；第一次或删掉那个文件
-   后是 `session=新建后保存复用`（新建这一个、以后复用它），
-   复制的是续聊请求的整串时请求体里的 `chat_id` 也直接复用。
-   想开新会话就删 `kimi_session.local.json`，或在
-   `capabilities.chat` 里加 `"reuse_session": false` 每次新建
-   不落盘；Kimi access JWT 只活约 15 分钟，过期回 401：
-   带上 refresh_token 就能自动续——它不在 Chat 整串里，在
-   浏览器 localStorage 里，在 Kimi 页面按 F12「控制台」粘
-   `copy(JSON.stringify({access_token:localStorage.getItem('access_token'),refresh_token:localStorage.getItem('refresh_token')}))`
-   回车，剪贴板里就是 token 对 JSON，整串贴进
-   `providers/paste.txt` 覆盖（或在 `capabilities.chat`
-   里单独填 `"refresh_token"`），启动行 `refresh=认到了`
-   才算带上。之后 401 会自动换新 token 对、存到
-   `providers/kimi_token.local.json`（不进仓）并重试一次，
-   不用再复制整串，直到 refresh 也过期（约 90 天）才要
-   重新复制 token 对；不想自动刷新加
-   `"auto_refresh": false`。token 对只贴本地文件、
-   不要发给任何人；下面元宝的过滤/签名细节是保留
-   代码的解析说明、不是推荐试法，元宝实验不可用见上），
-   右键「复制为 cURL」整串贴进 `paste` 字段，
+   签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴。
+
+   **Kimi 全新弄直接走控制台 token 对，不用先去「网络」页
+   过滤 `chat` 复制 `Chat` 请求：**
+
+   1. 浏览器登录 Kimi 网页版，按 F12 切到「控制台」
+      （第一次往控制台粘贴，浏览器可能先让你手打
+      `allow pasting` 回车才许粘，照做一次就行）。
+   2. 粘下面这一行回车，剪贴板里就是 token 对 JSON：
+
+      ```js
+      copy(JSON.stringify({access_token:localStorage.getItem('access_token'),refresh_token:localStorage.getItem('refresh_token')}))
+      ```
+
+   3. 把剪贴板整串贴进 `providers/paste.txt` **覆盖**保存
+      （不是追加；config 里 `paste` 留空），然后直接跳到
+      第 3 步跑 probe。启动行 `auth=认到了`、`refresh=认到了`
+      就是带上了；token 对里本来没有 cookie，启动时那句
+      「paste 没拆出 cookie」的注意行可以不管。
+   4. 之后不用再复制：access JWT 只活约 15 分钟，过期回 401
+      时会自动用 refresh_token 换新 token 对、存到
+      `providers/kimi_token.local.json`（不进仓）并重试一次，
+      直到 refresh 也过期（约 90 天）才按上面重新复制一次；
+      不想自动刷新在 `capabilities.chat` 里加
+      `"auto_refresh": false`。token 对只贴本地文件、
+      不要发给任何人。
+   5. 会话默认复用、不每次新建：响应里的 `chat.id` 存到
+      `providers/kimi_session.local.json`（不进仓），之后每次
+      probe/调用都带 `chat_id` 续聊同一个会话，启动行
+      `session=复用已存会话`；第一次或删掉那个文件后是
+      `session=新建后保存复用`（新建这一个、以后复用它）。
+      想开新会话就删 `kimi_session.local.json`，或加
+      `"reuse_session": false` 每次新建不落盘。
+
+   Kimi 兜底路（控制台拿不到 token 对时才用）：F12「网络」页
+   过滤 `chat` 找名字叫 `Chat` 的请求，右键「复制为 cURL」
+   整串贴 `paste.txt`——鉴权靠它的 `Authorization: Bearer`
+   JWT 加 cookie 里 `kimi-auth` 同一个值，自动拆好；只贴
+   普通 cookie 会回 HTTP 401 `unauthenticated`。这条路没有
+   refresh_token，约 15 分钟过期就得重新复制，所以全新弄
+   优先上面的控制台 token 对。也可以在 `capabilities.chat`
+   里单独填 `"refresh_token"`。
+
+   其他站：浏览器登录该站网页版随便发一句话，F12「网络」页
+   找到发消息的请求（豆包过滤 `completion`；下面元宝的
+   过滤/签名细节是保留代码的解析说明、不是推荐试法，
+   元宝实验不可用见上），右键「复制为 cURL」整串贴进
+   `paste` 字段，
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
    `web_id`/`fp` 等）、请求体里的 `bot_id`/`agentId`、浏览器
    `User-Agent`、各站签名头整串保留（元宝 QIMEI 全套
