@@ -53,12 +53,22 @@ tag `router-tailscale-v1.106.6`。不进仓库本体，免得克隆变重；
 
 ## 安装开机脚本
 
-把 `tailscale-start.sh` 传到路由器 `/data/`，然后：
+路由器自带 `wget` 不支持 https，拉脚本用 `curl`。SSH 登录路由器后
+直接跑（经 gh-proxy 镜像，国内一般通）：
 
 ```sh
-chmod +x /data/tailscale-start.sh
-/data/tailscale-start.sh   # 先手动跑一次验证
+curl -L -o /data/tailscale-start.sh https://gh-proxy.com/https://raw.githubusercontent.com/KudouShinnyan/RuiNyanBot/main/tools/router-tailscale/tailscale-start.sh && chmod +x /data/tailscale-start.sh && /data/tailscale-start.sh
 ```
+
+镜像不通就换直连版（或把 `gh-proxy.com` 换成其他镜像前缀，
+如 `mirror.ghproxy.com`）：
+
+```sh
+curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinnyan/RuiNyanBot/main/tools/router-tailscale/tailscale-start.sh && chmod +x /data/tailscale-start.sh && /data/tailscale-start.sh
+```
+
+也可以电脑下载 `tailscale-start.sh` 用 WinSCP 传到路由器 `/data/`，
+再 `chmod +x` 后手动跑一次验证。
 
 开机自启：XMiR-Patcher 固化后一般有 `/data/auto_ssh/auto_ssh.sh`
 钩子，把下面一行加进去（没有这个文件就新建并 `chmod +x`）：
