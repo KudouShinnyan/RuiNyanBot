@@ -26,9 +26,12 @@
   不进仓库本体。sha256：
   `47b719b099fd0f4b3167755eadd9bbf0500f4d0633e8c7ede10aa660f4f0efd4`
   （脚本默认校验，换版本改 `SMALL_SHA256`）。
-- 两套存放：默认放 `/data/tailscale-bin/`（闪存，重启还在、不占内存，
-  实测机 `/data` 约剩 20MB 也够）；`/data` 没空间时传参 `tmp`
-  放 `/tmp`（RAM，重启重新下载、占内存）。
+- 存放模式默认 `data`（持久）：放 `/data/tailscale-bin/`（闪存，重启还在、
+  不占内存，实测机 `/data` 约剩 20MB 也够），开机自启默认这个。
+  `tmp` 只本次临时：手动 `/data/tailscale-start.sh tmp` 放 `/tmp`
+  （RAM，重启重新下载、占内存），不改脚本、不影响自启。
+  开机自启想用 `tmp`（每次开机重新下载）：改脚本顶部 `MODE="data"`
+  那行成 `MODE="tmp"`；UCI `path` 不带参数，只写脚本路径。
   登录状态存 `/data/tailscale/state`。
 - 小内存机（实测机 256MB）：实测默认 TUN 模式一启动路由器就重启。脚本固定
   用户态网络（`--tun=userspace-networking`，不建 TUN、不改防火墙），
@@ -70,7 +73,7 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 ```
 
 也可以电脑下载脚本用 WinSCP 传到 `/data/` 再 `chmod +x` 手动跑。
-放 `/tmp` 的跑法：`/data/tailscale-start.sh tmp`。
+临时放 `/tmp` 试一次：`/data/tailscale-start.sh tmp`（只本次，自启仍按脚本顶部 `MODE` 默认值）。
 
 脚本下载 `tailscale-small` 时先直连 GitHub，不通逐个换镜像
 （mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
@@ -104,7 +107,7 @@ uci set firewall.tailscale.enabled='1'
 uci commit firewall
 ```
 
-`path` 只写路径本身，**不要**在引号里加 `&`。脚本自己后台化：
+`path` 只写路径本身，**不要**在引号里加 `&`、也不要加 `tmp` 参数；自启存放模式由脚本顶部 `MODE` 默认值决定（默认 `data`，想每次开机下载改 `tmp`）。脚本自己后台化：
 被防火墙调用（stdin 非终端）先后台重跑、父进程立即退出不阻塞启动；
 SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/手动撞自启
 不会重复启动），开机 WAN 没拨上会等网络。

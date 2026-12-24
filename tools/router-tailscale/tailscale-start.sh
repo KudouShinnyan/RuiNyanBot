@@ -3,10 +3,12 @@
 # 测试设备：小米 AX3000T（RD03）原厂固件，其他小米原厂固件设备可参考。
 # 只有精简二合一单文件 tailscale-small（约4.3MB，同一文件按文件名切换：
 # 软链接叫 tailscale 是命令、其他名字是守护进程）。
-# 两套存放：默认 /data（闪存，重启还在、不占内存）；
-# /data 没空间时传参 tmp 放 /tmp（RAM，重启重新下载、占内存）。
-#   /data/tailscale-start.sh        # 默认 /data
-#   /data/tailscale-start.sh tmp    # 放 /tmp
+# 存放模式（默认 data，持久）：
+#   data = /data/tailscale-bin（闪存，重启还在、不占内存，开机自启默认这个）
+#   tmp  = /tmp/tailscale-bin（RAM，只本次临时，重启重新下载、占内存）
+# 手动临时试 tmp：/data/tailscale-start.sh tmp（只这一次，不改脚本、不影响自启）
+# 开机自启想用 tmp：改下面 MODE 默认值那行 data 改 tmp（UCI path 不带参数，
+# 只写 /data/tailscale-start.sh，靠脚本顶部默认值决定）
 # 登录状态存 /data/tailscale/state，重启不用重新授权。
 # AX3000T 只有 256MB 内存，默认 TUN 模式一启动路由器就重启，
 # 所以固定用户态网络（--tun=userspace-networking，不建 TUN、不改防火墙），
@@ -16,6 +18,9 @@
 # 防火墙启动，所以非终端调用先后台重跑自身、父进程立即退出；
 # SSH 手动跑保持前台，登录链接直接显示在终端。
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1 /data/tailscale-start.sh
+# ↓↓ 存放模式默认值：data（默认持久）/ tmp（每次开机重新下载）。
+#    开机自启想用 tmp 就把这行改成 MODE="tmp"；手动传参只临时覆盖这一次。
+MODE="data"
 if [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE_START_FOREGROUND:-}" ] && [ ! -t 0 ]; then
     case "$0" in
         *tailscale-start.sh) SELF="$0" ;;
@@ -39,8 +44,8 @@ fi
 echo $$ > "$LOCK_DIR/pid"
 trap 'rm -rf "$LOCK_DIR"' EXIT
 
-# 存放位置：第一个参数或 MODE 环境变量，默认 data
-MODE="${1:-${MODE:-data}}"
+# 传参临时覆盖顶部默认值（只本次）；不传参用顶部 MODE（自启走这个）
+MODE="${1:-$MODE}"
 case "$MODE" in
     data) BIN_DIR="/data/tailscale-bin" ;;
     tmp)  BIN_DIR="/tmp/tailscale-bin" ;;
