@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """状态迁移(纯本地可用, 2026-12-24):
 个人: /绑定账号 生成/确认 一次性码跨平台共用钱包游戏数据(batch3_econ, /绑定 别名)。
-群: 同名旧群首次触发问确认; 没同名目标群 /群迁移 列表 选旧群;
+群: 同名/相似旧群(去特殊字符空格全半角归一化模糊匹配)首次触发问确认不自动认; 没同名目标群 /群迁移 列表 选旧群;
 拿不到群名靠发指令的群定位; 私信主人 /群迁移 列最近新群选目标再选旧群;
 主人手动映射; 导出/导入兜底。迁移群设置(类型/推码/订阅源/群开关),
 个人数据不随群合并防冒充。状态 data/migration.json(0600)。"""
-import json, os, time
+import difflib, json, os, time, unicodedata
 BASE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.environ.get("MIGRATION_PATH") or os.path.join(BASE, "data", "migration.json")
 EXPORT = os.environ.get("MIGRATION_EXPORT") or os.path.join(BASE, "data", "migration_export.json")
@@ -52,20 +52,44 @@ def known_groups():
     except Exception: pass
     return out
 def has_settings(k): return k in _settings_keys()
+def norm_name(name):
+    """群名归一化: 全半角(NFKC)/大小写统一, 去空格与特殊字符标点符号, 只留文字数字。"""
+    t = unicodedata.normalize("NFKC", str(name or "")).casefold()
+    return "".join(ch for ch in t if ch.isalnum())
+def _similar(a, b):
+    na, nb = norm_name(a), norm_name(b)
+    if not na or not nb: return 0.0
+    if na == nb: return 1.0
+    if min(len(na), len(nb)) >= 4 and (na in nb or nb in na): return 0.9
+    return difflib.SequenceMatcher(None, na, nb).ratio()
 def same_name_old(ctx):
+    """同名/相似旧群(模糊匹配只提示确认, 不自动认): 精确>归一化相同>相似度>=0.85。"""
     name = gname(ctx)
     if not name or is_dm(ctx): return []
     d = load()
     if key(ctx) in (d.get("migrated") or {}) or key(ctx) in (d.get("declined") or {}): return []
     if has_settings(key(ctx)): return []
-    return [k for k, g in known_groups().items()
-            if k != key(ctx) and (g.get("name") or "") == name and has_settings(k)]
+    scored = []
+    for k, g in known_groups().items():
+        if k == key(ctx) or not has_settings(k): continue
+        old = g.get("name") or ""
+        if old == name: scored.append((2.0, k))
+        else:
+            r = _similar(name, old)
+            if r >= 0.85: scored.append((r, k))
+    return [k for _, k in sorted(scored, reverse=True)]
 def prompt(ctx):
     """首次触发同名检测: 有待确认迁移返回提示文案, 否则 None。"""
     olds = same_name_old(ctx)
     if not olds: return None
-    return (f"检测到同名旧群「{gname(ctx)}」，要迁移旧设置吗？"
-            "管理员回复 /群迁移 确认 带过来（群类型/推码/订阅/开关），"
+    kg = known_groups()
+    if len(olds) == 1 and (kg.get(olds[0], {}).get("name") or "") != gname(ctx):
+        head = f"检测到相似旧群「{kg[olds[0]].get('name')}」（本群「{gname(ctx)}」），是同一个群换端吗？"
+    elif len(olds) > 1:
+        head = f"检测到 {len(olds)} 个同名/相似旧群，要迁移旧设置吗？"
+    else:
+        head = f"检测到同名旧群「{gname(ctx)}」，要迁移旧设置吗？"
+    return (head + "管理员回复 /群迁移 确认 带过来（群类型/推码/订阅/开关），"
             "不用就 /群迁移 拒绝。个人数据不随群合并，各自 /绑定账号 绑定。")
 def migrate(old, new):
     moved = []
@@ -98,7 +122,9 @@ def _pick(items, token):
     token = token.strip()
     if token.isdigit() and 1 <= int(token) <= len(items): return items[int(token)-1][0]
     hits = [k for k, g in items if (g.get("name") or "") == token]
-    return hits[0] if len(hits) == 1 else None
+    if len(hits) == 1: return hits[0]
+    fuzzy = [k for k, g in items if _similar(token, g.get("name") or "") >= 0.85]
+    return fuzzy[0] if len(fuzzy) == 1 else None
 def handle(ctx, arg):
     touch(ctx)
     a = (arg or "").strip(); parts = a.split(None, 1)
