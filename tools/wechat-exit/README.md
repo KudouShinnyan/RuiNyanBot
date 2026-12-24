@@ -14,7 +14,7 @@ QQ 等走官方接口的渠道一般不受影响，不必跟着绕。
 宽带出去，拿到国内宽带出口 IP，相对稳定、不用频繁重登。
 支持 SSH 的小空间路由器（实测小米 AX3000T 原厂固件、保米家
 不刷机）的完整做法见
-[`../router-tailscale/README.md`](../router-tailscale/README.md)；
+[独立仓库 router-tailscale](https://github.com/KudouShinnyan/router-tailscale)；
 已刷 OpenWrt 的直接装 Tailscale 插件。
 没有公网 IP 也没关系，Tailscale 出口节点在 NAT 后面也能用。
 
@@ -25,7 +25,7 @@ tailnet 里开了一个 SOCKS5。跑微信的那台机器（本地模式/纯本�
 都一样，不依赖智能体）这样连：
 
 1. 这台机器装 Tailscale、加入和路由器同一个 tailnet
-   （第一次加入要主人批准，见 router-tailscale 说明第 3 节）。
+   （第一次加入要主人批准，见 [router-tailscale 说明](https://github.com/KudouShinnyan/router-tailscale) 第 3 节）。
    在 Tailscale 后台或 `tailscale status` 看路由器的
    tailnet IP（`100.x.x.x`）。
 2. 先验 SOCKS 通不通、出口是不是家里宽带：
