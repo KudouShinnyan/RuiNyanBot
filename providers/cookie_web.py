@@ -334,6 +334,35 @@ def _paste_kimi_scenario(text, out):
         out["scenario"] = m.group(1)
 
 
+def _paste_kimi_tokens(text, out):
+    """从整串/JSON 捞 Kimi access+refresh token 对。
+
+    access JWT 只活约 15 分钟，refresh JWT 在浏览器
+    localStorage 的 refresh_token 里（不在 Chat 请求整串里、
+    也不在 cookie 里），401 时靠它换新 access。使用者在
+    Kimi 页面控制台复制
+    JSON.stringify({access_token:localStorage.getItem(
+    'access_token'),refresh_token:localStorage.getItem(
+    'refresh_token')}) 的结果整串贴 paste.txt，或在配置里
+    单独填 refresh_token，都认；值只进本地私有配置、不回显。
+    cookie 里若带 kimi-auth-refresh/refresh_token 也捞。"""
+    t = (text or "").replace('^\\^"', '"').replace('^"', '"') \
+        .replace('\\"', '"')
+    if not out.get("auth_token"):
+        m = re.search(r'(?i)(?:access_token|accessToken)"?\s*[:=]\s*"'
+                      r'([A-Za-z0-9._\-+/=]{8,})"', t)
+        if m and not _is_placeholder(m.group(1)):
+            out["auth_token"] = m.group(1)
+    if not out.get("refresh_token"):
+        m = re.search(r'(?i)(?:refresh_token|refreshToken)"?\s*[:=]\s*"'
+                      r'([A-Za-z0-9._\-+/=]{8,})"', t)
+        if not m:
+            m = re.search(r'(?i)(?:kimi-auth-refresh|refresh_token)='
+                          r'([A-Za-z0-9._\-+/=]{8,})', t)
+        if m and not _is_placeholder(m.group(1)):
+            out["refresh_token"] = m.group(1)
+
+
 def _paste_scan_kv_headers(text, out):
     """fetch/PowerShell 形状里 "x-...": "..." / "x-..."="..."
     的头逐个捞（整串只拆 cookie 会把 QIMEI 签名头全丢）。"""
@@ -446,6 +475,7 @@ def parse_paste(text):
         _paste_yuanbao_context(text, out)
         _paste_kimi_chat_id(text, out)
         _paste_kimi_scenario(text, out)
+        _paste_kimi_tokens(text, out)
         _paste_body_template(text, out)
         return out
     # curl 续行：bash 反斜杠 / Windows cmd ^ / PowerShell `
@@ -485,6 +515,7 @@ def parse_paste(text):
         _paste_yuanbao_context(flat, out)
         _paste_kimi_chat_id(flat, out)
         _paste_kimi_scenario(flat, out)
+        _paste_kimi_tokens(flat, out)
         _paste_body_template(text, out)
         return out
     if text.startswith(("http://", "https://")) and "\n" not in text:
@@ -506,7 +537,13 @@ def parse_paste(text):
         _paste_yuanbao_context(text, out)
         _paste_kimi_chat_id(text, out)
         _paste_kimi_scenario(text, out)
+        _paste_kimi_tokens(text, out)
         _paste_body_template(text, out)
+        return out
+    _paste_kimi_tokens(text, out)
+    if out.get("refresh_token") or out.get("auth_token"):
+        if out.get("auth_token"):
+            out.setdefault("site", "kimi")
         return out
     if _looks_like_cookie(re.sub(r"(?i)^cookie\s*[:=]\s*", "", text)):
         out["cookie"] = _clean_cookie(text)  # 裸 cookie 串
@@ -539,7 +576,8 @@ def _canonical_keys(cfg):
             "scenario", "thinking", "search",
             "model_type", "min_interval_seconds", "timeout_seconds",
             "paste_file", "chat_id", "session_file",
-            "reuse_session") else key)
+            "reuse_session", "refresh_token", "token_file",
+            "auto_refresh") else key)
         if canon not in out or out[canon] in (None, "", False):
             out[canon] = v
     return out
@@ -594,6 +632,8 @@ def normalize_chat_config(cfg):
             paste_cookie = True
         if got.get("auth_token"):
             cfg["auth_token"] = got["auth_token"]
+        if got.get("refresh_token"):
+            cfg["refresh_token"] = got["refresh_token"]
         if got.get("bot_id") and not cfg.get("bot_id"):
             cfg["bot_id"] = got["bot_id"]
         if got.get("agent_id") and not cfg.get("agent_id"):
@@ -638,6 +678,18 @@ def normalize_chat_config(cfg):
         # kimi-auth 同一个值），只认到普通 cookie 不够：整串里
         # 两个都没有就必 401 unauthenticated，发请求前先说清。
         _ck = str(cfg.get("cookie") or "")
+        if cfg.get("auth_token") and not _ck:
+            # 只贴了 token 对 JSON、没贴 cookie：kimi-auth
+            # cookie 本来就是 access JWT 同一个值，补上即可
+            cfg["cookie"] = "kimi-auth=" + str(cfg["auth_token"])
+            _ck = cfg["cookie"]
+        if not cfg.get("refresh_token") and not _read_kimi_token_file(
+                _kimi_token_file_for_cfg(cfg)).get("refresh_token"):
+            diag.append(
+                "Kimi 没认到 refresh_token：access JWT 约 15 分钟"
+                "过期后只能重新复制整串；想自动续，在 Kimi 页面"
+                "控制台复制 token 对 JSON 整串贴 paste.txt"
+                "（README 有命令），或配置里填 refresh_token")
         if not cfg.get("auth_token") and "kimi-auth=" not in _ck:
             diag.append(
                 "Kimi 没认到 Authorization Bearer / cookie 里 "
@@ -807,7 +859,8 @@ class CookieSiteAdapter:
         self.last_status = status
         self.last_summary = response_summary(
             status, text,
-            secrets=(self.cookie, getattr(self, "auth_token", "")))
+            secrets=(self.cookie, getattr(self, "auth_token", ""),
+                     getattr(self, "refresh_token", "")))
         return self.last_summary
 
     def build_request(self, prompt_text, session_id=None):
@@ -1632,6 +1685,55 @@ def _kimi_session_file_for_cfg(cfg):
     return path if os.path.isabs(path) else os.path.join(base, path)
 
 
+def _jwt_exp(token):
+    """解 JWT exp（只看过期时间、不验签不回显值）；解不出返回 0。"""
+    try:
+        import base64
+        part = str(token or "").split(".")[1]
+        part += "=" * (-len(part) % 4)
+        return float(json.loads(base64.urlsafe_b64decode(
+            part)).get("exp") or 0)
+    except Exception:
+        return 0
+
+
+def _read_kimi_token_file(path):
+    """读已存 Kimi token 对；不存在/坏了返回空 dict，不回显值。"""
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for k in ("access_token", "refresh_token"):
+        v = str(data.get(k) or "").strip()
+        if v and " " not in v and ";" not in v:
+            out[k] = v
+    return out
+
+
+def _kimi_token_file_for_cfg(cfg):
+    """刷新后 token 对落盘位置：配置 token_file 优先，没填就
+    config 同目录 kimi_token.local.json（不进仓）；
+    auto_refresh=false 时返回空串=不自动刷新不落盘。"""
+    cfg = cfg or {}
+    auto = cfg.get("auto_refresh", True)
+    if isinstance(auto, str):
+        auto = _truthy(auto)
+    if not auto:
+        return ""
+    path = str(cfg.get("token_file") or "").strip()
+    base = str(cfg.get("_config_dir") or "") or os.path.dirname(
+        os.path.abspath(__file__))
+    if not path:
+        return os.path.join(base, "kimi_token.local.json")
+    return path if os.path.isabs(path) else os.path.join(base, path)
+
+
 class KimiAdapter(CookieSiteAdapter):
     """Kimi 网页版适配器（实验，默认关，未真 cookie 验证）。
 
@@ -1657,15 +1759,25 @@ class KimiAdapter(CookieSiteAdapter):
     不每次新建一个会话把网页会话列表刷满。整串是续聊请求时
     请求体里的 chat_id 也直接复用。想开新会话删掉那个文件，
     或配置 reuse_session=false（每次新建、不落盘）。
+    token 自动刷新：access JWT 约 15 分钟过期；配置/paste
+    带 refresh_token（浏览器 localStorage 里那个，约 90 天）
+    时，Chat 回 401 就 POST auth.kimi.com 的
+    AuthService/RefreshToken 换新 token 对、落盘
+    kimi_token.local.json（0600、不进仓，refresh 可能轮换
+    必须存新的一对），再重试原请求一次；刷新也失败就如实
+    停下让使用者重新复制。没 refresh_token 时行为不变。
     命中风控/限流停下不绕过。临时测试后关 enabled 删配置。
     """
     site = "kimi"
     endpoint = ("https://www.kimi.com/apiv2/"
                 "kimi.gateway.chat.v1.ChatService/Chat")
+    refresh_endpoint = ("https://auth.kimi.com/api/"
+                        "account.gateway.v1.AuthService/RefreshToken")
 
     def __init__(self, *a, scenario="SCENARIO_K2D5", thinking=False,
                  extra_headers=None, auth_token="", chat_id="",
-                 session_file=None, **kw):
+                 session_file=None, refresh_token="",
+                 token_file=None, **kw):
         super().__init__(*a, **kw)
         self.auth_token = (auth_token or "").strip()
         self.scenario = scenario or "SCENARIO_K2D5"
@@ -1679,6 +1791,23 @@ class KimiAdapter(CookieSiteAdapter):
         self.session_file = session_file or None
         self.reused_session = False
         self.session_save_error = ""
+        self.refresh_token = (refresh_token or "").strip()
+        self.token_file = token_file or None
+        self.refreshed = False
+        self.token_save_error = ""
+        # 落盘的 token 对是上次刷新轮换出来的、比 paste 里的
+        # 新（paste 的 access 多半已过期）；但使用者刚重新
+        # 复制了新整串时 paste 的 access 过期时间更晚，那时
+        # 以 paste 为准、别拿旧落盘覆盖。按 exp 比谁新用谁，
+        # refresh 跟着同一对走。
+        saved = _read_kimi_token_file(self.token_file)
+        if saved.get("access_token") and _jwt_exp(
+                saved["access_token"]) > _jwt_exp(self._jwt()):
+            self.auth_token = saved["access_token"]
+            if saved.get("refresh_token"):
+                self.refresh_token = saved["refresh_token"]
+        elif not self.refresh_token and saved.get("refresh_token"):
+            self.refresh_token = saved["refresh_token"]
 
     def _jwt(self):
         # 整串 Authorization 头拆出的 auth_token 最优先（浏览器
@@ -1843,6 +1972,71 @@ class KimiAdapter(CookieSiteAdapter):
             # 记下来供 probe 提示，下次会再新建一个会话
             self.session_save_error = str(e.strerror or e)
 
+    def _refresh_tokens(self):
+        """用 refresh_token 换新 token 对；成功更新内存+落盘
+        返回 True，失败返回 False（不抛、不回显任何值）。"""
+        if not self.refresh_token or self.transport is None:
+            return False
+        headers = {"Content-Type": "application/json",
+                   "Accept": "application/json",
+                   "Origin": "https://www.kimi.com",
+                   "Referer": "https://www.kimi.com/",
+                   "x-msh-platform": "web",
+                   "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; "
+                                  "Win64; x64) AppleWebKit/537.36 "
+                                  "(KHTML, like Gecko) "
+                                  "Chrome/131.0.0.0 Safari/537.36")}
+        for k, v in self.extra_headers.items():
+            if k.lower() not in ("authorization", "cookie",
+                                 "content-type", "host",
+                                 "content-length", "accept"):
+                headers[k] = v
+        body = json.dumps(
+            {"refresh_token": self.refresh_token}).encode("utf-8")
+        try:
+            status, text = self.transport(
+                "POST", self.refresh_endpoint, headers, body)
+        except Exception:
+            return False
+        self._record_response(status, text)
+        if status >= 400:
+            return False
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return False
+        if isinstance(data, dict) and isinstance(
+                data.get("data"), dict):
+            data = data["data"]
+        if not isinstance(data, dict):
+            return False
+        access = str(data.get("accessToken")
+                     or data.get("access_token") or "").strip()
+        if not access or " " in access:
+            return False
+        self.auth_token = access
+        new_refresh = str(data.get("refreshToken")
+                          or data.get("refresh_token") or "").strip()
+        if new_refresh and " " not in new_refresh:
+            self.refresh_token = new_refresh
+        self.refreshed = True
+        if self.token_file:
+            tmp = self.token_file + ".tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"site": "kimi",
+                               "access_token": self.auth_token,
+                               "refresh_token": self.refresh_token}, f)
+                try:
+                    os.chmod(tmp, 0o600)
+                except OSError:
+                    pass
+                os.replace(tmp, self.token_file)
+                self.token_save_error = ""
+            except OSError as e:
+                self.token_save_error = str(e.strerror or e)
+        return True
+
     def chat_text(self, prompt_text, group_key="default"):
         s = self.sessions.get(group_key)
         if not s["session_id"]:
@@ -1850,7 +2044,24 @@ class KimiAdapter(CookieSiteAdapter):
             if saved:
                 s["session_id"] = saved
                 self.reused_session = True
-        reply = super().chat_text(prompt_text, group_key=group_key)
+        try:
+            reply = super().chat_text(prompt_text,
+                                      group_key=group_key)
+        except ProviderError as e:
+            # access 约 15 分钟过期回 401：有 refresh_token 就
+            # 换新 token 对重试原请求一次（只一次，刷新失败
+            # 或重试还 401 就如实停下，不连环重试）
+            if e.kind != "expired" or self.last_status != 401 \
+                    or not self.refresh_token:
+                raise
+            if not self._refresh_tokens():
+                raise ProviderError(
+                    "Kimi access token 已过期，自动刷新也失败"
+                    "（refresh_token 可能也过期/被撤销）：重新在"
+                    "浏览器登录 Kimi，复制 token 对 JSON 整串"
+                    "覆盖 paste.txt 再跑。", kind="expired") from e
+            reply = super().chat_text(prompt_text,
+                                      group_key=group_key)
         cur = _valid_kimi_chat_id(
             self.sessions.get(group_key)["session_id"])
         self._persist_chat_id(group_key, cur)
@@ -1869,6 +2080,8 @@ def make_kimi_adapter(cfg):
         thinking=cfg.get("thinking", False),
         auth_token=cfg.get("auth_token", ""),
         chat_id=cfg.get("chat_id", ""),
+        refresh_token=cfg.get("refresh_token", ""),
+        token_file=_kimi_token_file_for_cfg(cfg) or None,
         session_file=_kimi_session_file_for_cfg(cfg) or None,
         extra_headers=cfg.get("extra_headers") or {})
 
@@ -2392,6 +2605,10 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
             diag_out["summary"] = adapter.last_summary
             diag_out["session_reused"] = bool(
                 getattr(adapter, "reused_session", False))
+            diag_out["refreshed"] = bool(
+                getattr(adapter, "refreshed", False))
+            diag_out["token_save_error"] = getattr(
+                adapter, "token_save_error", "")
             diag_out["session_save_error"] = getattr(
                 adapter, "session_save_error", "")
 
@@ -2897,6 +3114,85 @@ def _selftest():
         '^\\^"chat-kimi-9^\\^"} SCENARIO_K2D5^"')
     assert parse_paste(_kcmd2).get("chat_id") == "chat-kimi-9", \
         parse_paste(_kcmd2)
+    # token 自动刷新：access 过期 401 -> RefreshToken 换新对
+    # -> 重试一次成功；新对落盘，下次启动按 exp 用落盘的
+    import base64 as _b64
+    def _mkjwt(exp):
+        _h = _b64.urlsafe_b64encode(b'{"alg":"none"}').decode() \
+            .rstrip("=")
+        _p = _b64.urlsafe_b64encode(json.dumps(
+            {"exp": exp}).encode()).decode().rstrip("=")
+        return f"{_h}.{_p}.sig"
+    _old_jwt, _new_jwt = _mkjwt(1000), _mkjwt(9999999999)
+    _r_old, _r_new = "refresh-" + "old-1", "refresh-" + "new-2"
+    _pair = json.dumps({"access_token": _old_jwt,
+                        "refresh_token": _r_old})
+    _pcfg = normalize_chat_config(
+        {"site": "kimi", "enabled": True, "_paste_txt": _pair})
+    assert _pcfg["auth_token"] == _old_jwt
+    assert _pcfg["refresh_token"] == _r_old
+    assert _pcfg["cookie"] == f"kimi-auth={_old_jwt}"
+    with _tf2.TemporaryDirectory() as _ktd2:
+        _ktf = _os2.path.join(_ktd2, "kimi_token.local.json")
+        _rseen = []
+        def _rfake(m, u, h, b):
+            _rseen.append((u, h.get("Authorization"), b))
+            if u.endswith("AuthService/RefreshToken"):
+                assert json.loads(b.decode()) == \
+                    {"refresh_token": _r_old}
+                return 200, json.dumps(
+                    {"accessToken": _new_jwt,
+                     "refreshToken": _r_new})
+            if h.get("Authorization") == f"Bearer {_old_jwt}":
+                return 401, '{"code":"unauthenticated"}'
+            assert h.get("Authorization") == f"Bearer {_new_jwt}"
+            assert f"kimi-auth={_new_jwt}" in h.get("Cookie", "")
+            return 200, kimi_sse
+        _kr = KimiAdapter(cookie=f"kimi-auth={_old_jwt}",
+                          auth_token=_old_jwt,
+                          refresh_token=_r_old,
+                          token_file=_ktf, enabled=True,
+                          min_interval_seconds=0, transport=_rfake)
+        assert _kr.chat_text("你好") == "好呀～"
+        assert _kr.refreshed and len(_rseen) == 3  # 401+刷新+重试
+        assert _read_kimi_token_file(_ktf) == {
+            "access_token": _new_jwt,
+            "refresh_token": _r_new}
+        # 新进程：paste 里还是旧 access，落盘 exp 更新用落盘的
+        _kr2 = KimiAdapter(cookie=f"kimi-auth={_old_jwt}",
+                           auth_token=_old_jwt,
+                           refresh_token=_r_old,
+                           token_file=_ktf, enabled=True,
+                           min_interval_seconds=0, transport=_rfake)
+        assert _kr2.auth_token == _new_jwt
+        assert _kr2.refresh_token == _r_new
+        # 刷新也失败：如实 expired 停下、不连环重试
+        def _rfake_bad(m, u, h, b):
+            if u.endswith("AuthService/RefreshToken"):
+                return 401, '{"code":"unauthenticated"}'
+            return 401, '{"code":"unauthenticated"}'
+        _kr3 = KimiAdapter(cookie=f"kimi-auth={_old_jwt}",
+                           auth_token=_old_jwt,
+                           refresh_token=_r_old + "-dead",
+                           enabled=True, min_interval_seconds=0,
+                           transport=_rfake_bad)
+        try:
+            _kr3.chat_text("你好")
+            raise AssertionError("刷新失败应报错")
+        except ProviderError as e:
+            assert e.kind == "expired" and "自动刷新也失败" in str(e)
+        # 没 refresh_token：401 原样抛、不发刷新请求
+        _kr4 = KimiAdapter(cookie=f"kimi-auth={_old_jwt}",
+                           auth_token=_old_jwt, enabled=True,
+                           min_interval_seconds=0,
+                           transport=_rfake_bad)
+        try:
+            _kr4.chat_text("你好")
+            raise AssertionError("无 refresh 应报错")
+        except ProviderError as e:
+            assert e.kind == "expired" and "自动刷新" not in str(e)
+        assert _kimi_token_file_for_cfg(
+            {"auto_refresh": False}) == ""
 
     # DeepSeek：默认关 + 建会话→fragments SSE（THINK 不进正文）
     ds = DeepSeekAdapter()
@@ -3242,6 +3538,10 @@ if __name__ == "__main__":
                                         or "kimi-auth=" in str(
                                             _cfg.get("cookie") or ""))
                            else "没认到（会 401）")
+                + "，refresh=" + ("认到了" if (
+                    _cfg.get("refresh_token") or _read_kimi_token_file(
+                        _kimi_token_file_for_cfg(_cfg)).get(
+                            "refresh_token")) else "没认到")
                 + f"，session={_kimi_sess_desc}"
                 if _cfg.get("site") == "kimi" else
                 f"agent_id={'认到了' if _cfg.get('agent_id') else '用默认'}，"
@@ -3265,6 +3565,16 @@ if __name__ == "__main__":
             finally:
                 if _diag.get("summary"):
                     print(f"probe：{_diag['summary']}",
+                          file=sys.stderr, flush=True)
+                if _diag.get("refreshed"):
+                    print("probe：注意：access token 已过期，"
+                          "已用 refresh_token 自动刷新并重试成功，"
+                          "新 token 对已存 kimi_token.local.json",
+                          file=sys.stderr, flush=True)
+                if _diag.get("token_save_error"):
+                    print("probe：注意：新 token 对没存下来"
+                          f"（{_diag['token_save_error']}），"
+                          "下次过期还要重新复制",
                           file=sys.stderr, flush=True)
                 if _diag.get("session_save_error"):
                     print("probe：注意：Kimi 会话 id 没存下来"

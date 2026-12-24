@@ -131,7 +131,19 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    复制的是续聊请求的整串时请求体里的 `chat_id` 也直接复用。
    想开新会话就删 `kimi_session.local.json`，或在
    `capabilities.chat` 里加 `"reuse_session": false` 每次新建
-   不落盘；下面元宝的过滤/签名细节是保留
+   不落盘；Kimi access JWT 只活约 15 分钟，过期回 401：
+   带上 refresh_token 就能自动续——它不在 Chat 整串里，在
+   浏览器 localStorage 里，在 Kimi 页面按 F12「控制台」粘
+   `copy(JSON.stringify({access_token:localStorage.getItem('access_token'),refresh_token:localStorage.getItem('refresh_token')}))`
+   回车，剪贴板里就是 token 对 JSON，整串贴进
+   `providers/paste.txt` 覆盖（或在 `capabilities.chat`
+   里单独填 `"refresh_token"`），启动行 `refresh=认到了`
+   才算带上。之后 401 会自动换新 token 对、存到
+   `providers/kimi_token.local.json`（不进仓）并重试一次，
+   不用再复制整串，直到 refresh 也过期（约 90 天）才要
+   重新复制 token 对；不想自动刷新加
+   `"auto_refresh": false`。token 对只贴本地文件、
+   不要发给任何人；下面元宝的过滤/签名细节是保留
    代码的解析说明、不是推荐试法，元宝实验不可用见上），
    右键「复制为 cURL」整串贴进 `paste` 字段，
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
@@ -188,7 +200,7 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    `providers/prompt.txt` 已在 .gitignore 里，不进仓；自己写多行 prompt 也是存这个文件（记事本存的 BOM 也认）。回复里标记前有一句话、末尾有完整的 `[[action:sing]]...[[/action]]`（含 title/tempo/style/chords/notes 逐字音符），就是催眠词动作标记验通；只有标记没前文、或 notes 格式乱，就是半通过。豆包回复是 SSE 增量下发（`STREAM_CHUNK` 补丁片段 + `CHUNK_DELTA` 裸片段），适配器按序拼接、完整消息快照只补尾不重复拼，长回复不会只剩一片。
 
    启动先打认到哪几项（site/enabled/cookie/bot_id，Kimi 看
-   `auth=认到了/没认到（会 401）` 和 `session=复用已存会话/
+   `auth=认到了/没认到（会 401）`、`refresh=认到了/没认到` 和 `session=复用已存会话/
    新建后保存复用`，元宝 agent_id/签名参数——
    签名头也算、只报头名不回显值；元宝
    QIMEI 头缺哪个、签名时间戳是不是太旧也会先提醒）；填了却报没认到 cookie 时，报错会说清
