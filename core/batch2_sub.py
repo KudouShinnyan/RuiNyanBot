@@ -1142,16 +1142,16 @@ TYPE_STATUS = {
 ADDABLE_TXT = {
     "zh": dict(title="可加源类型（还没配目标，管理员加源后群友可开关）",
                target="目标", addable="可加",
-               tail="【加源】\n管理员/主人：贴链接就行 /订阅 <链接>（「加源」可省略），直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别；也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]。\n\n【改名】\nGitHub 简写 /订阅 <owner/repo或链接> 先加源，备注名和仓库显示名按需用改名/显示名命令分别设，同一个人多个仓库各加各的。\n/订阅 改名 <旧名> <新名>：旧名写用户名/现备注名改备注，写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」。\n\n【开关】\n用户名/备注名/仓库名/仓库显示名任一都行；用户名或备注名命中同人多个仓库时一起开关。同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。\n\n【类型】\nGitHub 默认只推 Releases（含预发布、纯 tag 不推）；可切 /订阅 类型 <备注名> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）。\n\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
+               tail="【加源】\n管理员/主人：贴链接就行 /订阅 <链接>（「加源」可省略），直播间/番剧ss页/UP主主页/b23短链/GitHub仓库/YouTube频道/Steam商店页等自动识别；也可 /订阅 加源 <类型> <名字> <目标> [acg/wos/all]。\n\n【改名】\nGitHub 简写 /订阅 <owner/repo或链接> 先加源，备注名和仓库显示名按需用改名/显示名命令分别设，同一个人多个仓库各加各的。\n/订阅 改名 <旧名> <新名>：旧名写用户名/现备注名改备注，写仓库原名/现显示名改仓库显示名（撞名拦截，同名多仓列候选）；也可 /订阅 显示名 <备注名或owner/repo> <显示名>，列表显示「备注名（显示名 · 仓库原名）」。\n\n【开关】\n用户名/备注名/仓库名/仓库显示名任一都行；用户名或备注名命中同人多个仓库时一起开关。同一词既是用户名/备注又是仓库名/显示名时会列候选问哪边，开关某人全部仓库写 /订阅 开 <名字> 全部。\n\n【类型】\nGitHub 默认只推 Releases（含预发布、纯 tag 不推）；可切 /订阅 类型 <用户名/备注名/仓库名/显示名/owner/repo> push|releases|both（push 只推默认分支新提交，both 两边都推各自去重，管理员）；用户名/备注名命中同人多仓且类型不一样时列候选追问，全部一起切写 /订阅 类型 <名字> 全部 push，仓库名同名多用户用 owner/repo 指定。\n\n群友只能开关已批准源，想订谁 @锐喵 说一声。"),
     "ja": dict(title="追加できる購読タイプ（管理者が追加後オン/オフ可）",
                target="対象", addable="追加可",
-               tail="【追加】\n管理者：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。\n\n【名前変更】\nGitHubは /購読 <owner/repoかリンク> でまず追加し、あだ名と表示名は必要に応じて名前変更/表示名コマンドで個別に設定、同一人物の複数リポジトリは個別に。\n/購読 名前変更 <旧名> <新名>：旧名がユーザー名/現あだ名ならあだ名、リポジトリ名/現表示名なら表示名を変更（重複は拒否、同名複数は候補表示）。/購読 表示名 <あだ名またはowner/repo> <表示名> でも可、一覧は「あだ名（表示名 · リポジトリ名）」。\n\n【オン/オフ】\nユーザー名/あだ名/リポジトリ名/表示名のどれでも可。同一人物の複数リポジトリはまとめて切替。\n\n【種類】\nGitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）。/購読 種類 <あだ名> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。\n\nメンバーは許可済み源のオン/オフのみ。"),
+               tail="【追加】\n管理者：/購読 <リンク> で（追加は省略可）ページURLから自動判定（bilibili配信/アニメ/GitHub/YouTubeなど）。\n\n【名前変更】\nGitHubは /購読 <owner/repoかリンク> でまず追加し、あだ名と表示名は必要に応じて名前変更/表示名コマンドで個別に設定、同一人物の複数リポジトリは個別に。\n/購読 名前変更 <旧名> <新名>：旧名がユーザー名/現あだ名ならあだ名、リポジトリ名/現表示名なら表示名を変更（重複は拒否、同名複数は候補表示）。/購読 表示名 <あだ名またはowner/repo> <表示名> でも可、一覧は「あだ名（表示名 · リポジトリ名）」。\n\n【オン/オフ】\nユーザー名/あだ名/リポジトリ名/表示名のどれでも可。同一人物の複数リポジトリはまとめて切替。\n\n【種類】\nGitHubは既定でReleasesのみ（prerelease含む、タグのみは除く）。/購読 種類 <ユーザー名/あだ名/リポジトリ名/表示名/owner/repo> push|releases|both で切替可（pushは既定ブランチの新コミット、bothは両方・個別に重複排除、管理者）。同一人物の複数リポジトリで種類が違う場合は候補を表示して確認し、全部まとめて切り替える場合は /購読 種類 <名前> 全部 push、同名リポジトリは owner/repo で指定。\n\nメンバーは許可済み源のオン/オフのみ。"),
     "en": dict(title="Addable source types (admin adds, members toggle)",
                target="target", addable="addable",
-               tail="[Add]\nAdmin: /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>.\n\n[Rename]\nGitHub shorthand /subscribe <owner/repo or link> adds the source first; set alias and repo label separately with rename/label as needed, multiple repos per owner are separate.\n/subscribe rename <old> <new>: old = username/current alias renames the alias, old = repo name/current label renames the repo label (collisions rejected, same-name repos list candidates); or /subscribe label <alias or owner/repo> <label>, listed as alias (label \u00b7 repo).\n\n[Toggle]\nUsername, alias, repo name or repo label all work; a username/alias matching several repos toggles them together.\n\n[Type]\nGitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <alias> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin).\n\nMembers can only toggle approved sources."),
+               tail="[Add]\nAdmin: /subscribe <link> auto-detects the source from a page URL, or /subscribe add <type> <name> <target>.\n\n[Rename]\nGitHub shorthand /subscribe <owner/repo or link> adds the source first; set alias and repo label separately with rename/label as needed, multiple repos per owner are separate.\n/subscribe rename <old> <new>: old = username/current alias renames the alias, old = repo name/current label renames the repo label (collisions rejected, same-name repos list candidates); or /subscribe label <alias or owner/repo> <label>, listed as alias (label \u00b7 repo).\n\n[Toggle]\nUsername, alias, repo name or repo label all work; a username/alias matching several repos toggles them together.\n\n[Type]\nGitHub defaults to Releases only (incl. prereleases, plain tags excluded); switch with /subscribe type <username/alias/repo/label/owner/repo> push|releases|both (push = new commits on the default branch, both = both, deduped separately; admin); a username/alias matching several repos with different types lists candidates instead of guessing, write /subscribe type <name> all push to switch them all, same-name repos need owner/repo.\n\nMembers can only toggle approved sources."),
     "zh-tw": dict(title="可加源類型（管理員加源後群友可開關）",
                target="目標", addable="可加",
-               tail="【加源】\n管理員/銳喵：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。\n\n【改名】\nGitHub 簡寫 /訂閱 <owner/repo或連結> 先加源，備註名和倉庫顯示名按需用改名/顯示名命令分別設，同一人多個倉庫各加各的。\n/訂閱 改名 <舊名> <新名>：舊名寫用戶名/現備註名改備註、寫倉庫原名/現顯示名改倉庫顯示名（撞名攔截，同名多倉列候選）；也可 /訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名 · 倉庫原名）」。\n\n【開關】\n用戶名/備註名/倉庫名/倉庫顯示名任一都行；用戶名或備註名命中同人多個倉庫時一起開關。\n\n【類型】\nGitHub 預設只推 Releases（含預發布、純 tag 不推）；可切 /訂閱 類型 <備註名> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）。\n\n群友只能開關已批准源。"),
+               tail="【加源】\n管理員/銳喵：/訂閱 <連結> 貼頁面連結自動識別（加源可省略），或 /訂閱 加源 <類型> <名字> <目標> [acg/wos/all]。\n\n【改名】\nGitHub 簡寫 /訂閱 <owner/repo或連結> 先加源，備註名和倉庫顯示名按需用改名/顯示名命令分別設，同一人多個倉庫各加各的。\n/訂閱 改名 <舊名> <新名>：舊名寫用戶名/現備註名改備註、寫倉庫原名/現顯示名改倉庫顯示名（撞名攔截，同名多倉列候選）；也可 /訂閱 顯示名 <備註名或owner/repo> <顯示名>，列表顯示「備註名（顯示名 · 倉庫原名）」。\n\n【開關】\n用戶名/備註名/倉庫名/倉庫顯示名任一都行；用戶名或備註名命中同人多個倉庫時一起開關。\n\n【類型】\nGitHub 預設只推 Releases（含預發布、純 tag 不推）；可切 /訂閱 類型 <用戶名/備註名/倉庫名/顯示名/owner/repo> push|releases|both（push 只推預設分支新提交，both 兩邊都推各自去重，管理員）；用戶名/備註名命中同人多倉且類型不一樣時列候選追問，全部一起切寫 /訂閱 類型 <名字> 全部 push，倉庫名同名多用戶用 owner/repo 指定。\n\n群友只能開關已批准源。"),
 }
 
 def addable_types(ctx, st, lang):
@@ -2221,48 +2221,135 @@ def cmd_label(ctx, arg):
 
 
 def cmd_ghtype(ctx, arg):
-    """GitHub 更新类型：/订阅 类型 <备注名或owner/repo> push|releases|both（管理员）。
+    """GitHub 更新类型：/订阅 类型 <用户名/备注名/仓库名/显示名/owner/repo> push|releases|both（管理员）。
     默认 releases 只推发布（含预发布）；push 只推默认分支新提交；
-    both 两边都推、各自去重不互相吞。切换后新加的那边先建基线不推历史。"""
+    both 两边都推、各自去重不互相吞。切换后新加的那边先建基线不推历史。
+    用户名/备注名命中同人多仓：现在类型不一样时列候选追问不猜，
+    写「全部」才一起切（/订阅 类型 <名字> 全部 push，push 全部也认）；
+    类型都一样时一起切并列出。仓库名同名多用户列候选，用 owner/repo 指定。"""
     parts = (arg or "").strip().split()
-    usage = ("用法：/订阅 类型 <备注名或owner/repo> push|releases|both"
-             "（如 /订阅 类型 叶萝莉 both；默认 releases 只推发布含预发布，"
-             "push 只推默认分支新提交，both 两边都推）")
+    usage = ("用法：/订阅 类型 <用户名/备注名/仓库名/显示名/owner/repo> push|releases|both"
+             "（如 /订阅 类型 叶萝莉 both、/订阅 类型 Unlucky-Launcher push；"
+             "默认 releases 只推发布含预发布，push 只推默认分支新提交，both 两边都推；"
+             "同一个人多个仓库类型不一样时，用仓库名/owner/repo 指定单个，"
+             "全部一起切写 /订阅 类型 <名字> 全部 push）")
     if len(parts) < 2:
         return ok(usage)
     if not is_admin(ctx):
         return ok("改订阅类型" + admin_hint(ctx))
-    if parts[-1].lower() in GH_MODE_ALIASES:
+    FLAGS = ("全部", "全部仓库", "全仓", "all")
+    name, mode, all_repos = "", "", False
+    # 「全部」消歧位：<名字> 全部 <类型> / <名字> <类型> 全部 / <类型> <名字> 全部
+    # 注意「全部」本身也是 both 的别名，只在还有另一个类型词时才当消歧位
+    if len(parts) >= 3 and parts[-2] in FLAGS \
+            and parts[-1].lower() in GH_MODE_ALIASES:
+        name = " ".join(parts[:-2])
+        mode, all_repos = GH_MODE_ALIASES[parts[-1].lower()], True
+    elif len(parts) >= 3 and parts[-1] in FLAGS \
+            and parts[-2].lower() in GH_MODE_ALIASES \
+            and parts[-2] not in FLAGS:
+        name = " ".join(parts[:-2])
+        mode, all_repos = GH_MODE_ALIASES[parts[-2].lower()], True
+    elif len(parts) >= 3 and parts[-1] in FLAGS \
+            and parts[0].lower() in GH_MODE_ALIASES:
+        name = " ".join(parts[1:-1])
+        mode, all_repos = GH_MODE_ALIASES[parts[0].lower()], True
+    elif parts[-1].lower() in GH_MODE_ALIASES:
         name, mode = " ".join(parts[:-1]), GH_MODE_ALIASES[parts[-1].lower()]
     elif parts[0].lower() in GH_MODE_ALIASES:
         name, mode = " ".join(parts[1:]), GH_MODE_ALIASES[parts[0].lower()]
     else:
         return ok(usage)
+    if not name:
+        return ok(usage)
 
     def work(st):
-        src = find_source(st, ctx, name)
-        if not src:
+        person = _person_sources(st, ctx, name)   # 用户名/备注名命中
+        repo = _repo_sources(st, ctx, name)       # 仓库名/显示名命中
+        src = find_source(st, ctx, name)          # owner/repo/原名等精确命中
+
+        def cand_lst(srcs):
+            return "、".join(
+                f"{display_name(x)}（{x.get('target') or x['name']}，"
+                f"当前 {gh_mode(x)}）" for x in srcs)
+
+        targets = []
+        if person and repo and not all_repos and not (
+                len(person) == 1 and len(repo) == 1
+                and person[0]["id"] == repo[0]["id"]):
+            # 同一词既是用户名/备注又是仓库名/显示名：问哪边，不猜
+            return ok(f"「{name}」既是用户名/备注名（{cand_lst(person)}）"
+                      f"又是仓库名/显示名（{cand_lst(repo)}），你要切哪边？"
+                      f"切这个人的全部仓库：/订阅 类型 {name} 全部 {mode}；"
+                      f"只切单个仓库用 owner/repo 指定，如 /订阅 类型 "
+                      f"{repo[0].get('target') or display_name(repo[0])} {mode}。")
+        if all_repos and person:
+            targets = person
+        elif len(person) > 1:
+            if len({gh_mode(x) for x in person}) > 1:
+                return ok(f"「{name}」对上同一个人 {len(person)} 个仓库，"
+                          f"现在类型不一样：{cand_lst(person)}。"
+                          "切哪个用仓库名/显示名/owner/repo 指定，如 "
+                          f"/订阅 类型 {person[0].get('target')} {mode}；"
+                          f"全部一起切写 /订阅 类型 {name} 全部 {mode}。")
+            targets = person  # 类型都一样：一起切，回复里列出
+        elif len(person) == 1:
+            if src and src["id"] != person[0]["id"]:
+                return ok(_ambig_hint(st, ctx, name)
+                          or _not_found_hint(st, ctx, name))
+            targets = person
+        elif len(repo) > 1:
+            return ok(f"「{name}」是多个用户的同名仓库：{cand_lst(repo)}。"
+                      "用 owner/repo 指定，如 /订阅 类型 "
+                      f"{repo[0].get('target')} {mode}。")
+        elif repo:
+            targets = repo
+        elif src:
+            targets = [src]
+        else:
             return ok(_ambig_hint(st, ctx, name)
                       or _not_found_hint(st, ctx, name))
-        if src.get("type") != "github_releases":
-            return ok(f"「{display_name(src)}」不是 GitHub 源，没有 releases/push 类型可切。")
-        old = gh_mode(src)
-        if old == mode:
-            return ok(f"「{display_name(src)}」本来就是 {mode} 类型，没改。")
-        src["gh_mode"] = mode
-        # 新加的那边（旧模式没抓过的）先建基线，免得一开推一串历史
-        add = {"release"} if mode in ("releases", "both") else set()
-        add |= {"push"} if mode in ("push", "both") else set()
-        had = {"release"} if old in ("releases", "both") else set()
-        had |= {"push"} if old in ("push", "both") else set()
-        fresh = sorted(add - had)
-        if fresh:
-            src["gh_baseline_kinds"] = fresh
+        for t in targets:
+            if t.get("type") != "github_releases":
+                return ok(f"「{display_name(t)}」不是 GitHub 源，"
+                          "没有 releases/push 类型可切。")
         desc = {"releases": "只推 Releases 发布（含预发布）",
                 "push": "只推默认分支新提交",
                 "both": "Releases 和新提交都推，各自去重"}[mode]
-        return ok(f"已把「{display_name(src)}」切到 {mode}：{desc}。"
-                  + ("新加的那边先建基线，只推之后的更新。" if fresh else ""))
+        done, fresh_any = [], False
+        for t in targets:
+            old = gh_mode(t)
+            if old == mode:
+                done.append((t, old, False))
+                continue
+            t["gh_mode"] = mode
+            # 新加的那边（旧模式没抓过的）先建基线，免得一开推一串历史
+            add = {"release"} if mode in ("releases", "both") else set()
+            add |= {"push"} if mode in ("push", "both") else set()
+            had = {"release"} if old in ("releases", "both") else set()
+            had |= {"push"} if old in ("push", "both") else set()
+            fresh = sorted(add - had)
+            if fresh:
+                t["gh_baseline_kinds"] = fresh
+                fresh_any = True
+            done.append((t, old, True))
+        if len(done) == 1:
+            t, old, changed = done[0]
+            if not changed:
+                return ok(f"「{display_name(t)}」本来就是 {mode} 类型，没改。")
+            return ok(f"已把「{display_name(t)}」切到 {mode}：{desc}。"
+                      + ("新加的那边先建基线，只推之后的更新。"
+                         if fresh_any else ""))
+        if not any(c for _, _, c in done):
+            return ok(f"「{name}」的 {len(done)} 个仓库本来都是 {mode} 类型，"
+                      "没改：" + "、".join(display_name(t) for t, _, _ in done)
+                      + "。")
+        lst = "、".join(
+            f"{display_name(t)}（{old}→{mode}）" if c
+            else f"{display_name(t)}（本来就是 {mode}）"
+            for t, old, c in done)
+        return ok(f"已把「{name}」的 {len(done)} 个仓库切到 {mode}：{lst}。"
+                  + ("新加的那边先建基线，只推之后的更新。" if fresh_any else ""))
     return with_state(work)
 
 
