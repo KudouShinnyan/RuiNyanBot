@@ -760,6 +760,11 @@ def route_push(game, text, live, code=None, expiry=None, revive=False,
         except Exception:
             pass
         targets.append(_t)
+    try:
+        import codes_channel as _cc
+        targets = _cc.remap_targets(targets)
+    except Exception:
+        pass
     if not targets:
         print(f"[no route] {game}", file=sys.stderr)
         return False

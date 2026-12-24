@@ -6572,6 +6572,28 @@
   "example_ja": "/グループスイッチ オフ"
  },
  {
+  "category": "群管",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "dc"
+  ],
+  "reserved": false,
+  "perm": "admin",
+  "cmd": "推码频道",
+  "aliases": [],
+  "ja": "コード配信チャンネル",
+  "en": "codechannel",
+  "tw": "推碼頻道",
+  "desc": "指定本频道为推码频道：本服务器兑换码只推这里（限管理员）",
+  "desc_ja": "このチャンネルをコード配信先に指定（サーバー内はここだけ、管理者のみ）",
+  "desc_en": "Designate this channel for code push: server codes go here only (admins only)",
+  "desc_tw": "指定本頻道為推碼頻道：本伺服器兌換碼只推這裡（限管理員）",
+  "example": "/推码频道 设为推码频道",
+  "example_ja": "/コード配信チャンネル ここに配信"
+ },
+ {
   "cmd": "计数接龙",
   "aliases": [
    "数数接龙"
