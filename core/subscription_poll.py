@@ -153,6 +153,12 @@ def poll(args):
             src = st["sources"].get(sid)
             if not src:
                 continue
+            # 源作用域: 群里加的只推本群, 私信加的只推私信, 全局源各群按开关
+            sc = sub.src_scope(src)
+            if sc["kind"] in ("group", "c2c"):
+                group_keys = [k for k in group_keys if k == sc.get("group_key")]
+                if not group_keys:
+                    continue
             spec = sub.SOURCE_TYPES.get(src["type"]) or {}
             if not spec.get("fetch"):
                 log.append(f"{sid}: 跳过（{sub.source_grey_reason(st, src)}）")

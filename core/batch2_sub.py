@@ -226,7 +226,27 @@ def seed_sources(st):
             st.get("health", {}).pop(sid, None)
     for s in SEED_SOURCES:  # setdefault: 新批次种子源也能补进旧状态
         st["sources"].setdefault(s["id"], dict(
-            s, added_by="seed", created=int(time.time())))
+            s, added_by="seed", created=int(time.time()),
+            scope={"kind": "global"}))
+    # 作用域迁移: 种子=全局; 旧手动源若只在一个真实群开着, 归那个群
+    # (它就是在那加的), 多群开着/没开过保持全局不乱归。
+    for src in st["sources"].values():
+        sc0 = src.get("scope") if isinstance(src.get("scope"), dict) else {}
+        if sc0.get("kind") in ("group", "c2c"):
+            continue
+        if sc0.get("kind") == "global" and src.get("added_by") == "seed":
+            continue
+        if src.get("added_by") == "seed":
+            src["scope"] = {"kind": "global"}; continue
+        on_groups = [(gk, g) for gk, g in known_groups(st)
+                     if ((g.get("subs") or {}).get(src["id"]) or {}).get("on")]
+        if len(on_groups) == 1:
+            gk, g = on_groups[0]
+            src["scope"] = {"kind": "group", "group_key": gk,
+                            "group_name": g.get("name") or "",
+                            "platform": g.get("platform") or "qq"}
+        else:
+            src["scope"] = {"kind": "global"}
     st["seeded"] = True
 
 
@@ -304,6 +324,61 @@ def source_grey_reason(st, src):
     return None
 
 
+
+# ---------------------------------------------------------------- 源作用域
+# 源按添加地隔离: 群/频道里加的只在本群可见可开关, 私信加的只在私信;
+# 种子/旧全局源各群共用(开关仍按群)。私信指定的人汇总全部并标来源。
+def ctx_group_key(ctx):
+    return str(ctx.get("group_key") or f"{ctx.get('platform')}:{ctx.get('uid')}")
+def ctx_group_name(ctx):
+    return str(ctx.get("group_name") or ctx.get("channel_name")
+               or ctx.get("chat_title") or ctx.get("group_title") or "").strip()
+def is_designated(ctx):
+    return bool(ctx.get("is_owner") or ctx.get("rule_break"))
+def src_scope(src):
+    sc = src.get("scope")
+    return sc if isinstance(sc, dict) and sc.get("kind") else {"kind": "global"}
+def scope_label(st, src):
+    sc = src_scope(src)
+    if sc["kind"] == "global":
+        return "全局源"
+    if sc["kind"] == "c2c":
+        return "私信"
+    return str(sc.get("group_name") or group_label(st, sc.get("group_key"))).strip()
+def scope_visible(ctx, src):
+    sc = src_scope(src)
+    if sc["kind"] == "global":
+        return True
+    if ctx.get("group_kind") == "c2c" and is_designated(ctx):
+        return True  # 私信指定的人汇总全部
+    return sc.get("group_key") == ctx_group_key(ctx)
+def known_groups(st):
+    """私信汇总/开关认的真实群(排除私信与测试键)。"""
+    out = []
+    for gk, g in (st.get("groups") or {}).items():
+        if g.get("kind") == "c2c" or str(gk).startswith("c2c:"):
+            continue
+        if re.search(r"(^|[:_ -])(test|sim|unknown)([:_ -]|$)", str(gk).strip()):
+            continue
+        if str(gk).strip().endswith(":") or g.get("kind") == "unknown":
+            continue  # 无群标识的旧测试状态不算真实群
+        out.append((gk, g))
+    return out
+def group_label(st, gk):
+    g = (st.get("groups") or {}).get(gk) or {}
+    if g.get("name"):
+        return str(g["name"]).strip()
+    # 旧状态没存群名: 从兑换码路由表按 group_openid 补名(有才用)
+    try:
+        routing = json.load(open(os.path.join(BASE, "data", "codes_routing.json"),
+                                 encoding="utf-8"))
+        for entry in routing.get("groups") or []:
+            if str(entry.get("group_openid") or "") == str(gk) and entry.get("name"):
+                return str(entry["name"]).strip()
+    except Exception:
+        pass
+    return f"{g.get('platform') or 'qq'}群"
+
 def visible_sources(ctx, st):
     """四层显隐，返回 [(src, grey_reason|None)]。"""
     kind = ctx.get("group_kind") or "unknown"
@@ -327,6 +402,8 @@ def visible_sources(ctx, st):
         plats = spec.get("platforms")
         if plats and platform not in plats:
             continue
+        if not scope_visible(ctx, src):
+            continue  # 别群加的源不在本群露; 私信指定的人汇总全露
         out.append((src, source_grey_reason(st, src)))
     out.sort(key=lambda x: (x[1] is not None, x[0]["name"]))
     return out
@@ -338,6 +415,8 @@ def group_state(st, ctx):
     g = st["groups"].setdefault(gk, {"subs": {}, "digest": [],
                                      "daily": {}, "hourly": {}})
     g["kind"] = ctx.get("group_kind") or g.get("kind") or "unknown"
+    if ctx_group_name(ctx):
+        g["name"] = ctx_group_name(ctx)
     g["platform"] = ctx.get("platform") or g.get("platform") or "qq"
     g["lang"] = lang_of(ctx)
     _, tzname = group_tz(ctx, g)
@@ -456,9 +535,10 @@ def _ambig_hint(st, ctx, name):
     amb = ambiguous_sources(st, ctx, name)
     if not amb:
         return ""
-    lst = "、".join(display_name(x) for x in amb)
+    lst = "、".join(f"{display_name(x)}（来源：{scope_label(st, x)}）" for x in amb)
     return (f"「{name}」对上多个源：{lst}。"
-            "用 owner/repo 全名指定，如 /订阅 开 AskaEth/Unlucky-Launcher。")
+            "开关指定来源写 /订阅 开 <名字> @<群名>，全部群写 /订阅 开 <名字> 全部群；"
+            "同群同名用 owner/repo 全名指定。")
 
 
 def _not_found_hint(st, ctx, name):
@@ -1078,7 +1158,7 @@ def addable_types(ctx, st, lang):
     """未配目标但可加的源类型，按群相关性/渠道过滤，已配置类型不重复露。"""
     kind = ctx.get("group_kind") or "unknown"
     platform = ctx.get("platform") or "qq"
-    configured = {s.get("type") for s in st["sources"].values()}
+    configured = {s.get("type") for s, _ in visible_sources(ctx, st)}
     at = ADDABLE_TXT.get(lang, ADDABLE_TXT["zh"])
     out = []
     for stype, spec in SOURCE_TYPES.items():
@@ -1260,6 +1340,31 @@ def cmd_list(ctx, arg):
         t = TXT.get(lang, TXT["zh"])
         s = SIMPLE_TXT.get(lang, SIMPLE_TXT["zh"])
         vis = visible_sources(ctx, st)
+        if ctx.get("group_kind") == "c2c" and is_designated(ctx):
+            # 私信汇总: 按来源分组, 状态看来源群的开关(全局源看各群)
+            lines = [t["title"] + "（私信汇总，标来源）"]
+            by_origin = {}
+            for src, grey in vis:
+                by_origin.setdefault(scope_label(st, src), []).append((src, grey))
+            for origin in sorted(by_origin, key=lambda x: (x != "全局源", x)):
+                lines.append(f"【来源：{origin}】")
+                for src, grey in by_origin[origin]:
+                    sc = src_scope(src)
+                    if grey:
+                        lines.append(f"· {display_name(src)}（{_grey_keyword(grey, lang)}）")
+                    elif sc["kind"] == "global":
+                        on_at = [group_label(st, gk) for gk, gg in known_groups(st)
+                                 if ((gg.get("subs") or {}).get(src["id"]) or {}).get("on")]
+                        stat = ("已开：" + "、".join(on_at)) if on_at else s["off"]
+                        lines.append(f"· {display_name(src)}{gh_mode_suffix(src)}　{stat}")
+                    else:
+                        og = (st["groups"].get(sc.get("group_key")) or {})
+                        on = bool(((og.get("subs") or {}).get(src["id"]) or {}).get("on"))
+                        lines.append(f"· {display_name(src)}{gh_mode_suffix(src)}　{s['on'] if on else s['off']}")
+            lines.extend(addable_group_lines(ctx, st, lang))
+            lines.append("开关：/订阅 开 <名字> @<群名> 指定来源，/订阅 开 <名字> 全部群 全部；来源唯一可不写。")
+            lines.append(s["tail2"])
+            return ok("\n".join(lines))
         lines, rows, greyed = [t["title"]], [], []
         for src, grey in vis:
             if grey:
@@ -1344,19 +1449,60 @@ def _toggle(ctx, arg, on):
 
     def work(st):
         gk, g = group_state(st, ctx)
+        # 私信指定的人开关指定来源: 末尾 @<群名> 或 全部群
+        origin_spec, all_groups, body = None, False, whole
+        if ctx.get("group_kind") == "c2c" and is_designated(ctx):
+            if body.endswith(" 全部群"):
+                body, all_groups = body[:-4].strip(), True
+            else:
+                m = re.match(r"^(.*)\s+@(.+)$", body)
+                if m:
+                    body, origin_spec = m.group(1).strip(), m.group(2).strip()
+        def targets_for(src):
+            """返回 ([(gk,g,label)], 错误文案)。群里=本群; 私信汇总=来源群,
+            全局源要指定群或全部群(只有一个真实群时自动)。"""
+            sc = src_scope(src)
+            if ctx.get("group_kind") != "c2c" or not is_designated(ctx):
+                return [(gk, g, "")], ""
+            if sc["kind"] in ("group", "c2c"):
+                ogk = sc.get("group_key")
+                label = scope_label(st, src)
+                if origin_spec and origin_spec not in (label, ogk):
+                    return [], (f"「{display_name(src)}」的来源是「{label}」，"
+                                f"不是「{origin_spec}」，没动。")
+                og = st["groups"].setdefault(ogk, {"subs": {}, "digest": [],
+                                                   "daily": {}, "hourly": {}})
+                return [(ogk, og, label)], ""
+            groups = known_groups(st)
+            if all_groups:
+                return [(k, gg, group_label(st, k)) for k, gg in groups], ""
+            if origin_spec:
+                hit = [(k, gg) for k, gg in groups
+                       if origin_spec in (group_label(st, k), k)]
+                if len(hit) == 1:
+                    return [(hit[0][0], hit[0][1], group_label(st, hit[0][0]))], ""
+                return [], (f"没找到叫「{origin_spec}」的群。已知群："
+                            + "、".join(group_label(st, k) for k, _ in groups) + "。")
+            if len(groups) == 1:
+                k, gg = groups[0]
+                return [(k, gg, group_label(st, k))], ""
+            return [], (f"「{display_name(src)}」是全局源，各群开关分开。"
+                        "指定来源：/订阅 " + ("开" if on else "关")
+                        + f" {display_name(src)} @<群名>，或末尾写 全部群。已知群："
+                        + "、".join(group_label(st, k) for k, _ in groups) + "。")
         # 名字带备注括号/空格时先整串认源, 认不到再拆末尾分开关词
-        name, kind = whole, ""
+        name, kind = body, ""
         force_person = False
-        if whole.endswith(" 全部") and _person_sources(st, ctx, whole[:-3].strip()):
-            name, force_person = whole[:-3].strip(), True
-        src = None if force_person else find_source(st, ctx, whole)
-        if not src and not force_person and " " in whole:
-            head, _, tail = whole.rpartition(" ")
+        if body.endswith(" 全部") and _person_sources(st, ctx, body[:-3].strip()):
+            name, force_person = body[:-3].strip(), True
+        src = None if force_person else find_source(st, ctx, body)
+        if not src and not force_person and " " in body:
+            head, _, tail = body.rpartition(" ")
             if find_source(st, ctx, head):
                 name, kind = head.strip(), tail.strip()
                 src = find_source(st, ctx, name)
             else:
-                name, _, kind = whole.partition(" ")
+                name, _, kind = body.partition(" ")
                 name, kind = name.strip(), kind.strip()
                 src = find_source(st, ctx, name)
         if not force_person:
@@ -1366,6 +1512,17 @@ def _toggle(ctx, arg, on):
         if not src:
             # 用户名/备注名命中同人多仓: 一起开关并列出;仓库名/显示名只动单个(同名多仓走歧义候选)
             person=_person_sources(st, ctx, name)
+            if person and ctx.get("group_kind")=="c2c" and is_designated(ctx) and not kind:
+                origins={scope_label(st, x) for x in person}
+                if origin_spec:
+                    person=[x for x in person if scope_label(st, x)==origin_spec]
+                    if not person:
+                        return ok(f"「{name}」在「{origin_spec}」没有源，没动。来源："
+                                  +"、".join(sorted(origins))+"。")
+                elif not all_groups and len(origins)>1:
+                    return ok(f"「{name}」在多个来源都有（"+"、".join(sorted(origins))
+                              +"），指定来源：/订阅 "+("开" if on else "关")
+                              +f" {name} @<群名>，或末尾写 全部群。")
             if len(person)==1 and not kind:
                 src=person[0]  # 用户名/备注名只对上一个仓: 直接动它
             elif len(person)>1 and not kind:
@@ -1373,12 +1530,17 @@ def _toggle(ctx, arg, on):
                 for ps in person:
                     if on and source_grey_reason(st, ps):
                         skipped.append(display_name(ps)); continue
-                    sub=g["subs"].setdefault(ps["id"], {"on": False, "kinds": {}})
-                    sub["on"]=on
-                    if on:
-                        sub.setdefault("since", int(time.time()))
-                        sub["kinds"]={k: True for k in SOURCE_TYPES[ps["type"]]["kinds"]}
-                    done.append(display_name(ps))
+                    tgts, err = targets_for(ps)
+                    if err:
+                        return ok(err)
+                    for _tgk, tg, _lab in tgts:
+                        sub=tg["subs"].setdefault(ps["id"], {"on": False, "kinds": {}})
+                        sub["on"]=on
+                        if on:
+                            sub.setdefault("since", int(time.time()))
+                            sub["kinds"]={k: True for k in SOURCE_TYPES[ps["type"]]["kinds"]}
+                    done.append(display_name(ps)
+                                + (f"（{tgts[0][2]}）" if tgts and tgts[0][2] else ""))
                 verb="已订阅" if on else "已退订"
                 msg=f"{verb}「{name}」的 {len(done)} 个仓库："+"、".join(done)+"。"
                 if skipped: msg+="标灰没动的："+"、".join(skipped)+"。"
@@ -1390,8 +1552,12 @@ def _toggle(ctx, arg, on):
         if on and grey:
             return ok(f"「{display_name(src)}」现在订不了（标灰：{grey}），"
                       "恢复后会自动出现在可订列表里。")
-        sub = g["subs"].setdefault(src["id"], {"on": False, "kinds": {}})
+        tgts, err = targets_for(src)
+        if err:
+            return ok(err)
         spec = SOURCE_TYPES[src["type"]]
+        where = ("（" + "、".join(lab for _, _, lab in tgts if lab) + "）"
+                 if any(lab for _, _, lab in tgts) else "")
         if kind:  # 分开关：/订阅 开 <名字> 直播
             kmap = {v: k for k, v in KIND_LABEL.items()}
             kmap.update({v: k for k, v in KIND_LABEL_JA.items()})
@@ -1400,19 +1566,24 @@ def _toggle(ctx, arg, on):
                 return ok(f"「{display_name(src)}」没有「{kind}」这一类，只有："
                           + "/".join(KIND_LABEL.get(x, x)
                                      for x in spec["kinds"]))
-            sub["kinds"][k] = on
-            if on:
-                sub["on"] = True
+            for _tgk, tg, _lab in tgts:
+                sub = tg["subs"].setdefault(src["id"], {"on": False, "kinds": {}})
+                sub["kinds"][k] = on
+                if on:
+                    sub["on"] = True
             return ok(f"{'已开' if on else '已关'}「{display_name(src)}」的"
-                      f"{KIND_LABEL.get(k, k)}提醒。")
-        sub["on"] = on
+                      f"{KIND_LABEL.get(k, k)}提醒{where}。")
+        for _tgk, tg, _lab in tgts:
+            sub = tg["subs"].setdefault(src["id"], {"on": False, "kinds": {}})
+            sub["on"] = on
+            if on:
+                sub.setdefault("since", int(time.time()))
+                sub["kinds"] = {k: True for k in spec["kinds"]}
         if on:
-            sub.setdefault("since", int(time.time()))
-            sub["kinds"] = {k: True for k in spec["kinds"]}
             extra = ("直播只推开播、夜间静默攒摘要，不会刷屏。"
                      if "live" in spec["kinds"] else "有更新才推，不刷屏。")
-            return ok(f"已订阅「{display_name(src)}」。{extra}")
-        return ok(f"已退订「{display_name(src)}」，之后不再推这个源。")
+            return ok(f"已订阅「{display_name(src)}」{where}。{extra}")
+        return ok(f"已退订「{display_name(src)}」{where}，之后不再推这个源。")
     return with_state(work)
 
 
@@ -1809,19 +1980,29 @@ def cmd_add(ctx, arg):
     spec = SOURCE_TYPES[stype]
 
     def work(st):
+        group_state(st, ctx)  # 记下群名, 来源标注用
+        scope = ({"kind": "c2c", "group_key": ctx_group_key(ctx),
+                  "platform": ctx.get("platform") or "qq"}
+                 if ctx.get("group_kind") == "c2c" else
+                 {"kind": "group", "group_key": ctx_group_key(ctx),
+                  "group_name": ctx_group_name(ctx),
+                  "platform": ctx.get("platform") or "qq"})
         sid = f"{stype}-" + hashlib.sha1(
-            f"{stype}|{target}".encode()).hexdigest()[:10]
-        if stype == "github_releases" and sid not in st["sources"]:
-            # 大小写不同写法是同一个仓库，去重不重复加
-            for o in st["sources"].values():
-                if o.get("type") == stype and str(o.get("target") or "").lower() == target.lower():
-                    sid = o["id"]
-                    break
+            f"{stype}|{target}|{scope['group_key']}".encode()).hexdigest()[:10]
+        # 同一目标只在同一作用域去重; 别群加过不影响本群各加各的
+        for o in st["sources"].values():
+            osc = src_scope(o)
+            if (o.get("type") == stype
+                    and str(o.get("target") or "").lower() == str(target).lower()
+                    and osc.get("kind") == scope["kind"]
+                    and osc.get("group_key") == scope["group_key"]):
+                sid = o["id"]
+                break
         if sid in st["sources"]:
             src = st["sources"][sid]
             if repo_label and stype == "github_releases" \
                     and repo_label != src.get("repo_label"):
-                for other in st["sources"].values():
+                for other, _g in visible_sources(ctx, st):
                     if other["id"] != sid and repo_label in (other["name"], str(other.get("alias") or "").strip(), str(other.get("repo_label") or "").strip()):
                         return ok(f"仓库显示名「{repo_label}」和另一个源撞了，换一个。")
                 src["repo_label"] = repo_label
@@ -1829,7 +2010,7 @@ def cmd_add(ctx, arg):
                     src["alias"] = alias
                 return ok(f"源已在白名单，已设为「{display_name(src)}」，不重复添加。")
             if alias and alias != src.get("alias"):
-                for other in st["sources"].values():
+                for other, _g in visible_sources(ctx, st):
                     if other["id"] != sid and alias in (other["name"], str(other.get("alias") or "").strip(), str(other.get("repo_label") or "").strip()):
                         return ok(f"备注名「{alias}」和另一个源撞了，换一个。")
                 src["alias"] = alias
@@ -1837,7 +2018,7 @@ def cmd_add(ctx, arg):
             return ok(f"这个源已经在白名单里了：{display_name(src)}")
         for _nm, _what in ((alias, "备注名"), (repo_label, "仓库显示名")):
             if _nm:
-                for other in st["sources"].values():
+                for other, _g in visible_sources(ctx, st):
                     if _nm in (other["name"],
                                str(other.get("alias") or "").strip(),
                                str(other.get("repo_label") or "").strip()):
@@ -1846,20 +2027,21 @@ def cmd_add(ctx, arg):
             "id": sid, "name": name[:40], "type": stype, "target": target,
             "groups": groups or spec["groups"],
             "added_by": str(ctx.get("uid") or ""),
-            "created": int(time.time()),
+            "created": int(time.time()), "scope": scope,
             **({"alias": alias} if alias else {}),
             **({"repo_label": repo_label} if repo_label else {})}
         grey = source_grey_reason(st, st["sources"][sid])
         note = f"（当前标灰：{grey}）" if grey else ""
-        same = [o for o in st["sources"].values()
+        same = [o for o, _g in visible_sources(ctx, st)
                 if o["id"] != sid and o["name"] == name]
         if same:
             note += ("（已有同名源 "
                      + "、".join(display_name(o) for o in same)
                      + "，开关时用备注名或 owner/repo 区分）")
         disp = display_name(st["sources"][sid])
-        return ok(f"已加白名单源「{disp}」（{spec['label']}，目标 {target}）"
-                  f"{note}。群里 /订阅 开 {alias or name} 就开始推。")
+        where = "私信" if scope["kind"] == "c2c" else "本群"
+        return ok(f"已加白名单源「{disp}」（{spec['label']}，目标 {target}，只在{where}）"
+                  f"{note}。/订阅 开 {alias or name} 就开始推。")
     return with_state(work)
 
 
@@ -1911,7 +2093,7 @@ def cmd_rename(ctx, arg):
             return ok(f"「{src['name']}」のあだ名を解除しました。" if ja
                       else f"已清除「{src['name']}」的备注，之后用原名。")
         # 备注名不能和别的源原名/备注名撞车，免得开关时找错源
-        for other in st["sources"].values():
+        for other, _g in visible_sources(ctx, st):
             if other["id"] == src["id"]:
                 continue
             if alias in (other["name"],
@@ -1986,7 +2168,7 @@ def cmd_rename_alias(ctx, arg):
         if clear:
             src.pop(key, None)
             return ok(f"已清除「{display_name(src)}」的{seg_name}。")
-        for other in st["sources"].values():
+        for other, _g in visible_sources(ctx, st):
             if other["id"] == src["id"]:
                 continue
             taken = [other["name"],
@@ -2025,7 +2207,7 @@ def cmd_label(ctx, arg):
         if label in ("清除", "删除", "无", "クリア", "clear", "none"):
             src.pop("repo_label", None)
             return ok(f"已清除「{display_name(src)}」的仓库显示名。")
-        for other in st["sources"].values():
+        for other, _g in visible_sources(ctx, st):
             if other["id"] == src["id"]:
                 continue
             if label in (other["name"],
@@ -2098,7 +2280,9 @@ def cmd_status(ctx, arg):
             h = st["health"].get(src["id"]) or {}
             health = {"ok": "源正常", "grey": "源降级",
                       "down": "源挂了"}.get(h.get("status"), "未检查")
-            lines.append(f"· {display_name(src)}{gh_mode_suffix(src)}：{'已订' if sub.get('on') else '未订'}"
+            origin = (f"（来源：{scope_label(st, src)}）"
+                      if ctx.get("group_kind") == "c2c" and is_designated(ctx) else "")
+            lines.append(f"· {display_name(src)}{gh_mode_suffix(src)}{origin}：{'已订' if sub.get('on') else '未订'}"
                          f"｜{health}" + (f"（{grey}）" if grey else ""))
         digest_n = len(g.get("digest") or [])
         if digest_n:
