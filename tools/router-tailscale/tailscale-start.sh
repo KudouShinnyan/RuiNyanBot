@@ -1,6 +1,9 @@
 #!/bin/sh
 # 小米路由器原厂固件 Tailscale 出口节点开机脚本
-# /data 空间小：二进制每次开机从 GitHub Release 拉到 /tmp 执行，
+# 三种存放模式（MODE 环境变量或第一个参数，默认 split）：
+#   split     tailscaled 放 /data、tailscale 放 /tmp 用完删（AX3000T 默认，极限省内存）
+#   both-data 两个都放 /data（空间够时，重启不用重新下载；/tmp 是 RAM，放 /data 省内存）
+#   both-tmp  两个都放 /tmp（/data 实在没空间时，但 /tmp 占 RAM，内存紧慎用）
 # 登录状态存 /data/tailscale/state，重启不用重新授权。
 # 幂等：已在运行直接退出；下载失败重试；可反复手动执行。
 # AX3000T 只有 256MB 内存，默认 TUN 模式一启动路由器就重启，
@@ -13,7 +16,15 @@ RELEASE_TAG="${RELEASE_TAG:-router-tailscale-v1.106.6}"
 # MIRRORS 是加在完整 GitHub URL 前面的前缀，空格分隔，可用环境变量覆盖。
 GH_URL="https://github.com/KudouShinnyan/RuiNyanBot/releases/download/$RELEASE_TAG"
 MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
-BIN_DIR="/tmp/tailscale-bin"
+MODE="${1:-${MODE:-split}}"
+case "$MODE" in
+    split)     TAILSCALED_DIR="/data/tailscale-bin"; TAILSCALE_DIR="/tmp/tailscale-bin" ;;
+    both-data) TAILSCALED_DIR="/data/tailscale-bin"; TAILSCALE_DIR="/data/tailscale-bin" ;;
+    both-tmp)  TAILSCALED_DIR="/tmp/tailscale-bin";  TAILSCALE_DIR="/tmp/tailscale-bin" ;;
+    *) echo "unknown MODE: $MODE (split|both-data|both-tmp)" >&2; exit 1 ;;
+esac
+# 可选 swap：SWAP_MB>0 时在 /data 建 swap 文件（闪存磨损，内存实在不够再开）
+SWAP_MB="${SWAP_MB:-0}"
 STATE_DIR="/data/tailscale"
 SOCKET="/tmp/tailscaled.sock"
 LOG="/tmp/tailscale-start.log"
@@ -23,10 +34,10 @@ TAILSCALED_SHA256="${TAILSCALED_SHA256:-}"
 
 log() { echo "[tailscale-start] $*" >> "$LOG"; echo "[tailscale-start] $*"; }
 
-mkdir -p "$BIN_DIR" "$STATE_DIR"
+mkdir -p "$TAILSCALED_DIR" "$TAILSCALE_DIR" "$STATE_DIR"
 
 # 已在运行就不重复启动
-if [ -x "$BIN_DIR/tailscale" ] && "$BIN_DIR/tailscale" --socket="$SOCKET" status >/dev/null 2>&1; then
+if [ -x "$TAILSCALE_DIR/tailscale" ] && "$TAILSCALE_DIR/tailscale" --socket="$SOCKET" status >/dev/null 2>&1; then
     log "already running, skip"
     exit 0
 fi
@@ -48,7 +59,12 @@ download() {
     # $1=文件名 $2=期望sha256(可空)
     # 逐个源尝试（直连+镜像），整轮失败再重试一轮；
     # 校验：体积>1MB、sha256(填了才查)、能执行 --version，任一不过换下一个源
-    name="$1"; want="$2"; dest="$BIN_DIR/$name"; round=1
+    name="$1"; want="$2"; round=1
+    if [ "$name" = "tailscaled" ]; then dest="$TAILSCALED_DIR/$name"; else dest="$TAILSCALE_DIR/$name"; fi
+    # /data 里的文件重启还在，已有且能执行就跳过下载
+    case "$dest" in /data/*)
+        if [ -x "$dest" ] && "$dest" --version >/dev/null 2>&1; then log "$name exists in /data, skip download"; return 0; fi ;;
+    esac
     while [ "$round" -le 2 ]; do
         for prefix in $MIRRORS; do
             if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/$name"; else url="${prefix}${GH_URL}/$name"; fi
@@ -90,9 +106,18 @@ done
 download tailscaled "$TAILSCALED_SHA256" || exit 1
 download tailscale "$TAILSCALE_SHA256" || exit 1
 
-log "starting tailscaled (userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-64MiB})"
-GOMEMLIMIT="${GOMEMLIMIT:-64MiB}" GOGC="${GOGC:-50}" \
-    "$BIN_DIR/tailscaled" --tun=userspace-networking \
+# 可选 swap
+if [ "$SWAP_MB" -gt 0 ] 2>/dev/null && ! grep -q tailscale-swapfile /proc/swaps 2>/dev/null; then
+    if [ ! -f /data/tailscale-swapfile ]; then
+        log "creating ${SWAP_MB}MB swapfile"
+        dd if=/dev/zero of=/data/tailscale-swapfile bs=1M count="$SWAP_MB" 2>>"$LOG" && mkswap /data/tailscale-swapfile >>"$LOG" 2>&1
+    fi
+    swapon /data/tailscale-swapfile 2>>"$LOG" && log "swap on" || log "swap failed, continue"
+fi
+
+log "starting tailscaled (mode=$MODE, userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-32MiB})"
+GOMEMLIMIT="${GOMEMLIMIT:-32MiB}" GOGC="${GOGC:-50}" \
+    "$TAILSCALED_DIR/tailscaled" --tun=userspace-networking \
     --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
 
 # 等 socket 起来
@@ -105,5 +130,7 @@ done
 
 # 首次运行会打印登录链接到日志，打开授权后在 Tailscale 后台批准出口节点
 log "tailscale up --advertise-exit-node"
-"$BIN_DIR/tailscale" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1
+"$TAILSCALE_DIR/tailscale" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1
+# split 模式：tailscale 命令用完删掉，释放 /tmp(RAM)
+if [ "$MODE" = "split" ]; then rm -f "$TAILSCALE_DIR/tailscale"; fi
 log "done"

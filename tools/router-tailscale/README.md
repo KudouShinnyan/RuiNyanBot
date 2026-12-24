@@ -12,12 +12,14 @@
 ## 适用情况
 
 - 小米 AX3000T（RD03）等原厂固件路由器，保留米家，不刷 OpenWrt。
-- `/data` 可用空间只有约 20MB，塞不下两个二进制，所以开机时从
-  GitHub Release 拉 UPX 压缩版到 `/tmp` 执行，登录状态存 `/data`。
+- `/data` 可用空间只有约 20MB，两个二进制（UPX 压缩后约 15+20MB）
+  塞不下，所以有三种存放模式（见下），登录状态存 `/data`。
+  注意 `/tmp` 是 RAM：文件放 `/tmp` 等于占内存，放 `/data`（闪存）
+  不占内存。
 - AX3000T 内存只有 256MB：实测默认 TUN 模式 tailscaled 一启动
   路由器就重启。脚本固定用用户态网络
   （`--tun=userspace-networking`，不建 TUN、不改防火墙），并设
-  `GOMEMLIMIT=64MiB`（可用同名环境变量覆盖）压住内存。
+  `GOMEMLIMIT=32MiB`（可用同名环境变量覆盖）压住内存。
   用户态出口节点只转发 TCP/UDP（和 ping），其他 IP 协议不过；
   微信长连是 TCP，够用。内存大的路由器想用 TUN 模式，
   自己改脚本去掉这个参数。
@@ -50,6 +52,23 @@ tag `router-tailscale-v1.106.6`。不进仓库本体，免得克隆变重；
 镜像列表可用环境变量 `MIRRORS` 覆盖（空格分隔的前缀，`DIRECT`
 表示直连），版本用 `RELEASE_TAG` 覆盖。想校验完整性，把两个文件的 sha256 填进脚本的
 `TAILSCALE_SHA256` / `TAILSCALED_SHA256`（或同名环境变量）。
+
+## 三种存放模式
+
+脚本第一个参数或 `MODE` 环境变量选，默认 `split`：
+
+| 模式 | tailscaled | tailscale | 取舍 |
+|---|---|---|---|
+| `split`（默认） | `/data` | `/tmp`，用完删 | 极限省内存：常驻的放闪存不占 RAM，命令文件临时占 RAM 用完释放。AX3000T 用这个。/data 只需约 20MB 放 tailscaled |
+| `both-data` | `/data` | `/data` | /data 空间够（≥36MB）时最省心：重启不用重新下载，也不占 RAM |
+| `both-tmp` | `/tmp` | `/tmp` | /data 实在没空间时；但两个文件约 36MB 全占 RAM，256MB 内存的机器容易重启，慎用 |
+
+/data 里的二进制重启还在，脚本检测到能执行就跳过下载；
+/tmp 里的每次开机重新拉。
+
+内存还是不够可开 swap（闪存磨损、速度慢，实在不行再开）：
+`SWAP_MB=64 /data/tailscale-start.sh`，在 /data 建 64MB swap 文件。
+`GOMEMLIMIT` 也可调，如 `GOMEMLIMIT=48MiB`。
 
 ## 安装开机脚本
 
@@ -107,7 +126,7 @@ tailscale up --exit-node=<路由器设备名>
 
 ```sh
 killall tailscaled
-rm -rf /data/tailscale /data/tailscale-start.sh
+rm -rf /data/tailscale /data/tailscale-bin /data/tailscale-swapfile /data/tailscale-start.sh
 # 再删掉 auto_ssh.sh 里那一行
 ```
 
