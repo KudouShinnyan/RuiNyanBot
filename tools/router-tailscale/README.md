@@ -152,47 +152,24 @@ rm -rf /data/tailscale /data/tailscale-bin /data/tailscale-swapfile /data/tailsc
 
 `/tmp` 里的二进制和 socket 重启自动消失。
 
-## 官方控制面连不上：自建 Headscale
+## 可选：自建 Headscale 控制面
 
-`tailscale up` 一直卡着不出登录链接，多半是连不上官方控制面
-`controlplane.tailscale.com`（国内直连常被挡），和内存/体积无关，
-精简版也一样。官方控制面没有镜像，替代是自建
-[Headscale](https://headscale.net) 当控制面：跑在能被路由器
-访问到的机器上（公网服务器，或像我们这样用隧道把本地服务
-暴露成 https 地址），客户端用 `--login-server` 指过去，
-不用重新编译。
+默认走官方控制面 `controlplane.tailscale.com`，`tailscale up`
+会给出登录链接，打开授权即可，不需要自建任何东西。
+注意登录链接可能只出现在日志里、终端前台不显示，
+脚本已处理为提取链接打印到终端；卡着没输出时先看
+`/tmp/tailscale-start.log`，别急着判定连不上。
 
-服务端要点（示例，地址和 key 换成自己的，不要把真实 key 写进仓库）：
-
-1. 下载官方 Headscale 二进制，配置 `server_url` 为公网 https 地址，
-   `listen_addr` 只绑 `127.0.0.1`，前面用隧道/反代暴露 https。
-   免费隧道（如 Pinggy）地址约 1 小时过期、换地址后要同步改
-   `server_url` 并通知客户端新地址，只适合临时验证；
-   长期用要有固定域名/固定地址。
-2. 建用户和 preauth key：
-   `headscale users create <用户名>`，
-   `headscale preauthkeys create -u <用户ID> --reusable -e 720h`。
-   key 是凭证，只私下给设备用。
-3. 出口节点自动批准：在 policy 里给该用户配
-   `autoApprovers.exitNode`，免得每次手动批准路由。
-4. systemd 常驻：Headscale 本体和隧道各一个 service，
-   `Restart=always`；数据目录（db、noise key）放持久目录并备份。
-
-路由器端登录（key 只在自己路由器上填，不要发群里）：
-
-```sh
-mkdir -p /data/tailscale
-cat > /data/tailscale/login.env <<'ENV'
-LOGIN_SERVER=https://<你的headscale地址>
-AUTH_KEY=hskey-auth-<你的preauth key>
-SOCKS5_ADDR=0.0.0.0:1055
-ENV
-chmod 600 /data/tailscale/login.env
-/data/tailscale-start.sh
-```
-
-脚本读到 `login.env` 后自动带
+只有确实连不上官方控制面时，才考虑自建
+[Headscale](https://headscale.net) 当控制面（可选，非默认路径）：
+跑在能被路由器访问到的机器上，客户端用 `--login-server`
+指过去，不用重新编译。免费隧道地址约 1 小时过期、
+换地址要同步改配置，只适合临时验证；长期用要有固定域名。
+服务端建用户和 preauth key 后，路由器端把
+`LOGIN_SERVER`/`AUTH_KEY` 写进 `/data/tailscale/login.env`
+（chmod 600，key 是凭证不要发群里/进仓库），脚本会自动带
 `up --login-server ... --authkey ... --advertise-exit-node`。
+删掉 `login.env` 即回到官方控制面。
 `SOCKS5_ADDR` 可选：对端不支持出口节点模式时，
 可经路由器 tailnet IP 的 1055 端口 SOCKS5 走家里出口；
 SOCKS5 无认证，只在 tailnet/局域网内用，不要映射公网。

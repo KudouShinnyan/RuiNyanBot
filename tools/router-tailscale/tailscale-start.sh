@@ -167,7 +167,7 @@ done
 
 # 登录：默认连官方控制面，首次运行把登录链接打印到终端（同时记
 # 日志），打开授权后脚本自动继续，再在 Tailscale 后台批准出口节点。
-# 官方控制面连不上（国内直连常被挡、up 一直卡）时改用自建 Headscale：
+# 只有确实连不上官方控制面时，才可选改用自建 Headscale（非默认）：
 #   LOGIN_SERVER=https://<你的headscale地址> AUTH_KEY=hskey-auth-... \
 #     /data/tailscale-start.sh
 # AUTH_KEY 是 Headscale 的 preauth key，凭证，不要写进仓库/群聊；
