@@ -1,4 +1,4 @@
-# 路由器 Tailscale 出口节点（原厂固件 / 小空间路由器）
+# 路由器 Tailscale 出口节点（支持 SSH 的小空间路由器）
 
 把家里路由器变成 Tailscale 出口节点：外地/国外机器加入同一 tailnet 后，
 流量经家里宽带出去，拿到家里宽带的国内出口 IP。
@@ -10,9 +10,9 @@
 
 ## 适用情况
 
-- 通用条件：路由器原厂固件（或类 OpenWrt 底子）能开 SSH、有 `/data`
-  之类持久目录、闪存/内存小装不下官方 tailscale。满足这些的设备
-  都可按本流程参考，差异自担。
+- 通用条件：路由器支持 SSH（能拿到 root SSH，不限原厂还是类 OpenWrt
+  底子；不是所有原厂固件都行）、有 `/data` 之类持久目录、
+  闪存/内存小装不下官方 tailscale。满足这些的设备都可按本流程参考，差异自担。
 - **实测例子：小米 AX3000T（RD03）原厂固件**，保留米家、不刷 OpenWrt，
   以下流程在这台上实测跑通；文中具体数字（/data 剩余、256MB 内存、
   橙灯转蓝等）是这台的实测值，其他设备按自身情况调整。
@@ -41,7 +41,7 @@
 
 ## 流程（实测跑通）
 
-### 1. 原厂固件开 SSH 并固化（小米实测例子）
+### 1. 开 SSH 并固化（小米实测例子）
 
 1. 电脑连路由器 Wi-Fi/网线，下载 XMiR-Patcher
    （GitHub 搜 `openwrt-xiaomi/xmir-patcher`），运行 `run.bat`。
@@ -53,7 +53,7 @@
    WinSCP 选 SCP 也能连。
 
 不刷机、不影响原厂功能（实测机米家照常）；只是多一个 root SSH，
-不要把 22 端口映射到公网。其他品牌原厂固件按各自开 SSH 的方法来，
+不要把 22 端口映射到公网。其他设备按各自开 SSH 的方法来（原厂固件不一定都能开），
 拿到 root SSH 后后面的步骤通用。
 
 ### 2. curl 拉脚本并首次运行
@@ -94,7 +94,7 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 
 ### 4. UCI firewall include 开机自启
 
-不少原厂固件（实测的小米即如此）开机还原 `/etc` 等核心目录，`/etc/rc.local`、
+不少路由器固件（实测的小米原厂固件即如此）开机还原 `/etc` 等核心目录，`/etc/rc.local`、
 `/data/auto_ssh/auto_ssh.sh` 钩子靠不住（实测 auto_ssh.sh 没被执行）。
 用 UCI 防火墙 include：UCI 配置存闪存不被还原，防火墙启动时执行
 `/data` 脚本。SSH 整段跑：
