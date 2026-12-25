@@ -414,13 +414,22 @@ def _reply_result(cfg, log, ev, r):
     images = r.get("image_paths") or \
         ([r["image_path"]] if r.get("image_path") else [])
     text = r.get("text") or ""
-    if images and text and len(text) <= 1024:
-        send_images(cfg, log, ev["chat_id"], images, caption=text)
-    else:
-        if text:
-            send_text(cfg, log, ev["chat_id"], text)
-        if images:
-            send_images(cfg, log, ev["chat_id"], images)
+    try:
+        if images and text and len(text) <= 1024:
+            send_images(cfg, log, ev["chat_id"], images, caption=text)
+        else:
+            if text:
+                send_text(cfg, log, ev["chat_id"], text)
+            if images:
+                send_images(cfg, log, ev["chat_id"], images)
+    except Exception as e:
+        # 图片发失败退文字版并说明, 不静默无回复(2026-12-25)
+        print(f"telegram image send fallback: {type(e).__name__}: {e}",
+              file=sys.stderr)
+        fb = (r.get("text_fallback") or text or "").strip()
+        send_text(cfg, log, ev["chat_id"],
+                  "图片没发出去，先发文字版：\n" + fb if fb
+                  else "刚才图片没发出去，再发一次试试。")
     if r.get("voice_path"):
         send_voice(cfg, log, ev["chat_id"], r["voice_path"])
     for key in ("file_path", "document_path"):

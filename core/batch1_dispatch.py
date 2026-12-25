@@ -174,7 +174,8 @@ def menu_image_result(ctx, arg, text):
         else:
             r = run("image_mode.py", "render-menu", ctx, "", timeout=30)
         if r.get("image_path"):
-            return {"ok": True, "image_path": r["image_path"], "text": ""}
+            return {"ok": True, "image_path": r["image_path"], "text": "",
+                    "text_fallback": text or ""}  # 图片发送失败时适配器退文字版, 不静默
     except Exception:
         pass
     return None
@@ -204,6 +205,7 @@ def page_image_result(ctx, result):
         if r.get("image_path"):
             out = dict(result)
             out["image_path"] = r["image_path"]
+            out["text_fallback"] = str(result["text"])
             out["text"] = ""
             return out
     except Exception:
