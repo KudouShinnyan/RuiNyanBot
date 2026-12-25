@@ -139,8 +139,10 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    `providers/doubao_session.local.json`（不进仓），之后
    每次 probe/调用续聊同一会话，启动行
    `session=复用已存会话`；第一次或删掉那个文件后是
-   `session=新建后保存复用`。已存会话失效（回 4xx 或抽不到
-   回复）会自动清掉新建重试一次并提示。想开新会话就删
+   `session=新建后保存复用`。种子/已存会话续聊失败
+   （如 710020202）会自动降级新建会话临时回复并如实提示，
+   降级也失败会明说没重试成功（签名 `a_bogus` 可能绑定
+   请求体/已过期，重新复制整串后立刻跑）。想开新会话就删
    `doubao_session.local.json`，或加
    `"reuse_session": false` 每次新建不落盘。
 

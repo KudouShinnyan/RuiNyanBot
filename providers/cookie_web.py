@@ -1148,6 +1148,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         self.session_file = session_file or None
         self.reused_session = False
         self.session_reset = False
+        self.session_reset_failed = False
         self.session_save_error = ""
         self.last_shape = []
         self.seed_session = seed_session or ""
@@ -1180,9 +1181,11 @@ class DoubaoAdapter(CookieSiteAdapter):
     def chat_text(self, prompt_text, group_key="default"):
         s = self.sessions.get(group_key)
         reused_saved = False
-        if not s["session_id"] and self.session_file:
+        if not s["session_id"] and (self.session_file
+                                    or self.seed_session):
             saved = _read_doubao_session_file(
-                self.session_file).get(group_key, "")
+                self.session_file).get(group_key, "") \
+                if self.session_file else ""
             if self.seed_session:
                 # 整串种子优先：使用者刚复制的会话就是想复用的
                 # 那个（新建普通会话），不合并到已存/主会话
@@ -1205,12 +1208,19 @@ class DoubaoAdapter(CookieSiteAdapter):
                 e.kind == "bad_response")
             if not stale:
                 raise
+            # 种子/已存续聊失败自动降级新会话（临时回复，
+            # 不进历史也比没回复强）；session_reset 只在降级
+            # 真成功后才置，失败如实标 reset_failed，不假成功
             s["session_id"] = None
             self.reused_session = False
-            self.session_reset = True
             self._persist_session(group_key)
-            reply = super().chat_text(prompt_text,
-                                      group_key=group_key)
+            try:
+                reply = super().chat_text(prompt_text,
+                                          group_key=group_key)
+            except ProviderError:
+                self.session_reset_failed = True
+                raise
+            self.session_reset = True
         self._persist_session(group_key)
         return reply
 
@@ -1562,9 +1572,11 @@ class DoubaoAdapter(CookieSiteAdapter):
         if not reply:
             detail = ("；站点返回错误：" + errors[0]) if errors else ""
             raise ProviderError(
-                "豆包响应抽不到回复：可能签名参数过期/bot_id 缺失或不对（710020202 多半是这个，重新复制主聊天 completion 整串）/"
-                "接口已变/被限流，已停下不重试；重新复制一整串 cURL "
-                "覆盖 paste 再试，或人工打开网页确认。" + detail,
+                "豆包响应抽不到回复：签名参数 a_bogus 可能绑定原请求体或已过期"
+                "（710020202 多半是这个）/bot_id 缺失或不对/接口已变/被限流；"
+                "重新复制主聊天 completion 整串覆盖 paste.txt 后立刻跑"
+                "（签名放久过期、换请求体也可能失效），或人工打开网页确认。"
+                + detail,
                 kind="bad_response")
         if session_id and section_id:
             session_id = f"{session_id}|{section_id}"
@@ -3568,9 +3580,14 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
     adapter = factory(cfg)
     if transport is not None:
         adapter.transport = transport
+    _ok = False
     try:
-        return adapter.chat_text(prompt_text or "你好，请只回一句：收到")
+        _reply = adapter.chat_text(prompt_text or "你好，请只回一句：收到")
+        _ok = True
+        return _reply
     finally:
+        if diag_out is not None:
+            diag_out["ok"] = _ok
         if diag_out is not None:
             diag_out["status"] = adapter.last_status
             diag_out["summary"] = adapter.last_summary
@@ -3586,6 +3603,8 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
                 adapter, "session_save_error", "")
             diag_out["session_reset"] = bool(
                 getattr(adapter, "session_reset", False))
+            diag_out["session_reset_failed"] = bool(
+                getattr(adapter, "session_reset_failed", False))
             diag_out["shape"] = list(
                 getattr(adapter, "last_shape", []) or [])
 
@@ -3753,6 +3772,36 @@ def _selftest():
         assert _db3.session_reset
         assert _read_doubao_session_file(_dbf) == \
             {"default": "conv-db1"}
+        # 种子续聊 710020202 自动降级新会话临时回复；
+        # 降级也失败不许假成功（session_reset 只真成功才置）
+        _err710 = ('event: STREAM_ERROR\ndata: {"error_code":'
+                   '710020202,"error_msg":"common invalid param"}\n')
+        def _fake_seed(m, u, h, b):
+            body = json.loads(b.decode())
+            if body["client_meta"]["conversation_id"]:
+                return 200, _err710
+            return 200, ("data: " + json.dumps(
+                {"conversation_id": "0", "message": {
+                    "content_block": [{"block_type": 10000,
+                     "content": {"text_block": {
+                         "text": "临时回复"}}}]}})
+                + "\ndata: [DONE]\n")
+        _db4 = DoubaoAdapter(cookie=test_ck, enabled=True,
+                             min_interval_seconds=0,
+                             transport=_fake_seed,
+                             seed_session="conv-seed|sec1")
+        assert _db4.chat_text("你好") == "临时回复"
+        assert _db4.session_reset and not _db4.session_reset_failed
+        _db5 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=lambda m, u, h, b: (200, _err710),
+            seed_session="conv-seed|sec1")
+        try:
+            _db5.chat_text("你好"); raise AssertionError("应报错")
+        except ProviderError as _e5:
+            assert _e5.kind == "bad_response"
+            assert "立刻跑" in str(_e5)
+        assert not _db5.session_reset and _db5.session_reset_failed
         assert _doubao_session_file_for_cfg(
             {"reuse_session": False}) == ""
         assert _doubao_session_file_for_cfg({}).endswith(
@@ -4905,6 +4954,7 @@ if __name__ == "__main__":
                     print(f"probe：{_diag['summary']}",
                           file=sys.stderr, flush=True)
                 if _cfg.get("site") == "doubao" and \
+                        _diag.get("ok") and \
                         not _diag.get("session_synced"):
                     print("probe：注意：服务端没回真 "
                           "conversation_id（ACK 为 0），这次是"
@@ -4922,8 +4972,16 @@ if __name__ == "__main__":
                           "下次过期还要重新复制",
                           file=sys.stderr, flush=True)
                 if _diag.get("session_reset"):
-                    print("probe：注意：已存会话失效，已清掉"
-                          "新建会话重试成功，之后复用新会话",
+                    print("probe：注意：种子/已存会话续聊失败，"
+                          "已降级新建会话回复成功"
+                          "（临时会话不进历史时下次仍新建）",
+                          file=sys.stderr, flush=True)
+                if _diag.get("session_reset_failed"):
+                    print("probe：注意：种子/已存会话续聊失败，"
+                          "降级新建也失败了，没重试成功；"
+                          "签名 a_bogus 可能绑定请求体/已过期，"
+                          "重新复制 completion 整串覆盖 "
+                          "paste.txt 后立刻跑",
                           file=sys.stderr, flush=True)
                 for _shape_line in _diag.get("shape") or []:
                     print(f"probe：形状 {_shape_line}",
