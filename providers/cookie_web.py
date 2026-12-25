@@ -1539,7 +1539,7 @@ def doubao_request_diag(cfg):
                    if isinstance(_cio, dict) else None)
             + f"，local_conversation_id={_local_desc}"
             + "，last_message_index="
-            + type(cm.get("last_message_index")).__name__)
+            + repr(cm.get("last_message_index")))
     ext = tpl.get("ext")
     if isinstance(ext, dict):
         lines.append("ext键=" + ",".join(sorted(str(k) for k in ext)))
@@ -1658,12 +1658,15 @@ class DoubaoAdapter(CookieSiteAdapter):
             saved = _read_doubao_session_file(
                 self.session_file).get(group_key, "") \
                 if self.session_file else ""
-            if self.seed_session and saved \
-                    and saved != self.seed_session \
-                    and self.seed_need_create:
-                # 种子是新建草稿、已存是草稿建好后服务端回的
-                # 真 id：用已存的续聊，别每跑一次又拿草稿
-                # 种子去重建/回临时会话
+            if self.seed_session and saved and (
+                    saved.split("|")[0]
+                    == self.seed_session.split("|")[0]
+                    or (saved != self.seed_session
+                        and self.seed_need_create)):
+                # 已存与种子同会话（带 section/message_index
+                # 进度）或种子是新建草稿、已存是建好后的真
+                # id：用已存续聊，别每跑一次又拿种子旧进度
+                # 重发（last_message_index 撞号不落库）
                 s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
@@ -1726,7 +1729,12 @@ class DoubaoAdapter(CookieSiteAdapter):
         # local_conversation_id 改空/UUID、conversation_id 改
         # "0" 后种子续聊回 710020202。回退到能回复的形状，
         # 只把种子/已存 cid 与 section 填进去续聊，不再猜字段。
-        _cid, _, _section = str(session_id or "").partition("|")
+        _parts = str(session_id or "").split("|")
+        _cid = _parts[0] if _parts else ""
+        _section = _parts[1] if len(_parts) > 1 else ""
+        _last_idx = None
+        if len(_parts) > 2 and _parts[2].isdigit():
+            _last_idx = int(_parts[2])
         if _cid == "0":
             _cid = ""
         local_id = "local_" + str(int(time.time() * 1000))
@@ -1783,6 +1791,20 @@ class DoubaoAdapter(CookieSiteAdapter):
                     cm["last_section_id"] = _section
             if self.bot_id:
                 cm["bot_id"] = self.bot_id
+            # last_message_index 递增（2026-12-26 真机：已有
+            # 会话模板原样重发，ACK message_index 两次都回
+            # 同一个 26、网页不落库）。模板是网页已完成那轮
+            # 的请求：它带的 last_message_index 已被网页的
+            # 用户消息(+1)与回复(+1)占用，首次复用须 +2；
+            # 之后用 ACK 回的 message_index 推下一轮
+            # （已存进度 _last_idx，见 extract_reply）。
+            if not force_new and "last_message_index" in cm:
+                if _last_idx is not None:
+                    cm["last_message_index"] = _last_idx
+                elif isinstance(cm.get("last_message_index"), int) \
+                        and not self.seed_need_create:
+                    cm["last_message_index"] = \
+                        cm["last_message_index"] + 2
             for msg in payload.get("messages") or []:
                 if isinstance(msg, dict):
                     if "local_message_id" in msg:
@@ -1853,7 +1875,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "conversation_id": _cid,
                 "bot_id": self.bot_id,
                 "last_section_id": _section or "",
-                "last_message_index": None,
+                "last_message_index": _last_idx,
             },
             "messages": [{
                 "local_message_id": local_id,
@@ -1937,6 +1959,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         errors, snapshots = [], []
         session_id = None
         section_id = ""
+        msg_index = None
         acc = ""
         thinking_ids = set()
         self.last_shape = doubao_shape_lines(text)
@@ -1950,7 +1973,7 @@ class DoubaoAdapter(CookieSiteAdapter):
             return v if isinstance(v, (dict, list)) else None
 
         def scan_meta(o, depth=0):
-            nonlocal session_id, section_id
+            nonlocal session_id, section_id, msg_index
             if depth > 12:
                 return
             o = loads_maybe(o) if isinstance(o, str) else o
@@ -1967,6 +1990,10 @@ class DoubaoAdapter(CookieSiteAdapter):
                     v = str(o.get(k) or "").strip()
                     if v and v != "0" and not v.startswith("local_"):
                         session_id = v
+                _mi = o.get("message_index")
+                if isinstance(_mi, int) and _mi >= 0:
+                    msg_index = _mi if msg_index is None \
+                        else max(msg_index, _mi)
                 _sec = str(o.get("section_id") or "").strip()
                 if _sec and _sec != "0":
                     section_id = _sec
@@ -2187,6 +2214,11 @@ class DoubaoAdapter(CookieSiteAdapter):
                 kind="bad_response")
         if session_id and section_id:
             session_id = f"{session_id}|{section_id}"
+            if msg_index is not None:
+                # 下一轮 last_message_index：ACK 的
+                # message_index 是本轮用户消息序号，回复占
+                # 下一个；不递增下一轮撞号不落库
+                session_id += f"|{msg_index + 1}"
         # 服务端确认标记：ACK/NOTIFY 回了非 0 conversation_id
         # 才算进历史；全程 0 是临时会话，种子 id 不算确认
         self.server_session_id = session_id or ""
@@ -4573,6 +4605,53 @@ def _selftest():
             "local_1431000000000001"
         assert _seen_force[-1][0].endswith(
             "/chat/" + _bf["client_meta"]["local_conversation_id"])
+
+        # 已有会话 last_message_index 递增（2026-12-26 真机
+        # ACK message_index 两次都回 26 不落库）：模板是网页
+        # 已完成那轮请求，首次复用 +2 跳过网页用户+回复；
+        # ACK 回 message_index 后存进度，下一轮/下进程用
+        # ACK+1，不再拿种子旧 index 撞号
+        _tpl_exist = copy.deepcopy(_tpl_draft)
+        _tpl_exist["client_meta"].update({
+            "conversation_id": "3841234567890123456",
+            "last_section_id": "3841234567890123999",
+            "last_message_index": 25})
+        _tpl_exist["option"]["need_create_conversation"] = False
+        _seen_idx = []
+        def _fake_idx(m, u, h, b):
+            body = json.loads(b.decode())
+            _seen_idx.append(body["client_meta"][
+                "last_message_index"])
+            _ack_idx = _seen_idx[-1] + 1
+            return 200, (
+                "event: SSE_ACK\ndata: " + json.dumps(
+                    {"query_list": [{"message_index": _ack_idx}],
+                     "ack_client_meta": {
+                         "conversation_id": "3841234567890123456",
+                         "section_id": "3841234567890123999"}})
+                + "\nevent: STREAM_CHUNK\ndata: " + json.dumps(
+                    {"message": {"conversation_id":
+                                 "3841234567890123456",
+                     "content_block": [{"block_type": 10000,
+                      "content": {"text_block":
+                                  {"text": "好呀～"}}}]}})
+                + "\ndata: [DONE]\n")
+        _dbf4 = os.path.join(_dbtd, "doubao4.local.json")
+        _dd5 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=_fake_idx, session_file=_dbf4,
+            seed_session="3841234567890123456|3841234567890123999",
+            body_template=copy.deepcopy(_tpl_exist))
+        assert _dd5.chat_text("第一句") == "好呀～"
+        assert _dd5.chat_text("第二句") == "好呀～"
+        assert _seen_idx == [27, 29], _seen_idx
+        _dd6 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=_fake_idx, session_file=_dbf4,
+            seed_session="3841234567890123456|3841234567890123999",
+            body_template=copy.deepcopy(_tpl_exist))
+        assert _dd6.chat_text("第三句") == "好呀～"
+        assert _seen_idx == [27, 29, 31], _seen_idx
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
