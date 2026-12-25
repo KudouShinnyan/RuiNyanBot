@@ -1557,11 +1557,16 @@ class DoubaoAdapter(CookieSiteAdapter):
         # 但同日换号真机：text_only 连发两条不同问题（你好/
         # 444 字 prompt）回复一字不差——同一套 id 被服务端
         # 去重判重放，回的是原消息的缓存回复，新问题根本
-        # 没被回答。正常路因此改「只换文本 + 只轮换
-        # unique_key」：unique_key 本就是幂等键，只动它一个
-        # 字段破去重，local_message_id/block_id/create_time
-        # 与全部签名参数原样，把风控面压到最小；非限流失败
-        # 再退纯 text_only。遇限流立刻停、不连试。
+        # 没被回答。曾改「只换文本 + 只轮换 unique_key」想
+        # 破去重，但轮换后多发均限流、第三个号首发也回
+        # 710022004 rate limited——证据上唯一干净通过的
+        # 只有纯 text_only 单发。正常路默认因此改回纯
+        # text_only；unique_key 轮换只作去重检测后的显式
+        # 降级/诊断选项（doubao_mode="uk_only" 或诊断
+        # --probe-doubao-diag 第二路），不作默认首发，避免
+        # 首发就触发风控。多轮未适配成功、单发可用：去重
+        # 检测命中就报错，提示重新复制整串或切兜底。
+        # 遇限流立刻停、不连试。
         self.sig_mode = "keep_all"
 
     def _persist_session(self, group_key):
@@ -1682,10 +1687,13 @@ class DoubaoAdapter(CookieSiteAdapter):
                 s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
-        # 尝试顺序（有整串模板时）：只换文本+只轮换
-        # unique_key（破服务端去重、风控面最小）-> 纯
-        # text_only -> 保留全部原参数换文本+换整套 id ->
-        # 去签名参数换文本 -> 降级新建。限流（710022002
+        # 尝试顺序（有整串模板时）：纯 text_only（只换
+        # 文本，唯一干净通过的模式）-> 保留全部原参数换
+        # 文本+换整套 id -> 去签名参数换文本 -> 降级新建。
+        # unique_key 轮换不在默认顺序里：轮换后多发均
+        # 限流（含第三个号首发 710022004），只作去重
+        # 检测后的显式降级/诊断选项（doubao_mode=
+        # "uk_only"），避免首发就触发风控。限流（710022002
         # 访问频繁/710022004 rate limited，extract_reply
         # 归 kind=risk）/风控/鉴权类立刻停、不连试；只有
         # 非限流失败才走后面的降级。无模板时没有原 id 可
@@ -1705,8 +1713,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         elif self.doubao_mode == "seed":
             attempts = [("strip", False, False, False)]
         elif self.body_template:
-            attempts = [("keep_all", False, True, True),
-                        ("keep_all", False, True, False),
+            attempts = [("keep_all", False, True, False),
                         ("keep_all", False, False, False),
                         ("strip", False, False, False)]
             if reused_saved:
@@ -1816,9 +1823,12 @@ class DoubaoAdapter(CookieSiteAdapter):
             raise ProviderError(
                 "豆包回复与上一条一字不差、但问题不同，判为"
                 "服务端去重重放（同一套 id 被判重放，回的是"
-                "缓存回复），这条不算成功。别连发重试；隔开"
-                "间隔、新鲜复制整串后再单发验证，或切 "
-                "DeepSeek/Kimi/官方 API 档兜底。",
+                "缓存回复），这条不算成功。豆包多轮未适配"
+                "成功、单发可用：别连发重试，隔开间隔后"
+                "重新复制整串再单发，或切 DeepSeek/Kimi/"
+                "官方 API 档兜底；确需试 unique_key 轮换"
+                "只能显式开 doubao_mode=uk_only 或跑诊断"
+                "第二路，该路多发均曾限流、撞限流立刻停。",
                 kind="bad_response")
         _gate_state["last_reply_sha256"] = _reply_hash
         _gate_state["last_prompt_sha256"] = _prompt_hash
@@ -1838,8 +1848,9 @@ class DoubaoAdapter(CookieSiteAdapter):
             == "keep_all"
         # text_only（诊断模式或正常路第一段）：local_message_id/
         # block_id/create_time_ms 全保留模板原值，只换末条
-        # 文本；unique_key 正常路只轮换它一个（幂等键，
-        # 破服务端去重重放），纯 text_only 诊断才原样。
+        # 文本；unique_key 默认原样（纯 text_only 是唯一
+        # 干净通过的模式），只有显式 uk_only 降级/诊断
+        # 才轮换它一个幂等键。
         # client_meta 的 section/index 仍按已存会话更新
         # （那是续聊进度、不是消息 id）
         _text_only = self.doubao_mode in ("text_only",
@@ -2008,7 +2019,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                 if "unique_key" in opt and (
                         not _text_only or _rotate_uk):
                     # 沿模板原格式换新（数字/UUID/local_）；
-                    # text_only 正常路只轮换这一个幂等键
+                    # 显式 uk_only 才轮换这一个幂等键
                     opt["unique_key"] = _local_like(
                         opt.get("unique_key")) \
                         if isinstance(opt.get("unique_key"), str) \
@@ -4748,18 +4759,23 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
     原文本只换 id/时间回 710022002 访问频繁，只换文本
     （id/时间/参数全原样）通——签名不绑文本，换 id/时间
     触发风控限流。但纯 text_only 连发不同问题回复一字
-    不差=同一套 id 被服务端去重重放。正常路已改只换
-    文本+只轮换 unique_key，本诊断 uk_only 打头：
-    ①uk_only 只换文本+只轮换 unique_key（=正常路第一
-    段）→ 通且回复对题就普通 probe 即可；
-    ②text_only 只换文本 id 全原样 → ①不通②通=轮换
-    unique_key 触发拒绝（但有去重重放风险）；
+    不差=同一套 id 被服务端去重重放。曾改只换文本+
+    只轮换 unique_key，但轮换后多发均限流、第三个号
+    首发也回 710022004——唯一干净通过的只有纯
+    text_only 单发。正常路默认已改回纯 text_only，
+    本诊断 text_only 打头：
+    ①text_only 只换文本 id 全原样（=正常路默认）→
+    通且回复对题说明单发可用（多轮仍有去重风险）；
+    ②uk_only 只换文本+只轮换 unique_key（去重检测
+    后的显式降级选项，非默认）→ ①不通②通才考虑
+    显式开 doubao_mode="uk_only"，且该路多发均曾
+    限流、撞限流立刻停；
     ③keep_all 换文本+换整套 id/时间；
     ④ids_only 原文本只换 id/时间 → 通而①②③不通=
     换文本被拒（签名绑请求体文本）。
-    每路间隔至少 30 秒；任一路遇限流（710022002/
+    每路间隔至少 60 秒；任一路遇限流（710022002/
     710022004，kind=risk）立刻停并提示冷却，不连发、
-    不换 id 重试。①②④任一通了就停。
+    不换 id 重试。①②③任一通了就停。
     返回 [(路名, 成功, 说明)]，说明脱敏不含 cookie/签名值。"""
     cfg = normalize_chat_config(cfg)
     if (cfg.get("site") or "").strip().lower() != "doubao":
@@ -4827,9 +4843,9 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
         _db_interval = 60 if interval > 0 else 0
     if interval > 0:
         interval = max(interval, 30, float(_db_interval or 0))
-    steps = [("uk_only", "①只换文本+只轮换unique_key",
+    steps = [("text_only", "①只换文本（id/时间/参数全原样）",
               prompt_text or "你好"),
-             ("text_only", "②只换文本（id/时间/参数全原样）",
+             ("uk_only", "②只换文本+只轮换unique_key（显式降级）",
               prompt_text or "你好"),
              ("keep_all", "③保留全部原参数换文本+换id",
               prompt_text or "你好"),
@@ -4840,13 +4856,26 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
                  "（防访问频繁）…")
             time.sleep(interval)
         good = attempt(mode, label, text)
-        if good and mode in ("uk_only", "text_only",
+        if good and mode in ("text_only", "uk_only",
                              "keep_all"):
-            emit(f"豆包对照结论：{label} 通，正常路已是 "
-                 "只换文本+只轮换 unique_key 优先，之后"
-                 "普通 --probe/--probe-file 就能发新问题"
-                 "（不用写 doubao_mode）；核对回复是否对题，"
-                 "不对题=仍被去重重放。")
+            if mode == "text_only":
+                emit(f"豆包对照结论：{label} 通，正常路默认"
+                     "就是纯 text_only，普通 --probe/"
+                     "--probe-file 单发可用（不用写 "
+                     "doubao_mode）；多轮未适配成功，同套 "
+                     "id 连发可能去重重放，去重报错就重新"
+                     "复制整串或切 DeepSeek/Kimi/API 兜底。")
+            elif mode == "uk_only":
+                emit(f"豆包对照结论：{label} 通，但 "
+                     "unique_key 轮换多发均曾限流，只作"
+                     "去重检测后的显式降级（config 写 "
+                     "doubao_mode=uk_only），不作默认首发；"
+                     "核对回复是否对题，撞限流立刻停。")
+            else:
+                emit(f"豆包对照结论：{label} 通，但换整套 "
+                     "id 多发均曾限流，不作默认；正常路"
+                     "仍是纯 text_only 单发，多轮去重就"
+                     "重新复制整串或切兜底。")
             return results
         if not good and results[-1][2].startswith("risk"):
             emit("豆包对照结论：遇限流（710022002 访问频繁/"
@@ -5614,7 +5643,7 @@ def _selftest():
                                   transport=_fake_diag,
                                   out=_diag_out.append)
         assert [(m, ok) for m, ok, _ in _dres] == [
-            ("uk_only", False), ("text_only", False),
+            ("text_only", False), ("uk_only", False),
             ("keep_all", False), ("ids_only", True)], _dres
         assert any("签名绑请求体文本" in x for x in _diag_out)
         assert any(x.startswith("豆包形状 client_meta键=")
@@ -5623,8 +5652,8 @@ def _selftest():
         assert "a_bogus=AB" in _diag_seen[2][0]
         assert "x-flow-trace=TRACE" in _diag_seen[2][0]
         assert _diag_seen[2][1].get("last-event-id") == "EVT"
-        # uk_only 只轮换 unique_key：其余 id/时间逐字一致
-        _tb = _diag_seen[0][2]
+        # uk_only（第二路）只轮换 unique_key：其余逐字一致
+        _tb = _diag_seen[1][2]
         assert _tb["messages"][-1]["local_message_id"] == \
             _tpl_exist["messages"][-1]["local_message_id"]
         assert _tb["option"]["unique_key"] != \
@@ -5633,8 +5662,8 @@ def _selftest():
             _tpl_exist["option"]["create_time_ms"]
         assert _tb["messages"][-1]["content_block"][0][
             "content"]["text_block"]["text"] == "你好"
-        # text_only id 全原样
-        assert _diag_seen[1][2]["option"]["unique_key"] == \
+        # text_only（第一路=正常路默认）id 全原样
+        assert _diag_seen[0][2]["option"]["unique_key"] == \
             _tpl_exist["option"]["unique_key"]
         # ids_only 原文本只换 id
         assert _diag_seen[3][2]["messages"][-1][
@@ -5653,21 +5682,22 @@ def _selftest():
                                   transport=_fake_freq,
                                   out=_freq_out.append)
         assert [(m, ok) for m, ok, _ in _fres] == \
-            [("uk_only", False)], _fres
+            [("text_only", False)], _fres
         assert len(_freq_seen) == 1
         assert any("立刻停" in x for x in _freq_out)
-        # uk_only 通就停：只发一发，结论报正常路已改
+        # text_only 通就停：只发一发，结论报正常路默认
         _ok_out = []
         _ores = probe_doubao_diag(
             _diag_cfg, "你好",
             transport=lambda m, u, h, b: (200, _sse_ack),
             out=_ok_out.append)
         assert [(m, ok) for m, ok, _ in _ores] == \
-            [("uk_only", True)], _ores
-        assert any("只轮换 unique_key" in x for x in _ok_out)
-        # 正常路（无 doubao_mode）第一发只换文本+只轮换
-        # unique_key：其余 id/时间全原样 + 已存
-        # section/index 更新；通了只发一发
+            [("text_only", True)], _ores
+        assert any("纯 text_only" in x for x in _ok_out)
+        # 正常路（无 doubao_mode）第一发纯 text_only：
+        # id/时间/unique_key 全原样 + 已存
+        # section/index 更新；通了只发一发（unique_key
+        # 轮换多发均限流，不作默认首发）
         with open(_dbf4, "w", encoding="utf-8") as _f:
             json.dump({"site": "doubao", "sessions": {
                 "default":
@@ -5690,7 +5720,7 @@ def _selftest():
         assert _nb["messages"][-1]["content_block"][0][
             "block_id"] == _tpl_exist["messages"][-1][
             "content_block"][0]["block_id"]
-        assert _nb["option"]["unique_key"] != \
+        assert _nb["option"]["unique_key"] == \
             _tpl_exist["option"]["unique_key"]
         assert _nb["option"]["create_time_ms"] == \
             _tpl_exist["option"]["create_time_ms"]
@@ -5765,6 +5795,8 @@ def _selftest():
             raise AssertionError("去重重放应报错")
         except ProviderError as e:
             assert "去重重放" in str(e), str(e)
+            assert "重新复制整串" in str(e), str(e)
+            assert "uk_only" in str(e), str(e)
         assert len(_gate_seen) == 2
         # 遇限流记录冷却：状态文件有 cooldown_until，
         # 冷却期内新实例直接报剩余、不真发
