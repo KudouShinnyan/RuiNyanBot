@@ -151,7 +151,9 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    `providers/doubao_session.local.json`（不进仓），之后
    每次 probe/调用续聊同一会话，启动行
    `session=复用已存会话`；第一次或删掉那个文件后是
-   `session=新建后保存复用`。种子/已存会话续聊失败
+   `session=新建后保存复用`。整串种子与已存是同一会话时
+   用已存的新 section（种子里是复制那刻的旧值），复制了
+   新会话的整串则用种子。种子/已存会话续聊失败
    （如 710020202）会自动降级新建会话临时回复并如实提示，
    降级也失败会明说没重试成功（签名 `a_bogus` 可能绑定
    请求体/已过期，重新复制整串后立刻跑）。想开新会话就删

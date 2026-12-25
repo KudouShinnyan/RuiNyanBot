@@ -1477,8 +1477,18 @@ class DoubaoAdapter(CookieSiteAdapter):
             saved = _read_doubao_session_file(
                 self.session_file).get(group_key, "") \
                 if self.session_file else ""
-            if self.seed_session:
-                # 整串种子优先：使用者刚复制的会话就是想复用的那个
+            # 同一会话时已存优先：已存的 section 是上次回复
+            # 带回的新值，整串种子里的 section 是复制那一刻的
+            # 旧值，每跑一次都退回旧 section 会时好时坏
+            # （710020202）。不同会话时种子优先：使用者刚复制
+            # 的新会话就是想复用的那个，别被旧已存劫持。
+            _seed_cid = str(self.seed_session or "").split("|")[0]
+            _saved_cid = str(saved or "").split("|")[0]
+            if saved and _saved_cid and _saved_cid == _seed_cid:
+                s["session_id"] = saved
+                self.reused_session = True
+                reused_saved = True
+            elif self.seed_session:
                 s["session_id"] = self.seed_session
                 self.reused_session = True
                 reused_saved = True
@@ -1503,7 +1513,11 @@ class DoubaoAdapter(CookieSiteAdapter):
             if reset:
                 s["session_id"] = None
                 self.reused_session = False
-                self._persist_session(group_key)
+                # 不提前清已存文件：降级也失败（签名过期等
+                # 暂时问题）时已存的新 section 还在，下次能
+                # 接着用；提前清掉会退回种子旧 section，
+                # 变成时好时坏。降级成功后末尾 _persist
+                # 会把新会话写回去覆盖。
             try:
                 reply = super().chat_text(prompt_text,
                                           group_key=group_key)
@@ -1567,6 +1581,9 @@ class DoubaoAdapter(CookieSiteAdapter):
             if force_new:
                 cm["conversation_id"] = "0"
                 cm["last_section_id"] = ""
+                if "last_message_index" in cm:
+                    # 旧会话的序号带进新会话是脏数据，清掉
+                    cm["last_message_index"] = None
                 if "local_conversation_id" in cm:
                     cm["local_conversation_id"] = _local_like(
                         cm.get("local_conversation_id"))
@@ -1579,9 +1596,11 @@ class DoubaoAdapter(CookieSiteAdapter):
                 if _section:
                     cm["last_section_id"] = _section
             else:
-                # 种子原样：cid/local/section 都不动，只在
-                # 种子带了 section 时补上（模板里已有则同值）
-                if _section and not cm.get("last_section_id"):
+                # 同一会话：cid/local 不动，section 用会话
+                # 带的新值覆盖模板旧值（已存优先时 _section
+                # 是上次回复的新 section，模板里是复制那刻
+                # 的旧值，只补空不覆盖等于每跑退回旧值）
+                if _section:
                     cm["last_section_id"] = _section
             if self.bot_id:
                 cm["bot_id"] = self.bot_id
@@ -1619,6 +1638,15 @@ class DoubaoAdapter(CookieSiteAdapter):
                         else str(uuid.uuid4())
                 if force_new:
                     opt["need_create_conversation"] = True
+                    # 旧会话的关联字段别带进新会话
+                    if "collect_id" in opt:
+                        opt["collect_id"] = ""
+                    if "start_seq" in opt:
+                        opt["start_seq"] = 0
+                    for _k in ("regen_query_id", "edit_query_id",
+                               "related_deleted_message_ids"):
+                        if isinstance(opt.get(_k), list):
+                            opt[_k] = []
                 elif _cid and _cid != tpl_cid:
                     opt["need_create_conversation"] = False
             headers = {
@@ -1756,20 +1784,26 @@ class DoubaoAdapter(CookieSiteAdapter):
                 # 真 conversation_id 可能在后续事件的多种字段/
                 # 嵌套里（ACK 里是 "0" 占位、local_ 是本地 id，
                 # 都忽略）；conversation 对象取其 id。
+                # 先到为准：ACK 是第一个带真 id 的事件，
+                # 后面事件里同名字段可能是别的 section/
+                # 关联会话，后写覆盖会把存下来的会话写歪，
+                # 下一跑拿歪的 section 续聊时好时坏
                 for k in ("conversation_id", "conversationId",
                           "server_conversation_id", "conv_id",
                           "thread_id"):
                     v = str(o.get(k) or "").strip()
-                    if v and v != "0" and not v.startswith("local_"):
+                    if v and v != "0" and not v.startswith("local_") \
+                            and not session_id:
                         session_id = v
                 _sec = str(o.get("section_id") or "").strip()
-                if _sec and _sec != "0":
+                if _sec and _sec != "0" and not section_id:
                     section_id = _sec
                 conv = o.get("conversation")
                 if isinstance(conv, dict):
                     v = str(conv.get("id") or
                             conv.get("conversation_id") or "").strip()
-                    if v and v != "0" and not v.startswith("local_"):
+                    if v and v != "0" and not v.startswith("local_") \
+                            and not session_id:
                         session_id = v
                 code = o.get("error_code", o.get(
                     "code", o.get("status_code")))
@@ -4766,6 +4800,60 @@ def _selftest():
         assert _bf["client_meta"]["local_conversation_id"] != \
             "local_1431000000000001"
         assert _bf["client_meta"]["local_conversation_id"]
+        # 已有会话模板：同一会话已存新 section 优先于种子
+        # 旧 section（每跑退回旧 section 会时好时坏）；
+        # 不同会话种子优先，不被旧已存劫持
+        _tpl_exist = copy.deepcopy(_tpl_draft)
+        _tpl_exist["client_meta"].update({
+            "conversation_id": "3841234567890123456",
+            "last_section_id": "sec-old",
+            "last_message_index": 15})
+        _tpl_exist["option"]["need_create_conversation"] = False
+        _dbf4 = os.path.join(_dbtd, "doubao4.local.json")
+        with open(_dbf4, "w", encoding="utf-8") as _f:
+            json.dump({"site": "doubao", "sessions": {
+                "default": "3841234567890123456|sec-new"}}, _f)
+        _seen_exist = []
+        def _fake_exist(m, u, h, b):
+            body = json.loads(b.decode())
+            _seen_exist.append(body)
+            return 200, _sse_ack
+        _de1 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=_fake_exist, session_file=_dbf4,
+            seed_session="3841234567890123456|sec-old",
+            body_template=copy.deepcopy(_tpl_exist))
+        assert _de1.chat_text("你好") == "好呀～"
+        assert _seen_exist[0]["client_meta"][
+            "last_section_id"] == "sec-new", _seen_exist[0]
+        assert _seen_exist[0]["option"][
+            "need_create_conversation"] is False
+        _de2 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=_fake_exist, session_file=_dbf4,
+            seed_session="9991234567890123456|sec-seed",
+            body_template=copy.deepcopy(_tpl_exist))
+        assert _de2.chat_text("你好") == "好呀～"
+        assert _seen_exist[1]["client_meta"][
+            "conversation_id"] == "9991234567890123456"
+        assert _seen_exist[1]["client_meta"][
+            "last_section_id"] == "sec-seed"
+        # 全部尝试失败不清已存文件（暂时失败别丢新 section）
+        with open(_dbf4, "w", encoding="utf-8") as _f:
+            json.dump({"site": "doubao", "sessions": {
+                "default": "3841234567890123456|sec-new"}}, _f)
+        _de3 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=lambda m, u, h, b: (200, _err710),
+            session_file=_dbf4,
+            seed_session="3841234567890123456|sec-old",
+            body_template=copy.deepcopy(_tpl_exist))
+        try:
+            _de3.chat_text("你好"); raise AssertionError("应报错")
+        except ProviderError:
+            pass
+        assert _read_doubao_session_file(_dbf4) == \
+            {"default": "3841234567890123456|sec-new"}
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
@@ -6100,12 +6188,20 @@ if __name__ == "__main__":
                 "新建后保存复用")
             _db_sess_file = _doubao_session_file_for_cfg(_cfg) \
                 if _cfg.get("site") == "doubao" else ""
+            _db_saved = _read_doubao_session_file(
+                _db_sess_file).get("default", "") \
+                if _db_sess_file else ""
+            _db_seed_cid = str(
+                _cfg.get("conversation_id") or "")
+            # 与 chat_text 实际选择一致：同一会话已存优先
+            # （section 更新），不同会话种子优先
             _db_sess_desc = (
                 "每次新建（reuse_session=false）"
                 if not _db_sess_file else
-                "复用已存会话" if _read_doubao_session_file(
-                    _db_sess_file).get("default") else
-                "复用整串种子会话" if _cfg.get("conversation_id") else
+                "复用已存会话" if _db_saved and (
+                    not _db_seed_cid or _db_saved.split("|")[0]
+                    == _db_seed_cid) else
+                "复用整串种子会话" if _db_seed_cid else
                 "新建后保存复用")
             _kimi_sess_desc = (
                 "每次新建（reuse_session=false）"
