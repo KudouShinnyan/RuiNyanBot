@@ -1473,6 +1473,8 @@ class DoubaoAdapter(CookieSiteAdapter):
         # 空=正常尝试（text_only 优先）。
         self.doubao_mode = str(doubao_mode or "").strip().lower()
         self._text_only_attempt = False
+        self._rotate_unique_key = False
+        self.session_saved = False
         self._id_counter = 0
         # 整串实际路径是 completion 就用它（站点换路径时写死
         # endpoint 会 invalid param）；不是 completion 的路径
@@ -1484,11 +1486,15 @@ class DoubaoAdapter(CookieSiteAdapter):
         # 保留全部原参数换文本+换 id 回 710022004 rate
         # limited、原文本只换 id/时间回 710022002 访问频繁，
         # 而只换文本（id/时间/参数全原样）通、回复 306 字。
-        # 即签名不绑文本，换 id/时间才触发风控限流。正常路
-        # 因此优先 text_only：id/时间/参数全原样，只换末条
-        # 文本 + 已存会话 section/index 更新。注意同一套 id
-        # 多轮重复发送有被服务端去重/判重放的风险，尚待多轮
-        # 真测（单轮已通）；遇限流立刻停、不换 id 重试。
+        # 即签名不绑文本，换整套 id/时间才触发风控限流。
+        # 但同日换号真机：text_only 连发两条不同问题（你好/
+        # 444 字 prompt）回复一字不差——同一套 id 被服务端
+        # 去重判重放，回的是原消息的缓存回复，新问题根本
+        # 没被回答。正常路因此改「只换文本 + 只轮换
+        # unique_key」：unique_key 本就是幂等键，只动它一个
+        # 字段破去重，local_message_id/block_id/create_time
+        # 与全部签名参数原样，把风控面压到最小；非限流失败
+        # 再退纯 text_only。遇限流立刻停、不连试。
         self.sig_mode = "keep_all"
 
     def _persist_session(self, group_key):
@@ -1513,8 +1519,10 @@ class DoubaoAdapter(CookieSiteAdapter):
                 pass
             os.replace(tmp, self.session_file)
             self.session_save_error = ""
+            self.session_saved = bool(cur)
         except OSError as e:
             self.session_save_error = str(e.strerror or e)
+            self.session_saved = False
 
     def chat_text(self, prompt_text, group_key="default"):
         s = self.sessions.get(group_key)
@@ -1550,38 +1558,46 @@ class DoubaoAdapter(CookieSiteAdapter):
                 s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
-        # 尝试顺序（有整串模板时）：text_only 只换文本 ->
-        # 保留全部原参数换文本+换 id -> 去签名参数换文本
-        # -> 降级新建。限流（710022002 访问频繁/710022004
-        # rate limited，extract_reply 归 kind=risk）/风控/
-        # 鉴权类立刻停、不连试、尤其不自动降级换 id 重试，
-        # 免得把限流越试越重；只有非限流失败才走后面的
-        # 降级。无模板时没有原 id 可保留，跳过 text_only。
-        # 诊断模式只发一发、结果可判读，不叠重试把证据搅混。
-        # attempts 每项=(sig_mode, 是否降级新建, 是否 text_only)
+        # 尝试顺序（有整串模板时）：只换文本+只轮换
+        # unique_key（破服务端去重、风控面最小）-> 纯
+        # text_only -> 保留全部原参数换文本+换整套 id ->
+        # 去签名参数换文本 -> 降级新建。限流（710022002
+        # 访问频繁/710022004 rate limited，extract_reply
+        # 归 kind=risk）/风控/鉴权类立刻停、不连试；只有
+        # 非限流失败才走后面的降级。无模板时没有原 id 可
+        # 保留，跳过 text_only 两段。诊断模式只发一发、
+        # 结果可判读，不叠重试把证据搅混。
+        # attempts 每项=(sig_mode, 降级新建, text_only,
+        # 只轮换 unique_key)
         if self.doubao_mode in ("verbatim", "keep_all",
-                                 "text_only", "ids_only"):
+                                 "text_only", "ids_only",
+                                 "uk_only"):
             attempts = [("keep_all", False,
-                         self.doubao_mode == "text_only")]
+                         self.doubao_mode in ("text_only",
+                                              "uk_only"),
+                         self.doubao_mode == "uk_only")]
         elif self.doubao_mode == "new":
-            attempts = [("keep_all", True, False)]
+            attempts = [("keep_all", True, False, False)]
         elif self.doubao_mode == "seed":
-            attempts = [("strip", False, False)]
+            attempts = [("strip", False, False, False)]
         elif self.body_template:
-            attempts = [("keep_all", False, True),
-                        ("keep_all", False, False),
-                        ("strip", False, False)]
+            attempts = [("keep_all", False, True, True),
+                        ("keep_all", False, True, False),
+                        ("keep_all", False, False, False),
+                        ("strip", False, False, False)]
             if reused_saved:
-                attempts.append(("keep_all", True, False))
+                attempts.append(("keep_all", True, False, False))
         else:
-            attempts = [("keep_all", False, False),
-                        ("strip", False, False)]
+            attempts = [("keep_all", False, False, False),
+                        ("strip", False, False, False)]
             if reused_saved:
-                attempts.append(("keep_all", True, False))
+                attempts.append(("keep_all", True, False, False))
         reply = None
-        for i, (mode, reset, text_only) in enumerate(attempts):
+        for i, (mode, reset, text_only, rotate_uk) in \
+                enumerate(attempts):
             self.sig_mode = mode
             self._text_only_attempt = text_only
+            self._rotate_unique_key = rotate_uk
             # 降级新建必须显式标记：只清 session_id 的话
             # build_request 分不清「没会话信息、用模板原样」
             # 和「真新建」，模板种子 cid 会被原样发回去
@@ -1608,6 +1624,20 @@ class DoubaoAdapter(CookieSiteAdapter):
                     raise
         self._force_new = False
         self._text_only_attempt = False
+        self._rotate_unique_key = False
+        # 落盘 cid 校正：续聊种子会话（没降级新建）时，
+        # 响应里抽到的 cid 若与种子 cid 不同，多半是通用
+        # 递归抽到了建议/关联子树的 id；照单落盘下一跑
+        # 会因 cid 不同走种子优先，已存 section/index 全
+        # 作废、每跑都显示种子会话。cid 以种子为准，
+        # section/index 用响应带回的新值。
+        _seed_cid = str(self.seed_session or "").split("|")[0]
+        _cur = str(s.get("session_id") or "")
+        if _seed_cid and _cur and not self.session_reset:
+            _parts = _cur.split("|")
+            if _parts[0] != _seed_cid:
+                _parts[0] = _seed_cid
+                s["session_id"] = "|".join(_parts)
         self._persist_session(group_key)
         return reply
 
@@ -1622,11 +1652,16 @@ class DoubaoAdapter(CookieSiteAdapter):
         _keep_params = getattr(self, "sig_mode", "keep_all") \
             == "keep_all"
         # text_only（诊断模式或正常路第一段）：local_message_id/
-        # block_id/unique_key/create_time_ms 全保留模板原值，
-        # 只换末条文本；client_meta 的 section/index 仍按已存
-        # 会话更新（那是续聊进度、不是消息 id）
-        _text_only = self.doubao_mode == "text_only" or \
+        # block_id/create_time_ms 全保留模板原值，只换末条
+        # 文本；unique_key 正常路只轮换它一个（幂等键，
+        # 破服务端去重重放），纯 text_only 诊断才原样。
+        # client_meta 的 section/index 仍按已存会话更新
+        # （那是续聊进度、不是消息 id）
+        _text_only = self.doubao_mode in ("text_only",
+                                          "uk_only") or \
             getattr(self, "_text_only_attempt", False)
+        _rotate_uk = self.doubao_mode == "uk_only" or \
+            getattr(self, "_rotate_unique_key", False)
         q.update({k: str(v) for k, v in self.extra_query.items()
                   if v not in (None, "")
                   and not (not _keep_params
@@ -1680,7 +1715,17 @@ class DoubaoAdapter(CookieSiteAdapter):
                     return str(uuid.uuid4())
                 m = re.match(r"^(.*?)(\d+)$", o)
                 if m and o:
-                    return m.group(1) + _digits_like(len(m.group(2)))
+                    # 保证与原值不同（短数字尾巴可能撞回原值，
+                    # unique_key 撞回去等于没轮换、照样被去重）
+                    for _ in range(10):
+                        _new = m.group(1) + _digits_like(
+                            len(m.group(2)))
+                        if _new != o:
+                            return _new
+                    return m.group(1) + str(
+                        (int(m.group(2)) + 1)
+                        % (10 ** len(m.group(2)))).rjust(
+                            len(m.group(2)), "0")
                 self._id_counter += 1
                 return "local_" + _digits_like(16)
             if _verbatim:
@@ -1775,8 +1820,10 @@ class DoubaoAdapter(CookieSiteAdapter):
             if isinstance(opt, dict) and not _verbatim:
                 if "create_time_ms" in opt and not _text_only:
                     opt["create_time_ms"] = int(time.time() * 1000)
-                if "unique_key" in opt and not _text_only:
-                    # 沿模板原格式换新（数字/UUID/local_）
+                if "unique_key" in opt and (
+                        not _text_only or _rotate_uk):
+                    # 沿模板原格式换新（数字/UUID/local_）；
+                    # text_only 正常路只轮换这一个幂等键
                     opt["unique_key"] = _local_like(
                         opt.get("unique_key")) \
                         if isinstance(opt.get("unique_key"), str) \
@@ -1940,13 +1987,30 @@ class DoubaoAdapter(CookieSiteAdapter):
         是用户消息回显，与增量不一致时信增量）。
         content 与 content_v2 同块重复表示只取一份；思考块
         block_type=10040 及其子块（parent_id 指向思考块）
-        不进正文。错误 JSON 如实报。"""
+        不进正文。推荐追问/建议问题块（suggest/recommend/
+        related 等键下，或块的 extra/meta 标了 suggest）也不
+        进正文：2026-12-26 换号真机回复正文后拼了一串
+        「你能做些什么？你是谁？」式追问且重复，就是建议块
+        被当正文抽了。会话 id 以 ACK 的 ack_client_meta 为准，
+        通用递归只作兜底：建议/关联子树的 conversation_id
+        不是本会话的，抽歪了落盘 cid 与种子对不上，下一跑
+        种子优先把已存 section/index 全部作废。错误 JSON
+        如实报。"""
         errors, snapshots = [], []
         session_id = None
         section_id = ""
+        ack_cid = ""
+        ack_section = ""
         ack_msg_index = None
         acc = ""
         thinking_ids = set()
+
+        def _suggest_key(k):
+            lk = str(k or "").lower()
+            return any(t in lk for t in (
+                "suggest", "recommend", "related_question",
+                "follow_up", "followup", "guess_question",
+                "question_list", "suggestion"))
 
         def loads_maybe(v):
             if isinstance(v, str) and v.strip()[:1] in ("{", "["):
@@ -1958,6 +2022,7 @@ class DoubaoAdapter(CookieSiteAdapter):
 
         def scan_meta(o, depth=0):
             nonlocal session_id, section_id, ack_msg_index
+            nonlocal ack_cid, ack_section
             if depth > 12:
                 return
             o = loads_maybe(o) if isinstance(o, str) else o
@@ -1965,6 +2030,19 @@ class DoubaoAdapter(CookieSiteAdapter):
                 for v in o:
                     scan_meta(v, depth + 1)
             elif isinstance(o, dict):
+                # ACK 的 ack_client_meta 是本会话权威 id：
+                # conversation_id/section_id/query_list 都从
+                # 这里取，优先于通用递归先到先得
+                _ack = o.get("ack_client_meta")
+                if isinstance(_ack, dict):
+                    _v = str(_ack.get("conversation_id")
+                             or "").strip()
+                    if _v and _v != "0" and not _v.startswith(
+                            "local_") and not ack_cid:
+                        ack_cid = _v
+                    _s = str(_ack.get("section_id") or "").strip()
+                    if _s and _s != "0" and not ack_section:
+                        ack_section = _s
                 # 真 conversation_id 可能在后续事件的多种字段/
                 # 嵌套里（ACK 里是 "0" 占位、local_ 是本地 id，
                 # 都忽略）；conversation 对象取其 id。
@@ -2009,7 +2087,9 @@ class DoubaoAdapter(CookieSiteAdapter):
                     item = f"code={code} message={msg[:120]}"
                     if item not in errors:
                         errors.append(item)
-                for v in o.values():
+                for _k, v in o.items():
+                    if _suggest_key(_k):
+                        continue  # 建议子树的 id 不是本会话的
                     scan_meta(v, depth + 1)
 
         def block_text(block):
@@ -2026,6 +2106,21 @@ class DoubaoAdapter(CookieSiteAdapter):
                 return None
             if str(block.get("parent_id") or "") in thinking_ids:
                 return None
+            # 建议问题块：块本身或 extra/meta/content 键名带
+            # suggest/recommend 标记的不是正文，哪怕它套着
+            # text_block 形状（追问列表就是这么混进正文的）
+            for _holder in (block, block.get("extra_info"),
+                            block.get("meta_info"),
+                            block.get("content")):
+                if isinstance(_holder, dict) and any(
+                        _suggest_key(_k) for _k in _holder):
+                    return None
+            for _meta_k in ("extra_info", "meta_info"):
+                _mv = block.get(_meta_k)
+                if isinstance(_mv, str) and (
+                        "suggest" in _mv.lower()
+                        or "recommend" in _mv.lower()):
+                    return None
             content = block.get("content")
             if isinstance(content, dict):
                 tb = content.get("text_block")
@@ -2078,7 +2173,8 @@ class DoubaoAdapter(CookieSiteAdapter):
                 for op in obj["patch_op"]:
                     pv = op.get("patch_value") if isinstance(
                         op, dict) else None
-                    if isinstance(pv, dict):
+                    if isinstance(pv, dict) and not any(
+                            _suggest_key(_k) for _k in pv):
                         pieces += blocks_text(pv.get("content_block"))
                         if not pieces and isinstance(
                                 pv.get("text"), str) and pv["text"]:
@@ -2128,7 +2224,9 @@ class DoubaoAdapter(CookieSiteAdapter):
                         "content" in o or "content_v2" in o) else None
                     if t and (not found or found[-1] != t):
                         found.append(t)
-                    for v in o.values():
+                    for _k, v in o.items():
+                        if _suggest_key(_k):
+                            continue  # 建议追问子树不进正文
                         walk(v, depth + 1)
             walk(obj)
             return found, []
@@ -2223,6 +2321,14 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "（签名放久过期、换请求体也可能失效），或人工打开网页确认。"
                 + detail,
                 kind="bad_response")
+        # ACK 权威 id 覆盖通用递归抽到的：通用抽取可能先
+        # 碰到建议/关联子树的 conversation_id，落盘 cid
+        # 与种子对不上，下一跑种子优先、已存 section/index
+        # 全作废（2026-12-26 换号两跑都显示种子会话）
+        if ack_cid:
+            session_id = ack_cid
+        if ack_section:
+            section_id = ack_section
         if session_id and section_id:
             session_id = f"{session_id}|{section_id}"
             if ack_msg_index is not None:
@@ -4451,16 +4557,16 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
     保留全部原参数换文本+换 id 回 710022004 rate limited、
     原文本只换 id/时间回 710022002 访问频繁，只换文本
     （id/时间/参数全原样）通——签名不绑文本，换 id/时间
-    触发风控限流。正常路已改 text_only 优先，本诊断也改
-    text_only 打头，通了只发一发就停：
-    ①text_only 只换文本（=正常路第一段）→ 通就普通
-    probe 即可（同一套 id 多轮去重风险待多轮真测）；
-    ②keep_all 换文本+换 id/时间 → ①不通②通=原 id 已被
-    去重/判重放，换 id 反而可用；
-    ③ids_only 原文本只换 id/时间 → 通而①②不通=换文本
-    被拒（签名绑请求体文本）；
-    ④seed 去签名/单次参数换文本+换 id → 通而②不通=原
-    签名参数复用被拒。
+    触发风控限流。但纯 text_only 连发不同问题回复一字
+    不差=同一套 id 被服务端去重重放。正常路已改只换
+    文本+只轮换 unique_key，本诊断 uk_only 打头：
+    ①uk_only 只换文本+只轮换 unique_key（=正常路第一
+    段）→ 通且回复对题就普通 probe 即可；
+    ②text_only 只换文本 id 全原样 → ①不通②通=轮换
+    unique_key 触发拒绝（但有去重重放风险）；
+    ③keep_all 换文本+换整套 id/时间；
+    ④ids_only 原文本只换 id/时间 → 通而①②③不通=
+    换文本被拒（签名绑请求体文本）。
     每路间隔至少 30 秒；任一路遇限流（710022002/
     710022004，kind=risk）立刻停并提示冷却，不连发、
     不换 id 重试。①②④任一通了就停。
@@ -4525,25 +4631,26 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
     # （自测传 0 时不睡，假 transport 不联网）
     if interval > 0:
         interval = max(interval, 30)
-    steps = [("text_only", "①只换文本（id/时间/参数全原样）",
+    steps = [("uk_only", "①只换文本+只轮换unique_key",
               prompt_text or "你好"),
-             ("keep_all", "②保留全部原参数换文本+换id",
+             ("text_only", "②只换文本（id/时间/参数全原样）",
               prompt_text or "你好"),
-             ("ids_only", "③原文本只换id/时间", orig_text),
-             ("seed", "④去签名/单次参数换文本+换id",
-              prompt_text or "你好")]
+             ("keep_all", "③保留全部原参数换文本+换id",
+              prompt_text or "你好"),
+             ("ids_only", "④原文本只换id/时间", orig_text)]
     for mode, label, text in steps:
         if results and interval > 0:
             emit(f"豆包对照 等 {int(interval)} 秒再发下一路"
                  "（防访问频繁）…")
             time.sleep(interval)
         good = attempt(mode, label, text)
-        if good and mode in ("text_only", "keep_all", "seed"):
+        if good and mode in ("uk_only", "text_only",
+                             "keep_all"):
             emit(f"豆包对照结论：{label} 通，正常路已是 "
-                 "text_only 优先，之后普通 --probe/"
-                 "--probe-file 就能发新问题（不用写 "
-                 "doubao_mode）；同一套 id 多轮重复发送的"
-                 "去重风险待多轮真测。")
+                 "只换文本+只轮换 unique_key 优先，之后"
+                 "普通 --probe/--probe-file 就能发新问题"
+                 "（不用写 doubao_mode）；核对回复是否对题，"
+                 "不对题=仍被去重重放。")
             return results
         if not good and results[-1][2].startswith("risk"):
             emit("豆包对照结论：遇限流（710022002 访问频繁/"
@@ -4873,6 +4980,8 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
                 adapter, "token_save_error", "")
             diag_out["session_save_error"] = getattr(
                 adapter, "session_save_error", "")
+            diag_out["session_saved"] = bool(getattr(
+                adapter, "session_saved", False))
             diag_out["session_reset"] = bool(
                 getattr(adapter, "session_reset", False))
             diag_out["session_reset_failed"] = bool(
@@ -5281,7 +5390,7 @@ def _selftest():
         assert _read_doubao_session_file(_dbf4) == \
             {"default": "3841234567890123456|sec-new"}
         # 最小变量诊断：换文本挂、原文本只换id通=签名绑文本；
-        # keep_all/text_only/ids_only 全保留原参数，seed 才去
+        # uk_only/text_only/keep_all/ids_only 全保留原参数
         _diag_seen = []
         def _fake_diag(m, u, h, b):
             body = json.loads(b.decode())
@@ -5309,28 +5418,30 @@ def _selftest():
                                   transport=_fake_diag,
                                   out=_diag_out.append)
         assert [(m, ok) for m, ok, _ in _dres] == [
-            ("text_only", False), ("keep_all", False),
-            ("ids_only", True), ("seed", False)], _dres
+            ("uk_only", False), ("text_only", False),
+            ("keep_all", False), ("ids_only", True)], _dres
         assert any("签名绑请求体文本" in x for x in _diag_out)
         assert any(x.startswith("豆包形状 client_meta键=")
                    for x in _diag_out)
-        # keep_all 全保留原参数；seed 才去 a_bogus/trace/event
-        assert "a_bogus=AB" in _diag_seen[1][0]
-        assert "x-flow-trace=TRACE" in _diag_seen[1][0]
-        assert _diag_seen[1][1].get("last-event-id") == "EVT"
-        assert "a_bogus" not in _diag_seen[3][0]
-        assert "x-flow-trace" not in _diag_seen[3][0]
-        assert "last-event-id" not in _diag_seen[3][1]
-        # text_only 只换文本：id/时间与模板逐字一致
+        # keep_all 全保留原参数
+        assert "a_bogus=AB" in _diag_seen[2][0]
+        assert "x-flow-trace=TRACE" in _diag_seen[2][0]
+        assert _diag_seen[2][1].get("last-event-id") == "EVT"
+        # uk_only 只轮换 unique_key：其余 id/时间逐字一致
         _tb = _diag_seen[0][2]
         assert _tb["messages"][-1]["local_message_id"] == \
             _tpl_exist["messages"][-1]["local_message_id"]
-        assert _tb["option"]["unique_key"] == \
+        assert _tb["option"]["unique_key"] != \
             _tpl_exist["option"]["unique_key"]
+        assert _tb["option"]["create_time_ms"] == \
+            _tpl_exist["option"]["create_time_ms"]
         assert _tb["messages"][-1]["content_block"][0][
             "content"]["text_block"]["text"] == "你好"
+        # text_only id 全原样
+        assert _diag_seen[1][2]["option"]["unique_key"] == \
+            _tpl_exist["option"]["unique_key"]
         # ids_only 原文本只换 id
-        assert _diag_seen[2][2]["messages"][-1][
+        assert _diag_seen[3][2]["messages"][-1][
             "local_message_id"] != _tpl_exist["messages"][-1][
             "local_message_id"]
         # 遇限流立刻停：710022004 rate limited 同 710022002，
@@ -5346,20 +5457,20 @@ def _selftest():
                                   transport=_fake_freq,
                                   out=_freq_out.append)
         assert [(m, ok) for m, ok, _ in _fres] == \
-            [("text_only", False)], _fres
+            [("uk_only", False)], _fres
         assert len(_freq_seen) == 1
         assert any("立刻停" in x for x in _freq_out)
-        # text_only 通就停：只发一发，结论报正常路已改
+        # uk_only 通就停：只发一发，结论报正常路已改
         _ok_out = []
         _ores = probe_doubao_diag(
             _diag_cfg, "你好",
             transport=lambda m, u, h, b: (200, _sse_ack),
             out=_ok_out.append)
         assert [(m, ok) for m, ok, _ in _ores] == \
-            [("text_only", True)], _ores
-        assert any("正常路已是 text_only" in x for x in _ok_out)
-        # 正常路（无 doubao_mode）第一发就是 text_only：
-        # id/时间/unique_key 全原样，只换文本 + 已存
+            [("uk_only", True)], _ores
+        assert any("只轮换 unique_key" in x for x in _ok_out)
+        # 正常路（无 doubao_mode）第一发只换文本+只轮换
+        # unique_key：其余 id/时间全原样 + 已存
         # section/index 更新；通了只发一发
         with open(_dbf4, "w", encoding="utf-8") as _f:
             json.dump({"site": "doubao", "sessions": {
@@ -5383,7 +5494,7 @@ def _selftest():
         assert _nb["messages"][-1]["content_block"][0][
             "block_id"] == _tpl_exist["messages"][-1][
             "content_block"][0]["block_id"]
-        assert _nb["option"]["unique_key"] == \
+        assert _nb["option"]["unique_key"] != \
             _tpl_exist["option"]["unique_key"]
         assert _nb["option"]["create_time_ms"] == \
             _tpl_exist["option"]["create_time_ms"]
@@ -5430,6 +5541,73 @@ def _selftest():
             "last_section_id"] == "sec-old"
         assert _swap_seen[0]["client_meta"][
             "last_message_index"] == 15
+        # 推荐追问块不进正文 + ACK 权威会话 id：真机回复
+        # 正文后拼「你能做些什么？你是谁？」追问串，就是
+        # suggest 块/子树被当正文；建议子树里的
+        # conversation_id 也不能抽成本会话落盘
+        _blk_main = {"block_type": 10000, "content": {
+            "text_block": {"text": "好的，有什么事吗？"}}}
+        _blk_sug = {"block_type": 10000,
+                    "extra_info": "suggest_question",
+                    "content": {"text_block": {
+                        "text": " 你是谁？"}}}
+        _sse_sug = (
+            "event: STREAM_CHUNK\ndata: " + json.dumps({
+                "suggest_list": [{
+                    "conversation_id": "9999999999999999999",
+                    "content_block": [{"block_type": 10000,
+                     "content": {"text_block": {
+                         "text": " 你能做些什么？"}}}]}],
+                "patch_op": [{"patch_value": {
+                    "content_block": [_blk_main, _blk_sug]}}]})
+            + "\nevent: SSE_ACK\ndata: " + json.dumps({
+                "ack_client_meta": {
+                    "conversation_id": "3841234567890123456",
+                    "section_id": "sec-ack"},
+                "query_list": [{"message_index": 47}]})
+            + "\nevent: STREAM_MSG_NOTIFY\ndata: " + json.dumps({
+                "message": {
+                    "conversationId": "3841234567890123456",
+                    "suggest_questions": ["你能做些什么？"],
+                    "content_block": [
+                        _blk_main,
+                        {"block_type": 10000,
+                         "content": {"suggest_block": {
+                             "text": " 你是怎么知道我在的？"},
+                                     "text": " 你是怎么知道我在的？"}}]}})
+            + "\ndata: [DONE]\n")
+        _d_sug = DoubaoAdapter(cookie=test_ck, enabled=True,
+                               min_interval_seconds=0)
+        _rep_sug, _sess_sug = _d_sug.extract_reply(200, _sse_sug)
+        assert _rep_sug == "好的，有什么事吗？", _rep_sug
+        assert _sess_sug == \
+            "3841234567890123456|sec-ack|48", _sess_sug
+        # 落盘 cid 校正：响应抽到的 cid 与种子不同（抽歪）
+        # 时 cid 以种子为准、section/index 用新值，下一跑
+        # 才能显示复用已存会话而不是每跑种子会话
+        _sse_bogus_cid = (
+            "event: SSE_ACK\ndata: " + json.dumps({
+                "ack_client_meta": {
+                    "conversation_id": "9999999999999999999",
+                    "section_id": "sec-x"},
+                "query_list": [{"message_index": 9}]})
+            + "\nevent: STREAM_CHUNK\ndata: " + json.dumps({
+                "patch_op": [{"patch_value": {
+                    "content_block": [{"block_type": 10000,
+                     "content": {"text_block": {
+                         "text": "新回复"}}}]}}]})
+            + "\ndata: [DONE]\n")
+        _dbog = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=lambda m, u, h, b: (200, _sse_bogus_cid),
+            session_file=_dbf4,
+            seed_session="3841234567890123456|sec-old|15",
+            body_template=copy.deepcopy(_tpl_exist))
+        assert _dbog.chat_text("新问题") == "新回复"
+        assert _dbog.session_saved
+        assert _read_doubao_session_file(_dbf4) == {
+            "default": "3841234567890123456|sec-x|10"}, \
+            _read_doubao_session_file(_dbf4)
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
@@ -6856,8 +7034,9 @@ if __name__ == "__main__":
                     _cfg, _prompt,
                     out=lambda _l: print(f"probe：{_l}",
                                          file=sys.stderr, flush=True))
-                sys.exit(0 if any(ok and m in ("text_only",
-                                               "keep_all", "seed")
+                sys.exit(0 if any(ok and m in ("uk_only",
+                                               "text_only",
+                                               "keep_all")
                                   for m, ok, _ in _res) else 1)
             if yuanbao_diag:
                 # 元宝模板法三路对照：去签名/带签名模板/原样重放
@@ -6905,6 +7084,10 @@ if __name__ == "__main__":
                           file=sys.stderr, flush=True)
                 for _shape_line in _diag.get("shape") or []:
                     print(f"probe：形状 {_shape_line}",
+                          file=sys.stderr, flush=True)
+                if _diag.get("session_saved"):
+                    print("probe：注意：会话已落盘，下一跑"
+                          "启动行应显示 session=复用已存会话",
                           file=sys.stderr, flush=True)
                 if _diag.get("session_save_error"):
                     print("probe：注意：会话 id 没存下来"
