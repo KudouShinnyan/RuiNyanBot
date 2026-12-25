@@ -309,6 +309,47 @@ def _flood_cutout(img, tol=26):
     return out.crop(bbox) if bbox else out
 
 
+def _transparent_sprite(im):
+    """自定义角色图无背景化: 已透明的立绘原样用; 纯白底卡片
+    (头像裁成白底圆角卡那种) 先把透明边填白, 再泛洪抠掉连通
+    白底, 只留人物。非白底的不透明图不硬抠, 原样返回。"""
+    from PIL import Image
+    im = im.convert("RGBA")
+    total = im.width * im.height
+    if not total:
+        return im
+    hist = im.getchannel("A").histogram()
+    if hist[0] / total >= 0.08:
+        return im  # 已经是抠好的透明立绘
+    # 统计近白像素占比, 白底卡片才走抠图
+    small = im.resize((max(1, im.width // 4), max(1, im.height // 4)))
+    px = list(small.getdata())
+    white = sum(1 for r, g, b, a in px
+                if a > 200 and r > 238 and g > 238 and b > 238)
+    if white / max(1, len(px)) < 0.12:
+        return im
+    filled = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    filled.alpha_composite(im)
+    return _flood_cutout(filled.convert("RGB"), tol=30)
+
+
+def _library_character(char_id):
+    """资产库里已有的透明立绘组 cp_<id>_<表情>.png (之前做好的
+    无背景版) 优先于临时白底卡片。返回 {expressions, front} 或 None。"""
+    if not char_id or char_id == "ruimiao":
+        return None
+    exprs = {}
+    for e in EMOTIONS:
+        p = os.path.join(ASSET_DIR, f"cp_{char_id}_{e}.png")
+        if os.path.isfile(p):
+            exprs[e] = {"path": p}
+    if not exprs:
+        return None
+    front = (exprs.get("neutral") or exprs.get("happy")
+             or next(iter(exprs.values())))["path"]
+    return {"expressions": exprs, "front": front}
+
+
 def ensure_assets():
     """生成/复用透明立绘缓存。返回 {pose: path}; 无源图返回 {}。"""
     os.makedirs(ASSET_DIR, exist_ok=True)
@@ -2067,6 +2108,19 @@ def render_project(project, work):
     assets = ensure_assets()
     char_assets = ((project.get("assets") or {}).get("characters")
                    or {})
+    # 已有透明立绘组 (cp_<id>_<表情>.png) 优先于临时白底卡片,
+    # 别把之前做好的无背景版退回纯白背景卡片
+    for _cid, _char in list(char_assets.items()):
+        _lib = _library_character(_cid)
+        if _lib and isinstance(_char, dict):
+            _char = dict(_char)
+            _exprs = dict(_char.get("expressions") or {})
+            _exprs.update(_lib["expressions"])
+            _char["expressions"] = _exprs
+            _poses = dict(_char.get("poses") or {})
+            _poses["front"] = {"path": _lib["front"]}
+            _char["poses"] = _poses
+            char_assets[_cid] = _char
 
     # 1) 配音先行: 每句实测时长决定分镜时长与字幕窗
     timeline = []   # (shot, [(line, start_in_shot, dur)], shot_dur)
@@ -2173,7 +2227,7 @@ def render_project(project, work):
         target_h = int(canvas_h * float(layer.get("scale") or 0.86))
         key = (path, target_h, bool(layer.get("flip")))
         if key not in sprite_cache:
-            im = Image.open(path).convert("RGBA")
+            im = _transparent_sprite(Image.open(path))
             im = im.resize((max(1, int(im.width * target_h / im.height)),
                             target_h), Image.LANCZOS)
             if layer.get("flip"):
