@@ -119,6 +119,17 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    `deepseek` / `qwen` 之一（`yuanbao` 代码保留但实验不可用，
    签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴。
 
+   豆包会话默认复用、不每次新建：适配器内存里本来就靠
+   `conversation_id` 续聊，只是 probe 每跑一次是新进程、
+   内存会话留不住；现在 `conversation_id` 存到
+   `providers/doubao_session.local.json`（不进仓），之后
+   每次 probe/调用续聊同一会话，启动行
+   `session=复用已存会话`；第一次或删掉那个文件后是
+   `session=新建后保存复用`。已存会话失效（回 4xx 或抽不到
+   回复）会自动清掉新建重试一次并提示。想开新会话就删
+   `doubao_session.local.json`，或加
+   `"reuse_session": false` 每次新建不落盘。
+
    **Kimi 全新弄直接走控制台 token 对，不用先去「网络」页
    过滤 `chat` 复制 `Chat` 请求：**
 
@@ -169,6 +180,18 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    会慢一会儿不是卡死），不用自己填 PoW。回
    `INVALID_POW_RESPONSE` 多半是旧版没本地求解，拉最新再跑；
    还回就把启动行+响应摘要发回来（不含 cookie/token）。
+   会话默认复用、不每次新建：`chat_session_id` 和
+   `parent_message_id` 存到
+   `providers/deepseek_session.local.json`（不进仓），之后
+   每次 probe/调用续聊同一会话，启动行
+   `session=复用已存会话`；第一次或删掉那个文件后是
+   `session=新建后保存复用`。已存会话失效（回 4xx 或抽不到
+   回复）会自动清掉新建重试一次并提示。想开新会话就删
+   `deepseek_session.local.json`，或加
+   `"reuse_session": false` 每次新建不落盘。probe 还会打
+   `probe：形状 …` 诊断行（只有事件名/键名/p/o/长度，
+   不含正文和 cookie）：回复抽不全时把形状行整段发回，
+   就能定位 patch 形状。
 
    其他站：浏览器登录该站网页版随便发一句话，F12「网络」页
    找到发消息的请求（豆包过滤 `completion`；下面元宝的

@@ -952,6 +952,57 @@ class ExampleSiteAdapter(CookieSiteAdapter):
 
 
 
+def _valid_doubao_conversation_id(value):
+    v = str(value or "").strip()
+    return v if re.match(r"^[0-9A-Za-z][0-9A-Za-z_\-]{3,127}$", v) \
+        else ""
+
+
+def _read_doubao_session_file(path):
+    """读已存豆包会话 id（group_key -> conversation_id）。
+    文件不存在/坏了/形状不对都返回空 dict 当没存过，不抛错、
+    不回显值。"""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    raw = data.get("sessions") if isinstance(
+        data.get("sessions"), dict) else data
+    out = {}
+    for k, v in raw.items():
+        cid = _valid_doubao_conversation_id(
+            v.get("conversation_id") if isinstance(v, dict) else v)
+        if cid:
+            out[str(k)] = cid
+    if not out and _valid_doubao_conversation_id(
+            data.get("conversation_id")):
+        out["default"] = _valid_doubao_conversation_id(
+            data.get("conversation_id"))
+    return out
+
+
+def _doubao_session_file_for_cfg(cfg):
+    """豆包会话落盘位置：配置 session_file 优先（相对路径按
+    config.json 同目录算），没填就 config 同目录
+    doubao_session.local.json（.gitignore 已挡 *.local.json）。
+    reuse_session=false 时返回空串=不复用、每次新建。"""
+    cfg = cfg or {}
+    reuse = cfg.get("reuse_session", True)
+    if isinstance(reuse, str):
+        reuse = _truthy(reuse)
+    if not reuse:
+        return ""
+    path = str(cfg.get("session_file") or "").strip()
+    base = str(cfg.get("_config_dir") or "") or os.path.dirname(
+        os.path.abspath(__file__))
+    if not path:
+        return os.path.join(base, "doubao_session.local.json")
+    return path if os.path.isabs(path) else os.path.join(base, path)
+
+
 class DoubaoAdapter(CookieSiteAdapter):
     """豆包网页版主聊天适配器（实验，默认关，未永久启用）。
 
@@ -963,20 +1014,89 @@ class DoubaoAdapter(CookieSiteAdapter):
     本类不提取、不回显、不落日志。device_id/web_id/msToken/a_bogus
     等设备/签名参数无法纯本地可靠生成：如站点要求，只能由使用者在
     私有配置 extra_query 里临时填当前值；bot_id 同理填私有配置。
-    命中风控/限流立刻停，不绕过、不重试。临时测试：enabled 临时
-    打开、低频发一条，试完关掉并删私有配置。未联网真 cookie 验证。
+    命中风控/限流立刻停，不绕过、不重试。会话默认复用：
+    内存里本来就靠 conversation_id 续聊（build_request 带
+    session_id、extract 抽 conversation_id），只是 probe
+    每跑一次是新进程、内存会话留不住；现在 conversation_id
+    按 group_key 落盘 session_file（默认 config 同目录
+    doubao_session.local.json，不进仓），probe 与正式调用
+    续聊同一会话。已存会话失效（4xx/抽不到回复）清掉新建
+    重试一次并提示。想开新会话删该文件，或
+    reuse_session=false 每次新建不落盘。临时测试：enabled
+    临时打开、低频发一条，试完关掉并删私有配置。
     """
     site = "doubao"
     endpoint = "https://www.doubao.com/chat/completion"
 
     def __init__(self, *a, extra_query=None, bot_id="",
-                 extra_headers=None, **kw):
+                 extra_headers=None, session_file=None, **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
         self.bot_id = bot_id or DOUBAO_DEFAULT_BOT_ID
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
                               if v not in (None, "")}
+        # None=不落盘（直接构造/自测）；工厂按配置给默认路径
+        self.session_file = session_file or None
+        self.reused_session = False
+        self.session_reset = False
+        self.session_save_error = ""
+
+    def _persist_session(self, group_key):
+        if not self.session_file:
+            return
+        cur = _valid_doubao_conversation_id(
+            self.sessions.get(group_key)["session_id"])
+        sessions = _read_doubao_session_file(self.session_file)
+        if cur:
+            sessions[group_key] = cur
+        else:
+            sessions.pop(group_key, None)
+        tmp = self.session_file + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"site": "doubao",
+                           "sessions": sessions}, f,
+                          ensure_ascii=False)
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, self.session_file)
+            self.session_save_error = ""
+        except OSError as e:
+            self.session_save_error = str(e.strerror or e)
+
+    def chat_text(self, prompt_text, group_key="default"):
+        s = self.sessions.get(group_key)
+        reused_saved = False
+        if not s["session_id"] and self.session_file:
+            saved = _read_doubao_session_file(
+                self.session_file).get(group_key, "")
+            if saved:
+                s["session_id"] = saved
+                self.reused_session = True
+                reused_saved = True
+        try:
+            reply = super().chat_text(prompt_text,
+                                      group_key=group_key)
+        except ProviderError as e:
+            # 已存会话失效（会话被删回 4xx，或 200 但抽不到
+            # 回复）：清掉新建重试一次。401/403 鉴权过期、
+            # 429 限流新建也救不了，不重试不绕过。只重试一次。
+            stale = reused_saved and (
+                self.last_status in (400, 404, 409, 410, 422) or
+                e.kind == "bad_response")
+            if not stale:
+                raise
+            s["session_id"] = None
+            self.reused_session = False
+            self.session_reset = True
+            self._persist_session(group_key)
+            reply = super().chat_text(prompt_text,
+                                      group_key=group_key)
+        self._persist_session(group_key)
+        return reply
 
     def build_request(self, prompt_text, session_id=None):
         q = {"aid": "497858", "device_platform": "web",
@@ -1331,6 +1451,7 @@ def make_doubao_adapter(cfg):
         transport=urllib_transport(cfg.get("timeout_seconds", 60)),
         extra_query=cfg.get("extra_query") or {},
         bot_id=cfg.get("bot_id", ""),
+        session_file=_doubao_session_file_for_cfg(cfg) or None,
         extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
@@ -2222,6 +2343,214 @@ def build_deepseek_pow_header(challenge, answer,
         payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
 
 
+def _valid_deepseek_session_id(value):
+    v = str(value or "").strip()
+    return v if re.match(r"^[0-9A-Za-z][0-9A-Za-z_\-]{3,127}$", v) \
+        else ""
+
+
+def _read_deepseek_session_file(path):
+    """读已存 DeepSeek 会话（group_key -> "chat_session_id:parent"）。
+    文件不存在/坏了/形状不对都返回空 dict 当没存过，不抛错、
+    不回显值。支持 {"sessions": {组: {"chat_session_id":..,
+    "parent_message_id":..} 或 "id:parent"}} 与顶层同形。"""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    raw = data.get("sessions") if isinstance(
+        data.get("sessions"), dict) else data
+    out = {}
+    for k, v in raw.items():
+        sid, parent = "", ""
+        if isinstance(v, dict):
+            sid = _valid_deepseek_session_id(
+                v.get("chat_session_id") or v.get("session_id")
+                or v.get("id"))
+            p = v.get("parent_message_id")
+            parent = str(p) if isinstance(p, int) or \
+                str(p or "").isdigit() else ""
+        elif isinstance(v, str):
+            a, _, b = v.partition(":")
+            sid = _valid_deepseek_session_id(a)
+            parent = b if b.isdigit() else ""
+        if sid:
+            out[str(k)] = f"{sid}:{parent}" if parent else sid
+    return out
+
+
+def _deepseek_session_file_for_cfg(cfg):
+    """DeepSeek 会话落盘位置：配置 session_file 优先（相对路径
+    按 config.json 同目录算），没填就 config 同目录
+    deepseek_session.local.json（.gitignore 已挡 *.local.json）。
+    reuse_session=false 时返回空串=不复用、每次新建。"""
+    cfg = cfg or {}
+    reuse = cfg.get("reuse_session", True)
+    if isinstance(reuse, str):
+        reuse = _truthy(reuse)
+    if not reuse:
+        return ""
+    path = str(cfg.get("session_file") or "").strip()
+    base = str(cfg.get("_config_dir") or "") or os.path.dirname(
+        os.path.abspath(__file__))
+    if not path:
+        return os.path.join(base, "deepseek_session.local.json")
+    return path if os.path.isabs(path) else os.path.join(base, path)
+
+
+def _ds_value_shape(v):
+    """一个值的形状描述：只报类型/键名/长度，绝不带内容。"""
+    if isinstance(v, str):
+        return f"str:{len(v)}"
+    if isinstance(v, list):
+        inner = ",".join(sorted({_ds_value_shape(x).split(":")[0]
+                                 for x in v[:20]})) or "empty"
+        return f"list:{len(v)}[{inner}]"
+    if isinstance(v, dict):
+        return "dict{" + ",".join(sorted(str(k) for k in v)) + "}"
+    if isinstance(v, bool):
+        return "bool"
+    if isinstance(v, (int, float)):
+        return "num"
+    if v is None:
+        return "null"
+    return type(v).__name__
+
+
+def _ds_fragments_shape(obj):
+    """从一层 dict 里找 fragments 列表，报 [TYPE:content长度]。"""
+    if not isinstance(obj, dict):
+        return ""
+    frags = None
+    if isinstance(obj.get("fragments"), list):
+        frags = obj["fragments"]
+    elif isinstance(obj.get("response"), dict) and isinstance(
+            obj["response"].get("fragments"), list):
+        frags = obj["response"]["fragments"]
+    if frags is None:
+        return ""
+    parts = []
+    for f in frags[:20]:
+        if isinstance(f, dict):
+            c = f.get("content")
+            parts.append(f"{f.get('type') or '?'}:"
+                         f"{len(c) if isinstance(c, str) else _ds_value_shape(c)}")
+        else:
+            parts.append(_ds_value_shape(f))
+    return "fragments=[" + ",".join(parts) + "]"
+
+
+def _ds_sse_events(text):
+    """切 SSE 事件 [(event名, data原文)]。DeepSeek 的 patch
+    流可能一条 data: 一行、事件间不空行，也可能标准空行
+    分隔；已攒的 data 能独立解析成 JSON 时，下一条 data:
+    就开新事件，不把多条 patch 并成一坨解析失败。"""
+    events = []
+    cur_event, cur_data = "", []
+
+    def _flush():
+        nonlocal cur_event, cur_data
+        if cur_data:
+            events.append((cur_event, "\n".join(cur_data)))
+        cur_event, cur_data = "", []
+
+    def _complete(parts):
+        try:
+            json.loads("\n".join(parts))
+            return True
+        except ValueError:
+            return False
+
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("event:"):
+            _flush()
+            cur_event = line[6:].strip()
+        elif line.startswith("data:"):
+            if cur_data and _complete(cur_data):
+                _flush()
+            cur_data.append(line[5:].strip())
+        elif not line:
+            _flush()
+        elif line.startswith("{") or line.startswith("["):
+            _flush()
+            events.append(("", line))
+    _flush()
+    return events
+
+
+def deepseek_shape_lines(text, max_lines=60):
+    """DeepSeek SSE 形状诊断：每条事件只打结构不打内容——
+    event 名、data 顶层键、p/o 值、v 类型与字符串长度、
+    fragments 的 type 与 content 长度。连续同形状事件合并
+    计数（流式增量一条条打会刷屏），v 字符串长度累计。
+    脱敏：不含 cookie/token/正文，使用者可整段发回定位
+    patch 形状。"""
+    events = _ds_sse_events(text)
+
+    rows = []  # [签名, 展示, 次数, v字符串总长]
+    for ev, payload in events:
+        if payload == "[DONE]":
+            sig = desc = f"event={ev or '-'} [DONE]"
+            vlen = 0
+        else:
+            try:
+                data = json.loads(payload)
+            except ValueError:
+                sig = desc = (f"event={ev or '-'} 非JSON"
+                              f" len={len(payload)}")
+                vlen = 0
+                rows.append([sig, desc, 1, vlen])
+                continue
+            if isinstance(data, dict):
+                keys = ",".join(sorted(str(k) for k in data))
+                p = str(data.get("p") or "")
+                o = str(data.get("o") or "")
+                v = data.get("v")
+                vlen = len(v) if isinstance(v, str) else 0
+                frag = _ds_fragments_shape(data) or \
+                    _ds_fragments_shape(v)
+                sub = ""
+                if isinstance(v, list) and v and all(
+                        isinstance(x, dict) and
+                        ("p" in x or "o" in x) for x in v[:20]):
+                    sub = " sub=[" + ";".join(
+                        f"p={x.get('p') or ''} o={x.get('o') or ''} "
+                        f"v={_ds_value_shape(x.get('v'))}"
+                        for x in v[:10]) + "]"
+                    vlen = sum(len(x.get("v")) for x in v
+                               if isinstance(x.get("v"), str))
+                desc = (f"event={ev or '-'} keys={{{keys}}}"
+                        + (f" p={p}" if p else "")
+                        + (f" o={o}" if o else "")
+                        + (f" v={_ds_value_shape(v)}"
+                           if "v" in data else "")
+                        + (f" {frag}" if frag else "") + sub)
+                # 签名抹掉长度数字，同形状流式增量才能合并计数
+                sig = re.sub(r":\d+", ":N", desc)
+            else:
+                desc = f"event={ev or '-'} data={_ds_value_shape(data)}"
+                sig = re.sub(r":\d+", ":N", desc)
+                vlen = 0
+        if rows and rows[-1][0] == sig:
+            rows[-1][2] += 1
+            rows[-1][3] += vlen
+        else:
+            rows.append([sig, desc, 1, vlen])
+    lines = []
+    for _sig, desc, count, vlen in rows[:max_lines]:
+        extra = f" ×{count}" if count > 1 else ""
+        if count > 1 and vlen:
+            extra += f"（v字符串共{vlen}字）"
+        lines.append(desc + extra)
+    if len(rows) > max_lines:
+        lines.append(f"…还有 {len(rows) - max_lines} 组形状未显示")
+    return lines
+
+
 class DeepSeekAdapter(CookieSiteAdapter):
     """DeepSeek 网页版适配器（实验，默认关，未真 cookie 验证）。
 
@@ -2239,8 +2568,14 @@ class DeepSeekAdapter(CookieSiteAdapter):
     本地纯 Python 解 DeepSeekHashV1（见 solve_deepseek_pow），
     组 base64 JSON 作 X-Ds-Pow-Response 头；每发新挑战新解，
     整串里复制来的旧 X-Ds-Pow-Response 一律丢弃不用。
-    解不出/挑战接口变了如实停下不重试。临时测试后关
-    enabled 删配置。
+    解不出/挑战接口变了如实停下不重试。会话默认复用：
+    chat_session_id+parent_message_id 按 group_key 落盘
+    session_file（默认 config 同目录
+    deepseek_session.local.json，不进仓），probe 与正式
+    调用续聊同一会话、不每次新建刷满网页会话列表；
+    已存会话失效（4xx/抽不到回复）清掉新建重试一次并
+    提示。想开新会话删该文件，或 reuse_session=false
+    每次新建不落盘。临时测试后关 enabled 删配置。
     """
     site = "deepseek"
     endpoint = "https://chat.deepseek.com/api/v0/chat/completion"
@@ -2251,7 +2586,8 @@ class DeepSeekAdapter(CookieSiteAdapter):
     pow_target_path = "/api/v0/chat/completion"
 
     def __init__(self, *a, auth_token="", model_type="default",
-                 thinking=False, search=False, extra_headers=None, **kw):
+                 thinking=False, search=False, extra_headers=None,
+                 session_file=None, **kw):
         super().__init__(*a, **kw)
         self.auth_token = auth_token or ""
         self.model_type = model_type or "default"
@@ -2264,6 +2600,19 @@ class DeepSeekAdapter(CookieSiteAdapter):
                               if v not in (None, "")
                               and str(k).lower() != "x-ds-pow-response"}
         self._pow_header = ""
+        # None=不落盘（直接构造/自测）；工厂按配置给默认路径
+        self.session_file = session_file or None
+        self.reused_session = False
+        self.session_reset = False
+        self.session_save_error = ""
+        self.last_shape = []
+
+    def _record_response(self, status, text):
+        summary = super()._record_response(status, text)
+        # 形状诊断只留结构（键名/p/o/长度），供 probe 打出来
+        # 定位 patch 形状；不含正文/cookie，可整段发回
+        self.last_shape = deepseek_shape_lines(text)
+        return summary
 
     def _headers(self, pow_header=None):
         h = {"Content-Type": "application/json",
@@ -2319,21 +2668,39 @@ class DeepSeekAdapter(CookieSiteAdapter):
         return None
 
     def extract_reply(self, status, text):
-        # fragments 是有状态的：初始快照可能在
-        # {"v":{"response":{"fragments":[...]}}} 里，后续再用
-        # {"p":"response/fragments/-1/content","o":"APPEND","v":".."}
-        # 增量拼。只收增量会把初始片段整段丢掉（2026-12-25 真机
-        # HTTP 200 只剩摘要的形状），所以按 fragment 列表状态机拼：
-        # 快照替换、APPEND 追加、SET 覆盖，THINK 等非 RESPONSE
-        # fragment 只进状态不进正文（增量打到它身上也不会串出来）。
+        # fragments 是有状态的 JSON-patch 流，形状变体很多，
+        # 状态机全兼容（2026-12-25 真机两次漏抽的教训）：
+        # - 初始快照 {"v":{"response":{"fragments":[...]}}} 或
+        #   {"response":{...}} / {"fragments":[...]}
+        # - content 增量 {"p":"response/fragments/-1/content",
+        #   "o":"APPEND","v":".."}，p 也可能不带 response 前缀、
+        #   带前导 /、下标非 -1、没带 o（默认追加）
+        # - {"p":"response/fragments","o":"APPEND","v":[{...}]}
+        #   追加新 fragment，或 p 到 fragments/<下标> 的整块
+        #   追加/覆盖，v 是 dict（{"content":".."} 或整 fragment）
+        # - o=BATCH 且 v 是 patch 列表，逐条递归应用
+        # - v 嵌套 dict 里再套一层 patch / response 快照
+        # THINK 等非 RESPONSE fragment 只进状态不进正文，
+        # 增量打到它身上也不会串出来。快照重播不重复拼。
         fragments, session_id, msg_id = [], None, None
+
+        def _text_of(content):
+            if isinstance(content, str):
+                return content
+            if isinstance(content, dict):
+                for k in ("content", "text", "value"):
+                    if k in content:
+                        return _text_of(content[k])
+                return ""
+            if isinstance(content, list):
+                return "".join(_text_of(x) for x in content)
+            return ""
 
         def _norm(f):
             if not isinstance(f, dict):
                 return None
             return {"type": str(f.get("type") or "RESPONSE"),
-                    "content": f.get("content")
-                    if isinstance(f.get("content"), str) else ""}
+                    "content": _text_of(f.get("content"))}
 
         def _snapshot(frags):
             snap = [x for x in (_norm(f) for f in frags) if x] \
@@ -2358,6 +2725,44 @@ class DeepSeekAdapter(CookieSiteAdapter):
                 if nf:
                     fragments.append(nf)
 
+        def _ensure(idx):
+            """下标落到真实 fragment：-1=最后一个，没有就建；
+            正下标超出就补空位（patch 可能先于快照到）。"""
+            if idx < 0:
+                if not fragments:
+                    fragments.append({"type": "RESPONSE",
+                                      "content": ""})
+                return len(fragments) - 1
+            while len(fragments) <= idx:
+                fragments.append({"type": "RESPONSE", "content": ""})
+            return idx
+
+        def _apply_content(idx, v, op):
+            frag = fragments[_ensure(idx)]
+            piece = _text_of(v)
+            if op in ("SET", "REPLACE"):
+                frag["content"] = piece
+            else:  # APPEND 或没带 o：流式增量默认追加
+                frag["content"] += piece
+
+        def _apply_fragment_at(idx, f, op):
+            nf = _norm(f)
+            if nf is None:
+                # v 不是 fragment 形状就当 content 增量
+                _apply_content(idx, f, op)
+                return
+            if op in ("SET", "REPLACE") or idx < 0 or \
+                    idx >= len(fragments):
+                if idx < 0 or idx >= len(fragments):
+                    fragments.append(nf)
+                else:
+                    fragments[idx] = nf
+                return
+            frag = fragments[idx]
+            if not frag["content"] and frag["type"] == "RESPONSE":
+                frag["type"] = nf["type"]
+            frag["content"] += nf["content"]
+
         def _apply_response(resp):
             nonlocal msg_id
             if not isinstance(resp, dict):
@@ -2367,77 +2772,115 @@ class DeepSeekAdapter(CookieSiteAdapter):
             if isinstance(resp.get("fragments"), list):
                 _snapshot(resp["fragments"])
 
-        for line in (text or "").splitlines():
-            line = line.strip()
-            if line.startswith("data:"):
-                line = line[5:].strip()
-            if not line or line == "[DONE]" or line.startswith("event:"):
-                continue
-            try:
-                data = json.loads(line)
-            except ValueError:
-                continue
+        def _apply_patch(data, depth=0):
+            nonlocal msg_id
+            if depth > 8:
+                return
+            if isinstance(data, list):
+                for item in data:
+                    _apply_patch(item, depth + 1)
+                return
             if not isinstance(data, dict):
-                continue
-            session_id = session_id or self._find_session(data)
-            # ready 事件带 response_message_id，先记下作 parent 链
+                return
             if data.get("response_message_id"):
                 msg_id = data["response_message_id"]
+            if data.get("message_id") and (
+                    "fragments" in data or "response" in data):
+                msg_id = data["message_id"]
+            pth = str(data.get("p") or "").strip().strip("/")
+            segs = [s for s in pth.split("/") if s != ""]
+            op = str(data.get("o") or "").upper()
+            v = data.get("v")
+            if op == "BATCH" and isinstance(v, list):
+                for item in v:
+                    if isinstance(item, dict) and pth and \
+                            not item.get("p"):
+                        item = {**item, "p": pth}
+                    _apply_patch(item, depth + 1)
+                return
+            if "fragments" in segs:
+                rest = segs[segs.index("fragments") + 1:]
+                if not rest:
+                    # p 到 fragments 本身：列表追加/快照、单块追加
+                    if isinstance(v, list):
+                        if op in ("SET", "REPLACE"):
+                            _snapshot(v)
+                        else:
+                            _append_frags(v)
+                    elif isinstance(v, dict):
+                        _apply_fragment_at(-1, v, op)
+                    elif isinstance(v, str):
+                        _apply_content(-1, v, op)
+                    return
+                if rest[0].lstrip("-").isdigit():
+                    idx = int(rest[0])
+                    if len(rest) == 1:
+                        if isinstance(v, dict):
+                            _apply_fragment_at(idx, v, op)
+                        else:
+                            _apply_content(idx, v, op)
+                    elif rest[1] == "content":
+                        _apply_content(idx, v, op)
+                    elif rest[1] == "type" and isinstance(v, str):
+                        fragments[_ensure(idx)]["type"] = v
+                    return
+                if rest == ["content"]:
+                    _apply_content(-1, v, op)
+                    return
+            # 无 fragments 路径：快照/嵌套形状
             _apply_response(data.get("response"))
             if isinstance(data.get("fragments"), list):
                 _snapshot(data["fragments"])
-            v, pth = data.get("v"), str(data.get("p", ""))
-            op = str(data.get("o") or "").upper()
+            if isinstance(data.get("data"), dict):
+                _apply_patch(data["data"], depth + 1)
             if isinstance(v, dict):
-                # 初始快照：{"v":{"response":{...,"fragments":[...]}}}
+                if "p" in v or "o" in v:
+                    _apply_patch(v, depth + 1)
                 _apply_response(v.get("response"))
                 if isinstance(v.get("fragments"), list):
                     _snapshot(v["fragments"])
-                elif v.get("type") and "fragments" in pth:
-                    # 单个新 fragment 追加/覆盖到指定位置
-                    nf = _norm(v)
-                    idx = pth.rstrip("/").rsplit("/", 1)[-1]
-                    if nf and idx.lstrip("-").isdigit() \
-                            and int(idx) >= 0 \
-                            and int(idx) < len(fragments) \
-                            and op in ("SET", "REPLACE"):
-                        fragments[int(idx)] = nf
-                    elif nf:
-                        fragments.append(nf)
+                elif v.get("type") and "content" in v and pth:
+                    _apply_fragment_at(-1, v, op)
+                if isinstance(v.get("data"), dict):
+                    _apply_patch(v["data"], depth + 1)
             elif isinstance(v, list):
-                # {"p":"response/fragments","o":"APPEND","v":[...]}
-                # 或无 p 的旧形状 fragments 列表
-                if "fragments" in pth and op in ("SET", "REPLACE"):
-                    _snapshot(v)
-                else:
-                    _append_frags(v)
-            elif isinstance(v, str) and pth.endswith("/content") \
-                    and "fragments" in pth:
-                # content 增量：按下标找 fragment（-1 是最后一个，
-                # 可能是 THINK，拼进状态后正文过滤自然排除）
-                seg = pth[:-len("/content")].rstrip("/") \
-                    .rsplit("/", 1)[-1]
-                idx = int(seg) if seg.lstrip("-").isdigit() else -1
-                if not fragments:
-                    fragments.append({"type": "RESPONSE",
-                                      "content": ""})
-                    idx = 0
-                elif idx < 0 or idx >= len(fragments):
-                    idx = len(fragments) - 1
-                if op in ("SET", "REPLACE"):
-                    fragments[idx]["content"] = v
-                else:  # APPEND 或没带 o：流式增量默认追加
-                    fragments[idx]["content"] += v
+                if v and all(isinstance(x, dict) and
+                             ("p" in x or "o" in x) for x in v):
+                    for item in v:
+                        _apply_patch(item, depth + 1)
+                elif v and all(isinstance(x, dict) and
+                               "type" in x for x in v):
+                    if op in ("SET", "REPLACE"):
+                        _snapshot(v)
+                    else:
+                        _append_frags(v)
+                elif pth.endswith("content"):
+                    _apply_content(-1, v, op)
+            elif isinstance(v, str) and segs and \
+                    segs[-1] == "content":
+                _apply_content(-1, v, op)
+
+        for _ev, payload in _ds_sse_events(text):
+            if not payload or payload == "[DONE]":
+                continue
+            try:
+                data = json.loads(payload)
+            except ValueError:
+                continue
+            session_id = session_id or self._find_session(data)
+            _apply_patch(data)
         reply = "".join(f["content"] for f in fragments
                         if f["type"] == "RESPONSE").strip()
         if not reply:
             raise ProviderError(
                 "DeepSeek 响应抽不到回复：可能 PoW 被拒（INVALID_POW_RESPONSE）/userToken 过期/"
-                "接口已变，已停下不重试；人工打开网页确认后再决定。",
+                "接口已变，已停下不重试；人工打开网页确认后再决定。"
+                "probe 的形状诊断行可发回定位（不含正文）。",
                 kind="bad_response")
         if msg_id:
             session_id = f"{session_id or ''}:{msg_id}"
         return reply, session_id
+
 
     @staticmethod
     def _find_pow_challenge(obj):
@@ -2493,13 +2936,48 @@ class DeepSeekAdapter(CookieSiteAdapter):
         return build_deepseek_pow_header(challenge, answer,
                                          self.pow_target_path)
 
-    def chat_text(self, prompt_text, group_key="default"):
-        if not self.enabled or not self.cookie or \
-                self.cookie.startswith("YOUR_") or self.transport is None:
-            return super().chat_text(prompt_text, group_key=group_key)
+    def _persist_session(self, group_key):
+        if not self.session_file:
+            return
+        cur = self.sessions.get(group_key)["session_id"] or ""
+        sid, _, parent = str(cur).partition(":")
+        sid = _valid_deepseek_session_id(sid)
+        sessions = {}
+        for k, v in _read_deepseek_session_file(
+                self.session_file).items():
+            a, _, b = v.partition(":")
+            sessions[k] = {"chat_session_id": a,
+                           "parent_message_id":
+                           int(b) if b.isdigit() else None}
+        if sid:
+            sessions[group_key] = {
+                "chat_session_id": sid,
+                "parent_message_id":
+                int(parent) if parent.isdigit() else None}
+        else:
+            sessions.pop(group_key, None)
+        tmp = self.session_file + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"site": "deepseek",
+                           "sessions": sessions}, f,
+                          ensure_ascii=False)
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, self.session_file)
+            self.session_save_error = ""
+        except OSError as e:
+            # 回复已经拿到了，落盘失败不把整发打成失败；
+            # 记下来供 probe 提示，下次会再新建一个会话
+            self.session_save_error = str(e.strerror or e)
+
+    def _chat_once(self, prompt_text, group_key):
         if not self.sessions.get(group_key)["session_id"]:
             self._limiter.wait()
-            method, url, headers, body = self.build_create_request()
+            method, url, headers, body = \
+                self.build_create_request()
             headers = dict(headers)
             headers.setdefault("Cookie", self.cookie)
             status, text = self.transport(method, url, headers, body)
@@ -2523,7 +3001,8 @@ class DeepSeekAdapter(CookieSiteAdapter):
         before = self.sessions.get(group_key)["session_id"]
         self._pow_header = self._fetch_pow_header()
         try:
-            reply = super().chat_text(prompt_text, group_key=group_key)
+            reply = super().chat_text(prompt_text,
+                                      group_key=group_key)
         finally:
             self._pow_header = ""
         cur = self.sessions.get(group_key)["session_id"] or ""
@@ -2532,6 +3011,40 @@ class DeepSeekAdapter(CookieSiteAdapter):
                 before.split(":")[0] + cur
         return reply
 
+    def chat_text(self, prompt_text, group_key="default"):
+        if not self.enabled or not self.cookie or \
+                self.cookie.startswith("YOUR_") or \
+                self.transport is None:
+            return super().chat_text(prompt_text,
+                                     group_key=group_key)
+        s = self.sessions.get(group_key)
+        reused_saved = False
+        if not s["session_id"] and self.session_file:
+            saved = _read_deepseek_session_file(
+                self.session_file).get(group_key, "")
+            if saved:
+                s["session_id"] = saved
+                self.reused_session = True
+                reused_saved = True
+        try:
+            reply = self._chat_once(prompt_text, group_key)
+        except ProviderError as e:
+            # 已存会话失效（会话被删/parent 链断了回 4xx，或
+            # 200 但抽不到回复）：清掉已存会话新建重试一次。
+            # 401/403 是鉴权过期、429 是限流，新建也救不了，
+            # 不重试不绕过。只重试一次，不连环。
+            stale = reused_saved and (
+                self.last_status in (400, 404, 409, 410, 422) or
+                e.kind == "bad_response")
+            if not stale:
+                raise
+            s["session_id"] = None
+            self.reused_session = False
+            self.session_reset = True
+            self._persist_session(group_key)
+            reply = self._chat_once(prompt_text, group_key)
+        self._persist_session(group_key)
+        return reply
 
 def make_deepseek_adapter(cfg):
     cfg = cfg or {}
@@ -2543,6 +3056,7 @@ def make_deepseek_adapter(cfg):
         model_type=cfg.get("model_type", "default"),
         thinking=cfg.get("thinking", False),
         search=cfg.get("search", False),
+        session_file=_deepseek_session_file_for_cfg(cfg) or None,
         extra_headers=cfg.get("extra_headers") or {})
 
 
@@ -2893,6 +3407,10 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
                 adapter, "token_save_error", "")
             diag_out["session_save_error"] = getattr(
                 adapter, "session_save_error", "")
+            diag_out["session_reset"] = bool(
+                getattr(adapter, "session_reset", False))
+            diag_out["shape"] = list(
+                getattr(adapter, "last_shape", []) or [])
 
 
 class CookieChatProvider(ChatProvider):
@@ -3013,6 +3531,53 @@ def _selftest():
     assert _cb["content"]["text_block"]["text"] == "唱一句"
     assert seen2[0][3]["option"]["need_create_conversation"] is True
     assert d.sessions.get("default")["session_id"] == "c1"
+    # 豆包会话落盘复用：内存本来就能续聊，probe 新进程靠落盘
+    # 读回 conversation_id；失效清掉新建重试一次
+    import tempfile as _tf3
+    with _tf3.TemporaryDirectory() as _dbtd:
+        _dbf = os.path.join(_dbtd, "doubao_session.local.json")
+        _seen_db = []
+        def _fake_db(m, u, h, b):
+            body = json.loads(b.decode())
+            _seen_db.append(body)
+            cid = body["client_meta"]["conversation_id"]
+            if cid == "conv-stale":
+                return 404, '{"code":404,"message":"not found"}'
+            return 200, ("data: " + json.dumps(
+                {"conversation_id": cid or "conv-db1",
+                 "message": {"content_block": [
+                     {"block_type": 10000, "content": {
+                         "text_block": {"text": "好呀～"}}}]}})
+                + "\ndata: [DONE]\n")
+        _db1 = DoubaoAdapter(cookie=test_ck, enabled=True,
+                             min_interval_seconds=0,
+                             transport=_fake_db, session_file=_dbf)
+        assert _db1.chat_text("第一句") == "好呀～"
+        assert _read_doubao_session_file(_dbf) == \
+            {"default": "conv-db1"}
+        _db2 = DoubaoAdapter(cookie=test_ck, enabled=True,
+                             min_interval_seconds=0,
+                             transport=_fake_db, session_file=_dbf)
+        assert _db2.chat_text("第二句") == "好呀～"
+        assert _db2.reused_session
+        assert _seen_db[1]["client_meta"]["conversation_id"] == \
+            "conv-db1"
+        assert _seen_db[1]["option"]["need_create_conversation"] \
+            is False
+        with open(_dbf, "w", encoding="utf-8") as _f:
+            json.dump({"site": "doubao",
+                       "sessions": {"default": "conv-stale"}}, _f)
+        _db3 = DoubaoAdapter(cookie=test_ck, enabled=True,
+                             min_interval_seconds=0,
+                             transport=_fake_db, session_file=_dbf)
+        assert _db3.chat_text("还活着吗") == "好呀～"
+        assert _db3.session_reset
+        assert _read_doubao_session_file(_dbf) == \
+            {"default": "conv-db1"}
+        assert _doubao_session_file_for_cfg(
+            {"reuse_session": False}) == ""
+        assert _doubao_session_file_for_cfg({}).endswith(
+            "doubao_session.local.json")
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
@@ -3554,6 +4119,104 @@ def _selftest():
                 '"content":"你好"}]}}}\n')
     assert DeepSeekAdapter(cookie=test_ck, enabled=True) \
         .extract_reply(200, _ds_snap + _ds_snap)[0] == "你好"
+    # patch 形状变体全兼容（2026-12-25 真机只抽到「好嘞」后预修）：
+    # p 不带 response 前缀/带前导斜杠、o=BATCH 列表、v dict 嵌套、
+    # 下标非 -1、fragments/<下标> 整块、content 是 dict
+    _ds_variants = (
+        'event: ready\n'
+        'data: {"request_message_id":1,"response_message_id":2}\n\n'
+        'data: {"v":{"response":{"message_id":2,"fragments":'
+        '[{"type":"RESPONSE","content":"好嘞"}]}}}\n'
+        'data: {"p":"fragments/-1/content","o":"APPEND",'
+        '"v":"，这就唱"}\n'
+        'data: {"o":"BATCH","v":['
+        '{"p":"/response/fragments/-1/content","v":"一小段"},'
+        '{"p":"response/fragments/0/content","o":"APPEND",'
+        '"v":"～"}]}\n'
+        'data: {"p":"response/fragments/1","o":"APPEND","v":'
+        '{"type":"RESPONSE","content":"[[action:sing]]"}}\n'
+        'data: {"p":"response/fragments/-1/content","v":'
+        '{"content":"\\ntitle: 测试"}}\n')
+    _ds_v_reply, _ds_v_sess = DeepSeekAdapter(
+        cookie=test_ck, enabled=True).extract_reply(
+            200, _ds_variants)
+    assert _ds_v_reply == \
+        "好嘞，这就唱一小段～[[action:sing]]\ntitle: 测试", \
+        _ds_v_reply
+    assert _ds_v_sess == ":2"
+    # 形状诊断只打结构：有 p/o/长度，不含正文内容
+    _shape = deepseek_shape_lines(_ds_variants)
+    _shape_text = "\n".join(_shape)
+    assert "p=fragments/-1/content" in _shape_text
+    assert "o=BATCH" in _shape_text
+    assert "fragments=[RESPONSE:2]" in _shape_text
+    assert "好嘞" not in _shape_text and "action" not in _shape_text
+    # 会话落盘复用：第一次新建保存，第二次（新进程模拟）复用
+    # 同一 chat_session_id 且 parent_message_id 接上，不再建会话
+    import tempfile as _tf2
+    with _tf2.TemporaryDirectory() as _dstd:
+        _dsf = _os2.path.join(_dstd, "deepseek_session.local.json")
+        _seen_ds = []
+        def _fake_ds(m, u, h, b):
+            _seen_ds.append((u, json.loads(b.decode())))
+            if u.endswith("/chat_session/create"):
+                return 200, json.dumps({"data": {"biz_data": {
+                    "chat_session": {"id": "sess-ds2"}}}})
+            if u.endswith("/chat/create_pow_challenge"):
+                return 200, json.dumps({"data": {"biz_data": {
+                    "challenge": _pow_ch}}})
+            return 200, ('data: {"v":{"response":{"message_id":9,'
+                         '"fragments":[{"type":"RESPONSE",'
+                         '"content":"好"}]}}}\n')
+        _ds1 = DeepSeekAdapter(
+            cookie=test_ck, auth_token="tok-"+"test", enabled=True,
+            min_interval_seconds=0, transport=_fake_ds,
+            session_file=_dsf)
+        assert _ds1.chat_text("第一句") == "好"
+        assert _read_deepseek_session_file(_dsf) == \
+            {"default": "sess-ds2:9"}
+        _ds2 = DeepSeekAdapter(
+            cookie=test_ck, auth_token="tok-"+"test", enabled=True,
+            min_interval_seconds=0, transport=_fake_ds,
+            session_file=_dsf)
+        assert _ds2.chat_text("第二句") == "好"
+        assert _ds2.reused_session
+        _creates = [x for x in _seen_ds
+                    if x[0].endswith("/chat_session/create")]
+        assert len(_creates) == 1, _seen_ds
+        _completions = [x[1] for x in _seen_ds
+                        if x[0].endswith("/chat/completion")]
+        assert _completions[1]["chat_session_id"] == "sess-ds2"
+        assert _completions[1]["parent_message_id"] == 9
+        # 已存会话失效（completion 回 404）：清掉新建重试一次
+        _state_ds = {"stale": True}
+        def _fake_ds_stale(m, u, h, b):
+            if u.endswith("/chat_session/create"):
+                return 200, json.dumps({"data": {"biz_data": {
+                    "chat_session": {"id": "sess-ds3"}}}})
+            if u.endswith("/chat/create_pow_challenge"):
+                return 200, json.dumps({"data": {"biz_data": {
+                    "challenge": _pow_ch}}})
+            body = json.loads(b.decode())
+            if _state_ds["stale"] and \
+                    body["chat_session_id"] == "sess-ds2":
+                return 404, '{"code":404,"message":"not found"}'
+            return 200, ('data: {"v":{"response":{"message_id":3,'
+                         '"fragments":[{"type":"RESPONSE",'
+                         '"content":"新会话好"}]}}}\n')
+        _ds3 = DeepSeekAdapter(
+            cookie=test_ck, auth_token="tok-"+"test", enabled=True,
+            min_interval_seconds=0, transport=_fake_ds_stale,
+            session_file=_dsf)
+        assert _ds3.chat_text("还活着吗") == "新会话好"
+        assert _ds3.session_reset
+        assert _read_deepseek_session_file(_dsf) == \
+            {"default": "sess-ds3:3"}
+        # reuse_session=false 不落盘
+        assert _deepseek_session_file_for_cfg(
+            {"reuse_session": False}) == ""
+        assert _deepseek_session_file_for_cfg({}).endswith(
+            "deepseek_session.local.json")
 
     # 千问：默认关 + 建会话→SSE（phase=think 不进正文、parent 链）
     q = QwenAdapter()
@@ -3601,7 +4264,7 @@ def _selftest():
         return 200, sse  # 复用上面豆包适配器自测的假 SSE 形状
     out = probe_once(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
-         "cookie": test_ck, "min_interval_seconds": 0},
+         "cookie": test_ck, "min_interval_seconds": 0, "reuse_session": False},
         "你好", transport=fake_probe)
     assert out == "好呀～" and len(probe_seen) == 1
     try:
@@ -3632,7 +4295,8 @@ def _selftest():
                                           "extra_headers": {}}
     _cfg = normalize_chat_config(
         {"provider": "cookie_web", "enabled": True,
-         "cookie": _curl, "min_interval_seconds": 0})
+         "cookie": _curl, "min_interval_seconds": 0,
+         "reuse_session": False})
     assert _cfg["cookie"] == _ck and _cfg["site"] == "doubao"
     assert _cfg["extra_query"]["msToken"] == "MT1"
     probe_seen.clear()
@@ -3739,7 +4403,7 @@ def _selftest():
     assert _got2["extra_query"].get("fp") == "FP1"
     _cfg2 = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
-         "paste": _curl2, "min_interval_seconds": 0})
+         "paste": _curl2, "min_interval_seconds": 0, "reuse_session": False})
     assert _cfg2["bot_id"] == "bot123456"
     _seen_ua = []
     def _fake_ua(m, u, h, b):
@@ -3860,6 +4524,22 @@ if __name__ == "__main__":
             _eq = ",".join(signature_param_names(_cfg))
             _kimi_sess_file = _kimi_session_file_for_cfg(_cfg) \
                 if _cfg.get("site") == "kimi" else ""
+            _ds_sess_file = _deepseek_session_file_for_cfg(_cfg) \
+                if _cfg.get("site") == "deepseek" else ""
+            _ds_sess_desc = (
+                "每次新建（reuse_session=false）"
+                if not _ds_sess_file else
+                "复用已存会话" if _read_deepseek_session_file(
+                    _ds_sess_file).get("default") else
+                "新建后保存复用")
+            _db_sess_file = _doubao_session_file_for_cfg(_cfg) \
+                if _cfg.get("site") == "doubao" else ""
+            _db_sess_desc = (
+                "每次新建（reuse_session=false）"
+                if not _db_sess_file else
+                "复用已存会话" if _read_doubao_session_file(
+                    _db_sess_file).get("default") else
+                "新建后保存复用")
             _kimi_sess_desc = (
                 "每次新建（reuse_session=false）"
                 if not _kimi_sess_file else
@@ -3885,10 +4565,13 @@ if __name__ == "__main__":
                 "auth=" + ("认到了" if _cfg.get("auth_token")
                            else "没认到（会 401，重新复制 completion 整串）")
                 + "，pow=本地求解（约十几秒）"
+                + f"，session={_ds_sess_desc}"
                 if _cfg.get("site") == "deepseek" else
                 "bot_id=" + ("用默认" if _cfg.get("_bot_id_default")
                              else "认到了" if _cfg.get("bot_id")
-                             else "没认到"))
+                             else "没认到")
+                + (f"，session={_db_sess_desc}"
+                   if _cfg.get("site") == "doubao" else ""))
             print(f"probe：site={_cfg.get('site') or '（按粘贴识别）'}，"
                   f"enabled={'开' if _cfg.get('enabled') else '关'}，"
                   f"cookie={'认到了' if _cfg.get('cookie') else '没认到'}，"
@@ -3914,8 +4597,15 @@ if __name__ == "__main__":
                           f"（{_diag['token_save_error']}），"
                           "下次过期还要重新复制",
                           file=sys.stderr, flush=True)
+                if _diag.get("session_reset"):
+                    print("probe：注意：已存会话失效，已清掉"
+                          "新建会话重试成功，之后复用新会话",
+                          file=sys.stderr, flush=True)
+                for _shape_line in _diag.get("shape") or []:
+                    print(f"probe：形状 {_shape_line}",
+                          file=sys.stderr, flush=True)
                 if _diag.get("session_save_error"):
-                    print("probe：注意：Kimi 会话 id 没存下来"
+                    print("probe：注意：会话 id 没存下来"
                           f"（{_diag['session_save_error']}），"
                           "下次还会新建一个会话",
                           file=sys.stderr, flush=True)
