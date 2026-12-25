@@ -1222,40 +1222,32 @@ class DoubaoAdapter(CookieSiteAdapter):
         q.update({k: str(v) for k, v in self.extra_query.items()
                   if v not in (None, "")})
         url = self.endpoint + "?" + urllib.parse.urlencode(q)
-        # 真机实测（2026-12-25）：conversation_id="" +
-        # local_<时间戳> 时服务端不建真会话，ACK 回
-        # conversation_id="0"、网页/App 历史不同步。公开逆向
-        # 形状：新会话 conversation_id="0"、local id 用 UUID，
-        # ACK 才回真 conversation_id+section_id；续聊带
-        # last_section_id、need_create_conversation=false。
+        # 形状回退（2026-12-25 真机）：1630657 版形状能回复
+        # （临时会话）；之后"对齐网页"加 ext/option 额外字段、
+        # local_conversation_id 改空/UUID、conversation_id 改
+        # "0" 后种子续聊回 710020202。回退到能回复的形状，
+        # 只把种子/已存 cid 与 section 填进去续聊，不再猜字段。
         _cid, _, _section = str(session_id or "").partition("|")
         if _cid == "0":
             _cid = ""
-        local_id = "local_" + str(uuid.uuid4())
+        local_id = "local_" + str(int(time.time() * 1000))
         payload = {
             "client_meta": {
-                # 已有会话正常形状 local_conversation_id 为空；
-                # 新会话才带 local_<uuid> 让服务端建会话
-                "local_conversation_id": "" if _cid else local_id,
-                "conversation_id": _cid or "0",
+                "local_conversation_id": local_id,
+                "conversation_id": _cid,
+                "bot_id": self.bot_id,
                 "last_section_id": _section or "",
                 "last_message_index": None,
             },
             "messages": [{
-                "local_message_id": str(uuid.uuid4()),
+                "local_message_id": local_id,
                 "content_block": [{
                     "block_type": 10000,
                     "content": {
-                        "text_block": {"text": prompt_text,
-                                       "icon_url": "",
-                                       "icon_url_dark": "",
-                                       "summary": ""},
+                        "text_block": {"text": prompt_text},
                         "pc_event_block": "",
                     },
                     "block_id": str(uuid.uuid4()),
-                    "parent_id": "",
-                    "meta_info": [],
-                    "append_fields": [],
                 }],
                 "message_status": 0,
             }],
@@ -1284,20 +1276,8 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "regen_query_id": [],
                 "edit_query_id": [],
                 "regen_instruction": "",
-                "is_from_click_option": False,
-                "is_ai_playground": False,
-                "is_old_user": True,
-                "recovery_option": {
-                    "is_recovery": False,
-                    "req_create_time_sec": int(time.time()),
-                    "append_sse_event_scene": 0},
-                "message_storage_type": 0,
             },
-            "ext": {"use_deep_think": "0", "collection_id": "",
-                    "commerce_credit_config_enable": "0"},
         }
-        if self.bot_id:
-            payload["client_meta"]["bot_id"] = self.bot_id
         headers = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
@@ -3722,7 +3702,7 @@ def _selftest():
                       min_interval_seconds=0, transport=fake2)
     assert d.chat_text("唱一句") == "好呀～"
     assert "/chat/completion?" in seen2[0][1] and "/samantha/" not in seen2[0][1]
-    assert seen2[0][3]["client_meta"]["conversation_id"] == "0"
+    assert seen2[0][3]["client_meta"]["conversation_id"] == ""
     _cb = seen2[0][3]["messages"][0]["content_block"][0]
     assert _cb["block_type"] == 10000
     assert _cb["content"]["text_block"]["text"] == "唱一句"
@@ -3810,11 +3790,11 @@ def _selftest():
             "3841234567890123456"
         assert _seen_ack[1]["client_meta"]["last_section_id"] == \
             "3841234567890123999"
-        assert _seen_ack[0]["client_meta"]["conversation_id"] == "0"
+        assert _seen_ack[0]["client_meta"]["conversation_id"] == ""
         assert _seen_ack[0]["client_meta"][
             "local_conversation_id"].startswith("local_")
-        assert len(_seen_ack[0]["client_meta"][
-            "local_conversation_id"]) > 40
+        assert _seen_ack[0]["client_meta"][
+            "local_conversation_id"][6:].isdigit()
         _shape_db = "\n".join(_dba.last_shape)
         assert "SSE_ACK" in _shape_db
         assert "3841234567890123456" not in _shape_db
@@ -4757,11 +4737,13 @@ def _selftest():
     assert DoubaoAdapter(cookie=_ck, enabled=True).bot_id == \
         ""
     _pl = json.loads(DoubaoAdapter(cookie=_ck, enabled=True).build_request("hi")[3])
-    assert "bot_id" not in _pl["client_meta"]
+    assert _pl["client_meta"]["bot_id"] == ""
     assert _pl["option"]["need_create_conversation"] is True
-    assert _pl["ext"]["use_deep_think"] == "0"
+    assert "ext" not in _pl
     _pl2 = json.loads(DoubaoAdapter(cookie=_ck, enabled=True).build_request("hi", session_id="12345678901234567|98765432109876543")[3])
-    assert _pl2["client_meta"]["local_conversation_id"] == ""
+    assert _pl2["client_meta"]["local_conversation_id"].startswith("local_")
+    assert _pl2["client_meta"]["conversation_id"] == "12345678901234567"
+    assert _pl2["client_meta"]["last_section_id"] == "98765432109876543"
     assert _pl2["option"]["need_create_conversation"] is False
 
     # --probe-file：多行 prompt 从文件读（BOM/空/不存在都处理）
