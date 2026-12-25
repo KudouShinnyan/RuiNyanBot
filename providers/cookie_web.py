@@ -576,6 +576,13 @@ def _try_body_json(s):
     if not s:
         return None
     variants = [s]
+    # Chrome Copy as cURL (cmd) 真机形状：外层 ^" 包裹，JSON 内层
+    # 引号是 ^\^"（cmd 还原成 \"，Windows 参数解析再还原成 "），
+    # { } , [ ] 等是 ^{ ^} ^, ^[ ^]。先把 ^\^" 还原成真引号，
+    # 再全量 ^X -> X；字符串内层转义引号 ^\^\^" 经此变 \"，正好。
+    if '^\\^"' in s:
+        v = s.replace('^\\^"', '"')
+        variants.append(re.sub(r"\^(.)", r"\1", v, flags=re.S))
     # cmd ^ 转义残留
     v = s.replace("^^", "\x00").replace('^\\^"', '\\"') \
         .replace('^"', '"')
@@ -5079,6 +5086,33 @@ def _selftest():
     assert _got_cmd2["body_template"]["messages"][0][
         "content_block"][0]["content"]["text_block"]["text"] == \
         "hello world 你好"
+    # Chrome cmd 真机形状（2026-12-25 实测）：内层引号 ^\^"、
+    # { } , [ ] 带 ^，ext 是内层转义 JSON 串
+    _curl_cmd3 = (
+        'curl ^"https://www.doubao.com/chat/completion?aid=497858'
+        '^&device_id=123^" ^\n'
+        '  -H ^"cookie: ' + _ck + '^" ^\n'
+        r'  --data-raw ^"^{^\^"client_meta^\^":'
+        r'^{^\^"local_conversation_id^\^":^\^"local_1431^\^"'
+        r'^,^\^"bot_id^\^":^\^"7330000000000000001^\^"'
+        r'^,^\^"conversation_id^\^":'
+        r'^\^"1234567890123456789012^\^"^}'
+        r'^,^\^"messages^\^":^[{^\^"content_block^\^":'
+        r'^[{^\^"block_type^\^":10000^,^\^"content^\^":'
+        r'^{^\^"text_block^\^":^{^\^"text^\^":'
+        r'^\^"hello world^\^"^}^}^}^]^}^]'
+        r'^,^\^"option^\^":^{^\^"need_create_conversation^\^"'
+        r':false^}'
+        r'^,^\^"ext^\^":^\^"^{^\^\^"a^\^\^":'
+        r'^\^\^"b c^\^\^"}^\^"^}^"')
+    _got_cmd3 = parse_paste(_curl_cmd3)
+    assert _got_cmd3.get("body_template", {}).get(
+        "client_meta", {}).get("bot_id") == \
+        "7330000000000000001", _got_cmd3.get("body_template")
+    assert _got_cmd3["body_template"]["messages"][0][
+        "content_block"][0]["content"]["text_block"]["text"] == \
+        "hello world"
+    assert _got_cmd3["body_template"]["ext"] == '{"a":"b c"}'
     # 整串没 bot_id：不塞扩展 bot 假装，来源报缺失并提示重复制
     _cfg3 = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
