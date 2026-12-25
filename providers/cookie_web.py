@@ -638,15 +638,19 @@ def _assemble_doubao_template(s):
                         for x in obj):
                 msgs = obj
         if ext is None:
-            m = re.search(r'"ext"\s*:\s*"', cand)
+            # ext 可能是内层转义 JSON 串，也可能是 dict；
+            # 两种都原样捞，漏掉 ext 可能让服务端只回临时
+            # 会话（ACK conversation_id=0、不进历史）
+            m = re.search(r'"ext"\s*:\s*["{]', cand)
             if m:
                 try:
                     val, _ = dec.raw_decode(cand[m.end() - 1:])
-                    if isinstance(val, str):
+                    if isinstance(val, (str, dict)):
                         ext = val
                 except ValueError:
                     pass
-        if cm is not None and msgs is not None:
+        if cm is not None and msgs is not None \
+                and opt is not None and ext is not None:
             break
     if cm is None or msgs is None:
         return None
@@ -1470,9 +1474,33 @@ def doubao_request_diag(cfg):
     opt = tpl.get("option")
     if isinstance(opt, dict):
         lines.append("option键=" + ",".join(sorted(str(k) for k in opt)))
+        # 同步定位三件套（只报布尔/格式，不带值）：模板
+        # need_create、need_ack、local id 格式。ACK 回 0 时
+        # 靠它分清是模板本来就不要建会话、还是代码改坏了
+        _cio = opt.get("conversation_init_option")
+        _local = str(cm.get("local_conversation_id") or "")
+        _local_desc = ("local_前缀len" + str(len(_local))
+                       if _local.startswith("local_") else
+                       "UUID" if re.match(
+                           r"^[0-9a-f]{8}-[0-9a-f]{4}-", _local)
+                       else f"其他len{len(_local)}" if _local
+                       else "空/无")
+        lines.append(
+            "同步字段 need_create_conversation="
+            + repr(opt.get("need_create_conversation"))
+            + "，need_ack_conversation="
+            + repr(_cio.get("need_ack_conversation")
+                   if isinstance(_cio, dict) else None)
+            + f"，local_conversation_id={_local_desc}"
+            + "，last_message_index="
+            + type(cm.get("last_message_index")).__name__)
     ext = tpl.get("ext")
     if isinstance(ext, dict):
         lines.append("ext键=" + ",".join(sorted(str(k) for k in ext)))
+    elif isinstance(ext, str):
+        lines.append(f"ext=字符串len{len(ext)}")
+    elif tpl:
+        lines.append("ext=无（模板顶层没有这一段）")
     return lines
 
 
@@ -1504,7 +1532,7 @@ class DoubaoAdapter(CookieSiteAdapter):
     def __init__(self, *a, extra_query=None, bot_id="",
                  extra_headers=None, session_file=None,
                  seed_session="", body_template=None,
-                 endpoint_path="", **kw):
+                 endpoint_path="", seed_need_create=None, **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
         self.bot_id = bot_id or ""  # 整串 bot_id 原样保留，剥离只在配置层
@@ -1521,6 +1549,23 @@ class DoubaoAdapter(CookieSiteAdapter):
         self.seed_session = seed_session or ""
         self.body_template = body_template if isinstance(
             body_template, dict) else None
+        # 种子是「新建草稿」还是「已有会话」：模板 option 的
+        # need_create_conversation 原值。草稿的 conversation_id
+        # 是预分配的、local_conversation_id 绑着草稿，两者都
+        # 不能改，need_create 也不能因为 cid 非空就翻成 False
+        # ——翻了服务端只回临时会话（ACK conversation_id=0、
+        # 网页看不到，2026-12-25 真机）。没传就从模板读。
+        if seed_need_create is None:
+            _opt = (self.body_template or {}).get("option")
+            seed_need_create = _opt.get(
+                "need_create_conversation") \
+                if isinstance(_opt, dict) else None
+        self.seed_need_create = seed_need_create
+        # 服务端这发确认过的真 conversation_id（ACK/NOTIFY
+        # 回非 0 才算同步进历史；种子 id 本身不算确认）
+        self.server_session_id = ""
+        self._force_new = False
+        self._local_conversation_id = ""
         # 整串实际路径是 completion 就用它（站点换路径时写死
         # endpoint 会 invalid param）；不是 completion 的路径
         # （误复制别的请求）不采纳，仍用默认。
@@ -1566,7 +1611,16 @@ class DoubaoAdapter(CookieSiteAdapter):
             saved = _read_doubao_session_file(
                 self.session_file).get(group_key, "") \
                 if self.session_file else ""
-            if self.seed_session:
+            if self.seed_session and saved \
+                    and saved != self.seed_session \
+                    and self.seed_need_create:
+                # 种子是新建草稿、已存是草稿建好后服务端回的
+                # 真 id：用已存的续聊，别每跑一次又拿草稿
+                # 种子去重建/回临时会话
+                s["session_id"] = saved
+                self.reused_session = True
+                reused_saved = True
+            elif self.seed_session:
                 # 整串种子优先：使用者刚复制的会话就是想复用的
                 # 那个（新建普通会话），不合并到已存/主会话
                 s["session_id"] = self.seed_session
@@ -1586,6 +1640,10 @@ class DoubaoAdapter(CookieSiteAdapter):
         reply = None
         for i, (mode, reset) in enumerate(attempts):
             self.sig_mode = mode
+            # 降级新建必须显式标记：只清 session_id 的话
+            # build_request 分不清「没会话信息、用模板原样」
+            # 和「真新建」，模板种子 cid 会被原样发回去
+            self._force_new = reset
             if reset:
                 s["session_id"] = None
                 self.reused_session = False
@@ -1602,6 +1660,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                     if reset:
                         self.session_reset_failed = True
                     raise
+        self._force_new = False
         self._persist_session(group_key)
         return reply
 
@@ -1627,32 +1686,56 @@ class DoubaoAdapter(CookieSiteAdapter):
         if self.body_template:
             # 整串原始 body 当模板（2026-12-25 真机：猜的形状
             # 种子续聊与降级新建都回 710020202，整串 body 里
-            # ext/option 等字段猜不全）。只换文本、本地 id、
-            # 会话 id/section 与时间/unique_key，其余逐字保留，
-            # 同步靠 client_meta.conversation_id 原样续聊。
+            # ext/option 等字段猜不全）。同步三件套原样保留：
+            # conversation_id、local_conversation_id、
+            # need_create_conversation。真机教训：种子是新建
+            # 草稿时 cid 是预分配的、local id 绑着草稿
+            # （Referer 也是 /chat/local_…），之前每发换新
+            # local id、又因 cid 非空把 need_create 翻成
+            # False，服务端只回临时会话 ACK conversation_id=0、
+            # 网页看不到。只换文本、local_message_id 与
+            # 时间/unique_key；已存真 id（≠模板 cid）才切到
+            # 已有会话形状；真新建才清种子换新 local。
             payload = copy.deepcopy(self.body_template)
             cm = payload.setdefault("client_meta", {})
-            if _cid:
-                cm["conversation_id"] = _cid
-            elif session_id is not None and not _cid:
-                # 降级新建：清种子会话，按新会话形状
-                cm["conversation_id"] = "0"
-                cm["last_section_id"] = ""
-            if _section:
-                cm["last_section_id"] = _section
-            if self.bot_id:
-                cm["bot_id"] = self.bot_id
+            tpl_cid = str(cm.get("conversation_id") or "")
+            if tpl_cid == "0":
+                tpl_cid = ""
+            force_new = bool(getattr(self, "_force_new", False)) \
+                or session_id == ""
             # local id 沿模板原格式：模板是 UUID 就发 UUID、
-            # 是 local_ 前缀才发 local_，别把格式改了被判
-            # invalid param；模板没有才用 local_ 兜底。
+            # 是 local_ 前缀才发 local_、纯数字发时间戳数字，
+            # 别把格式改了被判 invalid param。
             def _local_like(orig):
                 o = str(orig or "")
                 if re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-", o):
                     return str(uuid.uuid4())
+                if o.isdigit():
+                    return str(int(time.time() * 1000))
                 return local_id
-            if "local_conversation_id" in cm:
-                cm["local_conversation_id"] = _local_like(
-                    cm.get("local_conversation_id"))
+            if force_new:
+                cm["conversation_id"] = "0"
+                cm["last_section_id"] = ""
+                if "last_message_index" in cm:
+                    cm["last_message_index"] = None
+                if "local_conversation_id" in cm:
+                    cm["local_conversation_id"] = _local_like(
+                        cm.get("local_conversation_id"))
+                self._local_conversation_id = str(
+                    cm.get("local_conversation_id") or local_id)
+            elif _cid and _cid != tpl_cid:
+                # 草稿已建好/已存真会话：切已有会话形状，
+                # local id 仍保留模板那个（草稿→真会话的映射）
+                cm["conversation_id"] = _cid
+                if _section:
+                    cm["last_section_id"] = _section
+            else:
+                # 种子原样：cid/local/section 都不动，只在
+                # 种子带了 section 时补上（模板里已有则同值）
+                if _section and not cm.get("last_section_id"):
+                    cm["last_section_id"] = _section
+            if self.bot_id:
+                cm["bot_id"] = self.bot_id
             for msg in payload.get("messages") or []:
                 if isinstance(msg, dict):
                     if "local_message_id" in msg:
@@ -1676,10 +1759,16 @@ class DoubaoAdapter(CookieSiteAdapter):
                     opt["create_time_ms"] = int(time.time() * 1000)
                 if "unique_key" in opt:
                     opt["unique_key"] = str(uuid.uuid4())
-                if "need_create_conversation" in opt:
-                    opt["need_create_conversation"] = not bool(
-                        str(cm.get("conversation_id") or "")
-                        not in ("", "0"))
+                if force_new:
+                    opt["need_create_conversation"] = True
+                elif _cid and _cid != tpl_cid:
+                    opt["need_create_conversation"] = False
+                # 种子原样时 need_create 不动：草稿 cid 非空
+                # 也可能是 True，翻 False 就不进历史
+                if opt.get("need_create_conversation"):
+                    _cio = opt.get("conversation_init_option")
+                    if isinstance(_cio, dict):
+                        _cio["need_ack_conversation"] = True
             headers = {
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream",
@@ -1694,8 +1783,23 @@ class DoubaoAdapter(CookieSiteAdapter):
                 if k.lower() not in ("cookie", "content-type", "host",
                                      "content-length"):
                     headers[k] = v
+            if force_new:
+                # 新草稿的 Referer 跟新 local id 走，别还指着
+                # 种子草稿的 /chat/local_旧id
+                for k in list(headers):
+                    if k.lower() == "referer":
+                        del headers[k]
+                headers["Referer"] = (
+                    "https://www.doubao.com/chat/"
+                    + self._local_conversation_id)
             return ("POST", url, headers,
                     json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        # 无模板构造形状：local id 本进程内稳定（同一草稿
+        # 多发别每发换一个），真新建才换
+        if getattr(self, "_force_new", False) \
+                or not self._local_conversation_id:
+            self._local_conversation_id = local_id
+        local_id = self._local_conversation_id
         payload = {
             "client_meta": {
                 "local_conversation_id": local_id,
@@ -1747,7 +1851,8 @@ class DoubaoAdapter(CookieSiteAdapter):
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
             "Origin": "https://www.doubao.com",
-            "Referer": "https://www.doubao.com/chat/",
+            "Referer": "https://www.doubao.com/chat/"
+                       + (_cid or local_id),
             "Agw-Js-Conv": "str",
             # urllib 默认 UA 一眼假，站点可能回错误/空流；整串粘贴
             # 带了浏览器 UA 就用那个（extra_headers 覆盖），没带给
@@ -2035,6 +2140,9 @@ class DoubaoAdapter(CookieSiteAdapter):
                 kind="bad_response")
         if session_id and section_id:
             session_id = f"{session_id}|{section_id}"
+        # 服务端确认标记：ACK/NOTIFY 回了非 0 conversation_id
+        # 才算进历史；全程 0 是临时会话，种子 id 不算确认
+        self.server_session_id = session_id or ""
         return reply, session_id
 def urllib_transport(timeout=60):
     """标准库 transport 工厂。cookie 只进请求头，不进日志/异常。"""
@@ -4057,8 +4165,13 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
                 getattr(adapter, "reused_session", False))
             diag_out["refreshed"] = bool(
                 getattr(adapter, "refreshed", False))
-            diag_out["session_synced"] = bool(
-                adapter.sessions.get("default")["session_id"])
+            # 豆包看服务端确认的真 id（ACK 非 0），种子/已存
+            # id 本身不算同步——之前拿种子冒充已同步，临时
+            # 会话的警告都没打出来
+            _confirmed = getattr(adapter, "server_session_id", None)
+            diag_out["session_synced"] = bool(_confirmed) \
+                if _confirmed is not None else bool(
+                    adapter.sessions.get("default")["session_id"])
             diag_out["token_save_error"] = getattr(
                 adapter, "token_save_error", "")
             diag_out["session_save_error"] = getattr(
@@ -4309,6 +4422,110 @@ def _selftest():
         _shape_db = "\n".join(_dba.last_shape)
         assert "SSE_ACK" in _shape_db
         assert "3841234567890123456" not in _shape_db
+        # 草稿种子同步（2026-12-25 真机 ACK=0）：模板
+        # need_create=True、cid 预分配、local 绑草稿，三者
+        # 原样发，不换 local、不翻 need_create；建好后已存
+        # 真 id 优先于草稿种子，need_create 切 False
+        _tpl_draft = {
+            "client_meta": {
+                "local_conversation_id": "local_1431000000000001",
+                "bot_id": "7330000000000000001",
+                "conversation_id": "1234567890123456789012",
+                "last_section_id": "", "last_message_index": None},
+            "messages": [{"local_message_id": "local_1431000000000002",
+                          "content_block": [{"block_type": 10000,
+                           "content": {"text_block": {"text": "hi"},
+                                       "pc_event_block": ""}}],
+                          "message_status": 0}],
+            "option": {"need_create_conversation": True,
+                       "conversation_init_option":
+                           {"need_ack_conversation": False},
+                       "create_time_ms": 1, "unique_key": "u0",
+                       "scene_type": 0, "start_seq": 0},
+            "ext": '{"a":1}'}
+        _dbf3 = os.path.join(_dbtd, "doubao3.local.json")
+        _seen_draft = []
+        def _fake_draft(m, u, h, b):
+            body = json.loads(b.decode())
+            _seen_draft.append((h.get("Referer"), body))
+            return 200, _sse_ack
+        _dd1 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=_fake_draft, session_file=_dbf3,
+            seed_session="1234567890123456789012",
+            body_template=copy.deepcopy(_tpl_draft),
+            extra_headers={"Referer":
+                "https://www.doubao.com/chat/local_1431000000000001"})
+        assert _dd1.chat_text("第一句") == "好呀～"
+        _b1 = _seen_draft[0][1]
+        assert _b1["client_meta"]["conversation_id"] == \
+            "1234567890123456789012", _b1["client_meta"]
+        assert _b1["client_meta"]["local_conversation_id"] == \
+            "local_1431000000000001"
+        assert _b1["option"]["need_create_conversation"] is True
+        assert _b1["option"]["conversation_init_option"][
+            "need_ack_conversation"] is True
+        assert _b1["ext"] == '{"a":1}'
+        assert _seen_draft[0][0].endswith(
+            "/chat/local_1431000000000001")
+        assert _dd1.server_session_id.startswith(
+            "3841234567890123456")
+        _dd2 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=_fake_draft, session_file=_dbf3,
+            seed_session="1234567890123456789012",
+            body_template=copy.deepcopy(_tpl_draft))
+        assert _dd2.chat_text("第二句") == "好呀～"
+        _b2 = _seen_draft[1][1]
+        assert _b2["client_meta"]["conversation_id"] == \
+            "3841234567890123456", _b2["client_meta"]
+        assert _b2["client_meta"]["last_section_id"] == \
+            "3841234567890123999"
+        assert _b2["option"]["need_create_conversation"] is False
+        assert _b2["client_meta"]["local_conversation_id"] == \
+            "local_1431000000000001"
+        # ACK 全程 0：回复能回但不算同步，server_session_id 空
+        _sse_tmp = ("event: SSE_ACK\ndata: " + json.dumps(
+            {"ack_client_meta": {"conversation_id": "0",
+             "local_conversation_id": "local_1431000000000001",
+             "section_id": "0"}}) +
+            "\nevent: STREAM_CHUNK\ndata: " + json.dumps(
+            {"message": {"conversation_id": "0",
+             "content_block": [{"block_type": 10000, "content":
+                 {"text_block": {"text": "临时"}}}]}}) +
+            "\ndata: [DONE]\n")
+        _dd3 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=lambda m, u, h, b: (200, _sse_tmp),
+            seed_session="1234567890123456789012",
+            body_template=copy.deepcopy(_tpl_draft))
+        assert _dd3.chat_text("你好") == "临时"
+        assert _dd3.server_session_id == ""
+        # 降级新建真清种子：cid=0、need_create=True、换新
+        # local、Referer 跟新 local，不再原样发种子
+        _seen_force = []
+        def _fake_force(m, u, h, b):
+            body = json.loads(b.decode())
+            _seen_force.append((h.get("Referer"), body))
+            if body["client_meta"]["conversation_id"] != "0":
+                return 200, _err710
+            return 200, _sse_ack
+        _dd4 = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=_fake_force,
+            seed_session="1234567890123456789012",
+            body_template=copy.deepcopy(_tpl_draft),
+            extra_headers={"Referer":
+                "https://www.doubao.com/chat/local_1431000000000001"})
+        assert _dd4.chat_text("你好") == "好呀～"
+        assert _dd4.session_reset
+        _bf = _seen_force[-1][1]
+        assert _bf["client_meta"]["conversation_id"] == "0"
+        assert _bf["option"]["need_create_conversation"] is True
+        assert _bf["client_meta"]["local_conversation_id"] != \
+            "local_1431000000000001"
+        assert _seen_force[-1][0].endswith(
+            "/chat/" + _bf["client_meta"]["local_conversation_id"])
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
@@ -5514,8 +5731,9 @@ if __name__ == "__main__":
                         not _diag.get("session_synced"):
                     print("probe：注意：服务端没回真 "
                           "conversation_id（ACK 为 0），这次是"
-                          "临时会话、网页/App 历史不会同步，"
-                          "下次仍新建；把形状行发回定位。",
+                          "临时会话、网页/App 历史不会同步；"
+                          "下次仍按整串草稿原样重试建会话。"
+                          "把请求形状+形状行发回定位。",
                           file=sys.stderr, flush=True)
                 if _diag.get("refreshed"):
                     print("probe：注意：access token 已过期，"
