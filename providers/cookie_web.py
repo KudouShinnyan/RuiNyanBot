@@ -452,11 +452,16 @@ def _paste_scan_curl_headers(text, out):
 
 
 def _body_template_ok(obj):
-    return isinstance(obj, dict) and (
-        "prompt" in obj or "chatModelId" in obj
-        or ("client_meta" in obj and "messages" in obj)
-        or isinstance(obj.get("messages"), list)
-        or isinstance(obj.get("client_meta"), dict))
+    # 放宽：候选本来就只来自 --data*/fetch body，形状沾边就认，
+    # 宁可认到再在适配器里校验，也别退回猜形状。
+    if not isinstance(obj, dict) or not obj:
+        return False
+    keys = set(obj)
+    if keys & {"prompt", "chatModelId", "client_meta", "messages",
+               "option", "ext", "conversation_id", "content",
+               "text", "query", "input", "model"}:
+        return True
+    return len(keys) >= 3
 
 
 def _shell_token(t, i):
@@ -597,6 +602,8 @@ def _try_body_json(s):
     if '\\"' in s:
         variants.append(s.replace('\\"', '"'))
     dec = json.JSONDecoder()
+    best = None
+    best_score = -1
     for cand in variants:
         cand = cand.strip()
         # raw_decode 容忍尾随垃圾（参数后面还跟别的 curl 选项）
@@ -608,8 +615,18 @@ def _try_body_json(s):
             if isinstance(obj, str):
                 obj = _try_body_json(obj)
             if _body_template_ok(obj):
-                return obj
-    return None
+                # 放宽后内层小 dict 也沾边，优先最完整：
+                # client_meta+messages 最优先，其次键多、位置靠前
+                score = len(obj) - start / 100000.0
+                if "client_meta" in obj and "messages" in obj:
+                    score += 100
+                elif "messages" in obj or "prompt" in obj:
+                    score += 50
+                if score > best_score:
+                    best, best_score = obj, score
+                    if score >= 100:
+                        return best
+    return best
 
 
 def _paste_body_template(text, out):
@@ -622,15 +639,61 @@ def _paste_body_template(text, out):
     fetch body、-Body、JSON.stringify；解析不出退回构造形状。
     模板只进内存配置，不回显、不落日志。"""
     t = text or ""
-    for cand in _body_candidates(t):
+    cands = _body_candidates(t)
+    best = None
+    for cand in cands:
         obj = _try_body_json(cand)
         if obj is not None:
-            out["body_template"] = obj
-            return
+            if "client_meta" in obj and "messages" in obj:
+                out["body_template"] = obj
+                return
+            if best is None or len(obj) > len(best):
+                best = obj
+    if best is not None:
+        out["body_template"] = best
+        return
     # 兜底：全文平衡扫描（整串只有 body JSON 或格式没认到时）
     obj = _try_body_json(t)
     if obj is not None:
         out["body_template"] = obj
+        return
+    # 没认到：留脱敏诊断（候选数/解析出的顶层键/失败位置附近键名），
+    # probe 打印，用户整段发回就能定位，不带任何值。
+    diag = [f"body候选={len(cands)}个"]
+    dec = json.JSONDecoder()
+    seen_keys = []
+    for cand in cands[:6]:
+        variants = [cand]
+        if '^\\^"' in cand:
+            v = cand.replace('^\\^"', '"')
+            variants.append(re.sub(r"\^(.)", r"\1", v, flags=re.S))
+        if "^" in cand:
+            variants.append(re.sub(r"\^(.)", r"\1", cand, flags=re.S))
+        if '\\"' in cand:
+            variants.append(cand.replace('\\"', '"'))
+        for var in variants:
+            var = var.strip()
+            starts = [m.start() for m in re.finditer(r"\{", var)][:20]
+            for st in starts:
+                try:
+                    obj, _ = dec.raw_decode(var[st:])
+                except ValueError as e:
+                    near = var[st + e.pos:st + e.pos + 120]
+                    knames = re.findall(r'"([A-Za-z_][\w]{0,30})"\s*:',
+                                        near)
+                    diag.append(
+                        f"解析失败@{e.pos}({e.msg})附近键="
+                        + (",".join(knames[:5]) or "无"))
+                    continue
+                if isinstance(obj, dict):
+                    ks = ",".join(sorted(str(k) for k in obj)[:12])
+                    if ks not in seen_keys:
+                        seen_keys.append(ks)
+                        diag.append("解析出顶层键=" + ks)
+                elif isinstance(obj, list):
+                    diag.append(f"解析出list len={len(obj)}")
+    # 去重保序，最多 8 行
+    out["_body_diag"] = list(dict.fromkeys(diag))[:8]
 
 
 def parse_paste(text):
@@ -855,7 +918,7 @@ def normalize_chat_config(cfg):
             # 直接复用那个会话、不再新建（只 Kimi 用得上）
             cfg["chat_id"] = got["chat_id"]
         for _k in ("body_template", "content_type", "accept",
-                   "_paste_url_path"):
+                   "_paste_url_path", "_body_diag"):
             if got.get(_k):
                 cfg[_k] = got[_k]
         if got.get("site") and not cfg.get("_site_explicit"):
@@ -1285,6 +1348,8 @@ def doubao_request_diag(cfg):
     if not isinstance(tpl, dict):
         lines.append("body模板=没认到（退回构造形状，"
                      "整串 --data-raw 可能没解析出来）")
+        for d in cfg.get("_body_diag") or []:
+            lines.append("body诊断 " + str(d))
         tpl = {}
     else:
         lines.append("body模板=认到了，顶层键="
