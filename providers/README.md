@@ -43,7 +43,7 @@ key / cookie 只存本地私有配置，不进仓（见
 |---|---|
 | `base.py` | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
 | `openai_compat.py` | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
-| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用）+ 豆包/Kimi/DeepSeek/千问/元宝适配器（实验、默认关，cookie 本地私有填；五站真测状态见下表，豆包实验不稳定、千问/元宝实验不可用） |
+| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用）+ 豆包/Kimi/DeepSeek/千问/元宝适配器（实验、默认关，cookie 本地私有填；五站真测状态见下表） |
 | `media.py` | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
 | `action_parse.py` | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天）；判断类专用解析：怼人 `parse_diss_reply`（名单/冷却校验）、无 @ `parse_ambient_judge`（更严阈值拍板）、推送文案 `validate_push_copy`（码逐字校验）/ `polish_push_copy_or_fallback`（不过回退本地模板） |
 | `ambient.py` | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
@@ -95,11 +95,11 @@ key / cookie 只存本地私有配置，不进仓（见
 <table>
 <thead><tr><th width="14%" style="white-space:nowrap">站点</th><th width="22%" style="white-space:nowrap">状态</th><th>说明</th></tr></thead>
 <tbody>
-<tr><td>豆包</td><td style="white-space:nowrap"><strong>实验不稳定</strong></td><td>新鲜整串单发曾通、多轮未解，详见下节</td></tr>
-<tr><td>Kimi</td><td style="white-space:nowrap">已验证通过</td><td>会话复用、refresh_token 自动刷新已实装</td></tr>
-<tr><td>DeepSeek</td><td style="white-space:nowrap">已验证通过</td><td>PoW 本地求解、会话复用落盘、动作块验通</td></tr>
-<tr><td>千问</td><td style="white-space:nowrap">实验不可用</td><td>WAF 拦死，见下节</td></tr>
-<tr><td>元宝</td><td style="white-space:nowrap">实验不可用</td><td>QIMEI 签名绑死，见下节</td></tr>
+<tr><td>豆包</td><td style="white-space:nowrap"><strong>实验不稳定</strong></td><td>新鲜整串单发曾通、多轮未解；12-24 曾全通过，后多次失败，详见下节</td></tr>
+<tr><td>Kimi</td><td style="white-space:nowrap">已验证通过</td><td>会话复用落盘，access 过期自动 refresh 续命</td></tr>
+<tr><td>DeepSeek</td><td style="white-space:nowrap">已验证通过</td><td>大肥鱼也能当大脑了：PoW 本地求解、会话复用，催眠词完整动作块验通</td></tr>
+<tr><td>千问</td><td style="white-space:nowrap">实验不可用</td><td>国内/国际版均 WAF punish/captcha 拦死，见下节</td></tr>
+<tr><td>元宝</td><td style="white-space:nowrap">实验不可用</td><td>QIMEI 动态签名绑指纹，三路对照均 400，见下节</td></tr>
 </tbody>
 </table>
 
@@ -132,16 +132,6 @@ id/时间/query/headers 全原样，只发一发、失败不自动重试）。
   推荐追问块已过滤，会话 id 以 ACK 为准落盘；
   网页/App 历史同步不追求。
 
-## 千问 / 元宝：实验不可用（已真测）
-
-两站都是签名绑请求/指纹、本地无法可靠生成，代码保留标不可用，
-别反复试，走半智能体（官方 API）档（千问走通义、元宝走腾讯混元）：
-
-- **千问**：国内站 qianwen.com 与国际版 chat.qwen.ai 均已真测，
-  WAF punish/captcha 拦死（去签名/带签名/原样重放三路对照均不通）。
-- **元宝**：`api/chat` 强制 QIMEI 动态签名，整串 body 模板法
-  三路对照（去签名/带签名/原样重放）均 HTTP 400。
-
 最小变量对照诊断只在确需定位时跑（每路只发一发、
 间隔至少 60 秒，遇限流立刻停）：
 
@@ -160,6 +150,16 @@ text_only 单发）；①只换文本 id
 发回维护者。诊断先打模板形状（只报键名/类型/长度，
 不报值），输出可整段发回维护者。
 
+## 千问 / 元宝：实验不可用（已真测）
+
+两站都是签名绑请求/指纹、本地无法可靠生成，代码保留标不可用，
+别反复试，走半智能体（官方 API）档（千问走通义、元宝走腾讯混元）：
+
+- **千问**：国内站 qianwen.com 与国际版 chat.qwen.ai 均已真测，
+  WAF punish/captcha 拦死（去签名/带签名/原样重放三路对照均不通）。
+- **元宝**：`api/chat` 强制 QIMEI 动态签名，整串 body 模板法
+  三路对照（去签名/带签名/原样重放）均 HTTP 400。
+
 想自己复核判读，千问/元宝各有三路对照诊断（整串复制完立刻跑，
 签名放久过期；③原样重放会把原话再发一遍，介意先开新会话发一句）：
 
@@ -177,8 +177,7 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
 ## cookie 档一发真测（填完 cookie 只发一条验证）
 
-适配器默认关（千问/元宝实验不可用，见上）。想自己验一站通不通，不用先把
-整套接起来，三步：
+适配器默认关。想自己验一站通不通，不用先把整套接起来，三步：
 
 1. 复制模板为本地私有配置（不进仓）：
 
@@ -188,32 +187,14 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
 2. 改 `capabilities.chat` 段，只动三处：`provider` 是
    `"cookie_web"`，`site` 填 `doubao` / `kimi` /
-   `deepseek` / `qwen` / `yuanbao` 之一（千问/元宝实验不可用，见上），`enabled` 改 `true`，剩下整串粘贴。示例里内置的
-   `api_key`/`base_url`/`model` 是半智能体（官方 API）用的，cookie 档留空不用填；
-   切官方 API 时填这三项 + `enabled` 改 `true` 就行，`api_key` 填了
-   probe 就优先走 OpenAI 兼容，`provider`/`site` 保持模板默认不用改、
-   也不用 paste.txt（智谱 BigModel 免费档已真测通、推荐先试，
-   见上「官方 API 真测状态」）。
+   `deepseek` / `qwen` / `yuanbao` 之一，`enabled` 改 `true`，剩下整串粘贴。示例里内置的
+   `api_key`/`base_url`/`model` 是官方 API 档用的，cookie 档留空
+   （切 API 档填法见上「官方 API 真测状态」）。
 
-   豆包默认 template text_only 单发（启动行
-   `session=整串模板text_only单发`）：整串模板只换
-   末条文本，id/时间/query/headers 全原样，只发一发、
-   失败不自动重试。`doubao_mode` 留空或 `"template"`
-   都是此路；`"legacy"`/`"fresh"` 是自构造新建的显式
-   实验模式（逐请求签名下先 invalid 后限流，不作默认）；
-   `text_only`/`uk_only` 是单发诊断/显式降级，
-   unique_key 轮换不在默认顺序里。种子/已存
-   section/index 落盘 `doubao_session.local.json`。
-   遇限流 710022002/710022004 立刻停、不换 id 重试，
-   冷却至少 10 分钟别连发、别重新复制，冷却后再
-   新鲜复制整串只跑一条。纯 text_only 同一套 id 连发
-   已实测被去重重放（去重报错提示重新复制整串或切
-   兜底），轮换 unique_key 多发均限流：多轮未适配
-   成功，豆包整体标实验不稳定，别连发试错，优先
-   DeepSeek/Kimi/API 档。
-   想开新会话就删
-   `doubao_session.local.json`，或加
-   `"reuse_session": false` 每次新建不落盘。
+   豆包模式/限流/去重口径见上「豆包：实验不稳定」，此处不重复。
+   种子/已存 section/index 落盘 `doubao_session.local.json`；
+   想开新会话删该文件，或加 `"reuse_session": false`。
+
    **换账号测试**：已存会话文件只有一个槽位、不分账号；
    新号整串是已有会话（带不同 `conversation_id`）时
    种子优先、不会串号，新号整串是新会话时脚本也不会
