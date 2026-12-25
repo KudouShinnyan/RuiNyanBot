@@ -44,7 +44,7 @@ key / cookie 只存本地私有配置，不进仓（见
 |---|---|
 | `base.py` | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
 | `openai_compat.py` | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
-| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/Kimi/DeepSeek/千问适配器（实验、默认关，cookie 本地私有填，临时测试后关；千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填）；DeepSeek 每发先 create_pow_challenge 拿挑战、本地纯 Python 解 DeepSeekHashV1 PoW（约十几秒），鉴权靠整串拆出的 Authorization userToken）+ 元宝适配器（实验、默认关，模板法三路对照待真测，见下「元宝：模板法对照」） |
+| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/Kimi/DeepSeek/千问适配器（实验、默认关，cookie 本地私有填，临时测试后关；千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填）；DeepSeek 每发先 create_pow_challenge 拿挑战、本地纯 Python 解 DeepSeekHashV1 PoW（约十几秒），鉴权靠整串拆出的 Authorization userToken）+ 元宝适配器（实验不可用、默认关，见下） |
 | `media.py` | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
 | `action_parse.py` | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天）；判断类专用解析：怼人 `parse_diss_reply`（名单/冷却校验）、无 @ `parse_ambient_judge`（更严阈值拍板）、推送文案 `validate_push_copy`（码逐字校验）/ `polish_push_copy_or_fallback`（不过回退本地模板） |
 | `ambient.py` | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
@@ -87,10 +87,10 @@ key / cookie 只存本地私有配置，不进仓（见
 | 豆包 | 回复已验证通过 | 催眠词+完整动作块验通；整串 body 模板原样保留（cmd/bash cURL 都认），只换文本与消息 id，`a_bogus` 默认去掉、失败带原签名重试、再失败降级新建。网页/App 历史同步不追求（回复不一定进会话历史），能回复即可 |
 | Kimi | 已验证通过 | 会话复用、refresh_token 自动刷新已实装 |
 | DeepSeek | 已验证通过 | 大肥鱼也能当大脑了：PoW 本地求解、会话复用落盘，催眠词完整动作块验通 |
-| 千问 | WAF 对照诊断待真测 | qianwen.com 模板换文本被阿里 WAF punish（rgv587）；已加 `--probe-qwen-diag` 三路对照：①去 bx-* 签名头换文本 ②带签名换文本 ③整串原样重放对照，另有 chat.qwen.ai 国际版路（贴该站整串，Authorization 自动透传）；国际版整串 query/body 的 chat_id 已自动对齐（cmd cURL 的 ^ 转义残留会让两边对不上回 Bad_Request）；哪条通就把 `qwen_mode` 写进 config 固定 |
-| 元宝 | 模板法对照待真测 | 旧路换 prompt 回 HTTP 400（疑 QIMEI 签名绑定请求体）；已按豆包模板法改：整串 body 原样只换 prompt/displayPrompt、offset/conversationId 不动、紧凑序列化、模板模式不补造头，加 `--probe-yuanbao-diag` 三路对照（①去 QIMEI 签名头换文本 ②带签名模板换文本 ③整串原样重放），哪条换文本路通把 `yuanbao_mode` 写进 config 固定，见下 |
+| 千问 | 实验不可用 | 国内站 qianwen.com 与国际版 chat.qwen.ai 均已真测：WAF punish/captcha 拦死，签名绑请求/指纹，本地无法可靠生成；代码保留标不可用，别反复试，走官方 API 档 |
+| 元宝 | 实验不可用 | 模板法三路对照已真测：去签名/带签名/原样重放均 HTTP 400，QIMEI 签名绑请求/指纹；代码保留标不可用，别反复试，走官方 API 档（腾讯混元） |
 
-## 元宝：模板法对照待真测
+## 元宝：实验不可用（已真测）
 
 元宝旧结论是实验不可用：`api/chat` 强制 QIMEI 动态签名
 （`X-Uskey`/`X-Bus-Params-Md5`/`X-Timestamp` 一组，外加
@@ -134,7 +134,7 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
 ## cookie 档一发真测（填完 cookie 只发一条验证）
 
-适配器默认关（元宝模板法对照待真测，见上，先跑诊断再决定）。想自己验一站通不通，不用先把
+适配器默认关（千问/元宝实验不可用，见上）。想自己验一站通不通，不用先把
 整套半智能体接起来，三步：
 
 1. 复制模板为本地私有配置（不进仓）：
