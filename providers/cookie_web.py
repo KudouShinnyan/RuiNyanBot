@@ -709,10 +709,11 @@ def normalize_chat_config(cfg):
                 cfg[key] = (clean_extra_headers(merged)
                             if key == "extra_headers" else merged)
     if cfg.get("site") == "doubao":
-        # 主聊天也要 bot_id，但扩展 bot 只给临时会话不进
-        # 历史、不带回 710020202。扩展 bot 一律清掉按缺失
-        # 处理，提示重新复制主聊天 completion 整串。
-        if str(cfg.get("bot_id") or "") == DOUBAO_EXTENSION_BOT_ID:
+        # 主聊天也要 bot_id，不带回 710020202。整串里抽到的
+        # bot_id 原样保留（2026-12-25 真机：新建普通会话整串
+        # 带的正是这个值，之前误判扩展 bot 剥掉导致缺失）；
+        # 只有配置兜底默认值才剥。
+        if bot_id_source != "整串" and str(cfg.get("bot_id") or "") == DOUBAO_EXTENSION_BOT_ID:
             cfg.pop("bot_id", None)
             bot_id_source = ""
             diag.append(
@@ -1139,7 +1140,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                  seed_session="", **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
-        self.bot_id = ("" if str(bot_id or "") == DOUBAO_EXTENSION_BOT_ID else (bot_id or ""))
+        self.bot_id = bot_id or ""  # 整串 bot_id 原样保留，剥离只在配置层
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
                               if v not in (None, "")}
@@ -1182,13 +1183,14 @@ class DoubaoAdapter(CookieSiteAdapter):
         if not s["session_id"] and self.session_file:
             saved = _read_doubao_session_file(
                 self.session_file).get(group_key, "")
-            if saved:
-                s["session_id"] = saved
+            if self.seed_session:
+                # 整串种子优先：使用者刚复制的会话就是想复用的
+                # 那个（新建普通会话），不合并到已存/主会话
+                s["session_id"] = self.seed_session
                 self.reused_session = True
                 reused_saved = True
-            elif self.seed_session:
-                # 整串来自网页已有会话：复用那个会话续聊
-                s["session_id"] = self.seed_session
+            elif saved:
+                s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
         try:
@@ -4730,8 +4732,8 @@ def _selftest():
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
          "paste": _curl2.replace("bot123456",
                                  DOUBAO_EXTENSION_BOT_ID)})
-    assert not _cfg3d.get("bot_id")
-    assert _cfg3d.get("_bot_id_source") == "缺失"
+    assert _cfg3d.get("bot_id") == DOUBAO_EXTENSION_BOT_ID
+    assert _cfg3d.get("_bot_id_source") == "整串"
     # curl 整串同时抽会话种子 conversation_id/last_section_id
     _curl_seed = ('curl "' + _url + '" ^\n'
                   '  -H "cookie: ' + _ck + '" ^\n'
@@ -4869,6 +4871,7 @@ if __name__ == "__main__":
                 if not _db_sess_file else
                 "复用已存会话" if _read_doubao_session_file(
                     _db_sess_file).get("default") else
+                "复用整串种子会话" if _cfg.get("conversation_id") else
                 "新建后保存复用")
             _kimi_sess_desc = (
                 "每次新建（reuse_session=false）"
