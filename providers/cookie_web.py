@@ -4685,11 +4685,11 @@ def _selftest():
     assert _cfg3.get("_bot_id_default")
     assert DoubaoAdapter(cookie=_ck, enabled=True).bot_id == \
         ""
-    _pl = json.loads(DoubaoAdapter(cookie="sessionid=x", enabled=True).build_request("hi")[3])
+    _pl = json.loads(DoubaoAdapter(cookie=_ck, enabled=True).build_request("hi")[3])
     assert "bot_id" not in _pl["client_meta"]
     assert _pl["option"]["need_create_conversation"] is True
     assert _pl["ext"]["use_deep_think"] == "0"
-    _pl2 = json.loads(DoubaoAdapter(cookie="sessionid=x", enabled=True).build_request("hi", session_id="12345678901234567|98765432109876543")[3])
+    _pl2 = json.loads(DoubaoAdapter(cookie=_ck, enabled=True).build_request("hi", session_id="12345678901234567|98765432109876543")[3])
     assert _pl2["client_meta"]["local_conversation_id"] == ""
     assert _pl2["option"]["need_create_conversation"] is False
 
