@@ -2680,9 +2680,15 @@ class DeepSeekAdapter(CookieSiteAdapter):
         #   追加/覆盖，v 是 dict（{"content":".."} 或整 fragment）
         # - o=BATCH 且 v 是 patch 列表，逐条递归应用
         # - v 嵌套 dict 里再套一层 patch / response 快照
+        # - 裸 {"v":".."}（无 p/o，真机 2026-12-25 形状诊断
+        #   实锤：初始1字+APPEND1字后 145 条裸 v 共210字）是
+        #   延续最近一个 content patch 目标的增量，记住目标
+        #   按 APPEND 拼；裸 v 非字符串按原形状处理、不误吞；
+        #   还没见过 content 目标的裸 v 字符串不猜、不进正文
         # THINK 等非 RESPONSE fragment 只进状态不进正文，
         # 增量打到它身上也不会串出来。快照重播不重复拼。
         fragments, session_id, msg_id = [], None, None
+        last_target_segs = None  # 最近一个带 p 的 patch 目标路径
 
         def _text_of(content):
             if isinstance(content, str):
@@ -2773,7 +2779,7 @@ class DeepSeekAdapter(CookieSiteAdapter):
                 _snapshot(resp["fragments"])
 
         def _apply_patch(data, depth=0):
-            nonlocal msg_id
+            nonlocal msg_id, last_target_segs
             if depth > 8:
                 return
             if isinstance(data, list):
@@ -2791,6 +2797,28 @@ class DeepSeekAdapter(CookieSiteAdapter):
             segs = [s for s in pth.split("/") if s != ""]
             op = str(data.get("o") or "").upper()
             v = data.get("v")
+            if segs:
+                # 新 p 事件更新最近目标（BATCH 子项逐条覆盖，
+                # 收尾的 status/usage 目标会让后续裸 v 不再
+                # 误拼进正文）
+                last_target_segs = segs
+            elif set(data) == {"v"} and isinstance(v, str):
+                # 裸 {"v":".."}：延续最近 patch 目标的增量。
+                # 目标是 fragments content 才拼；目标是别的
+                # 路径或还没见过目标就不猜、不进正文。裸 v
+                # 非字符串不在这里处理，落到下面按形状走。
+                tgt = last_target_segs or []
+                if "fragments" in tgt:
+                    rest = tgt[tgt.index("fragments") + 1:]
+                    if not rest or rest == ["content"]:
+                        _apply_content(-1, v, "APPEND")
+                    elif len(rest) >= 2 and \
+                            rest[0].lstrip("-").isdigit() and \
+                            rest[1] == "content":
+                        _apply_content(int(rest[0]), v, "APPEND")
+                elif tgt and tgt[-1] == "content":
+                    _apply_content(-1, v, "APPEND")
+                return
             if op == "BATCH" and isinstance(v, list):
                 for item in v:
                     if isinstance(item, dict) and pth and \
@@ -4144,6 +4172,49 @@ def _selftest():
         "好嘞，这就唱一小段～[[action:sing]]\ntitle: 测试", \
         _ds_v_reply
     assert _ds_v_sess == ":2"
+    # 真机形状（2026-12-25 形状诊断实锤）：初始1字+APPEND1字
+    # 后是 145 条裸 {"v":".."} 增量（无 p/o），延续最近
+    # content patch 目标；旧状态机没 p 就丢，只抽到「好嘞」
+    _ds_bare = (
+        'event: ready\n'
+        'data: {"request_message_id":1,"response_message_id":2,'
+        '"model_type":"default"}\n\n'
+        'event: update_session\n'
+        'data: {"updated_at":123}\n\n'
+        'data: {"v":{"response":{"message_id":2,"parent_id":1,'
+        '"fragments":[{"type":"RESPONSE","content":"好"}]}}}\n'
+        'data: {"p":"response/fragments/-1/content",'
+        '"o":"APPEND","v":"嘞"}\n'
+        'data: {"v":"，这就"}\n'
+        'data: {"v":"唱"}\n'
+        'data: {"v":"[[action:sing]]\\ntitle: 测试"}\n'
+        'data: {"p":"response","o":"BATCH","v":['
+        '{"p":"accumulated_token_usage","v":10},'
+        '{"p":"response/status","o":"SET","v":"FINISHED"}]}\n'
+        'event: title\n'
+        'data: {"content":"标题"}\n')
+    _ds_b_reply, _ds_b_sess = DeepSeekAdapter(
+        cookie=test_ck, enabled=True).extract_reply(200, _ds_bare)
+    assert _ds_b_reply == \
+        "好嘞，这就唱[[action:sing]]\ntitle: 测试", _ds_b_reply
+    assert _ds_b_sess == ":2"
+    # 裸 v 在见过 content 目标前、或最近目标已切到 status
+    # 时不误拼进正文；THINK 增量的裸 v 延续也不串正文
+    _ds_bare_guard = (
+        'data: {"v":"不该出现"}\n'
+        'data: {"v":{"response":{"fragments":['
+        '{"type":"THINK","content":"想"},'
+        '{"type":"RESPONSE","content":"正"}]}}}\n'
+        'data: {"p":"response/fragments/0/content",'
+        '"o":"APPEND","v":"一"}\n'
+        'data: {"v":"二"}\n'
+        'data: {"p":"response/fragments/-1/content",'
+        '"o":"APPEND","v":"文"}\n'
+        'data: {"p":"response/status","o":"SET",'
+        '"v":"FINISHED"}\n'
+        'data: {"v":"也不该出现"}\n')
+    assert DeepSeekAdapter(cookie=test_ck, enabled=True) \
+        .extract_reply(200, _ds_bare_guard)[0] == "正文"
     # 形状诊断只打结构：有 p/o/长度，不含正文内容
     _shape = deepseek_shape_lines(_ds_variants)
     _shape_text = "\n".join(_shape)
