@@ -538,6 +538,12 @@ def _body_candidates(t):
         val, _ = _shell_token(t, m.end())
         if val:
             cands.append(val)
+        # cmd ^" 包裹不是真引号：JSON 字符串里的空格会把 token
+        # 截断，整段尾巴也当候选（_try_body_json 还原 ^ 转义后
+        # raw_decode 容忍尾随参数）
+        tail = t[m.end():].strip()
+        if tail:
+            cands.append(tail)
     # fetch / Invoke-WebRequest: "body": "..." / body: `...`
     for m in re.finditer(r"(?i)[\"']?body[\"']?\s*[:=]\s*", t):
         i = m.end()
@@ -576,6 +582,10 @@ def _try_body_json(s):
     v = re.sub(r"\^([{}[\],:&|<>])", r"\1", v).replace("\x00", "^")
     if v != s:
         variants.append(v)
+    # cmd 全量还原：^X -> X（^" ^& ^% ^\\^" 内层串等），
+    # ^^ -> ^ 由同一规则吃掉
+    if "^" in s:
+        variants.append(re.sub(r"\^(.)", r"\1", s, flags=re.S))
     # fetch body 双层转义：\" -> "（内层 \\" 会变 \"，正好）
     if '\\"' in s:
         variants.append(s.replace('\\"', '"'))
@@ -583,7 +593,7 @@ def _try_body_json(s):
     for cand in variants:
         cand = cand.strip()
         # raw_decode 容忍尾随垃圾（参数后面还跟别的 curl 选项）
-        for start in [m.start() for m in re.finditer(r"\{", cand)][:40]:
+        for start in [m.start() for m in re.finditer(r"\{", cand)][:200]:
             try:
                 obj, _ = dec.raw_decode(cand[start:])
             except ValueError:
@@ -5047,6 +5057,28 @@ def _selftest():
                  '^"7330000000000000001^"^}}"')
     assert parse_paste(_curl_cmd).get("bot_id") == \
         "7330000000000000001", parse_paste(_curl_cmd)
+    # 真机 cmd 形状：URL/头/body 全 ^" 包裹，body 字符串里有空格、
+    # ext 是内层转义 JSON 串，body 模板要认到
+    _curl_cmd2 = (
+        'curl ^"https://www.doubao.com/chat/completion?aid=497858'
+        '^&device_id=123456^" ^\n'
+        '  -H ^"accept: text/event-stream^" ^\n'
+        '  -H ^"cookie: ' + _ck + '^" ^\n'
+        '  --data-raw ^"^{^"client_meta^":{^"bot_id^":'
+        '^"7330000000000000001^",^"conversation_id^":'
+        '^"1234567890123456789012^"},^"messages^":[{^"content_block^":'
+        '[{^"block_type^":10000,^"content^":{^"text_block^":'
+        '{^"text^":^"hello world 你好^"}}}]}],^"option^":'
+        '{^"need_create_conversation^":false},^"ext^":'
+        '^"^{^\\^"a^\\^":^\\^"b c^\\^"}^"}^"')
+    _got_cmd2 = parse_paste(_curl_cmd2)
+    assert _got_cmd2.get("bot_id") == "7330000000000000001", _got_cmd2
+    assert _got_cmd2.get("body_template", {}).get(
+        "client_meta", {}).get("bot_id") == \
+        "7330000000000000001", _got_cmd2.get("body_template")
+    assert _got_cmd2["body_template"]["messages"][0][
+        "content_block"][0]["content"]["text_block"]["text"] == \
+        "hello world 你好"
     # 整串没 bot_id：不塞扩展 bot 假装，来源报缺失并提示重复制
     _cfg3 = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
