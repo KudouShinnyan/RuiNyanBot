@@ -227,6 +227,9 @@ cookie 网页版档默认关、标实验与封号/过期风险。key/cookie 只�
 本地私有配置不进仓。cookie 档填完可先一发真测再接整套：
 `python3 providers/cookie_web.py --probe "你好"`（只发一条、
 cookie 不回显，填法见 [`providers/README.md`](providers/README.md)）。
+五站真测状态：豆包/Kimi/DeepSeek 已验证通过（大肥鱼也能当大脑了，
+PoW 本地求解+会话复用），千问未真测，元宝实验不可用，
+明细见 providers/README 状态表。
 
 ### 路线 C：智能体模式
 
