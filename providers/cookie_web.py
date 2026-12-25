@@ -1003,6 +1003,56 @@ def _doubao_session_file_for_cfg(cfg):
     return path if os.path.isabs(path) else os.path.join(base, path)
 
 
+
+def doubao_shape_lines(text, max_lines=40):
+    """豆包响应形状诊断：只打事件名与 id 类字段名/类型/长度，
+    不含正文与 id 值（"0" 占位除外），供定位真
+    conversation_id 在哪个事件哪个字段。"""
+    lines, seen = [], {}
+    ev = ""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line.startswith("event:"):
+            ev = line[6:].strip(); continue
+        if not line.startswith("data:"):
+            continue
+        raw = line[5:].strip()
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        fields = []
+        def walk(o, depth=0):
+            if depth > 8:
+                return
+            if isinstance(o, str) and o.strip()[:1] in ("{", "["):
+                try:
+                    o = json.loads(o)
+                except ValueError:
+                    return
+            if isinstance(o, list):
+                for v in o:
+                    walk(v, depth + 1)
+            elif isinstance(o, dict):
+                for k, v in o.items():
+                    if "id" in k.lower() and isinstance(
+                            v, (str, int)):
+                        sv = str(v)
+                        tag = "0" if sv == "0" else f"len{len(sv)}"
+                        fields.append(f"{k}:{tag}")
+                    walk(v, depth + 1)
+        walk(obj)
+        desc = f"event={ev or '-'} id字段={','.join(sorted(set(fields))) or '无'}"
+        if desc in seen:
+            seen[desc] += 1
+        else:
+            seen[desc] = 1
+            lines.append(desc)
+    out = []
+    for d in lines[:max_lines]:
+        out.append(d + (f" ×{seen[d]}" if seen[d] > 1 else ""))
+    return out
+
 class DoubaoAdapter(CookieSiteAdapter):
     """豆包网页版主聊天适配器（实验，默认关，未永久启用）。
 
@@ -1041,6 +1091,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         self.reused_session = False
         self.session_reset = False
         self.session_save_error = ""
+        self.last_shape = []
 
     def _persist_session(self, group_key):
         if not self.session_file:
@@ -1197,6 +1248,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         session_id = None
         acc = ""
         thinking_ids = set()
+        self.last_shape = doubao_shape_lines(text)
 
         def loads_maybe(v):
             if isinstance(v, str) and v.strip()[:1] in ("{", "["):
@@ -1215,9 +1267,21 @@ class DoubaoAdapter(CookieSiteAdapter):
                 for v in o:
                     scan_meta(v, depth + 1)
             elif isinstance(o, dict):
-                for k in ("conversation_id", "thread_id"):
-                    if o.get(k) and str(o[k]) not in ("0", ""):
-                        session_id = str(o[k])
+                # 真 conversation_id 可能在后续事件的多种字段/
+                # 嵌套里（ACK 里是 "0" 占位、local_ 是本地 id，
+                # 都忽略）；conversation 对象取其 id。
+                for k in ("conversation_id", "conversationId",
+                          "server_conversation_id", "conv_id",
+                          "thread_id"):
+                    v = str(o.get(k) or "").strip()
+                    if v and v != "0" and not v.startswith("local_"):
+                        session_id = v
+                conv = o.get("conversation")
+                if isinstance(conv, dict):
+                    v = str(conv.get("id") or
+                            conv.get("conversation_id") or "").strip()
+                    if v and v != "0" and not v.startswith("local_"):
+                        session_id = v
                 code = o.get("error_code", o.get(
                     "code", o.get("status_code")))
                 msg = (o.get("error_msg") or o.get("message")
@@ -3606,6 +3670,39 @@ def _selftest():
             {"reuse_session": False}) == ""
         assert _doubao_session_file_for_cfg({}).endswith(
             "doubao_session.local.json")
+        # 真机形状：ACK conversation_id="0"+local_，真 id 在
+        # 后续 NOTIFY 的 conversationId / conversation.id 里
+        _ack = {"ack_client_meta": {"conversation_id": "0",
+                 "local_conversation_id": "local_123",
+                 "section_id": "0"}}
+        _notify = {"message": {"conversationId": "3841234567890123456",
+                    "content_block": [{"block_type": 10000,
+                     "content": {"text_block": {"text": "好呀～"}}}]}}
+        _sse_ack = ("event: SSE_ACK\ndata: " + json.dumps(_ack) +
+                    "\nevent: STREAM_MSG_NOTIFY\ndata: " +
+                    json.dumps(_notify) + "\ndata: [DONE]\n")
+        _dbf2 = os.path.join(_dbtd, "doubao2.local.json")
+        _seen_ack = []
+        def _fake_ack(m, u, h, b):
+            body = json.loads(b.decode()); _seen_ack.append(body)
+            return 200, _sse_ack
+        _dba = DoubaoAdapter(cookie=test_ck, enabled=True,
+                              min_interval_seconds=0,
+                              transport=_fake_ack, session_file=_dbf2)
+        assert _dba.chat_text("第一句") == "好呀～"
+        assert _read_doubao_session_file(_dbf2) == \
+            {"default": "3841234567890123456"}, \
+            _read_doubao_session_file(_dbf2)
+        _dbb = DoubaoAdapter(cookie=test_ck, enabled=True,
+                              min_interval_seconds=0,
+                              transport=_fake_ack, session_file=_dbf2)
+        assert _dbb.chat_text("第二句") == "好呀～"
+        assert _dbb.reused_session
+        assert _seen_ack[1]["client_meta"]["conversation_id"] == \
+            "3841234567890123456"
+        _shape_db = "\n".join(_dba.last_shape)
+        assert "SSE_ACK" in _shape_db and "conversation_id:0" in _shape_db
+        assert "3841234567890123456" not in _shape_db
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
