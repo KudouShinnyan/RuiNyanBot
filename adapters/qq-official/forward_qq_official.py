@@ -40,9 +40,14 @@ B站链接：自动解析默认关闭（bilibili_auto_parse=false），只有显
 （开关状态存 bilibili_switch_file）。本适配器只做开关与触发判断，
 真正的解析由核心/上层实现，未接时回明确说明而不是装成功。
 
-引用/附件：事件里的 attachments、message_reference 原样透传给核心
-（环境变量 RUIMIAO_CONTEXT 的 JSON，含 quoted/attachments/mentions），
-核心或上层逻辑可据此认引用图、做改图等；秒回指令不依赖它。
+引用/附件：QQ 官方群事件的引用正文在 msg_elements 的
+message_type=103 元素里、ref_msg_idx 在 message_scene.ext（没有
+message_reference.content 这种字段）。适配器解析出
+quoted_text/quoted_name/has_quote/quoted_ref_idx 连同 attachments
+透传给核心（RUIMIAO_CONTEXT）；上层拼给大脑时把
+「[引用 某人：原文]」放在本条问题前面先认引用再答，has_quote
+为真但 quoted_text 为空时明说看不到被引原文、不装懂。秒回指令
+不依赖它。
 
 用法：cp config.example.json config.json 填好后
   python3 forward_qq_official.py            # 按 mode 启动
@@ -511,6 +516,44 @@ def save_switches(cfg, switches):
         json.dump(switches, f, ensure_ascii=False)
 
 
+def extract_quote(d):
+    """QQ官方引用解析: 103元素带被引正文, message_scene.ext 带
+    ref_msg_idx; 旧 message_reference/quote 形状兼容。普通聊天
+    记录(102)/并行消息(101)无 ref 时不误当引用。"""
+    d = d or {}
+    ext = {}
+    for kv in (d.get("message_scene") or {}).get("ext") or []:
+        if "=" in str(kv):
+            k, v = str(kv).split("=", 1)
+            ext[k] = v
+    def flat(els):
+        out = []
+        for e in els or []:
+            if isinstance(e, dict):
+                out.append(e)
+                out += flat(e.get("msg_elements"))
+        return out
+    els = flat(d.get("msg_elements"))
+    qels = [e for e in els if e.get("message_type") == 103]
+    ref = d.get("message_reference") or d.get("quote") or {}
+    ref_idx = ext.get("ref_msg_idx") or next(
+        (e.get("msg_idx") for e in qels if e.get("msg_idx")), None)
+    text = "\n".join(
+        re.sub(r"\[消息内容\]\s*", "",
+               re.sub(r"===\s*消息\s*\d+\s*===", "\n",
+                      str(e.get("content") or ""))).strip()
+        for e in qels if str(e.get("content") or "").strip())
+    if not text and isinstance(ref, dict):
+        text = str(ref.get("content") or "").strip()
+    author = ref.get("author") or {} if isinstance(ref, dict) else {}
+    return {"has_quote": bool(ref_idx or qels or ref),
+            "quoted_text": text[:500],
+            "quoted_name": (author.get("member_nickname")
+                            or author.get("nickname")
+                            or author.get("username")),
+            "quoted_ref_idx": ref_idx}
+
+
 def parse_event(cfg, event_type, d):
     """整理事件；未批准群直接丢弃（白名单非空时）返回 None。"""
     d = d or {}
@@ -535,6 +578,7 @@ def parse_event(cfg, event_type, d):
         "user_id": user_id,
         "attachments": d.get("attachments") or [],
         "quoted": d.get("message_reference") or d.get("quoted_message"),
+        **extract_quote(d),
         "mentions": d.get("mentions") or [],
     }
     return {"text": text, "user_id": user_id, "group_openid": group_openid,
@@ -779,6 +823,23 @@ def selftest():
     check("批准群事件解析+附件透传",
           ev and ev["text"] == "/菜单"
           and ev["context"]["attachments"][0]["url"].endswith("a.png"))
+    qev = parse_event(cfg, "GROUP_MESSAGE_CREATE",
+                      {"id": "m3", "group_openid": "G1",
+                       "content": "<@BOTID> 能用吗？",
+                       "author": {"member_openid": "U1"},
+                       "msg_elements": [{"message_type": 103,
+                                         "msg_idx": "REFIDX_aaa==",
+                                         "content": "如果能用微调就好了。"}],
+                       "message_scene": {"ext": [
+                           "msg_idx=REFIDX_bbb==",
+                           "ref_msg_idx=REFIDX_aaa=="]}})
+    check("引用103元素解析出被引原文",
+          qev and qev["context"]["has_quote"]
+          and "微调" in qev["context"]["quoted_text"]
+          and qev["context"]["quoted_ref_idx"] == "REFIDX_aaa==")
+    check("聊天记录102不误当引用",
+          not extract_quote({"msg_elements": [
+              {"message_type": 102, "content": "聊天记录"}]})["has_quote"])
     check("未批准群直接丢弃",
           parse_event(cfg, "GROUP_AT_MESSAGE_CREATE",
                       {"id": "m2", "group_openid": "G_OTHER",

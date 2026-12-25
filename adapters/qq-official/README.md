@@ -71,8 +71,10 @@ Identify/心跳/Resume，断线自动重连；缺 websockets 库时如实
 
 - 官方给的是 openid 不是真 QQ 号；拿 member_openid 当稳定
   身份传核心（签到记账、运势种子按它记，改昵称不串号）。
-- 引用/附件（attachments、message_reference）透传核心的
-  `RUIMIAO_CONTEXT`，上层可认引用图。
+- 引用/附件透传核心的 `RUIMIAO_CONTEXT`：引用正文从
+  `msg_elements` 的 103 元素解析为 `quoted_text`（连同
+  `quoted_name`/`has_quote`/`quoted_ref_idx`），上层拼
+  「[引用 某人：原文]」先认引用再答；查不到原文明说看不到。
 - 字段以[官方文档](https://bot.q.qq.com/wiki/)最新版为准；
   本适配器未在真实开放平台账号上全量真机验证（自测为离线
   纯逻辑），上线前请在自己的机器人上逐项试：webhook 校验、

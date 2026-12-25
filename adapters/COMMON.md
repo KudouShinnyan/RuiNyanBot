@@ -12,9 +12,17 @@ QQ 官方 / Telegram / Discord / OneBot（http、ws、reverse-ws）适配器
   `@昵称`，未知保留 `@某人`（OneBot 的 QQ 号可读，未知显示
   `@QQ号`），不把平台原始 ID 留在正文里。
 - 引用消息与附件透传给核心：调用核心时环境变量
-  `RUIMIAO_CONTEXT` 是 JSON，含 `platform`、`quoted`（引用文本/
-  引用图）、`attachments`、`mentions` 等；秒回指令不依赖它，
-  上层逻辑（改图、搜图、认引用）靠它。
+  `RUIMIAO_CONTEXT` 是 JSON，含 `platform`、`quoted`、
+  `quoted_text`/`quoted_name`/`has_quote`、`attachments`、
+  `mentions` 等；秒回指令不依赖它，上层逻辑（改图、搜图、
+  认引用）靠它。QQ 官方群事件的引用正文在 `msg_elements`
+  的 `message_type=103` 元素里、`ref_msg_idx` 在
+  `message_scene.ext`，没有 `message_reference.content`；
+  拼给大脑时把「[引用 某人：原文]」放在本条问题前面先认
+  引用再答，平台没给正文就按本地消息索引（入站时存
+  `msg_idx`→昵称/原文）找回，查不到明说看不到被引原文、
+  请对方发出来，不要把「能用吗」这类问题理解成问机器人
+  在不在，更不要装懂。
 - 批准群/频道白名单：白名单非空时，未批准的群/频道消息直接
   丢弃、不回复；白名单为空 = 全部（仅测试用，生产务必填，
   免得被别人拉进陌生群也服务）。
@@ -75,6 +83,13 @@ busy 安静退出；持有者回复前和结束前用 `pending --claim <token>`
 - 隔离自测：各桥 `claim-sim` 命令（只许临时数据目录）覆盖孤儿
   过期回收唤醒与节流、未过期不误抢、迟到发送被拦、slow/无
   token 发送不误拦、slow 回收不变。
+- 独立触发的回怼/watch 类条目（如盯作息查房）用独立 claim
+  key，不与同群 @ 消息同批合并：同批时 worker 只回 @ 那条就
+  退出会把 watch 条目拖到租约过期才回收。watch 不吃普通
+  ambient 插话冷却（由它自己的冷却管，身份认账号标识哈希
+  不认昵称，昵称改了照样认、冒充昵称不触发；骂别人/自嘲
+  安静）。无活 claim 覆盖又压了 60 秒以上的条目，守护巡检
+  主动重写队列唤醒，之后按租约节流。
 
 ## 投递不重不丢
 
