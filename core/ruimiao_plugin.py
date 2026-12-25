@@ -132,10 +132,14 @@ def handle(text, name="群友", user_id=None, group=None, mentions=None,
     parts = text.split()
     cmd, arg = parts[0], " ".join(parts[1:]).strip()
     # 斜杠粘连参数（如 /材料芙宁娜、/面板100000001）：按已知指令名最长前缀拆
-    if not arg and cmd not in _KNOWN_CMDS:
+    if cmd not in _KNOWN_CMDS:
+        _low = cmd.lower()
         for _known in sorted(_KNOWN_CMDS, key=len, reverse=True):
-            if cmd.startswith(_known) and len(cmd) > len(_known):
-                cmd, arg = _known, cmd[len(_known):].strip()
+            if len(cmd) > len(_known) and (cmd.startswith(_known)
+                    or (_known.isascii()
+                        and _low.startswith(_known.lower()))):
+                _rest = cmd[len(_known):].strip()
+                cmd, arg = _known, (_rest + " " + arg).strip() if arg else _rest
                 break
     sid = seed_id(user_id, name)
     if text != "__brick_step__":

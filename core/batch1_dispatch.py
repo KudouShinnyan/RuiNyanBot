@@ -142,6 +142,47 @@ def resolve(cmd):
             return e["cmd"], ("zh-tw" if any(c in TW_DISTINCT for c in cmd) else "zh")
     return None, lang
 
+
+_SLASH_EXTRA = ["专属功能","专属菜单","怼人设置","夺舍","生成设置","音源设置",
+                "显示模式","图片模式","巡检","巡查","群类型","群類型","推码","推碼",
+                "推码频道","推碼頻道","群开关","群開關","原神","星铁","原神星铁",
+                "星鐵","スターレイル","绝区零","絕區零","崩坏三","崩壞三","崩三",
+                "米哈游","米哈遊","角色面板","角色总览","角色","突破材料","礼包码",
+                "cdk","模拟抽卡","十连","打卡","体力","help","绑定","抽卡",
+                "groupswitch","group-switch","grouptype","group-type","codepush",
+                "code-push","codechannel","code-channel","wxlogin","wechat-login",
+                "groupmigrate","group-migrate","genshin","starrail","mihoyo",
+                "zzz","zenless","bh3","hi3","honkai3"]
+def split_slash_attach(cmd, arg):
+    """斜杠粘连参数中央兜底(2026-12-25): 桥侧已拆的不会到这里;
+    任何入口传来 /面板123456789、/订阅列表、/Panel123 这类整串,
+    按已知指令名最长前缀拆, 英文别名大小写不敏感。精确命中不拆
+    (/兑换码巡检 不拆成兑换码+巡检), 拆不出原样(不存在指令安静吞)。"""
+    raw = (cmd or "").strip().lstrip("/")
+    if not raw:
+        return cmd, arg
+    names = set(_SLASH_EXTRA)
+    for e in load_catalog():
+        if e.get("cmd"):
+            names.add(e["cmd"])
+        for a in e.get("aliases") or []:
+            names.add(a)
+        for k in ("ja", "en", "tw"):
+            if e.get(k):
+                names.add(e[k])
+    if raw in names or resolve(raw)[0]:
+        return cmd, arg
+    low = raw.lower()
+    for k in sorted(names, key=len, reverse=True):
+        if len(raw) <= len(k):
+            continue
+        if raw.startswith(k) or (k.isascii() and low.startswith(k.lower())):
+            rest = raw[len(k):]
+            if rest[0].isdigit() or (len(rest) <= 40
+                    and not re.search(r"[，。！？?、；：]", rest)):
+                return k, (rest + " " + arg).strip() if arg else rest
+    return cmd, arg
+
 def run(script, sub, ctx, arg, timeout=30):
     try:
         out = subprocess.run(["python3", os.path.join(BASE, script), sub,
@@ -2648,6 +2689,7 @@ def main():
     except Exception:
         emit({"ok": False, "error": "ctx 不是合法 JSON"})
     CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
+    a.cmd, a.arg = split_slash_attach(a.cmd, a.arg)
     if a.cmd.strip().lstrip("/") in ("群开关","群開關","グループスイッチ","groupswitch","group-switch"):
         import group_switch as _gs
         emit({"ok": True, "text": _gs.handle(ctx, a.arg)})
