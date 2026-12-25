@@ -222,10 +222,14 @@ def _clean_cookie(value):
 
 
 # 7338286299411103781 是豆包图片/扩展 bot（公开逆向资料
-# EXTENSION_BOT_ID），不是主聊天 bot。主聊天正常网页请求
-# client_meta 不带 bot_id；硬塞扩展 bot 会话不进历史
-# （2026-12-25 真机：ACK conversation_id 恒 0 临时会话）。
-# 只保留常量供识别旧配置，默认不再注入。
+# EXTENSION_BOT_ID），不是主聊天 bot。主聊天也要带 bot_id，
+# 只是真值在网页 completion 请求体 client_meta 里、随账号/
+# 会话走，没有通用默认值：硬塞扩展 bot 会话不进历史
+# （ACK conversation_id 恒 0 临时会话），不带则回
+# 710020202 common invalid param（2026-12-25 真机两头都
+# 验过）。所以 bot_id 只能从整串请求体抽、或使用者在私有
+# 配置里填；抽不到就提示重新复制整串，不塞扩展 bot 假装。
+# 常量只供识别旧配置/错复制的扩展 bot 请求。
 DOUBAO_EXTENSION_BOT_ID = "7338286299411103781"
 DOUBAO_DEFAULT_BOT_ID = DOUBAO_EXTENSION_BOT_ID
 
@@ -238,10 +242,11 @@ def _paste_bot_id(text, out):
     JSON、bash 的 \\" 转义、cmd 的 ^" 转义（Chrome Copy as
     cURL (cmd) 就是这种，之前漏了 ^ 没认到）和 PowerShell
     形状。字段名 bot_id/botId 都认，空值跳过。不回显值。"""
-    t = (text or "").replace('^"', '"').replace('\\"', '"')
+    t = (text or "").replace('^\\^"', '"') \
+        .replace('^"', '"').replace('\\"', '"')
     for m in re.finditer(
-            r'(?:bot_id|botId|assistant_id)"?\s*[:=]\s*"?'
-            r'([0-9A-Za-z_\-]{6,})', t):
+            r"(?:bot_id|botId|assistant_id)[\\^\"']*\s*[:=]"
+            r"\s*[\\^\"']*([0-9A-Za-z_\-]{6,})", t):
         if not _is_placeholder(m.group(1)):
             out["bot_id"] = m.group(1)
             return
@@ -253,7 +258,8 @@ def _paste_doubao_context(text, out):
     client_meta 带真 conversation_id（非 0）与
     last_section_id，Referer 是 /chat/<id>。捞到就直接
     复用那个会话续聊、同步历史，不新建。"""
-    t = (text or "").replace('^\\"', '"').replace('^"', '"') \
+    t = (text or "").replace('^\\^"', '"') \
+        .replace('^\\"', '"').replace('^"', '"') \
         .replace('\\"', '"')
     if not out.get("conversation_id"):
         m = re.search(r'conversation_id"?\s*[:=]\s*"?(\d{6,})', t)
@@ -537,6 +543,7 @@ def parse_paste(text):
         _paste_scan_curl_headers(text, out)
         _paste_scan_kv_headers(text, out)
         _paste_bot_id(flat, out)
+        _paste_doubao_context(flat, out)
         _paste_agent_id(flat, out)
         _paste_yuanbao_context(flat, out)
         _paste_kimi_chat_id(flat, out)
@@ -559,6 +566,8 @@ def parse_paste(text):
         for ln in lines:
             if ln.startswith(("http://", "https://")):
                 _paste_from_url(ln.strip("'\""), out)
+        _paste_bot_id(text, out)
+        _paste_doubao_context(text, out)
         _paste_agent_id(text, out)
         _paste_yuanbao_context(text, out)
         _paste_kimi_chat_id(text, out)
@@ -651,6 +660,10 @@ def normalize_chat_config(cfg):
                         "以 paste.txt 最新整串为准")
         sources.append(paste_txt)
     paste_cookie = False
+    # bot_id 来源（probe 启动行报）：配置里预填的算「配置」，
+    # 整串抽到的算「整串」且覆盖配置——旧配置里可能留着
+    # 扩展 bot 兜底值，挡住整串真值就会变临时会话。
+    bot_id_source = "配置" if cfg.get("bot_id") else ""
     for src in sources:
         got = parse_paste(src)
         if got.get("cookie"):
@@ -660,8 +673,9 @@ def normalize_chat_config(cfg):
             cfg["auth_token"] = got["auth_token"]
         if got.get("refresh_token"):
             cfg["refresh_token"] = got["refresh_token"]
-        if got.get("bot_id") and not cfg.get("bot_id"):
+        if got.get("bot_id"):
             cfg["bot_id"] = got["bot_id"]
+            bot_id_source = "整串"
         if got.get("agent_id") and not cfg.get("agent_id"):
             cfg["agent_id"] = got["agent_id"]
         # 整串里的会话/模型以最新整串为准（paste.txt 放最后）：
@@ -695,12 +709,25 @@ def normalize_chat_config(cfg):
                 cfg[key] = (clean_extra_headers(merged)
                             if key == "extra_headers" else merged)
     if cfg.get("site") == "doubao":
-        # 主聊天正常请求不带 bot_id；旧默认扩展 bot 会让
-        # 会话变临时不进历史，清掉。整串真带 bot_id 才保留。
+        # 主聊天也要 bot_id，但扩展 bot 只给临时会话不进
+        # 历史、不带回 710020202。扩展 bot 一律清掉按缺失
+        # 处理，提示重新复制主聊天 completion 整串。
         if str(cfg.get("bot_id") or "") == DOUBAO_EXTENSION_BOT_ID:
             cfg.pop("bot_id", None)
-            diag.append("bot_id 是图片扩展 bot，已去掉走主聊天形状")
+            bot_id_source = ""
+            diag.append(
+                "bot_id 是图片扩展 bot（会话不进历史），已去掉；"
+                "去豆包网页主聊天随便发一条，F12 过滤 completion"
+                "「复制为 cURL」整串覆盖 paste.txt 再跑")
+        cfg["_bot_id_source"] = bot_id_source or "缺失"
         cfg["_bot_id_default"] = not cfg.get("bot_id")
+        if not cfg.get("bot_id"):
+            diag.append(
+                "豆包没认到 bot_id：主聊天也要带、没有通用默认"
+                "值，不带站点回 710020202 common invalid param；"
+                "去豆包网页主聊天随便发一条，F12 过滤 completion"
+                "「复制为 cURL」整串覆盖 paste.txt（只贴 cookie/"
+                "URL 拆不出 bot_id），或在私有配置里填 bot_id")
     if cfg.get("extra_headers"):
         cfg["extra_headers"] = clean_extra_headers(cfg["extra_headers"])
     if cfg.get("site") == "kimi":
@@ -1553,7 +1580,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         if not reply:
             detail = ("；站点返回错误：" + errors[0]) if errors else ""
             raise ProviderError(
-                "豆包响应抽不到回复：可能签名参数过期/bot_id 没认到/"
+                "豆包响应抽不到回复：可能签名参数过期/bot_id 缺失或不对（710020202 多半是这个，重新复制主聊天 completion 整串）/"
                 "接口已变/被限流，已停下不重试；重新复制一整串 cURL "
                 "覆盖 paste 再试，或人工打开网页确认。" + detail,
                 kind="bad_response")
@@ -4677,12 +4704,54 @@ def _selftest():
                  '^"7330000000000000001^"^}}"')
     assert parse_paste(_curl_cmd).get("bot_id") == \
         "7330000000000000001", parse_paste(_curl_cmd)
-    # 整串没 bot_id 时默认助手 bot_id 兜底，不发空值
+    # 整串没 bot_id：不塞扩展 bot 假装，来源报缺失并提示重复制
     _cfg3 = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
          "cookie": _ck})
     assert not _cfg3.get("bot_id")
     assert _cfg3.get("_bot_id_default")
+    assert _cfg3.get("_bot_id_source") == "缺失"
+    assert any("没认到 bot_id" in _d and "completion" in _d
+               for _d in _cfg3["_diag"]), _cfg3["_diag"]
+    assert _cfg2.get("_bot_id_source") == "整串"
+    # 旧配置留扩展 bot、整串带真 bot_id：整串覆盖，不被挡住
+    _cfg3b = normalize_chat_config(
+        {"provider": "cookie_web", "site": "doubao", "enabled": True,
+         "bot_id": DOUBAO_EXTENSION_BOT_ID, "paste": _curl2})
+    assert _cfg3b["bot_id"] == "bot123456", _cfg3b.get("bot_id")
+    assert _cfg3b.get("_bot_id_source") == "整串"
+    # 配置单独填 bot_id：来源报配置
+    _cfg3c = normalize_chat_config(
+        {"provider": "cookie_web", "site": "doubao", "enabled": True,
+         "cookie": _ck, "bot_id": "bot654321"})
+    assert _cfg3c.get("_bot_id_source") == "配置"
+    # 整串本身是扩展 bot 请求：按缺失处理并提示复制主聊天
+    _cfg3d = normalize_chat_config(
+        {"provider": "cookie_web", "site": "doubao", "enabled": True,
+         "paste": _curl2.replace("bot123456",
+                                 DOUBAO_EXTENSION_BOT_ID)})
+    assert not _cfg3d.get("bot_id")
+    assert _cfg3d.get("_bot_id_source") == "缺失"
+    # curl 整串同时抽会话种子 conversation_id/last_section_id
+    _curl_seed = ('curl "' + _url + '" ^\n'
+                  '  -H "cookie: ' + _ck + '" ^\n'
+                  '  --data-raw "{\\"client_meta\\":{'
+                  '\\"bot_id\\":\\"bot123456\\",'
+                  '\\"conversation_id\\":'
+                  '\\"12345678901234567\\",'
+                  '\\"last_section_id\\":'
+                  '\\"98765432109876543\\"}}"')
+    _got_seed = parse_paste(_curl_seed)
+    assert _got_seed.get("bot_id") == "bot123456", _got_seed
+    assert _got_seed.get("conversation_id") == \
+        "12345678901234567", _got_seed
+    assert _got_seed.get("section_id") == \
+        "98765432109876543", _got_seed
+    _cfg_seed = normalize_chat_config(
+        {"provider": "cookie_web", "site": "doubao",
+         "enabled": True, "paste": _curl_seed})
+    assert _cfg_seed["conversation_id"] == "12345678901234567"
+    assert _cfg_seed["section_id"] == "98765432109876543"
     assert DoubaoAdapter(cookie=_ck, enabled=True).bot_id == \
         ""
     _pl = json.loads(DoubaoAdapter(cookie=_ck, enabled=True).build_request("hi")[3])
@@ -4828,9 +4897,11 @@ if __name__ == "__main__":
                 + "，pow=本地求解（约十几秒）"
                 + f"，session={_ds_sess_desc}"
                 if _cfg.get("site") == "deepseek" else
-                "bot_id=" + ("主聊天不带" if _cfg.get("_bot_id_default")
-                             else "认到了" if _cfg.get("bot_id")
-                             else "没认到")
+                "bot_id=" + (
+                    "认到了（" + str(_cfg.get("_bot_id_source")
+                                     or "配置") + "）"
+                    if _cfg.get("bot_id")
+                    else "缺失（需重新复制主聊天 completion 整串）")
                 + (f"，session={_db_sess_desc}"
                    if _cfg.get("site") == "doubao" else ""))
             print(f"probe：site={_cfg.get('site') or '（按粘贴识别）'}，"
