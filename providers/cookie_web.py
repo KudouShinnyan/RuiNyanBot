@@ -1538,9 +1538,13 @@ class DoubaoAdapter(CookieSiteAdapter):
         # / keep_all=模板保留全部原参数换文本+换 id
         # / ids_only=原文本只换 id / seed=去签名参数换文本
         # / new=模板降级新建 / verbatim=整串原样重放。
-        # 空/legacy/fresh=正常路：恢复 2026-12-24 真机
-        # 通过版行为（见下），自构造 body、每次新建会话，
-        # 不用整串模板/种子/已存会话续聊。
+        # 空/template=正常路：整串模板 text_only 单发
+        # （只换末条文本，id/时间/签名参数全原样），是
+        # 当前证据最强的模式（verbatim 原样通、text_only
+        # 通 306 字）。legacy/fresh=显式实验模式：自构造
+        # body 每次新建会话；a_bogus/msToken 疑似逐请求
+        # 签名，换 body/query 即失效（先 invalid 后限流），
+        # 12-24 legacy 通过可能是当时签名未强校验。
         self.doubao_mode = str(doubao_mode or "").strip().lower()
         self._text_only_attempt = False
         self._rotate_unique_key = False
@@ -1660,7 +1664,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                 float(self._clock())
         s = self.sessions.get(group_key)
         reused_saved = False
-        _legacy = self.doubao_mode in ("", "legacy", "fresh")
+        _legacy = self.doubao_mode in ("legacy", "fresh")
         if _legacy:
             # 12-24 通过版：每次新建会话，不注入种子/已存
             s["session_id"] = None
@@ -1696,9 +1700,10 @@ class DoubaoAdapter(CookieSiteAdapter):
                 s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
-        # 尝试顺序：默认 legacy 只发一发（12-24 通过版
-        # 自构造新建会话，不叠降级连发）；显式模板模式
-        # 才走模板路。unique_key 轮换不在默认顺序里，
+        # 尝试顺序：默认 template text_only 只发一发
+        # （只换文本、其余全原样，不叠降级连发，换
+        # body/query/id 都会让逐请求签名失效）；legacy
+        # 新建只作显式实验。unique_key 轮换不在默认顺序里，
         # 只作去重检测后的显式降级/诊断选项。限流（710022002
         # 访问频繁/710022004 rate limited，extract_reply
         # 归 kind=risk）/风控/鉴权类立刻停、不连试；只有
@@ -1720,20 +1725,13 @@ class DoubaoAdapter(CookieSiteAdapter):
             attempts = [("strip", False, False, False)]
         elif _legacy:
             attempts = [("legacy", False, False, False)]
-        elif self.doubao_mode == "template":
-            # 显式模板续聊链：text_only 先行，非限流失败
-            # 才降级；默认不走这条（见版本考古注释）
-            attempts = [("keep_all", False, True, False),
-                        ("keep_all", False, False, False),
-                        ("strip", False, False, False)]
-            if reused_saved:
-                attempts.append(("keep_all", True, False, False))
-        elif self.body_template:
-            attempts = [("keep_all", False, True, False),
-                        ("keep_all", False, False, False),
-                        ("strip", False, False, False)]
-            if reused_saved:
-                attempts.append(("keep_all", True, False, False))
+        elif self.doubao_mode in ("", "template") and \
+                self.body_template:
+            # 默认/显式模板：纯 text_only 单发。失败不自动
+            # 换 id/去签名/新建重试——那些改动都会让
+            # a_bogus/msToken 逐请求签名失效并触发风控码，
+            # 失败就停，提示新鲜整串或切兜底
+            attempts = [("keep_all", False, True, False)]
         else:
             attempts = [("keep_all", False, False, False),
                         ("strip", False, False, False)]
@@ -5558,14 +5556,14 @@ def _selftest():
     assert _cb["content"]["text_block"]["text"] == "唱一句"
     assert seen2[0][3]["option"]["need_create_conversation"] is True
     assert d.sessions.get("default")["session_id"] == "c1"
-    # 默认 legacy：有模板/种子/已存也不续聊，每次新建+
+    # 显式 legacy 实验：有模板/种子/已存也不续聊，每次新建+
     # 新 id（格式沿模板、互不相同），query/headers 带整串
     # 非单次参数，body 借模板骨架（ext 清关联保留）
     _legacy_seen = []
     def _fake_legacy(m, u, h, b):
         _legacy_seen.append((u, dict(h), json.loads(b.decode())))
         return 200, sse
-    _dlgc = DoubaoAdapter(
+    _dlgc = DoubaoAdapter(doubao_mode="legacy",
         cookie=test_ck, enabled=True, min_interval_seconds=0,
         transport=_fake_legacy, bot_id="bot-legacy",
         seed_session="conv-seed|sec1|9",
@@ -5821,7 +5819,8 @@ def _selftest():
             seed_session="1234567890123456789012",
             body_template=copy.deepcopy(_tpl_draft))
         assert _dd3.chat_text("你好") == "临时"
-        # 降级新建真清种子：cid 空（不是 ACK 占位 "0"）、need_create=True、换新 local
+        # 显式 new 降级新建真清种子（默认 text_only 单发
+        # 失败不自动降级）：cid 空、need_create=True、换新 local
         _seen_force = []
         def _fake_force(m, u, h, b):
             body = json.loads(b.decode())
@@ -5829,7 +5828,7 @@ def _selftest():
             if body["client_meta"]["conversation_id"] != "":
                 return 200, _err710
             return 200, _sse_ack
-        _dd4 = DoubaoAdapter(doubao_mode="template", 
+        _dd4 = DoubaoAdapter(doubao_mode="new", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_force,
             seed_session="1234567890123456789012",
@@ -6003,7 +6002,7 @@ def _selftest():
         def _fake_norm(m, u, h, b):
             _norm_seen.append(json.loads(b.decode()))
             return 200, _sse_ack
-        _dn = DoubaoAdapter(doubao_mode="template", 
+        _dn = DoubaoAdapter( 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_norm, session_file=_dbf4,
             seed_session="3841234567890123456|sec-old|15",
@@ -6033,7 +6032,7 @@ def _selftest():
             return 200, ('event: STREAM_ERROR\ndata: '
                          '{"error_code":710022004,"error_msg":'
                          '"rate limited"}\n')
-        _dl = DoubaoAdapter(doubao_mode="template", 
+        _dl = DoubaoAdapter( 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_lim, session_file=_dbf4,
             seed_session="3841234567890123456|sec-old|15",
@@ -7571,8 +7570,10 @@ if __name__ == "__main__":
             # cid（新会话整串）不用已存，防旧账号会话注入
             _db_mode = str(_cfg.get("doubao_mode") or "").lower()
             _db_sess_desc = (
-                "每次新建（12-24通过版默认）"
-                if _db_mode in ("", "legacy", "fresh") else
+                "每次新建（legacy显式实验）"
+                if _db_mode in ("legacy", "fresh") else
+                "整串模板text_only单发"
+                if _db_mode in ("", "template") else
                 "每次新建（reuse_session=false）"
                 if not _db_sess_file else
                 "复用已存会话" if _db_saved and _db_seed_cid
