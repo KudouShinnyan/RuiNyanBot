@@ -576,10 +576,7 @@ def _body_candidates(t):
     return cands
 
 
-def _try_body_json(s):
-    """候选串逐层还原转义后 json 解析，认到请求体形状返回 dict。"""
-    if not s:
-        return None
+def _body_variants(s):
     variants = [s]
     # Chrome Copy as cURL (cmd) 真机形状：外层 ^" 包裹，JSON 内层
     # 引号是 ^\^"（cmd 还原成 \"，Windows 参数解析再还原成 "），
@@ -601,6 +598,71 @@ def _try_body_json(s):
     # fetch body 双层转义：\" -> "（内层 \\" 会变 \"，正好）
     if '\\"' in s:
         variants.append(s.replace('\\"', '"'))
+    return variants
+
+
+def _assemble_doubao_template(s):
+    """最外层 body 解析失败时（真机：只认到内层 option dict、
+    无 messages），分别捞 client_meta/messages/option/ext
+    各段拼回完整模板。段本身都是原样 JSON，只拼不猜字段。"""
+    dec = json.JSONDecoder()
+    cm = msgs = opt = None
+    ext = None
+    for cand in _body_variants(s):
+        cand = cand.strip()
+        for start in [m.start() for m in re.finditer(r"\{", cand)][:300]:
+            try:
+                obj, _ = dec.raw_decode(cand[start:])
+            except ValueError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            if cm is None and "bot_id" in obj and (
+                    "local_conversation_id" in obj
+                    or "conversation_id" in obj):
+                cm = obj
+            if opt is None and "need_create_conversation" in obj \
+                    and len(obj) >= 5:
+                opt = obj
+            if isinstance(obj.get("client_meta"), dict) and \
+                    isinstance(obj.get("messages"), list):
+                return obj
+        for start in [m.start() for m in re.finditer(r"\[", cand)][:300]:
+            try:
+                obj, _ = dec.raw_decode(cand[start:])
+            except ValueError:
+                continue
+            if msgs is None and isinstance(obj, list) and obj and \
+                    all(isinstance(x, dict) for x in obj) and any(
+                        "content_block" in x or "content" in x
+                        for x in obj):
+                msgs = obj
+        if ext is None:
+            m = re.search(r'"ext"\s*:\s*"', cand)
+            if m:
+                try:
+                    val, _ = dec.raw_decode(cand[m.end() - 1:])
+                    if isinstance(val, str):
+                        ext = val
+                except ValueError:
+                    pass
+        if cm is not None and msgs is not None:
+            break
+    if cm is None or msgs is None:
+        return None
+    tpl = {"client_meta": cm, "messages": msgs}
+    if opt is not None:
+        tpl["option"] = opt
+    if ext is not None:
+        tpl["ext"] = ext
+    return tpl
+
+
+def _try_body_json(s):
+    """候选串逐层还原转义后 json 解析，认到请求体形状返回 dict。"""
+    if not s:
+        return None
+    variants = _body_variants(s)
     dec = json.JSONDecoder()
     best = None
     best_score = -1
@@ -649,6 +711,12 @@ def _paste_body_template(text, out):
                 return
             if best is None or len(obj) > len(best):
                 best = obj
+    # 认到的只是内层段（如 option，无 messages）：拼回完整 body
+    for cand in cands + [t]:
+        obj = _assemble_doubao_template(cand)
+        if obj is not None:
+            out["body_template"] = obj
+            return
     if best is not None:
         out["body_template"] = best
         return
@@ -5178,6 +5246,26 @@ def _selftest():
         "content_block"][0]["content"]["text_block"]["text"] == \
         "hello world"
     assert _got_cmd3["body_template"]["ext"] == '{"a":"b c"}'
+    # 最外层解析失败、只认到内层 option 时拼回完整模板
+    _broken = ('curl https://www.doubao.com/chat/completion '
+               "-H 'cookie: " + _ck + "' --data-raw '"
+               '{"client_meta":{"local_conversation_id":"local_1",'
+               '"bot_id":"7330000000000000001",'
+               '"conversation_id":"1234567890123456789012"},'
+               '"messages":[{"local_message_id":"local_1",'
+               '"content_block":[{"block_type":10000,"content":'
+               '{"text_block":{"text":"hi"}}}]}],'
+               '"option":{"need_create_conversation":false,'
+               '"unique_key":"u1","create_time_ms":1,'
+               '"scene_type":0,"start_seq":0},'
+               '"ext":"{\\"a\\":1}",BROKEN}' + "'")
+    _got_broken = parse_paste(_broken).get("body_template") or {}
+    assert _got_broken.get("client_meta", {}).get("bot_id") == \
+        "7330000000000000001", _got_broken
+    assert _got_broken["messages"][0]["content_block"][0][
+        "content"]["text_block"]["text"] == "hi"
+    assert _got_broken["option"]["need_create_conversation"] is False
+    assert _got_broken["ext"] == '{"a":1}'
     # 整串没 bot_id：不塞扩展 bot 假装，来源报缺失并提示重复制
     _cfg3 = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
