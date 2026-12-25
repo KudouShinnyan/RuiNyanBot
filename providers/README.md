@@ -77,6 +77,17 @@ key / cookie 只存本地私有配置，不进仓（见
 - 全部骨架离线可测、未绑死任何一家；真接哪家，按该家当前接口
   改字段映射后自行验证，再打开 enabled。
 
+## 官方 API 真测状态
+
+| 服务商 | 状态 | 说明 |
+|---|---|---|
+| 智谱 BigModel（glm-4-flash） | 已验证通过，免费推荐 | OpenAI 兼容，`base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`；key 在控制台（open.bigmodel.cn/console）右上角菜单→API Key→标准 API Key 生成，只存本地。真测回复与唱歌动作块都正常；免费模型偏弱、能用，正式用可换同平台更强模型或别家 |
+
+填法：`capabilities.chat` 填 `api_key`/`base_url`/`model` 三项 +
+`enabled` 改 `true`，`provider`/`site` 保持模板默认不用改，
+不用 paste.txt；`python providers/cookie_web.py --probe "你好"`
+启动行报「官方 API 档」就是走对了。
+
 ## cookie 五站真测状态
 
 状态以本地真 cookie 实测为准，没测过的不冒充通过：
@@ -131,9 +142,8 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    `api_key`/`base_url`/`model` 是半智能体（官方 API）用的，cookie 档留空不用填；
    切官方 API 时填这三项 + `enabled` 改 `true` 就行，`api_key` 填了
    probe 就优先走 OpenAI 兼容，`provider`/`site` 保持模板默认不用改、
-   也不用 paste.txt（智谱 BigModel 免费档示例：
-   `base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`，
-   key 在控制台 API Key 页生成、只存本地）。
+   也不用 paste.txt（智谱 BigModel 免费档已真测通、推荐先试，
+   见上「官方 API 真测状态」）。
 
    豆包会话默认复用、不每次新建：适配器内存里本来就靠
    `conversation_id` 续聊，只是 probe 每跑一次是新进程、

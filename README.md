@@ -233,7 +233,10 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 `providers/config.example.json`）：对话大脑填官方 API 的
 `base_url` + key + 模型名，规则走 system 角色直接下发，
 不用催眠；生图/生视频/语音按能力分档选 provider，可混搭。
-key 只存本地私有配置不进仓。
+key 只存本地私有配置不进仓。想零成本先试，推荐智谱 BigModel
+免费档（已真测通：回复+唱歌动作块都正常）：
+`base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`，
+key 在控制台 API Key 页生成；免费模型偏弱、能用，正式用可换更强的。
 
 ### 路线 C：半智能体（cookie 网页版）
 
