@@ -79,6 +79,13 @@ _PASTE_HEADER_KEYS = {
     "bx-ua": "bx-ua", "bx-umidtoken": "bx-umidtoken",
     "sec-ch-ua": "sec-ch-ua", "sec-ch-ua-mobile": "sec-ch-ua-mobile",
     "sec-ch-ua-platform": "sec-ch-ua-platform",
+    # 豆包浏览器原请求带的 fetch 元数据头：缺了可能被当非浏览器
+    # 流量降级（回复通但不进历史，2026-12-26 真机排查项）
+    "sec-fetch-dest": "sec-fetch-dest",
+    "sec-fetch-mode": "sec-fetch-mode",
+    "sec-fetch-site": "sec-fetch-site",
+    "last-event-id": "last-event-id",
+    "agw-js-conv": "Agw-Js-Conv",
 }
 # 整串头泛保留时绝不带上的：逐跳头/长度由发送层自己算，
 # accept-encoding 带上会让站点回 gzip/br、urllib 解不了；
@@ -1500,6 +1507,11 @@ def doubao_request_diag(cfg):
             if isinstance(blocks, list):
                 for blk in blocks[:4]:
                     if isinstance(blk, dict):
+                        # block_id 沿用模板=旧消息的块 id，服务端
+                        # 可能按块去重不落新消息；沿原格式换新
+                        if "block_id" in blk:
+                            blk["block_id"] = _local_like(
+                                blk.get("block_id"))
                         content = blk.get("content")
                         ckeys = (",".join(sorted(
                             str(k) for k in content))
@@ -1531,6 +1543,16 @@ def doubao_request_diag(cfg):
                            r"^[0-9a-f]{8}-[0-9a-f]{4}-", _local)
                        else f"其他len{len(_local)}" if _local
                        else "空/无")
+        _enums = {k: opt.get(k) for k in (
+            "message_storage_type", "message_from",
+            "send_message_scene", "scene_type", "agent_mode",
+            "start_seq", "is_regen", "is_replace")
+            if k in opt and isinstance(
+                opt.get(k), (int, bool, str))
+            and len(str(opt.get(k))) <= 24}
+        if _enums:
+            lines.append("落库字段 " + "，".join(
+                f"{k}={v!r}" for k, v in _enums.items()))
         lines.append(
             "同步字段 need_create_conversation="
             + repr(opt.get("need_create_conversation"))
@@ -1815,6 +1837,11 @@ class DoubaoAdapter(CookieSiteAdapter):
                     for blk in msg.get("content_block") or []:
                         if not isinstance(blk, dict):
                             continue
+                        # block_id 沿用模板=旧消息的块 id，服务端
+                        # 可能按块去重不落新消息；沿原格式换新
+                        if "block_id" in blk:
+                            blk["block_id"] = _local_like(
+                                blk.get("block_id"))
                         content = blk.get("content")
                         if isinstance(content, dict):
                             tb = content.get("text_block")
@@ -1827,7 +1854,13 @@ class DoubaoAdapter(CookieSiteAdapter):
                 if "create_time_ms" in opt:
                     opt["create_time_ms"] = int(time.time() * 1000)
                 if "unique_key" in opt:
-                    opt["unique_key"] = str(uuid.uuid4())
+                    # 沿模板原格式换新（数字/UUID/local_），
+                    # 格式对不上可能被判非浏览器请求不落库
+                    opt["unique_key"] = _local_like(
+                        opt.get("unique_key")) \
+                        if isinstance(opt.get("unique_key"), str) \
+                        and opt.get("unique_key") \
+                        else str(uuid.uuid4())
                 if force_new:
                     opt["need_create_conversation"] = True
                 elif _cid and _cid != tpl_cid:
@@ -1852,6 +1885,21 @@ class DoubaoAdapter(CookieSiteAdapter):
                 if k.lower() not in ("cookie", "content-type", "host",
                                      "content-length"):
                     headers[k] = v
+            _ref_cid = str(cm.get("conversation_id") or "")
+            opt_need_create = bool(
+                (payload.get("option") or {}).get(
+                    "need_create_conversation")) \
+                if isinstance(payload.get("option"), dict) else False
+            if not force_new and not opt_need_create \
+                    and _ref_cid and _ref_cid != "0" \
+                    and not _ref_cid.startswith("local_"):
+                # 已有会话 Referer 指回该会话页（整串 referer
+                # 可能还停在草稿 local_ 页或通用 /chat/）
+                for k in list(headers):
+                    if k.lower() == "referer":
+                        del headers[k]
+                headers["Referer"] = \
+                    "https://www.doubao.com/chat/" + _ref_cid
             if force_new:
                 # 新草稿的 Referer 跟新 local id 走，别还指着
                 # 种子草稿的 /chat/local_旧id
@@ -4513,6 +4561,7 @@ def _selftest():
                 "last_section_id": "", "last_message_index": None},
             "messages": [{"local_message_id": "local_1431000000000002",
                           "content_block": [{"block_type": 10000,
+                           "block_id": "11111111-2222-3333-4444-555555555555",
                            "content": {"text_block": {"text": "hi"},
                                        "pc_event_block": ""}}],
                           "message_status": 0}],
