@@ -2319,7 +2319,54 @@ class DeepSeekAdapter(CookieSiteAdapter):
         return None
 
     def extract_reply(self, status, text):
-        parts, session_id, msg_id = [], None, None
+        # fragments 是有状态的：初始快照可能在
+        # {"v":{"response":{"fragments":[...]}}} 里，后续再用
+        # {"p":"response/fragments/-1/content","o":"APPEND","v":".."}
+        # 增量拼。只收增量会把初始片段整段丢掉（2026-12-25 真机
+        # HTTP 200 只剩摘要的形状），所以按 fragment 列表状态机拼：
+        # 快照替换、APPEND 追加、SET 覆盖，THINK 等非 RESPONSE
+        # fragment 只进状态不进正文（增量打到它身上也不会串出来）。
+        fragments, session_id, msg_id = [], None, None
+
+        def _norm(f):
+            if not isinstance(f, dict):
+                return None
+            return {"type": str(f.get("type") or "RESPONSE"),
+                    "content": f.get("content")
+                    if isinstance(f.get("content"), str) else ""}
+
+        def _snapshot(frags):
+            snap = [x for x in (_norm(f) for f in frags) if x] \
+                if isinstance(frags, list) else []
+            if not snap:
+                return
+            if not fragments:
+                fragments.extend(snap)
+                return
+            # 重播/旧快照不重复拼；更新更全的快照才替换当前状态
+            cur = [(f["type"], f["content"]) for f in fragments]
+            new = [(f["type"], f["content"]) for f in snap]
+            if new == cur:
+                return
+            if sum(len(c) for _, c in new) >= \
+                    sum(len(c) for _, c in cur):
+                fragments[:] = snap
+
+        def _append_frags(frags):
+            for f in frags if isinstance(frags, list) else []:
+                nf = _norm(f)
+                if nf:
+                    fragments.append(nf)
+
+        def _apply_response(resp):
+            nonlocal msg_id
+            if not isinstance(resp, dict):
+                return
+            if resp.get("message_id"):
+                msg_id = resp["message_id"]
+            if isinstance(resp.get("fragments"), list):
+                _snapshot(resp["fragments"])
+
         for line in (text or "").splitlines():
             line = line.strip()
             if line.startswith("data:"):
@@ -2333,27 +2380,56 @@ class DeepSeekAdapter(CookieSiteAdapter):
             if not isinstance(data, dict):
                 continue
             session_id = session_id or self._find_session(data)
-            resp = data.get("response") if isinstance(
-                data.get("response"), dict) else data
-            if resp.get("message_id"):
-                msg_id = resp["message_id"]
-            frags = resp.get("fragments") or data.get("fragments") or []
-            for f in frags if isinstance(frags, list) else []:
-                if isinstance(f, dict) and f.get("type") == "RESPONSE" \
-                        and isinstance(f.get("content"), str):
-                    parts.append(f["content"])
-            # JSON-patch 增量：{"p":"response/fragments/-1/content","v":".."}
+            # ready 事件带 response_message_id，先记下作 parent 链
+            if data.get("response_message_id"):
+                msg_id = data["response_message_id"]
+            _apply_response(data.get("response"))
+            if isinstance(data.get("fragments"), list):
+                _snapshot(data["fragments"])
             v, pth = data.get("v"), str(data.get("p", ""))
-            if isinstance(v, str) and pth.endswith("/content") \
-                    and "fragments" in pth:
-                parts.append(v)
+            op = str(data.get("o") or "").upper()
+            if isinstance(v, dict):
+                # 初始快照：{"v":{"response":{...,"fragments":[...]}}}
+                _apply_response(v.get("response"))
+                if isinstance(v.get("fragments"), list):
+                    _snapshot(v["fragments"])
+                elif v.get("type") and "fragments" in pth:
+                    # 单个新 fragment 追加/覆盖到指定位置
+                    nf = _norm(v)
+                    idx = pth.rstrip("/").rsplit("/", 1)[-1]
+                    if nf and idx.lstrip("-").isdigit() \
+                            and int(idx) >= 0 \
+                            and int(idx) < len(fragments) \
+                            and op in ("SET", "REPLACE"):
+                        fragments[int(idx)] = nf
+                    elif nf:
+                        fragments.append(nf)
             elif isinstance(v, list):
-                for f in v:
-                    if isinstance(f, dict) and \
-                            f.get("type") == "RESPONSE" and \
-                            isinstance(f.get("content"), str):
-                        parts.append(f["content"])
-        reply = "".join(parts).strip()
+                # {"p":"response/fragments","o":"APPEND","v":[...]}
+                # 或无 p 的旧形状 fragments 列表
+                if "fragments" in pth and op in ("SET", "REPLACE"):
+                    _snapshot(v)
+                else:
+                    _append_frags(v)
+            elif isinstance(v, str) and pth.endswith("/content") \
+                    and "fragments" in pth:
+                # content 增量：按下标找 fragment（-1 是最后一个，
+                # 可能是 THINK，拼进状态后正文过滤自然排除）
+                seg = pth[:-len("/content")].rstrip("/") \
+                    .rsplit("/", 1)[-1]
+                idx = int(seg) if seg.lstrip("-").isdigit() else -1
+                if not fragments:
+                    fragments.append({"type": "RESPONSE",
+                                      "content": ""})
+                    idx = 0
+                elif idx < 0 or idx >= len(fragments):
+                    idx = len(fragments) - 1
+                if op in ("SET", "REPLACE"):
+                    fragments[idx]["content"] = v
+                else:  # APPEND 或没带 o：流式增量默认追加
+                    fragments[idx]["content"] += v
+        reply = "".join(f["content"] for f in fragments
+                        if f["type"] == "RESPONSE").strip()
         if not reply:
             raise ProviderError(
                 "DeepSeek 响应抽不到回复：可能 PoW 被拒（INVALID_POW_RESPONSE）/userToken 过期/"
@@ -3450,6 +3526,34 @@ def _selftest():
     ds.chat_text("然后呢")
     # 每发 completion 前都新拿挑战：create+pow+completion+pow+completion
     assert len(seen5) == 5 and seen5[4][3]["parent_message_id"] == 7
+    # 真机形状（2026-12-25）：ready/update_session 后初始快照在
+    # v.response.fragments，增量 patch 带 o=APPEND 打 -1/content；
+    # 初始片段不能丢、THINK 不进正文、快照重播不重复拼
+    _ds_stream = (
+        'event: ready\n'
+        'data: {"request_message_id":1,"response_message_id":2,'
+        '"model_type":"default"}\n\n'
+        'event: update_session\n'
+        'data: {"updated_at":123}\n\n'
+        'data: {"v":{"response":{"message_id":2,"parent_id":1,'
+        '"fragments":[{"type":"THINK","content":"想一想"},'
+        '{"type":"RESPONSE","content":"你好"}]}}}\n'
+        'data: {"p":"response/fragments/-1/content",'
+        '"o":"APPEND","v":"呀"}\n'
+        'data: {"p":"response/fragments/0/content",'
+        '"o":"APPEND","v":"再想"}\n'
+        'data: {"p":"response/fragments","o":"APPEND","v":'
+        '[{"type":"RESPONSE","content":"～"}]}\n')
+    _ds_reply, _ds_sess = DeepSeekAdapter(
+        cookie=test_ck, enabled=True).extract_reply(200, _ds_stream)
+    assert _ds_reply == "你好呀～", _ds_reply
+    assert _ds_sess == ":2", _ds_sess
+    # 同一初始快照重播一遍不重复拼
+    _ds_snap = ('data: {"v":{"response":{"message_id":2,'
+                '"fragments":[{"type":"RESPONSE",'
+                '"content":"你好"}]}}}\n')
+    assert DeepSeekAdapter(cookie=test_ck, enabled=True) \
+        .extract_reply(200, _ds_snap + _ds_snap)[0] == "你好"
 
     # 千问：默认关 + 建会话→SSE（phase=think 不进正文、parent 链）
     q = QwenAdapter()
@@ -3822,6 +3926,8 @@ if __name__ == "__main__":
             print(f"没测成（{type(e).__name__}）：{e}",
                   file=sys.stderr, flush=True)
             sys.exit(1)
+        print(f"probe：回复 {len((reply or '').strip())} 字",
+              file=sys.stderr, flush=True)
         if reply and reply.strip():
             print(reply, flush=True)
         else:
