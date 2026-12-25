@@ -497,6 +497,20 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0):
             drums += [(bar * 4 + 3 + i * 0.25, 0.06, 38, 70 + i * 8)
                       for i in range(4)]
 
+    if ai_notes:
+        # 点名已有曲子走 ai_notes 原旋律时伴奏自动减薄(2026-12-25
+        # 超级玛丽实测: 旋律是原调但通用伴奏太满盖住主旋律):
+        # 和弦只留每2拍一下并降音量, 琶音只留整拍弱音, 贝斯只留
+        # 整拍, 鼓整体压低。主旋律音符/时值原样保留不量化。
+        chords = [(s, d, p, 38) for (s, d, p, v) in chords
+                  if abs(s % 2) < 1e-6]
+        arp = [(s, d, p, 26) for (s, d, p, v) in arp
+               if abs(s % 1) < 1e-6]
+        bass = [(s, d, p, 72) for (s, d, p, v) in bass
+                if abs(s % 1) < 1e-6]
+        drums = [(s, d, p, max(20, int(v * 0.65))) for (s, d, p, v) in drums]
+        melody = [(s, d, p, 112) for (s, d, p, v) in melody]
+
     tracks = [
         {"channel": 0, "program": lead_program if lead_program is not None
          else programs.get("lead", st["lead"]),
@@ -753,6 +767,21 @@ def with_state(fn):
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
 
+def looks_like_existing_song(desc):
+    """点名已有曲子(BGM/主题曲/原曲/《曲名》/弹奏某曲): 秒回模板
+    不许拿种子随机旋律顶替, 转 AI 扒原旋律+原节奏型走 ai_notes
+    (2026-12-25 超级玛丽复盘: ai_notes 原旋律路径本身是对的,
+    错在节奏被压平/伴奏盖旋律, 以及没核对音符就下结论)。
+    明确说现编/即兴/原创/整活版的不算点名, 照常模板现编。"""
+    d = desc or ""
+    if re.search(r"现编|現編|即兴|即興|原创|原創|自创|自創|随便编|隨便編"
+                 r"|整活版|模板版|improvise|original", d, re.I):
+        return False
+    return bool(re.search(
+        r"bgm|主题曲|主題曲|主题歌|主題歌|原曲|片头曲|片頭曲|片尾曲"
+        r"|插曲|ost|《[^》]+》|弹奏|彈奏|演奏|theme song|soundtrack",
+        d, re.I))
+
 def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None):
     arg = (arg or "").strip()
     import sing as _sing_exp
@@ -775,6 +804,21 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 项目口径)。
     if not desc and not ai_notes and not (style_key or lead):
         return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲"}
+    if desc and not ai_notes and looks_like_existing_song(desc):
+        # 点名已有曲子: 不走种子模板, 转 AI 扒谱。ai_notes 必须带
+        # 原旋律音符+原节奏型(休止/切分/附点别压成四分网格, 八度
+        # 别写错), 伴奏引擎会自动减薄不盖旋律; 扒不到就明说现编版。
+        return {"ok": True, "needs_ai": True,
+                "ai_text": (
+                    f"【编曲点名已有曲子】{ctx.get('name') or '群友'} 要编：{arg}\n"
+                    "这是已有曲子，不要拿编曲模板种子旋律顶替，也不要只发链接。"
+                    "先找公开谱面/MIDI/简谱扒原旋律标志段，核对音符与节奏型"
+                    "（休止、切分、附点、三连感别量化抹平，八度别写错），"
+                    "再走 arrange.py ai --notes '[[pitch,beats],...]'（0=休止）"
+                    "传原旋律渲染，ctx 照常填 platform/group_key/group_kind/"
+                    "uid/msg_id/proactive，风格按对方要求。"
+                    "实在扒不到原谱就明说这是现编整活版、不冒充原调。"
+                    "汇报/配文前先解析存档 MIDI 的 melody 轨核对音符再下结论。")}
     # 描述处理(2026-12-22 最优解): 修饰词调速/情绪, 描述凝练标题,
     # 明确主题原样, 描述原文作种子(theme)不上书名号。
     import desc_title
