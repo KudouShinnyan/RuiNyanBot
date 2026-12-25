@@ -53,12 +53,38 @@ def _start_worker(reason):
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "--worker"],
                      cwd=BASE, stdout=log, stderr=log, start_new_session=True)
     return "started"
+def _daemon_env():
+    """daemon 启动环境: 有 wx_chain_preload.so 就带 LD_PRELOAD 走路由器出口。
+
+    WX_CHAIN_ROUTER 优先环境变量、其次 wx_login.json 的 router 字段,
+    都没有就不设(交给 preload 自身默认/fail-closed, 不写死真实地址)。
+    明确不设 WX_CHAIN_TUNNEL: 让 preload 自己从 HTTPS_PROXY 解析 host。
+    坑(2026-12-25 实测): HTTPS_PROXY 带 userinfo(用户名:密码@host)时
+    简单切字符串会把用户名当 host 填进 tunnel, 登录直接失败; preload
+    内部已正确去 userinfo, 外面不要再手动提取。"""
+    env = dict(os.environ)
+    env.pop("WX_CHAIN_TUNNEL", None)
+    so = os.path.join(WX_DIR, "wx_chain_preload.so")
+    if os.path.exists(so):
+        old = env.get("LD_PRELOAD", "")
+        if so not in old.split(":"):
+            env["LD_PRELOAD"] = (old + ":" + so) if old else so
+        router = os.environ.get("WX_CHAIN_ROUTER") or _load().get("router")
+        if router:
+            env["WX_CHAIN_ROUTER"] = str(router)
+        else:
+            env.pop("WX_CHAIN_ROUTER", None)
+    return env
 def _worker():
     os.makedirs(DATA, exist_ok=True)
     for p in (QR_PNG,):
         try: os.remove(p)
         except Exception: pass
-    subprocess.run([_wx(), "daemon", "start"], capture_output=True, text=True, timeout=120)
+    # 已在跑的 daemon 可能没带 preload 占着, 先 stop 再带环境 start;
+    # stop 只停进程不登出, 登录态在 data 目录里不受影响。
+    subprocess.run([_wx(), "daemon", "stop"], capture_output=True, text=True, timeout=60)
+    subprocess.run([_wx(), "daemon", "start"], capture_output=True, text=True,
+                   timeout=120, env=_daemon_env())
     proc = subprocess.Popen(
         [_wx(), "--json", "auth", "login", "--strategy", "qr",
          "--qr-output", QR_PNG, "--qr-refresh", "auto", "--max-refreshes", "3",
