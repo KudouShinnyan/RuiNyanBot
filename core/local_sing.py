@@ -1021,7 +1021,8 @@ def render(job, notes=None):
             st = STYLES.get(style_key) or STYLES["pop"]
             tracks, acc_style, acc_bars = _arr.compose_accompaniment(
                 style_key, st["chords"], bpm, total_beats + intro_beats,
-                seed_text=job.get("lyrics") or "")
+                seed_text=job.get("lyrics") or "",
+                density=job.get("accompaniment_density"))
             acc_midi = os.path.join(adir, "accompaniment.mid")
             _arr.write_midi(tracks, bpm, acc_midi,
                             title=f"{job.get('title') or ''} 伴奏")
@@ -1140,7 +1141,8 @@ def render_reuse(job, src_meta):
             st = STYLES.get(style_key) or STYLES["pop"]
             tracks, acc_style, acc_bars = _arr.compose_accompaniment(
                 style_key, st["chords"], bpm, total_beats + intro_beats,
-                seed_text=src_meta.get("lyrics") or "")
+                seed_text=src_meta.get("lyrics") or "",
+                density=job.get("accompaniment_density"))
             acc_midi = os.path.join(adir, "accompaniment.mid")
             _arr.write_midi(tracks, bpm, acc_midi,
                             title=f"{src_meta.get('title') or ''} 伴奏")

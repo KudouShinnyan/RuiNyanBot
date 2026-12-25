@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """编曲 (2026-12-22 项目口径): 现编纯音乐, FluidSynth+SoundFont 本地渲染。
 
-/编曲 [风格] [主音色] 主题: 6 套风格模板(中国风/抒情/摇滚/电子/
+/编曲 [伴奏清淡|伴奏丰富] [风格] [主音色] 主题: 6 套风格模板(中国风/抒情/摇滚/电子/
 爵士/8bit), 各自和弦进行/节奏型/音轨配置(主旋律/和弦/贝斯/鼓/琶音),
-主音色可选钢琴/弦乐/吉他/合成器, 按主题情绪自动选风格, 种子=主题+风格
+主音色可选钢琴/弦乐/吉他/合成器, 伴奏密度清淡(减薄突出旋律, 点名
+原曲默认)/丰富(满编, 现编默认), 按主题情绪自动选风格, 种子=主题+风格
 哈希可复现。时长一段完整约30-60秒。所有人可用, 每人冷却3分钟
 (指定的人不受限), 独立单渲队列(等待满3首婉拒)不堵唱歌。
 产出语音条 + MIDI 存档 data/arrange_archive/<job>/ (0600),
@@ -41,6 +42,7 @@ TEXTS = {
                   "· 回主题或情绪，比如「雨夜」「怼人战歌」「生日」\n"
                   "· 可带风格：中国风/抒情/摇滚/电子/爵士/8bit，比如「电子 夜店」\n"
                   "· 可选主音色：钢琴/弦乐/吉他/合成器，不写我按风格配\n"
+                  "· 伴奏密度可选：伴奏清淡（旋律突出）/伴奏丰富（满编），比如「伴奏清淡 8bit 雨夜」；点名原曲默认清淡，现编默认丰富\n"
                   "编完发语音条，想要 MIDI 工程发 /编曲 MIDI\n"
                   "直接 @我喊编曲也行，那我就随意发挥啦"),
         "accepted": "🎹 在编了，稍等一下，好了发语音条~",
@@ -57,6 +59,7 @@ TEXTS = {
                   "· 回主題或情緒，比如「雨夜」「生日」\n"
                   "· 可帶風格：中國風/抒情/搖滾/電子/爵士/8bit，比如「電子 夜店」\n"
                   "· 可選主音色：鋼琴/弦樂/吉他/合成器，不寫我按風格配\n"
+                  "· 伴奏密度可選：伴奏清淡（旋律突出）/伴奏豐富（滿編），比如「伴奏清淡 8bit 雨夜」；點名原曲預設清淡，現編預設豐富\n"
                   "編完發語音條，想要 MIDI 工程發 /編曲 MIDI\n"
                   "直接 @我喊編曲也行，那我就隨意發揮啦"),
         "accepted": "🎹 在編了，稍等一下，好了發語音條~",
@@ -73,6 +76,7 @@ TEXTS = {
                   "· テーマや気分を送ってね、例「雨の夜」「誕生日」\n"
                   "· スタイル指定可：中国風/バラード/ロック/エレクトロ/ジャズ/8bit、例「エレクトロ クラブ」\n"
                   "· 主音色も選べるよ：ピアノ/ストリングス/ギター/シンセ、書かなければスタイルに合わせて選ぶね\n"
+                  "· 伴奏の濃さも選べるよ：伴奏清淡（メロディ重視）/伴奏丰富（フル編成）、例「伴奏清淡 8bit 雨の夜」\n"
                   "できたらボイスで送るよ、MIDIがほしいときは /編曲 MIDI\n"
                   "そのまま@して頼んでもOK、そのときは自由に作るよ"),
         "accepted": "🎹 作ってるよ、少し待ってね。できたらボイスで送る~",
@@ -89,6 +93,7 @@ TEXTS = {
                   "· A theme or mood, e.g. \"rainy night\", \"birthday\"\n"
                   "· Optional style: chinese/ballad/rock/electronic/jazz/8bit, e.g. \"electronic club\"\n"
                   "· Optional lead: piano/strings/guitar/synth — omit and I'll match the style\n"
+                  "· Optional density: light accompaniment (melody forward) / rich accompaniment (full band), e.g. \"light accompaniment 8bit rainy night\"\n"
                   "I'll send a voice message when done; for the MIDI file send /arrange midi\n"
                   "Or just @ me and ask — then I'll improvise freely"),
         "accepted": "🎹 Composing now, hang on — voice message when ready~",
@@ -284,12 +289,68 @@ def _extract_earliest(arg, aliases, suffix):
     rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
     return val, re.sub(r"\s+", " ", rest)
 
+# 伴奏密度(2026-12-25 项目口径): 清淡=旋律突出/伴奏减薄,
+# 丰富=满编。带「伴奏」前缀的写法任何位置都认(含粘连); 裸别名
+# (清淡/丰富等)只在参数开头/结尾摘, 主题中间的同名词作意境保留。
+_DENSITY_PREFIXED = [
+    (r"伴奏\s*(?:清淡|淡一点|淡一點|淡|light)", "light"),
+    (r"伴奏\s*(?:丰富|豐富|满编|滿編|满|滿|rich|full)", "rich"),
+    (r"(?:light|rich|full)\s+accompaniment", None),  # 英文占位, 下方单独判
+]
+_DENSITY_BARE = [
+    (r"清淡|淡一点|淡一點|伴奏淡", "light"),
+    (r"丰富|豐富|满编|滿編|伴奏满|伴奏滿", "rich"),
+]
+
+def extract_density(arg):
+    """摘伴奏密度选项, 返回 (density_or_None, 剩余参数)。
+    density: 'light' 清淡 / 'rich' 丰富。"""
+    arg = (arg or "").strip()
+    # 英文: light/rich/full accompaniment
+    m = re.search(r"\b(light|rich|full)\s+accompaniment\b", arg, re.I)
+    if m:
+        rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
+        return ("light" if m.group(1).lower() == "light" else "rich",
+                re.sub(r"\s+", " ", rest))
+    # 带伴奏前缀: 任何位置, 粘连也认; 同位置取最早出现
+    best = None
+    for pat, val in _DENSITY_PREFIXED[:2]:
+        m = re.search(pat, arg, re.I)
+        if m and (best is None or m.start() < best[0].start()):
+            best = (m, val)
+    if best:
+        m, val = best
+        rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
+        return val, re.sub(r"\s+", " ", rest)
+    # 裸别名: 只摘开头/结尾(开头后跟「的」多半是主题修饰, 不摘)
+    for pat, val in _DENSITY_BARE:
+        m = re.match(rf"(?:{pat})(?![的之])[\s，,、]*", arg)
+        if m and arg[m.end():].strip():
+            return val, arg[m.end():].strip(" ，,、")
+        m = re.search(rf"[\s，,、]*(?:{pat})\s*$", arg)
+        if m and arg[:m.start()].strip():
+            return val, arg[:m.start()].strip(" ，,、")
+        # 整串就是裸别名(/编曲 清淡): 当选项, 主题为空随意发挥
+        if re.fullmatch(pat, arg):
+            return val, ""
+    return None, arg
+
 def parse_arg(arg):
     """返回 (style_key_or_None, lead_(program,name)_or_None, theme)"""
+    style, lead, theme, _density = parse_arg_full(arg)
+    return style, lead, theme
+
+def parse_arg_full(arg):
+    """返回 (style, lead, theme, density_or_None)"""
     arg = (arg or "").strip()
+    density, arg = extract_density(arg)
     style, arg = _extract_earliest(arg, STYLE_ALIASES, "风格|風格|版|风|風")
     lead, arg = _extract_earliest(arg, LEAD_ALIASES, "主音色|版")
-    return style, lead, arg.strip(" ，,、")
+    # 风格/音色摘完后主题首尾若还剩裸密度词(如「8bit 清淡 雨夜」
+    # 密度在中间靠风格词后), 再摘一次首尾裸词
+    if density is None:
+        density, arg = extract_density(arg.strip(" ，,、"))
+    return style, lead, arg.strip(" ，,、"), density
 
 def auto_style(theme):
     # 加权打分: 弱规则每命中+1, 强题材加权, 多线索不被先命中带偏
@@ -316,9 +377,14 @@ MOOD_STYLE = {"cheerful": "electronic", "lively": "electronic",
               "slow": "ballad", "steady": "jazz"}
 
 # ---------------- 编曲引擎 ----------------
-def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0):
+def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
+            density=None):
     """返回 (tracks, bpm, bars)。tracks: [{channel, program, notes:[(start_beat, dur, pitch, vel)]}]
-    bpm_delta: 描述修饰词调速(欢快+10/慢一点-12, 见 desc_title)。"""
+    bpm_delta: 描述修饰词调速(欢快+10/慢一点-12, 见 desc_title)。
+    density: 'light' 伴奏清淡(减薄突出旋律)/'rich' 伴奏丰富(满编);
+    None=默认: ai_notes 点名原曲清淡, 现编主题丰富(现状不变)。"""
+    if density not in ("light", "rich"):
+        density = "light" if ai_notes else "rich"
     st = STYLES[style_key]
     bpm = max(50, min(180, st["bpm"] + int(bpm_delta or 0)))
     bars = max(12, min(24, round(42 * bpm / 240)))
@@ -497,18 +563,20 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0):
             drums += [(bar * 4 + 3 + i * 0.25, 0.06, 38, 70 + i * 8)
                       for i in range(4)]
 
-    if ai_notes:
-        # 点名已有曲子走 ai_notes 原旋律时伴奏自动减薄(2026-12-25
-        # 超级玛丽实测: 旋律是原调但通用伴奏太满盖住主旋律):
-        # 和弦只留每2拍一下并降音量, 琶音只留整拍弱音, 贝斯只留
-        # 整拍, 鼓整体压低。主旋律音符/时值原样保留不量化。
+    if density == "light":
+        # 伴奏清淡(2026-12-25 超级玛丽实测后定版, ai_notes 默认档):
+        # 通用伴奏太满会盖住主旋律, 减薄突出旋律——和弦只留每2拍
+        # 一下并降音量, 琶音只留整拍弱音, 贝斯只留整拍, 鼓整体
+        # 压低, 主旋律音量抬升。主旋律音符/时值原样保留不量化。
+        # density='rich' 显式满编时不减薄, 即使 ai_notes 也照满编。
         chords = [(s, d, p, 38) for (s, d, p, v) in chords
                   if abs(s % 2) < 1e-6]
         arp = [(s, d, p, 26) for (s, d, p, v) in arp
                if abs(s % 1) < 1e-6]
         bass = [(s, d, p, 72) for (s, d, p, v) in bass
                 if abs(s % 1) < 1e-6]
-        drums = [(s, d, p, max(20, int(v * 0.65))) for (s, d, p, v) in drums]
+        drums = [(s, d, p, max(20, int(v * 0.65))) for (s, d, p, v) in drums
+                 if abs(s % 1) < 1e-6]  # 鼓只留整拍并压低
         melody = [(s, d, p, 112) for (s, d, p, v) in melody]
 
     tracks = [
@@ -530,10 +598,12 @@ SING_STYLE_MAP = {"guofeng": "guofeng", "erge": "chiptune", "shuqing": "ballad",
                   "rock": "rock", "gufeng": "guofeng", "pop": "electronic",
                   "custom": "ballad"}
 
-def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text=""):
+def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
+                          density=None):
     """结合模式伴奏轨: 与人声同调(chords=唱歌风格和弦进行)/同速,
     编曲引擎的和弦/贝斯/琶音/鼓型, 无主旋律(人声就是主旋律)。
     chords: [(根音midi, [和弦音midi...]), ...] 每小节轮一个。
+    density: 'light' 清淡减薄/'rich' 丰富满编, None=丰富(现状)。
     返回 tracks(不含 melody)。"""
     style_key = SING_STYLE_MAP.get(sing_style, "ballad")
     st = STYLES[style_key]
@@ -598,6 +668,14 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text=""):
             drums += [(bar * 4 + b, 0.08, 36, 88) for b in (0, 2)]
             drums += [(bar * 4 + b, 0.08, 38, 82) for b in (1, 3)]
             drums += [(bar * 4 + b * 0.5, 0.04, 42, 48) for b in range(8)]
+    if density == "light":
+        # 清淡: 同 compose 减薄口径, 人声更突出
+        chord_notes = [(s, d, p, 34) for (s, d, p, v) in chord_notes
+                       if abs(s % 2) < 1e-6]
+        arp = [(s, d, p, 24) for (s, d, p, v) in arp if abs(s % 1) < 1e-6]
+        bass = [(s, d, p, 68) for (s, d, p, v) in bass if abs(s % 1) < 1e-6]
+        drums = [(s, d, p, max(18, int(v * 0.6))) for (s, d, p, v) in drums
+                 if abs(s % 1) < 1e-6]
     return [
         {"channel": 1, "program": st["chord"], "name": "chords", "notes": chord_notes},
         {"channel": 2, "program": st["bass"], "name": "bass", "notes": bass},
@@ -681,7 +759,8 @@ def render(job):
     tracks, bpm, bars = compose(style_key, job["theme"],
                                 lead_program=job.get("lead_program"),
                                 ai_notes=job.get("ai_notes"),
-                                bpm_delta=job.get("bpm_delta") or 0)
+                                bpm_delta=job.get("bpm_delta") or 0,
+                                density=job.get("density"))
     adir = os.path.join(ARCHIVE_DIR, job["id"])
     os.makedirs(adir, exist_ok=True)
     os.chmod(ARCHIVE_DIR, 0o700)
@@ -701,6 +780,7 @@ def render(job):
     meta = {"id": job["id"], "title": job["title"], "theme": job["theme"],
             "desc": job.get("desc") or "", "moods": job.get("moods") or [],
             "bpm_delta": job.get("bpm_delta") or 0,
+            "density": job.get("density") or ("light" if job.get("ai_notes") else "rich"),
             "style": style_key, "style_name": STYLES[style_key]["name"],
             "lead_name": job.get("lead_name") or "默认", "bpm": bpm, "bars": bars,
             "duration": round(duration, 1), "uid": job["uid"],
@@ -782,7 +862,8 @@ def looks_like_existing_song(desc):
         r"|插曲|ost|《[^》]+》|弹奏|彈奏|演奏|theme song|soundtrack",
         d, re.I))
 
-def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None):
+def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None,
+                density_override=None):
     arg = (arg or "").strip()
     import sing as _sing_exp
     _exp = _sing_exp.explicit_lang(arg)
@@ -795,14 +876,16 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     group_key = str(ctx.get("group_key") or "")
     if re.fullmatch(r"(?:发)?(midi|mid|工程|プロジェクト|project)", arg, re.I):
         return send_midi(ctx, lang)
-    style_key, lead, desc = parse_arg(arg)
+    style_key, lead, desc, density = parse_arg_full(arg)
     if style_override:
         style_key = style_override
     if lead_override:
         lead = lead_override
+    if density_override in ("light", "rich"):
+        density = density_override
     # 只给风格/音色没给主题(/编曲 8bit、追问只回「钢琴」): 按该风格/
     # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 项目口径)。
-    if not desc and not ai_notes and not (style_key or lead):
+    if not desc and not ai_notes and not (style_key or lead or density):
         return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲"}
     if desc and not ai_notes and looks_like_existing_song(desc):
         # 点名已有曲子: 不走种子模板, 转 AI 扒谱。ai_notes 必须带
@@ -817,7 +900,10 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
                     "再走 arrange.py ai --notes '[[pitch,beats],...]'（0=休止）"
                     "传原旋律渲染，ctx 照常填 platform/group_key/group_kind/"
                     "uid/msg_id/proactive，风格按对方要求。"
-                    "实在扒不到原谱就明说这是现编整活版、不冒充原调。"
+                    + (f"对方显式要了伴奏{'清淡' if density == 'light' else '丰富'}，"
+                       f"加 --density {density}；" if density else
+                       "伴奏密度没显式说就默认清淡（ai_notes 自动减薄）；")
+                    + "实在扒不到原谱就明说这是现编整活版、不冒充原调。"
                     "汇报/配文前先解析存档 MIDI 的 melody 轨核对音符再下结论。")}
     # 描述处理(2026-12-22 最优解): 修饰词调速/情绪, 描述凝练标题,
     # 明确主题原样, 描述原文作种子(theme)不上书名号。
@@ -852,6 +938,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
            "bpm_delta": bpm_delta, "moods": moods, "style_key": style_key,
            "lead_program": lead[0] if lead else None,
            "lead_name": lead[1] if lead else None,
+           "density": density,
            "ai_notes": ai_notes, "name": ctx.get("name") or "", "at": now}
 
     def enqueue(state):
@@ -1046,6 +1133,7 @@ def main():
     p.add_argument("--style", default="")
     p.add_argument("--lead", default="")
     p.add_argument("--notes", default="")
+    p.add_argument("--density", default="", choices=["", "light", "rich"])
     a = p.parse_args()
     if a.sub == "queue-worker":
         queue_worker()
@@ -1061,7 +1149,8 @@ def main():
         if a.lead:
             _, lead, _ = parse_arg(a.lead)
         print(json.dumps(cmd_arrange(ctx, a.arg, ai_notes=notes,
-                                     style_override=style, lead_override=lead),
+                                     style_override=style, lead_override=lead,
+                                     density_override=a.density or None),
                          ensure_ascii=False))
         return
     print(json.dumps({"ok": False, "error": "unknown sub"}, ensure_ascii=False))

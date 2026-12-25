@@ -1584,11 +1584,11 @@
   "tw": "編曲",
   "icon": "🎹",
   "category": "创作",
-  "desc": "现编纯音乐（可选风格/主音色，渲染好发语音，MIDI按需发；也能给唱歌配伴奏）；风格模板库每周补新",
-  "desc_ja": "インスト曲を作るよ（スタイル/音色指定可、ボイスで送信、MIDI希望時；歌の伴奏も可）",
-  "desc_en": "Compose instrumental music (style/lead, voice + MIDI on request; can accompany singing)",
-  "desc_tw": "現編純音樂（可選風格/主音色，渲染好發語音，MIDI按需發；也能給唱歌配伴奏）",
-  "example": "/编曲 电子 夜店",
+  "desc": "现编纯音乐（可选风格/主音色/伴奏清淡或丰富，渲染好发语音，MIDI按需发；也能给唱歌配伴奏）；风格模板库每周补新",
+  "desc_ja": "インスト曲を作るよ（スタイル/音色/伴奏の濃さ指定可、ボイスで送信、MIDI希望時；歌の伴奏も可）",
+  "desc_en": "Compose instrumental music (style/lead/light or rich accompaniment, voice + MIDI on request; can accompany singing)",
+  "desc_tw": "現編純音樂（可選風格/主音色/伴奏清淡或豐富，渲染好發語音，MIDI按需發；也能給唱歌配伴奏）",
+  "example": "/编曲 伴奏清淡 8bit 雨夜",
   "example_ja": "/編曲 エレクトロ クラブ",
   "groups": [
    "all"

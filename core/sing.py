@@ -867,6 +867,20 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     # 结合模式(2026-12-22项目口径): 带伴奏显式选项, 默认纯干声。
     # /唱歌 带伴奏 主题 或自然语言「带伴奏唱」; Suno档本身完整编曲不叠。
     accompaniment = False
+    accompaniment_density = None
+    if engine == "local":
+        # 伴奏密度(2026-12-25): 带伴奏清淡/伴奏丰富 等写法先摘密度,
+        # 摘到密度即视为要伴奏; 再走原带伴奏开关解析。
+        import arrange as _arr_density
+        # 只认带「伴奏」前缀/英文写法, 裸「清淡/丰富」可能是歌名主题不摘
+        _density, _arg_density = (None, arg)
+        if re.search(r"伴奏\s*(?:清淡|淡|丰富|豐富|满|滿)"
+                     r"|\b(?:light|rich|full)\s+accompaniment\b", arg, re.I):
+            _density, _arg_density = _arr_density.extract_density(arg)
+        if _density:
+            accompaniment_density = _density
+            accompaniment = True
+            arg = _arg_density
     if engine == "local" and re.search(
             r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment", arg, re.I):
         accompaniment = True
@@ -1049,6 +1063,8 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
            "bpm_delta": bpm_delta if not notes else 0,
            "local_style": local_style, "bpm": (ctx.get("bpm") or None),
            "accompaniment": accompaniment or bool(ctx.get("accompaniment")),
+           "accompaniment_density": accompaniment_density
+           or ctx.get("accompaniment_density"),
            "target_lang": target_lang,
            "reuse_from": (reuse_meta or {}).get("id") or "",
            "internal": bool(ctx.get("internal"))}
