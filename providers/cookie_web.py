@@ -1507,11 +1507,6 @@ def doubao_request_diag(cfg):
             if isinstance(blocks, list):
                 for blk in blocks[:4]:
                     if isinstance(blk, dict):
-                        # block_id 沿用模板=旧消息的块 id，服务端
-                        # 可能按块去重不落新消息；沿原格式换新
-                        if "block_id" in blk:
-                            blk["block_id"] = _local_like(
-                                blk.get("block_id"))
                         content = blk.get("content")
                         ckeys = (",".join(sorted(
                             str(k) for k in content))
