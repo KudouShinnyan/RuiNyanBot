@@ -34,7 +34,7 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | `codes_watch.py` / `codes_latest.py` | 兑换码巡检/推送/自动兑换调度与最新码展示；主动推送被拒自动暂停该群、`--resume-push` 恢复 |
 | `wos_redeem.py` / `wjdr_redeem.py` | 寒霜/无尽自动兑换（登记口径见文件头） |
 | `wos_player.py` / `wos_bear.py` / `wos_events.py` / `wos_furnace.py` / `wos_gallery.py` | 寒霜玩家/联盟查询（API key 本地自备）、熊坑配比、活动日历、熔炉估算、寒霜图库 |
-| `gallery.py` | 图库索引与按角色随机（只带逻辑，素材自备见 `data/gallery/`） |
+| `gallery.py` | 图库索引与按角色随机（只带逻辑，素材自备见 `data/gallery/`；存储按 IP·角色名建键同名不串图，本地没有去米哈游四款 BWIKI/同人图源补齐，/图片 IP 角色名 可指定、多义列候选） |
 | `sing.py` / `arrange.py` / `local_sing.py` / `desc_title.py` / `phoneme_map.py` / `voice_cmd.py` / `voice_silk.py` | 本地唱歌+编曲、标题凝练、跨语种音素映射、朗读/语音回、QQ 语音条转码；口径与音源获取见 `music.md` |
 | `image_tools.py` / `image-tools.md` | 像素画/ASCII、图片滤镜、表情包加字拼图、GIF 文字弹跳（Pillow 本地秒回） |
 | `light_tools.py` / `light_media.py` / `light-tools.md` | 本地轻量第四批+剩余项：OCR/文档转换/图片处理/图表/二维码识别/条码/小工具/单位换算/背单词/文件整理/音频剪辑/鼓机/节拍器/合唱/电台剧/变声/调音器/对联/打油诗/随机生成/文字冒险/猜歌听音（依赖与限制见 light-tools.md） |

@@ -10,9 +10,68 @@ import hashlib, io, json, os, random, re, sys, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-GALLERY = os.path.join(ROOT, "data", "gallery")
+# 本地运行版在 qq-bridge/ 下(data 在同级), 公开仓在 core/ 下(data 在仓库根): 两处都认
+DATA_ROOT = ROOT if os.path.isdir(os.path.join(ROOT, "data", "plugin")) else os.path.dirname(ROOT)
+GALLERY = os.path.join(DATA_ROOT, "data", "gallery")
 INDEX_F = os.path.join(GALLERY, "index.json")
-ALIASES_F = os.path.join(ROOT, "data", "plugin", "aliases.json")
+ALIASES_F = os.path.join(DATA_ROOT, "data", "plugin", "aliases.json")
+# 存储键 = IP·角色名(如 绝区零·蕾米埃尔); 旧目录无前缀=原神/星铁历史图库, 按数据集推断IP。
+# 同名不同IP不合并: 姬子(星铁) 与 崩坏三·姬子 分开存、分开查。
+GAME_IP = {"genshin": "原神", "starrail": "星铁", "zzz": "绝区零", "bh3": "崩坏三"}
+WIKI_IP = {"ys": "原神", "sr": "星铁", "zzz": "绝区零", "bh3": "崩坏三"}
+IP_WIKI = {v: k for k, v in WIKI_IP.items()}
+KNOWN_IPS = ("原神", "星铁", "绝区零", "崩坏三", "Fate", "其他")
+IP_ALIASES = {"原神": "原神", "ys": "原神", "genshin": "原神",
+              "星铁": "星铁", "崩铁": "星铁", "sr": "星铁", "starrail": "星铁",
+              "绝区零": "绝区零", "zzz": "绝区零",
+              "崩坏三": "崩坏三", "崩三": "崩坏三", "bh3": "崩坏三",
+              "fate": "Fate", "Fate": "Fate"}
+_ip_cache = {}
+
+
+def split_key(dirname):
+    """目录名 -> (ip|None, 角色名)。只有已知IP前缀才拆, 星徽·比利不拆。"""
+    if "·" in dirname:
+        head, rest = dirname.split("·", 1)
+        if head in KNOWN_IPS and rest:
+            return head, rest
+    return None, dirname
+
+
+def key_dir(ip, char):
+    return safe_name(f"{ip}·{char}") if ip else safe_name(char)
+
+
+def infer_legacy_ip(char):
+    """无前缀旧目录的IP推断: 历史图库以原神/星铁为主, 优先级原神>星铁>绝区零>崩坏三。"""
+    if char in ("Saber", "Archer"):
+        return "Fate"
+    if char in _ip_cache:
+        return _ip_cache[char]
+    ip = None
+    try:
+        a = json.load(open(ALIASES_F, encoding="utf-8"))
+    except Exception:
+        a = {}
+    for game, label in GAME_IP.items():
+        chars = {}
+        try:
+            chars = json.load(open(os.path.join(
+                DATA_ROOT, "data", "plugin", f"{game}_characters.json"),
+                encoding="utf-8")).get("characters", {})
+        except Exception:
+            pass
+        if char in chars or char in set(a.get(game, {}).values()):
+            ip = label
+            break
+    _ip_cache[char] = ip
+    return ip
+
+
+def dir_ip(dirname):
+    ip, char = split_key(dirname)
+    return ip or infer_legacy_ip(char)
+
 UA = {"User-Agent": "Mozilla/5.0"}
 BLOCK_TAGS = ["r-18", "r18", "泳装", "水着", "比基尼", "bikini", "胖次", "ぱんつ",
               "萝莉", "ロリ", "loli", "内衣", "下着", "裸", "nude", "乳", "尻",
@@ -43,7 +102,9 @@ def load_index():
                 for f in os.listdir(dd):
                     rel = os.path.join(d, f)
                     if rel not in known and f.endswith(".jpg"):
-                        idx["hashes"]["file:" + rel] = {"char": d, "path": rel, "source": "local"}
+                        _ip, _char = split_key(d)
+                        idx["hashes"]["file:" + rel] = {"char": _char, "ip": _ip or infer_legacy_ip(_char),
+                                                         "path": rel, "source": "local"}
     return idx
 
 
@@ -66,7 +127,7 @@ def safe_name(s):
     return re.sub(r'[\\/:*?"<>|]', "_", s).strip()[:40] or "_"
 
 
-def store(idx, char, data, source):
+def store(idx, char, data, source, ip=None):
     """去重后转 jpg 存本地, 返回路径或 None。"""
     h = hashlib.sha256(data).hexdigest()
     if h in idx["hashes"]:
@@ -86,54 +147,154 @@ def store(idx, char, data, source):
         return None
     if len(data) > 8 * 1024 * 1024:
         return None
-    d = os.path.join(GALLERY, safe_name(char))
+    d = os.path.join(GALLERY, key_dir(ip, char))
     os.makedirs(d, exist_ok=True)
     p = os.path.join(d, h[:16] + ".jpg")
     if os.path.exists(p):
         return None
     if not os.path.exists(p):
         open(p, "wb").write(data)
-    idx["hashes"][h] = {"char": char, "path": os.path.relpath(p, GALLERY), "source": source}
+    idx["hashes"][h] = {"char": char, "ip": ip, "path": os.path.relpath(p, GALLERY), "source": source}
     return p
 
 
-def local_images(char):
-    d = os.path.join(GALLERY, safe_name(char))
-    if not os.path.isdir(d):
-        return []
-    return [os.path.join(d, f) for f in os.listdir(d) if f.lower().endswith((".jpg", ".png", ".webp"))]
+def local_images(char, ip=None):
+    """按 IP+角色名 查本地图。ip=None 时同名各IP都返回(调用方负责消歧);
+    传目录键(绝区零·蕾米埃尔)则精确查该目录。"""
+    key_ip, key_char = split_key(char)
+    if key_ip:
+        ip, char = key_ip, key_char
+        d = os.path.join(GALLERY, safe_name(f"{ip}·{char}"))
+        if not os.path.isdir(d):
+            return []
+        return [os.path.join(d, f) for f in os.listdir(d)
+                if f.lower().endswith((".jpg", ".png", ".webp"))]
+    out = []
+    if not os.path.isdir(GALLERY):
+        return out
+    for d in os.listdir(GALLERY):
+        dd = os.path.join(GALLERY, d)
+        if not os.path.isdir(dd):
+            continue
+        d_ip, d_char = split_key(d)
+        if d_char.casefold() != char.casefold():
+            continue
+        eff_ip = d_ip or infer_legacy_ip(d_char)
+        if ip and eff_ip != ip:
+            continue
+        out += [os.path.join(dd, f) for f in os.listdir(dd)
+                if f.lower().endswith((".jpg", ".png", ".webp"))]
+    return out
 
 
-def resolve(name):
-    name = name.strip()
+def local_candidates(char):
+    """本地已有同名角色的 (ip, char) 列表, 按目录键区分IP。"""
+    out = []
+    if os.path.isdir(GALLERY):
+        for d in os.listdir(GALLERY):
+            if not os.path.isdir(os.path.join(GALLERY, d)):
+                continue
+            d_ip, d_char = split_key(d)
+            if d_char.casefold() == char.casefold() and local_images(d):
+                cand = (d_ip or infer_legacy_ip(d_char), d_char)
+                if cand not in out:
+                    out.append(cand)
+    return out
+
+
+EXTRA_ALIASES = {  # 联动/英文名大小写归一, 值=(IP,角色名), 不跨IP合并
+    "saber": ("Fate", "Saber"), "artoria": ("Fate", "Saber"), "altria": ("Fate", "Saber"),
+    "阿尔托莉雅": ("Fate", "Saber"), "阿尔托莉娅": ("Fate", "Saber"), "阿尔托利亚": ("Fate", "Saber"),
+    "archer": ("Fate", "Archer"), "remielle": ("绝区零", "蕾米埃尔"), "billy": ("绝区零", "比利"),
+}
+
+
+def normalize_arg(name):
+    """剥 @提及/占位: /图片 @蕾米埃尔 与 /图片 蕾米埃尔 等价。"""
+    name = (name or "").strip()
+    name = re.sub(r"<@[^>]*>", "", name)          # <@openid> 占位
+    name = re.sub(r"^[@＠]+\s*", "", name)        # 开头 @昵称式写法
+    name = re.sub(r"\s*[@＠]\S*$", "", name) if name.startswith(("@", "＠")) else name
+    return name.strip(" \t《》「」『』")
+
+
+def parse_ip_arg(name):
+    """'/图片 绝区零 蕾米埃尔' / '绝区零·蕾米埃尔' -> (绝区零, 蕾米埃尔); 无IP前缀 -> (None, name)。"""
+    name = normalize_arg(name)
+    m = re.match(r"^(原神|星铁|崩铁|绝区零|崩坏三|崩三|Fate|fate|zzz|bh3|ys|sr)[\s\-/·:：]+(.+)$", name)
+    if m:
+        return IP_ALIASES[m.group(1)], normalize_arg(m.group(2))
+    return None, name
+
+
+def resolve_candidates(name, ip=None):
+    """返回 [(ip, char, via)]; 同名/别名跨IP多义时返回多个, 调用方列候选不猜。"""
+    name = normalize_arg(name)
     if name in ("涩图", "色图", "美图", "随机图", "二次元", ""):
-        return "涩图"
-    if local_images(name):
-        return name
-    # 愚人众执行官代号 -> 本名(剧情角色, 图库按本名存)
+        return [(None, "涩图", "generic")]
+    if name.casefold() in EXTRA_ALIASES:
+        e_ip, e_char = EXTRA_ALIASES[name.casefold()]
+        if not ip or ip == e_ip:
+            return [(e_ip, e_char, "extra")]
     codename = {"女士": "罗莎琳", "公鸡": "普契涅拉", "队长": "卡皮塔诺",
                 "丑角": "皮耶罗", "博士": "多托雷", "少女": "哥伦比娅",
                 "木偶": "桑多涅", "仆人": "阿蕾奇诺", "公子": "达达利亚",
                 "散兵": "流浪者"}
-    if name in codename:
-        return codename[name]
+    if name in codename and (not ip or ip == "原神"):
+        return [("原神", codename[name], "codename")]
+    # 本地精确同名优先于别名(姬子本地星铁版 vs 崩坏三别名无量塔姬子); 多IP同名列候选
+    locals_exact = [(c_ip, c_char, "local") for c_ip, c_char in local_candidates(name)
+                    if not ip or c_ip == ip]
+    if locals_exact:
+        return locals_exact
+    # 别名: 四款表都查, 跨IP同键不同角色=多义(摸鱼=原神温迪/星铁青雀), 不归成一个
     try:
         a = json.load(open(ALIASES_F, encoding="utf-8"))
-        for game in ("genshin", "starrail"):
-            if name in a.get(game, {}):
-                return a[game][name]
+        hits = []
+        for game, label in GAME_IP.items():
+            if ip and label != ip:
+                continue
+            table = a.get(game, {})
+            target = table.get(name) or {k.casefold(): v for k, v in table.items()}.get(name.casefold())
+            if target and (label, target) not in [(h[0], h[1]) for h in hits]:
+                hits.append((label, target, "alias"))
+        if hits:
+            return hits
         learned = a.get("learned", {})
-        if name in learned:
-            return learned[name]
+        target = learned.get(name) or {k.casefold(): v for k, v in learned.items()}.get(name.casefold())
+        if target:
+            return [(ip or infer_legacy_ip(target), target, "learned")]
     except Exception:
         pass
-    # 模糊: 图库目录名包含/被包含
+    # 模糊: 目录角色名包含/被包含, 多个不同角色/IP同样列候选
     if os.path.isdir(GALLERY):
-        dirs = [d for d in os.listdir(GALLERY) if os.path.isdir(os.path.join(GALLERY, d))]
-        for d in dirs:
-            if name in d or d in name:
-                return d
-    return name
+        fuzzy = []
+        for d in os.listdir(GALLERY):
+            if not os.path.isdir(os.path.join(GALLERY, d)):
+                continue
+            d_ip, d_char = split_key(d)
+            eff_ip = d_ip or infer_legacy_ip(d_char)
+            if ip and eff_ip != ip:
+                continue
+            if (name.casefold() in d_char.casefold() or d_char.casefold() in name.casefold()) \
+                    and local_images(d) and (eff_ip, d_char) not in [(f[0], f[1]) for f in fuzzy]:
+                fuzzy.append((eff_ip, d_char, "fuzzy"))
+        if fuzzy:
+            return fuzzy
+    return [(ip or infer_legacy_ip(name), name, "name")]
+
+
+def resolve(name, ip=None):
+    cands = resolve_candidates(name, ip)
+    return cands[0][1] if len(cands) == 1 else normalize_arg(name)
+
+
+def ambiguous_error(name, cands):
+    opts = "、".join(f"/图片 {c_ip} {c_char}" if c_ip else f"/图片 {c_char}"
+                      for c_ip, c_char, *_ in cands)
+    return {"ok": False, "char": name, "ambiguous": True,
+            "candidates": [{"ip": c_ip, "char": c_char} for c_ip, c_char, *_ in cands],
+            "error": f"「{name}」同名多义，本地/别名里有多个IP的角色，你指哪个？{opts}"}
 
 
 def lolicon(char, num=10):
@@ -166,75 +327,100 @@ NPC_ALIASES = {"皮耶罗":["丑角"],"罗莎琳":["女士"],"普契涅拉":["�
  "墨涅塔":["浪漫泰坦"],"尼卡多利":["纷争泰坦"],"瑟雷斯":["死亡泰坦"],
  "法吉娜":["海洋泰坦"],"光逝":["绝灭大君"]}
 
-NPC_EXCLUDE = ["活动","答题","考察","祝柬","头像","图标","横幅","版本","前瞻","PV","光锥",
+NPC_EXCLUDE = ["活动","答题","考察","祝柬","头像","图标","横幅","banner","名片","阵营-","敲敲","版本","前瞻","PV","光锥",
                "遗器","材料","武器","生之花","死之羽","时之沙","空之杯","理之冠","专辑",
                "名片","表情","贴纸","模拟宇宙","助理","WORLD","美食","放映厅","壁纸-横","直播","节目","EP","动画","联动","周年","礼包"]
 
-def npc_candidates(char):
-    """BWIKI(原神ys/星铁sr)文件搜索: 只收大图立绘/建模/贺图, 图标横幅排除。"""
-    out = []
+def npc_candidates(char, ip=None):
+    """BWIKI(原神ys/星铁sr/绝区零zzz/崩坏三bh3)文件搜索: 只收大图立绘/建模/贺图, 图标横幅排除。四站并行查。"""
     terms = [char] + NPC_ALIASES.get(char, [])
-    for wiki in ("ys", "sr"):
-     for term in terms:
-         q = urllib.parse.urlencode({"action": "query", "format": "json",
-             "generator": "search", "gsrsearch": term, "gsrnamespace": 6,
-             "gsrlimit": 80, "prop": "imageinfo", "iiprop": "url|size"})
-         try:
-             d = json.loads(fetch(f"https://wiki.biligame.com/{wiki}/api.php?" + q, 20))
-         except Exception:
-             continue
-         for pg in d.get("query", {}).get("pages", {}).values():
-             title = pg.get("title", "").replace("文件:", "")
-             ii = (pg.get("imageinfo") or [{}])[0]
-             w, h, url = ii.get("width", 0), ii.get("height", 0), ii.get("url")
-             if not url or not any(t in title for t in terms):
-                 continue
-             if w < 400 or h < 420 or w / max(h, 1) > 1.6:  # 图标/横幅不要
-                 continue
-             if any(x in title for x in NPC_EXCLUDE):
-                 continue
-             score = 0
-             if "立绘" in title: score += 5
-             if "建模" in title: score += 4
-             if title.rsplit(".", 1)[0] in (char, char + "2"): score += 4
-             if "生贺" in title: score += 2
-             out.append((score, url, f"bwiki-{wiki}"))
+    try:  # 反向别名子串词: 无量塔姬子 -> 姬子(BWIKI标题多用短名); 只取互为子串的, 防昵称误搜
+        a = json.load(open(ALIASES_F, encoding="utf-8"))
+        for game, label in GAME_IP.items():
+            if ip and label != ip:
+                continue
+            for k, v in a.get(game, {}).items():
+                if v == char and k != char and (k in char or char in k) and k not in terms:
+                    terms.append(k)
+    except Exception:
+        pass
+
+    def one(job):
+        wiki, term = job
+        q = urllib.parse.urlencode({"action": "query", "format": "json",
+            "generator": "search", "gsrsearch": term, "gsrnamespace": 6,
+            "gsrlimit": 80, "prop": "imageinfo", "iiprop": "url|size"})
+        try:
+            d = json.loads(fetch(f"https://wiki.biligame.com/{wiki}/api.php?" + q, 20))
+        except Exception:
+            return []
+        out = []
+        for pg in d.get("query", {}).get("pages", {}).values():
+            title = pg.get("title", "").replace("文件:", "")
+            ii = (pg.get("imageinfo") or [{}])[0]
+            w, h, url = ii.get("width", 0), ii.get("height", 0), ii.get("url")
+            if not url or not any(t in title for t in terms):
+                continue
+            if w < 400 or h < 420 or w / max(h, 1) > 1.6:  # 图标/横幅不要
+                continue
+            if any(x.lower() in title.lower() for x in NPC_EXCLUDE):
+                continue
+            score = 0
+            if "立绘" in title: score += 5
+            if "代理人档案" in title: score += 4
+            if "建模" in title: score += 4
+            if "·" + char in title and "·" not in char: score -= 3  # 星徽·比利不抢比利本体
+            if title.rsplit(".", 1)[0] in (char, char + "2"): score += 4
+            if "生贺" in title: score += 2
+            out.append((score, url, f"bwiki-{wiki}"))
+        return out
+
+    wikis = (IP_WIKI[ip],) if ip in IP_WIKI else (("ys", "sr", "zzz", "bh3") if not ip else ())
+    jobs = [(wiki, term) for wiki in wikis for term in terms]
+    out = []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for part in ex.map(one, jobs):
+            out += part
     out.sort(reverse=True)
-    seen=set(); uniq=[]
+    seen = set(); uniq = []
     for x in out:
         if x[1] not in seen: seen.add(x[1]); uniq.append(x)
     return uniq
 
-def npc_supplement(char, want=3):
-    idx = load_index(); added = 0
-    for score, url, source in npc_candidates(char):
-        if added >= want:
+def npc_supplement(char, want=3, ip=None):
+    """BWIKI补齐按来源IP分别存(IP·角色名目录); 同名多IP都有立绘时各存至多3张不合并。"""
+    cands = npc_candidates(char, ip)
+    strong_ips = {WIKI_IP[src.split("-", 1)[1]] for score, _u, src in cands if score >= 5}
+    per_ip_cap = 3 if (not ip and len(strong_ips) > 1) else want
+    idx = load_index(); added = 0; per_ip = {}
+    for score, url, source in cands:
+        if added >= (per_ip_cap * max(1, len(strong_ips)) if not ip else want):
             break
+        src_ip = WIKI_IP[source.split("-", 1)[1]]
+        if per_ip.get(src_ip, 0) >= per_ip_cap:
+            continue
         try:
             data = fetch(url, 30)
         except Exception:
             continue
-        if store(idx, char, data, source):
-            added += 1
+        if store(idx, char, data, source, ip=src_ip):
+            added += 1; per_ip[src_ip] = per_ip.get(src_ip, 0) + 1
     if added:
         save_index(idx)
     return added
 
 
-def supplement(char, want=5):
-    """本地缺失补齐: Lolicon 拉图存本地。返回新增数。"""
-    if char in NPCS:
-        added = npc_supplement(char, want)
-        if added >= want:
-            return added
-        want -= added
-    else:
-        added = 0
+def supplement(char, want=5, ip=None):
+    """本地缺失补齐: 先米哈游四款 BWIKI 立绘(按IP存), 再 Lolicon 同人图。返回新增数。"""
+    added = npc_supplement(char, want, ip) if char != "涩图" else 0
+    if added >= want:
+        return added
+    want -= added
     idx = load_index()
     try:
         urls = lolicon(char, 20)
     except Exception:
-        return 0
+        return added
     def one(url):
         try: return fetch(url, 10)
         except Exception: return None
@@ -244,7 +430,8 @@ def supplement(char, want=5):
         for fut in as_completed(futs, timeout=45):
             if added >= want: break
             data = fut.result()
-            if data and store(idx, char, data, "lolicon"):
+            if data and store(idx, char, data, "lolicon",
+                              ip=ip or infer_legacy_ip(char) or "其他"):
                 added += 1
     except Exception:
         pass
@@ -255,21 +442,34 @@ def supplement(char, want=5):
 
 
 def pick(name):
-    char = resolve(name)
-    imgs = local_images(char)
+    ip, rest = parse_ip_arg(name)
+    cands = resolve_candidates(rest, ip)
+    if len(cands) > 1:
+        return ambiguous_error(rest, cands)
+    cand_ip, char, via = cands[0]
+    effective_ip = ip or cand_ip
+    imgs = local_images(char, effective_ip) if char != "涩图" else local_images("涩图")
     if char == "涩图" and not imgs:  # 通用池空则从全图库随机
-        all_imgs = []
+        imgs = []
         if os.path.isdir(GALLERY):
             for d in os.listdir(GALLERY):
-                all_imgs += local_images(d)
-        imgs = all_imgs
+                if os.path.isdir(os.path.join(GALLERY, d)):
+                    imgs += local_images(d)
     supplemented = False
     if not imgs:
-        supplemented = supplement(char) > 0
-        imgs = local_images(char)
+        # 用户指定IP或别名已定IP才只查该IP; 否则四款都查, 同名多IP分别存后列候选
+        supplement_ip = ip or (cand_ip if via in ("alias", "extra", "codename") else None)
+        supplemented = supplement(char, ip=supplement_ip) > 0
+        locals_ = local_candidates(char)
+        if not ip and len(locals_) > 1:
+            return ambiguous_error(rest, [(c_ip, c_char, "local") for c_ip, c_char in locals_])
+        if locals_:
+            effective_ip = locals_[0][0]
+        imgs = local_images(char, effective_ip)
     if not imgs:
-        return {"ok": False, "char": char,
-                "error": f"查过了，本地图库和图源都没找到「{name}」的图，换个角色名试试，比如 /图片 芙宁娜"}
+        scope = f"{ip}BWIKI和同人图源" if ip else "米哈游四款BWIKI和同人图源"
+        return {"ok": False, "char": char, "ip": effective_ip,
+                "error": f"查过了，本地图库、{scope}都没找到「{rest}」的图，换个角色名试试，比如 /图片 芙宁娜"}
     p = random.choice(imgs)
     src = ""
     try:
@@ -281,9 +481,11 @@ def pick(name):
     except Exception:
         pass
     credit = {"bwiki-ys": "（图源：原神BWIKI）", "bwiki-sr": "（图源：星铁BWIKI）",
+              "bwiki-zzz": "（图源：绝区零BWIKI）", "bwiki-bh3": "（图源：崩坏三BWIKI）",
               "lolicon": "（图源：Pixiv同人）"}.get(src, "")
-    return {"ok": True, "char": char, "image_path": p,
-            "text": f"{char}图片来啦" + credit + ("（刚补齐的）" if supplemented else "")}
+    label = f"{effective_ip}·{char}" if effective_ip and char != "涩图" else char
+    return {"ok": True, "char": char, "ip": effective_ip, "image_path": p,
+            "text": f"{label}图片来啦" + credit + ("（刚补齐的）" if supplemented else "")}
 
 
 def gh_tree(repo, branch):
@@ -302,7 +504,7 @@ def download_many(jobs):
             return char, None, source
     with ThreadPoolExecutor(max_workers=8) as ex:
         for char, data, source in ex.map(one, jobs):
-            if data and store(idx, char, data, source):
+            if data and store(idx, char, data, source, ip=infer_legacy_ip(char)):
                 added += 1
             elif not data:
                 failed += 1
@@ -397,14 +599,57 @@ def stats():
                 chars[d] = len(imgs); total += len(imgs)
                 size += sum(os.path.getsize(p) for p in imgs)
     npc_cov = {c: chars[c] for c in dict.fromkeys(NPCS) if c in chars}
+    by_ip = {}
+    for d, n in chars.items():
+        by_ip[dir_ip(d) or "未标注"] = by_ip.get(dir_ip(d) or "未标注", 0) + n
     return {"chars": len(chars), "images": total, "size_mb": round(size / 1e6, 1),
+            "by_ip_images": by_ip,
             "npc_covered": len(npc_cov), "npc_total": len(set(NPCS)),
             "npc_images": sum(npc_cov.values()),
             "top": dict(sorted(chars.items(), key=lambda kv: -kv[1])[:10])}
 
 
+def selftest():
+    cases = [("@蕾米埃尔", "蕾米埃尔"), ("＠比利", "比利"), ("saber", "Saber"),
+             ("SABER", "Saber"), ("阿尔托莉雅", "Saber"), ("archer", "Archer")]
+    for raw, want in cases:
+        got = resolve(raw)
+        assert got == want, (raw, got, want)
+    assert normalize_arg("<@123> 蕾米埃尔") == "蕾米埃尔"
+    assert parse_ip_arg("绝区零 蕾米埃尔") == ("绝区零", "蕾米埃尔")
+    assert parse_ip_arg("崩坏三·姬子") == ("崩坏三", "姬子")
+    assert split_key("星徽·比利") == (None, "星徽·比利")
+    assert split_key("绝区零·蕾米埃尔") == ("绝区零", "蕾米埃尔")
+    # 别名跨IP多义不合并(摸鱼=原神温迪/星铁青雀), 指定IP只剩一个
+    moyu = resolve_candidates("摸鱼")
+    assert len(moyu) > 1, moyu
+    assert resolve_candidates("摸鱼", "原神") == [("原神", "温迪", "alias")]
+    # 同名不同IP模拟: 临时图库 星铁·姬子 + 崩坏三·姬子
+    global GALLERY, INDEX_F
+    import tempfile
+    old_gallery, old_index = GALLERY, INDEX_F
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            GALLERY = td; INDEX_F = os.path.join(td, "index.json")
+            for key in ("星铁·姬子", "崩坏三·姬子"):
+                os.makedirs(os.path.join(td, key))
+                open(os.path.join(td, key, "a.jpg"), "wb").write(b"x")
+            amb = pick("姬子")
+            assert not amb["ok"] and amb.get("ambiguous"), amb
+            assert {c["ip"] for c in amb["candidates"]} == {"星铁", "崩坏三"}, amb
+            bh3 = pick("崩坏三 姬子")
+            assert bh3["ok"] and bh3["ip"] == "崩坏三" and "崩坏三·姬子" in bh3["image_path"], bh3
+            sr = pick("星铁·姬子")
+            assert sr["ok"] and sr["ip"] == "星铁", sr
+    finally:
+        GALLERY, INDEX_F = old_gallery, old_index
+    return {"ok": True, "cases": len(cases) + 8}
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
+    if args and args[0] == "--selftest":
+        print(json.dumps(selftest(), ensure_ascii=False)); raise SystemExit(0)
     if args and args[0] == "pick":
         print(json.dumps(pick(" ".join(args[1:]) or "涩图"), ensure_ascii=False))
     elif args and args[0] == "sync":
