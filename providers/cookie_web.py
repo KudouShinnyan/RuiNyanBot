@@ -36,6 +36,7 @@ import re
 import shlex
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -928,7 +929,7 @@ def _canonical_keys(cfg):
             "model_type", "min_interval_seconds", "timeout_seconds",
             "paste_file", "chat_id", "session_file", "section_id",
             "reuse_session", "refresh_token", "token_file",
-            "auto_refresh") else key)
+            "auto_refresh", "api_key", "base_url") else key)
         if canon not in out or out[canon] in (None, "", False):
             out[canon] = v
     return out
@@ -1000,7 +1001,11 @@ def normalize_chat_config(cfg):
             cfg["conversation_id"] = got["conversation_id"]
         if got.get("section_id"):
             cfg["section_id"] = got["section_id"]
-        if got.get("model"):
+        if got.get("model") and not (
+                not _is_placeholder(cfg.get("api_key"))
+                and cfg.get("model")):
+            # api_key 已填走官方 API 档时，config 里填的 model
+            # 不许被 paste.txt 旧整串的模型名覆盖
             cfg["model"] = got["model"]
         if got.get("plugin"):
             cfg["plugin"] = got["plugin"]
@@ -4288,21 +4293,97 @@ def probe_yuanbao_diag(cfg, prompt_text, transport=None, out=None):
     return results
 
 
+def _api_probe_cfg(cfg):
+    """capabilities.chat 填了 api_key（或 provider=openai_compat）
+    就走官方 API 档，优先于 cookie 档的 provider/site 默认值：
+    复制模板只填 api_key/base_url/model + enabled 就能 probe，
+    不用再改 provider/site、也不用 paste.txt。api_key 没填且
+    provider 不是 openai_compat 时返回 None（走 cookie 档）。"""
+    provider = str(cfg.get("provider") or "cookie_web").strip().lower()
+    if _is_placeholder(cfg.get("api_key")) and \
+            provider != "openai_compat":
+        return None
+    return cfg
+
+
+def _probe_api_once(cfg, prompt_text, transport=None, diag_out=None):
+    """官方 API 档一发：OpenAI 兼容 chat completions，只发一条。
+    key 不回显；base_url/model 缺哪项报哪项，不回落 cookie 档。"""
+    if not cfg.get("enabled"):
+        raise ProviderError(
+            "官方 API 档默认关：确认费用后在 capabilities.chat 里"
+            "把 enabled 打开（true）再用。", kind="not_configured")
+    missing = [k for k in ("api_key", "base_url", "model")
+               if _is_placeholder(cfg.get(k))]
+    if missing:
+        raise ProviderError(
+            "官方 API 档还没填好：" + "、".join(missing) +
+            "。在 capabilities.chat 里填 api_key/base_url/model"
+            "（key 只存本地 config.json，不要发给任何人）。",
+            kind="not_configured")
+    try:
+        from .openai_compat import OpenAICompatChatProvider
+    except ImportError:
+        from openai_compat import OpenAICompatChatProvider
+    adapter = OpenAICompatChatProvider.from_config(cfg)
+    if transport is not None:
+        # 离线自测注入假发送层：把 urllib Request 转成
+        # transport(method, url, headers, body) 形状
+        def _opener(req, timeout=None):
+            status, text = transport(
+                req.get_method(), req.full_url,
+                dict(req.header_items()), req.data)
+            if status != 200:
+                import io
+                raise urllib.error.HTTPError(
+                    req.full_url, status, "err", {},
+                    io.BytesIO(str(text).encode("utf-8")))
+
+            class _Resp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def read(self):
+                    return str(text).encode("utf-8")
+            return _Resp()
+        adapter._opener = _opener
+    _ok = False
+    try:
+        _reply = adapter.chat(
+            [{"role": "user",
+              "content": prompt_text or "你好，请只回一句：收到"}])
+        _ok = True
+        return _reply
+    finally:
+        if diag_out is not None:
+            diag_out["ok"] = _ok
+            diag_out["api"] = True
+
+
 def probe_once(cfg, prompt_text, transport=None, diag_out=None):
     """按本地配置真发一发：建对应站适配器、发一条、返回回复文本。
 
-    这是给使用者自己验证 cookie 适配器的一次性入口：enabled 没开、
-    cookie 没填或还是占位符、site 不认识，都在发请求前报错；
-    遇风控/过期按框架口径停下不重试。transport 仅供离线自测注入
-    假发送层，正常使用不传、走 urllib 真发。绝不打印 cookie。
+    capabilities.chat 填了 api_key 就优先走官方 API 档
+    （OpenAI 兼容，provider/site 还是模板默认也不影响）；
+    没填 api_key 才走 cookie 档。enabled 没开、必填项没填或
+    还是占位符、site 不认识，都在发请求前报错；遇风控/过期
+    按框架口径停下不重试。transport 仅供离线自测注入假发送层，
+    正常使用不传、走 urllib 真发。绝不打印 cookie/key。
     """
     cfg = normalize_chat_config(cfg)
+    if _api_probe_cfg(cfg) is not None:
+        return _probe_api_once(cfg, prompt_text, transport=transport,
+                               diag_out=diag_out)
     provider = cfg.get("provider", "cookie_web")
     if provider != "cookie_web":
         raise ProviderError(
             f"capabilities.chat.provider 现在是 {provider!r}，"
-            "一发测试只测 cookie 档：改成 \"cookie_web\" 再试"
-            "（官方 API 档不用这个入口）。", kind="not_configured")
+            "一发测试只测 cookie 档和官方 API 档：cookie 档改成 "
+            "\"cookie_web\"，官方 API 档填 api_key/base_url/model"
+            " 再试。", kind="not_configured")
     site = (cfg.get("site") or "").strip().lower()
     factory = SITE_FACTORIES.get(site)
     if factory is None:
@@ -5547,7 +5628,8 @@ def _selftest():
 
     # 一发测试入口：配置校验在发请求前拦下，假 transport 能走通
     for bad_cfg, needle in (
-            ({"provider": "openai_compat", "site": "doubao"}, "cookie_web"),
+            ({"provider": "openai_compat", "site": "doubao",
+              "enabled": True}, "api_key"),
             ({"provider": "cookie_web", "site": "nope"}, "不认识"),
             ({"provider": "cookie_web", "site": "doubao",
               "enabled": False, "cookie": test_ck}, "默认关"),
@@ -5569,6 +5651,36 @@ def _selftest():
          "cookie": test_ck, "min_interval_seconds": 0, "reuse_session": False},
         "你好", transport=fake_probe)
     assert out == "好呀～" and len(probe_seen) == 1
+    # 官方 API 档 probe：provider/site 还是模板默认（cookie_web/
+    # doubao）、没 cookie/paste，只填 api_key/base_url/model +
+    # enabled 就优先走 OpenAI 兼容，不报 cookie 缺失
+    _api_seen = []
+    def _fake_api(method, url, headers, body):
+        _api_seen.append((method, url, headers,
+                          json.loads(body.decode("utf-8"))))
+        return 200, json.dumps({"choices": [{"message": {
+            "content": "API好呀～"}}]})
+    out = probe_once(
+        {"provider": "cookie_web", "site": "doubao", "enabled": True,
+         "api_key": "test-" + "key-not-real",
+         "base_url": "https://open.bigmodel.cn/api/paas/v4",
+         "model": "glm-4-flash"},
+        "你好", transport=_fake_api)
+    assert out == "API好呀～"
+    assert _api_seen[0][1] == \
+        "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+    assert _api_seen[0][3]["model"] == "glm-4-flash"
+    assert _api_seen[0][3]["messages"] == [
+        {"role": "user", "content": "你好"}]
+    assert _api_seen[0][2].get("Authorization", "").startswith("Bearer ")
+    # api_key 填了但 base_url/model 缺：报缺项、不回落 cookie 档
+    try:
+        probe_once({"provider": "cookie_web", "site": "doubao",
+                    "enabled": True, "api_key": "test-key"},
+                   "hi", transport=_fake_api)
+        raise AssertionError("API 缺 base_url/model 应报错")
+    except ProviderError as e:
+        assert "base_url" in str(e) and "model" in str(e), e
     try:
         load_chat_config("/nonexistent/providers/config.json")
         raise AssertionError("配置不存在应报错")
@@ -6029,14 +6141,28 @@ if __name__ == "__main__":
                     else "缺失（需重新复制主聊天 completion 整串）")
                 + (f"，session={_db_sess_desc}"
                    if _cfg.get("site") == "doubao" else ""))
-            print(f"probe：site={_cfg.get('site') or '（按粘贴识别）'}，"
-                  f"enabled={'开' if _cfg.get('enabled') else '关'}，"
-                  f"cookie={'认到了' if _cfg.get('cookie') else '没认到'}，"
-                  f"{_id_desc}，"
-                  f"签名参数={_eq or '无'}，发一条{_prompt_desc}…",
-                  file=sys.stderr, flush=True)
-            for _d in _cfg.get("_diag") or []:
-                print(f"probe：注意：{_d}", file=sys.stderr, flush=True)
+            _api_mode = _api_probe_cfg(_cfg) is not None and \
+                not (qwen_diag or yuanbao_diag)
+            if _api_mode:
+                # api_key 已填就优先官方 API 档，provider/site
+                # 还是模板默认也不用改；key 不回显
+                print(f"probe：官方 API 档（OpenAI 兼容，api_key "
+                      f"优先），enabled="
+                      f"{'开' if _cfg.get('enabled') else '关'}，"
+                      f"base_url={_cfg.get('base_url') or '没填'}，"
+                      f"model={_cfg.get('model') or '没填'}，"
+                      f"发一条{_prompt_desc}…",
+                      file=sys.stderr, flush=True)
+            else:
+                print(f"probe：site={_cfg.get('site') or '（按粘贴识别）'}，"
+                      f"enabled={'开' if _cfg.get('enabled') else '关'}，"
+                      f"cookie={'认到了' if _cfg.get('cookie') else '没认到'}，"
+                      f"{_id_desc}，"
+                      f"签名参数={_eq or '无'}，发一条{_prompt_desc}…",
+                      file=sys.stderr, flush=True)
+                for _d in _cfg.get("_diag") or []:
+                    print(f"probe：注意：{_d}",
+                          file=sys.stderr, flush=True)
             _diag = {}
             if yuanbao_diag:
                 # 元宝模板法三路对照：去签名/带签名模板/原样重放

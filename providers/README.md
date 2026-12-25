@@ -129,7 +129,11 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    `"cookie_web"`，`site` 填 `doubao` / `kimi` /
    `deepseek` / `qwen` / `yuanbao` 之一（千问/元宝实验不可用，见上），`enabled` 改 `true`，剩下整串粘贴。示例里内置的
    `api_key`/`base_url`/`model` 是半智能体（官方 API）用的，cookie 档留空不用填；
-   切官方 API 时把 `provider` 改 `openai_compat` 再填这三项。
+   切官方 API 时填这三项 + `enabled` 改 `true` 就行，`api_key` 填了
+   probe 就优先走 OpenAI 兼容，`provider`/`site` 保持模板默认不用改、
+   也不用 paste.txt（智谱 BigModel 免费档示例：
+   `base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`，
+   key 在控制台 API Key 页生成、只存本地）。
 
    豆包会话默认复用、不每次新建：适配器内存里本来就靠
    `conversation_id` 续聊，只是 probe 每跑一次是新进程、
