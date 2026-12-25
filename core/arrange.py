@@ -3,8 +3,7 @@
 
 /编曲 [伴奏清淡|伴奏丰富] [风格] [主音色] 主题: 6 套风格模板(中国风/抒情/摇滚/电子/
 爵士/8bit), 各自和弦进行/节奏型/音轨配置(主旋律/和弦/贝斯/鼓/琶音),
-主音色可选钢琴/弦乐/吉他/合成器, 伴奏密度清淡(减薄突出旋律, 点名
-原曲默认)/丰富(满编, 现编默认), 按主题情绪自动选风格, 种子=主题+风格
+主音色可选钢琴/弦乐/吉他/合成器, 伴奏密度清淡(减薄突出旋律, 显式写才用)/丰富(满编, 默认), 按主题情绪自动选风格, 种子=主题+风格
 哈希可复现。时长一段完整约30-60秒。所有人可用, 每人冷却3分钟
 (指定的人不受限), 独立单渲队列(等待满3首婉拒)不堵唱歌。
 产出语音条 + MIDI 存档 data/arrange_archive/<job>/ (0600),
@@ -42,7 +41,7 @@ TEXTS = {
                   "· 回主题或情绪，比如「雨夜」「怼人战歌」「生日」\n"
                   "· 可带风格：中国风/抒情/摇滚/电子/爵士/8bit，比如「电子 夜店」\n"
                   "· 可选主音色：钢琴/弦乐/吉他/合成器，不写我按风格配\n"
-                  "· 伴奏密度可选：伴奏清淡（旋律突出）/伴奏丰富（满编），比如「伴奏清淡 8bit 雨夜」；点名原曲默认清淡，现编默认丰富\n"
+                  "· 伴奏密度可选：伴奏清淡（旋律突出）/伴奏丰富（满编），比如「伴奏清淡 8bit 雨夜」；点名原曲和现编都默认丰富，清淡需显式写\n"
                   "编完发语音条，想要 MIDI 工程发 /编曲 MIDI\n"
                   "直接 @我喊编曲也行，那我就随意发挥啦"),
         "accepted": "🎹 在编了，稍等一下，好了发语音条~",
@@ -59,7 +58,7 @@ TEXTS = {
                   "· 回主題或情緒，比如「雨夜」「生日」\n"
                   "· 可帶風格：中國風/抒情/搖滾/電子/爵士/8bit，比如「電子 夜店」\n"
                   "· 可選主音色：鋼琴/弦樂/吉他/合成器，不寫我按風格配\n"
-                  "· 伴奏密度可選：伴奏清淡（旋律突出）/伴奏豐富（滿編），比如「伴奏清淡 8bit 雨夜」；點名原曲預設清淡，現編預設豐富\n"
+                  "· 伴奏密度可選：伴奏清淡（旋律突出）/伴奏豐富（滿編），比如「伴奏清淡 8bit 雨夜」；點名原曲和現編都預設豐富，清淡需顯式寫\n"
                   "編完發語音條，想要 MIDI 工程發 /編曲 MIDI\n"
                   "直接 @我喊編曲也行，那我就隨意發揮啦"),
         "accepted": "🎹 在編了，稍等一下，好了發語音條~",
@@ -381,10 +380,11 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
             density=None):
     """返回 (tracks, bpm, bars)。tracks: [{channel, program, notes:[(start_beat, dur, pitch, vel)]}]
     bpm_delta: 描述修饰词调速(欢快+10/慢一点-12, 见 desc_title)。
-    density: 'light' 伴奏清淡(减薄突出旋律)/'rich' 伴奏丰富(满编);
-    None=默认: ai_notes 点名原曲清淡, 现编主题丰富(现状不变)。"""
+    density: 'light' 伴奏清淡(减薄突出旋律, 显式写才用)/
+    'rich' 伴奏丰富(满编); None=默认丰富(点名原曲也丰富, 2026-12-25
+    实测丰富版优于清淡版, 关键是节奏对齐+旋律突出而非伴奏减薄)。"""
     if density not in ("light", "rich"):
-        density = "light" if ai_notes else "rich"
+        density = "rich"
     st = STYLES[style_key]
     bpm = max(50, min(180, st["bpm"] + int(bpm_delta or 0)))
     bars = max(12, min(24, round(42 * bpm / 240)))
@@ -564,11 +564,12 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
                       for i in range(4)]
 
     if density == "light":
-        # 伴奏清淡(2026-12-25 超级玛丽实测后定版, ai_notes 默认档):
+        # 伴奏清淡(2026-12-25 定版, 显式写才用; 默认丰富):
         # 通用伴奏太满会盖住主旋律, 减薄突出旋律——和弦只留每2拍
         # 一下并降音量, 琶音只留整拍弱音, 贝斯只留整拍, 鼓整体
         # 压低, 主旋律音量抬升。主旋律音符/时值原样保留不量化。
-        # density='rich' 显式满编时不减薄, 即使 ai_notes 也照满编。
+        # density='rich'(默认)满编不减薄, ai_notes 也照满编,
+        # 只靠下方旋律音量抬升保证突出。
         chords = [(s, d, p, 38) for (s, d, p, v) in chords
                   if abs(s % 2) < 1e-6]
         arp = [(s, d, p, 26) for (s, d, p, v) in arp
@@ -577,6 +578,9 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
                 if abs(s % 1) < 1e-6]
         drums = [(s, d, p, max(20, int(v * 0.65))) for (s, d, p, v) in drums
                  if abs(s % 1) < 1e-6]  # 鼓只留整拍并压低
+        melody = [(s, d, p, 112) for (s, d, p, v) in melody]
+    elif ai_notes:
+        # 点名原曲丰富版(默认): 伴奏满编, 主旋律音量抬升保证认得出
         melody = [(s, d, p, 112) for (s, d, p, v) in melody]
 
     tracks = [
@@ -780,7 +784,7 @@ def render(job):
     meta = {"id": job["id"], "title": job["title"], "theme": job["theme"],
             "desc": job.get("desc") or "", "moods": job.get("moods") or [],
             "bpm_delta": job.get("bpm_delta") or 0,
-            "density": job.get("density") or ("light" if job.get("ai_notes") else "rich"),
+            "density": job.get("density") or "rich",
             "style": style_key, "style_name": STYLES[style_key]["name"],
             "lead_name": job.get("lead_name") or "默认", "bpm": bpm, "bars": bars,
             "duration": round(duration, 1), "uid": job["uid"],
@@ -890,7 +894,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     if desc and not ai_notes and looks_like_existing_song(desc):
         # 点名已有曲子: 不走种子模板, 转 AI 扒谱。ai_notes 必须带
         # 原旋律音符+原节奏型(休止/切分/附点别压成四分网格, 八度
-        # 别写错), 伴奏引擎会自动减薄不盖旋律; 扒不到就明说现编版。
+        # 别写错), 伴奏默认丰富满编但旋律音量抬升保证突出; 扒不到就明说现编版。
         return {"ok": True, "needs_ai": True,
                 "ai_text": (
                     f"【编曲点名已有曲子】{ctx.get('name') or '群友'} 要编：{arg}\n"
@@ -902,7 +906,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
                     "uid/msg_id/proactive，风格按对方要求。"
                     + (f"对方显式要了伴奏{'清淡' if density == 'light' else '丰富'}，"
                        f"加 --density {density}；" if density else
-                       "伴奏密度没显式说就默认清淡（ai_notes 自动减薄）；")
+                       "伴奏密度没显式说就默认丰富（满编，旋律音量保证突出）；")
                     + "实在扒不到原谱就明说这是现编整活版、不冒充原调。"
                     "汇报/配文前先解析存档 MIDI 的 melody 轨核对音符再下结论。")}
     # 描述处理(2026-12-22 最优解): 修饰词调速/情绪, 描述凝练标题,
