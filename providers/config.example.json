@@ -3,7 +3,7 @@
   "mode": "semi",
   "capabilities": {
     "chat": {
-      "_paste说明": "整串粘贴存 paste.txt（覆盖保存，不用管 JSON 转义），config 里不用填 paste（旧配置填了仍兼容，paste.txt 优先）。各站取法不同：豆包 F12 网络页过滤 completion 复制 cURL；DeepSeek 同样过滤 completion 复制发消息请求；千问过滤 completions 复制整串后立刻跑（WAF 签名放久过期）；Kimi 优先控制台 copy token 对存 paste.txt（兜底网络页过滤 chat 复制 Chat 请求）；元宝实验不可用别选。细节见 providers/README.md 五站表与各站说明。官方 API 档把 provider 改 openai_compat 后填下面内置的 api_key/base_url/model 三项（cookie 档不用填、留空即可）；旧字段仍可单独填，paste 解析值优先。",
+      "_paste说明": "整串粘贴存 paste.txt（覆盖保存，不用管 JSON 转义），config 里不用填 paste（旧配置填了仍兼容，paste.txt 优先）。各站取法不同：豆包 F12 网络页过滤 completion 复制 cURL；DeepSeek 同样过滤 completion 复制发消息请求；千问国内站过滤 chat 复制 chat?biz_id 整串后立刻跑，被 WAF 拦跑 --probe-qwen-diag 对照；国际版 chat.qwen.ai 过滤 completions；Kimi 优先控制台 copy token 对存 paste.txt（兜底网络页过滤 chat 复制 Chat 请求）；元宝实验不可用别选。细节见 providers/README.md 五站表与各站说明。官方 API 档把 provider 改 openai_compat 后填下面内置的 api_key/base_url/model 三项（cookie 档不用填、留空即可）；旧字段仍可单独填，paste 解析值优先。",
       "provider": "cookie_web",
       "site": "doubao",
       "enabled": false,

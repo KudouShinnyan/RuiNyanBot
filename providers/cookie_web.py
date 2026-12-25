@@ -49,7 +49,8 @@ except ImportError:
 
 # 响应里出现这些词，大概率是验证码/风控/登录墙：停下报错，不绕过。
 RISK_MARKERS = ("验证码", "captcha", "人机验证", "安全验证",
-                "访问过于频繁", "操作太频繁", "账号异常", "风险")
+                "访问过于频繁", "操作太频繁", "账号异常", "风险",
+                "rgv587_flag", "aliyun_waf")
 EXPIRED_MARKERS = ("请先登录", "登录已过期", "未登录", "login required")
 
 
@@ -914,7 +915,7 @@ def _canonical_keys(cfg):
             "extra_query", "extra_headers", "auth_token", "bot_id",
             "agent_id", "conversation_id", "model", "plugin",
             "ext_model_id", "body_template", "content_type", "accept",
-            "scenario", "thinking", "search",
+            "scenario", "thinking", "search", "qwen_mode",
             "model_type", "min_interval_seconds", "timeout_seconds",
             "paste_file", "chat_id", "session_file", "section_id",
             "reuse_session", "refresh_token", "token_file",
@@ -1144,7 +1145,7 @@ def check_response_text(text):
     for m in RISK_MARKERS:
         if m.lower() in low:
             raise ProviderError(
-                f"网页版返回疑似风控/验证码（命中「{m}」），已停下。"
+                f"网页版返回疑似风控/验证码/WAF（命中「{m}」），已停下。"
                 "请人工打开网页确认账号状态，不要自动重试或绕过。",
                 kind="risk")
     for m in EXPIRED_MARKERS:
@@ -3661,14 +3662,24 @@ class QwenAdapter(CookieSiteAdapter):
     endpoint = "https://chat.qwen.ai/api/v2/chat/completions"
     create_endpoint = "https://chat.qwen.ai/api/v2/chats/new"
 
+    # qwen_mode：signed=整串签名头+换文本（原路）；unsigned=去掉
+    # bx-* WAF 签名头只靠 cookie 换文本；verbatim=整串原样重放
+    # 不换文本（仅对照诊断，会把原话再发一遍）；intl=强制
+    # chat.qwen.ai 建会话+completions（须贴该站整串/cookie）。
+    MODES = ("signed", "unsigned", "verbatim", "intl")
+
     def __init__(self, *a, model="qwen3.7-plus", thinking=False,
                  extra_headers=None, body_template=None,
                  extra_query=None, endpoint_path="",
                  paste_origin="", content_type="", accept="",
+                 auth_token="", qwen_mode="signed",
                  **kw):
         super().__init__(*a, **kw)
         self.model = model or "qwen3.7-plus"
         self.thinking = bool(thinking)
+        self.auth_token = str(auth_token or "")
+        mode = str(qwen_mode or "signed").strip().lower()
+        self.qwen_mode = mode if mode in self.MODES else "signed"
         self.extra_headers = clean_extra_headers(extra_headers)
         self.body_template = body_template if isinstance(
             body_template, dict) else None
@@ -3676,7 +3687,16 @@ class QwenAdapter(CookieSiteAdapter):
         self.content_type = content_type or ""
         self.accept = accept or ""
         origin = str(paste_origin or "").rstrip("/")
-        if origin and urllib.parse.urlparse(origin).netloc.endswith(
+        self.paste_origin = origin
+        if self.qwen_mode == "intl":
+            # 国际版路：不沿用 qianwen.com 的 endpoint/模板，
+            # 走 chat.qwen.ai 建会话+completions 原生形状。
+            self.origin = "https://chat.qwen.ai"
+            self.endpoint = ("https://chat.qwen.ai"
+                             "/api/v2/chat/completions")
+            self.body_template = None
+            self.extra_query = {}
+        elif origin and urllib.parse.urlparse(origin).netloc.endswith(
                 ("qianwen.com", "qwen.ai")):
             self.origin = origin
             ep = str(endpoint_path or "")
@@ -3692,8 +3712,24 @@ class QwenAdapter(CookieSiteAdapter):
              "Referer": self.origin + "/"}
         if "chat.qwen.ai" in self.origin:
             h.update({"Version": "0.2.66", "Source": "web"})
-        # 整串签名头（bx-ua/bx-umidtoken/x-* 等）原样保留覆盖默认
-        h.update(self.extra_headers)
+            # 国际版鉴权靠 Authorization Bearer（整串拆到的
+            # auth_token 优先，其次 cookie 里的 token= 同值）；
+            # 之前 auth_token 被丢掉、只带 cookie 会 401。
+            token = self.auth_token
+            if not token:
+                m = re.search(r"(?:^|;\s*)token=([^;]+)",
+                              self.cookie or "")
+                token = m.group(1).strip() if m else ""
+            if token:
+                h["Authorization"] = "Bearer " + token
+        # 整串签名头（bx-ua/bx-umidtoken/x-* 等）原样保留覆盖默认；
+        # unsigned 路去掉 bx-* WAF 签名头（旧签名绑请求/过期时
+        # 带上反而被 punish，只靠 cookie 试一条对照路）。
+        for k, v in self.extra_headers.items():
+            if self.qwen_mode == "unsigned" and \
+                    str(k).lower().startswith("bx-"):
+                continue
+            h[k] = v
         return h
 
     @staticmethod
@@ -3729,7 +3765,8 @@ class QwenAdapter(CookieSiteAdapter):
     def build_request(self, prompt_text, session_id=None):
         if self.body_template:
             payload = copy.deepcopy(self.body_template)
-            self._replace_text(payload, prompt_text)
+            if self.qwen_mode != "verbatim":
+                self._replace_text(payload, prompt_text)
             url = self.endpoint
             if self.extra_query:
                 url += "?" + urllib.parse.urlencode(self.extra_query)
@@ -3833,6 +3870,13 @@ class QwenAdapter(CookieSiteAdapter):
                     continue
         reply = "".join(parts).strip()
         if not reply:
+            if "rgv587" in (text or "") or "aliyun_waf" in (text or ""):
+                raise ProviderError(
+                    "千问被阿里 WAF 拦下（punish/rgv587）：bx-ua 等"
+                    "签名绑请求或已过期。换路对照跑 "
+                    "--probe-qwen-diag（去签名头/原样重放/"
+                    "chat.qwen.ai），别反复复制同一整串硬冲。",
+                    kind="risk")
             raise ProviderError(
                 "千问响应抽不到回复：可能 WAF 签名缺失/cookie 过期/"
                 "接口已变，已停下不重试；人工打开网页确认后再决定。",
@@ -3892,7 +3936,9 @@ def make_qwen_adapter(cfg):
         endpoint_path=cfg.get("_paste_url_path", ""),
         paste_origin=cfg.get("_paste_origin", ""),
         content_type=cfg.get("content_type", ""),
-        accept=cfg.get("accept", ""))
+        accept=cfg.get("accept", ""),
+        auth_token=cfg.get("auth_token", ""),
+        qwen_mode=cfg.get("qwen_mode", "signed"))
 
 
 # 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
@@ -4012,6 +4058,97 @@ def read_probe_prompt(path):
             f"prompt 文件是空的：{path}。把多行 prompt 整段粘进去"
             "保存后再跑。", kind="not_configured")
     return text
+
+
+def probe_qwen_diag(cfg, prompt_text, transport=None, out=None):
+    """千问 WAF 对照诊断：依次试三条换文本路 + 一条原样重放。
+
+    顺序：①unsigned 去 bx-* 签名头换文本（不消耗签名）→
+    ②signed 带签名换文本（原路）→ ③verbatim 整串原样重放
+    不换文本（对照：这条通而②不通=签名绑请求体；这条也不通=
+    签名过期/指纹对不上）→ ④intl chat.qwen.ai 建会话+
+    completions（只在整串来自 qwen.ai 或带 auth_token 时真发，
+    不把 qianwen.com 的 cookie 发去另一个域；否则报跳过并给
+    取法）。任一换文本路通了就停并报该路 qwen_mode 值，写进
+    config 即可固定走那条。verbatim 通不算可用、只作对照。
+    返回 [(路名, 成功bool, 说明)]，说明脱敏不含 cookie/签名值。
+    """
+    cfg = normalize_chat_config(cfg)
+    if (cfg.get("site") or "").strip().lower() != "qwen":
+        raise ProviderError(
+            "千问对照诊断只适用于 site=qwen 的配置。",
+            kind="not_configured")
+    if not cfg.get("enabled"):
+        raise ProviderError(
+            "cookie 网页版 provider（qwen）默认关：确认风险后在"
+            " capabilities.chat 里把 enabled 打开（true）再用。",
+            kind="not_configured")
+    if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
+        raise ProviderError(
+            "千问对照诊断没认到 cookie：先把 chat 请求整串存"
+            " paste.txt 再跑。", kind="not_configured")
+    results = []
+
+    def emit(line):
+        if out is not None:
+            out(line)
+
+    def attempt(mode, label):
+        sub = dict(cfg, qwen_mode=mode)
+        adapter = make_qwen_adapter(sub)
+        if transport is not None:
+            adapter.transport = transport
+        try:
+            reply = adapter.chat_text(prompt_text or "你好")
+            results.append((mode, True, reply.strip()[:200]))
+            emit(f"千问对照 {label}：通了，回复 "
+                 f"{len(reply.strip())} 字")
+            return True
+        except ProviderError as e:
+            results.append((mode, False, f"{e.kind}：{e}"))
+            emit(f"千问对照 {label}：没通（{e.kind}）{e}")
+            return False
+
+    interval = cfg.get("min_interval_seconds", 8)
+    try:
+        interval = float(interval)
+    except (TypeError, ValueError):
+        interval = 8
+    steps = []
+    if cfg.get("body_template"):
+        steps = [("unsigned", "①去签名头换文本"),
+                 ("signed", "②带签名换文本"),
+                 ("verbatim", "③原样重放对照（原话再发一遍）")]
+    for mode, label in steps:
+        if results and interval > 0:
+            time.sleep(interval)
+        if attempt(mode, label) and mode != "verbatim":
+            emit(f"千问对照结论：{label} 可用，config 里加 "
+                 f"\"qwen_mode\": \"{mode}\" 固定走这条。")
+            return results
+    # 国际版路
+    origin = str(cfg.get("_paste_origin") or "")
+    if "qwen.ai" in origin or cfg.get("auth_token"):
+        if results and interval > 0:
+            time.sleep(interval)
+        if attempt("intl", "④chat.qwen.ai 建会话+completions"):
+            emit("千问对照结论：国际版路可用，config 里加 "
+                 "\"qwen_mode\": \"intl\" 固定走这条。")
+            return results
+    else:
+        msg = ("整串来自 qianwen.com、没带 auth_token，不把国内站"
+               " cookie 发去 chat.qwen.ai；想试国际版：浏览器登录 "
+               "chat.qwen.ai 发一条，F12 过滤 completions 复制"
+               "整串覆盖 paste.txt，再跑本诊断或普通 --probe。")
+        results.append(("intl", False, "跳过：" + msg))
+        emit("千问对照 ④chat.qwen.ai：跳过。" + msg)
+    if any(m == "verbatim" and ok for m, ok, _ in results):
+        emit("千问对照结论：原样重放通、换文本不通=签名绑请求体，"
+             "qianwen.com 这条发不了新问题；试国际版路或官方 API 档。")
+    elif cfg.get("body_template"):
+        emit("千问对照结论：三条都没通=签名过期或浏览器指纹对不上，"
+             "重新复制整串立刻跑诊断；还不行试国际版路或官方 API 档。")
+    return results
 
 
 def probe_once(cfg, prompt_text, transport=None, diag_out=None):
@@ -5133,6 +5270,55 @@ def _selftest():
     assert len(seen6) == 1 and "qianwen.com/api/chat" in seen6[0][1]
     assert seen6[0][2]["messages"][0]["content"] == "你好"
     assert seen6[0][2]["biz"] == "keep"
+    # 千问三路对照：unsigned 去 bx-*、verbatim 不换文本、
+    # intl 强制 chat.qwen.ai 且 Authorization 透传
+    _qtpl = {"messages": [{"role": "user", "content": "在吗"}]}
+    _qkw = dict(cookie="cna=x; token=TOKQ", enabled=True,
+                min_interval_seconds=0, body_template=copy.deepcopy(_qtpl),
+                endpoint_path="/api/chat",
+                paste_origin="https://www.qianwen.com",
+                extra_headers={"bx-ua": "SIG", "bx-umidtoken": "UM",
+                               "x-chat-id": "C1"})
+    seen6.clear()
+    q = QwenAdapter(transport=fake6, qwen_mode="unsigned", **_qkw)
+    assert q.chat_text("你好") == "好呀～"
+    seen6.clear()
+    _qh = []
+    def fake6h(m, u, h, b):
+        _qh.append((u, dict(h), json.loads(b.decode())))
+        return fake6(m, u, h, b)
+    q = QwenAdapter(transport=fake6h, qwen_mode="unsigned", **_qkw)
+    q.chat_text("你好")
+    assert "bx-ua" not in _qh[0][1] and "bx-umidtoken" not in _qh[0][1]
+    assert _qh[0][1].get("x-chat-id") == "C1"
+    q = QwenAdapter(transport=fake6h, qwen_mode="verbatim", **_qkw)
+    q.chat_text("新问题")
+    assert _qh[1][2]["messages"][0]["content"] == "在吗", "原样重放不换文本"
+    assert _qh[1][1].get("bx-ua") == "SIG"
+    seen6.clear(); _qh.clear()
+    q = QwenAdapter(transport=fake6h, qwen_mode="intl", **_qkw)
+    assert q.chat_text("你好") == "好呀～"
+    assert "chat.qwen.ai/api/v2/chats/new" in _qh[0][0]
+    assert _qh[0][1].get("Authorization") == "Bearer TOKQ"
+    # WAF punish 识别为 risk
+    q = QwenAdapter(transport=lambda m, u, h, b: (
+        200, '{"rgv587_flag":"sm","url":"https://x/punish"}'),
+        qwen_mode="signed", **_qkw)
+    try:
+        q.chat_text("你好"); raise AssertionError("WAF 应报错")
+    except ProviderError as e:
+        assert e.kind == "risk" and "WAF" in str(e)
+    # 对照诊断：unsigned 先通就停；qianwen 整串不发国际版
+    _diag_lines = []
+    _res = probe_qwen_diag(
+        {"provider": "cookie_web", "site": "qwen", "enabled": True,
+         "cookie": "cna=x", "min_interval_seconds": 0,
+         "body_template": copy.deepcopy(_qtpl),
+         "_paste_origin": "https://www.qianwen.com",
+         "_paste_url_path": "/api/chat",
+         "extra_headers": {"bx-ua": "SIG"}},
+        "你好", transport=fake6, out=_diag_lines.append)
+    assert _res[0][0] == "unsigned" and _res[0][1] and len(_res) == 1
 
     # 一发测试入口：配置校验在发请求前拦下，假 transport 能走通
     for bad_cfg, needle in (
@@ -5495,7 +5681,7 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(_selftest())
-    if "--probe" in sys.argv or any(
+    if "--probe-qwen-diag" in sys.argv or "--probe" in sys.argv or any(
             a == "--probe-file" or a.startswith("--probe-file=")
             or a == "--prompt-file" or a.startswith("--prompt-file=")
             for a in sys.argv):
@@ -5513,9 +5699,10 @@ if __name__ == "__main__":
         prompt_parts = []
         paste_file = ""
         probe_file = ""
+        qwen_diag = "--probe-qwen-diag" in args
         i = 0
         while i < len(args):
-            if args[i] == "--probe":
+            if args[i] in ("--probe", "--probe-qwen-diag"):
                 i += 1
             elif args[i] in ("--probe-file", "--prompt-file"):
                 if i + 1 >= len(args):
@@ -5622,6 +5809,14 @@ if __name__ == "__main__":
             for _d in _cfg.get("_diag") or []:
                 print(f"probe：注意：{_d}", file=sys.stderr, flush=True)
             _diag = {}
+            if qwen_diag:
+                # 千问 WAF 对照：去签名/带签名/原样重放/国际版
+                _res = probe_qwen_diag(
+                    _cfg, _prompt,
+                    out=lambda _l: print(f"probe：{_l}",
+                                         file=sys.stderr, flush=True))
+                sys.exit(0 if any(ok and m != "verbatim"
+                                  for m, ok, _ in _res) else 1)
             try:
                 reply = probe_once(_cfg, _prompt, diag_out=_diag)
             finally:
