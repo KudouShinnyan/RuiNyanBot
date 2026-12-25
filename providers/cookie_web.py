@@ -102,6 +102,10 @@ _PASTE_HEADER_DROP = {
 # 就够指纹），必备只算动态三件套 + 设备指纹，hy92 有就带上。
 YUANBAO_QIMEI_HEADERS = ("x-uskey", "x-bus-params-md5", "x-timestamp",
                          "x-hy93", "x-device-id")
+# unsigned 对照路去掉的整套 QIMEI 头（动态三件套+设备指纹，
+# hy92 有也一起去）：旧签名绑请求/过期时带上反而被拒，
+# 只靠 cookie 试一条对照路（同千问去 bx-* 的判读法）。
+YUANBAO_QIMEI_DROP = frozenset(YUANBAO_QIMEI_HEADERS + ("x-hy92",))
 _PASTE_SITE_HOSTS = (("doubao.com", "doubao"),
                      ("yuanbao.tencent.com", "yuanbao"),
                      ("kimi.com", "kimi"), ("moonshot.cn", "kimi"),
@@ -920,7 +924,7 @@ def _canonical_keys(cfg):
             "extra_query", "extra_headers", "auth_token", "bot_id",
             "agent_id", "conversation_id", "model", "plugin",
             "ext_model_id", "body_template", "content_type", "accept",
-            "scenario", "thinking", "search", "qwen_mode",
+            "scenario", "thinking", "search", "qwen_mode", "yuanbao_mode",
             "model_type", "min_interval_seconds", "timeout_seconds",
             "paste_file", "chat_id", "session_file", "section_id",
             "reuse_session", "refresh_token", "token_file",
@@ -1069,9 +1073,11 @@ def normalize_chat_config(cfg):
                 "「复制为 cURL」整串覆盖 paste.txt 再跑")
     if cfg.get("site") == "yuanbao":
         diag.append(
-            "元宝实验不可用：动态签名绑定原请求体，换 prompt 后"
-            "签名失效（实测 HTTP 400 空响应），代码保留、"
-            "别反复复制整串试；要用混元走官方 API 档")
+            "元宝模板法对照待真测：旧路换 prompt 曾回 HTTP 400"
+            "（疑 QIMEI 签名绑定请求体）；这次整串 body 模板原样"
+            "只换 prompt/displayPrompt，跑 --probe-yuanbao-diag "
+            "三路对照（去签名头/带签名/原样重放）判读，别只跑"
+            "普通 probe 就下结论")
         # QIMEI 签名头缺失/过期是元宝回「服务繁忙」的头号原因，
         # 发请求前先把认到哪几个说清（只报头名、不回显值）。
         have = {str(k).lower() for k in (cfg.get("extra_headers") or {})}
@@ -2007,15 +2013,22 @@ def make_doubao_adapter(cfg):
         extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
-    """腾讯元宝网页版适配器（实验不可用，默认关，代码保留）。
+    """腾讯元宝网页版适配器（模板法对照待真测，默认关）。
 
-    不可用原因（真机验证）：QIMEI 动态签名绑定原请求体
+    旧结论（真机验证）：QIMEI 动态签名疑绑定原请求体
     （X-Bus-Params-Md5 是请求参数摘要），整串复制 api/chat
     请求、签名齐全新鲜、复用 conversationId/chatModelId、
-    请求体真机原样只换 prompt/displayPrompt，仍回 HTTP 400
-    空响应——换 prompt 签名即失效，透传旧签名发不了新问题；
-    签名纯本地无法可靠生成、不绕过。保留解析/透传/SSE/
-    诊断代码，站点改签名或有合法生成路径时再重新验证。
+    请求体只换 prompt/displayPrompt，仍回 HTTP 400 空响应。
+    豆包模板法跑通后按同一套再试一轮：整串 body 模板原样
+    （只换 prompt/displayPrompt，offset/conversationId 等
+    一律不动）、紧凑序列化贴近浏览器原请求、模板模式不补造
+    原请求没有的头；再加三路对照判读（yuanbao_mode）：
+    unsigned=去 QIMEI 签名头换文本，signed=带签名换文本
+    （原路），verbatim=整串原样重放不换文本（仅对照，
+    原话会再发一遍）。哪条换文本路通了把 yuanbao_mode
+    写进 config 固定；verbatim 通而 signed 不通=签名绑
+    请求体、发不了新问题；都不通=签名过期/指纹对不上。
+    签名纯本地无法可靠生成、不绕过不伪造。
 
     公开逆向形状：先 POST /api/user/agent/conversation/create
     {agentId} 建会话，再 POST /api/chat/{conversation_id}，body 含
@@ -2050,7 +2063,8 @@ class YuanbaoAdapter(CookieSiteAdapter):
                  model="hunyuan_omnipotent", conversation_id="",
                  plugin=None, ext_model_id="",
                  extra_headers=None, body_template=None,
-                 content_type="", accept="", **kw):
+                 content_type="", accept="", yuanbao_mode="signed",
+                 **kw):
         super().__init__(*a, **kw)
         self.agent_id = agent_id or "naQivTmsDa"
         # 真机默认 agent 的 chatModelId 是 hunyuan_omnipotent，
@@ -2061,6 +2075,9 @@ class YuanbaoAdapter(CookieSiteAdapter):
         self.extra_headers = clean_extra_headers(extra_headers)
         self.body_template = body_template if isinstance(
             body_template, dict) else None
+        mode = str(yuanbao_mode or "signed").strip().lower()
+        self.yuanbao_mode = mode if mode in (
+            "signed", "unsigned", "verbatim") else "signed"
         # a_bogus 是绑定原请求体/查询的反爬签名，换文本后原样
         # 带上会被站点判 invalid param（710020202）。默认去掉
         # a_bogus 只留 msToken 等设备参数；失败再带原签名重试
@@ -2093,6 +2110,9 @@ class YuanbaoAdapter(CookieSiteAdapter):
                             "Chrome/131.0.0.0 Safari/537.36")}
         for k, v in self.extra_headers.items():
             clean = _clean_header_name(k)
+            if self.yuanbao_mode == "unsigned" and clean and \
+                    clean.lower() in YUANBAO_QIMEI_DROP:
+                continue
             if clean and clean.lower() not in _PASTE_HEADER_DROP:
                 for old in list(h):
                     if old.lower() == clean.lower():
@@ -2107,11 +2127,15 @@ class YuanbaoAdapter(CookieSiteAdapter):
             # 没捞到才用已知形状 text/plain；写死猜错可能 400
             h["Content-Type"] = self.content_type or \
                 "text/plain;charset=UTF-8"
-            if not any(k.lower() == "chat_version" for k in h):
-                h["chat_version"] = "v1"
-            h.setdefault("X-Input-Type", "text")
-            h.setdefault("X-Event-Input-Type", "11")
-            if not any(k.lower() == "x-traceparent" for k in h):
+            if not self.body_template:
+                # 非模板（构造形状）才补已知头；模板模式原请求
+                # 没有的头不补造，免得和签名那套对不上
+                if not any(k.lower() == "chat_version" for k in h):
+                    h["chat_version"] = "v1"
+                h.setdefault("X-Input-Type", "text")
+                h.setdefault("X-Event-Input-Type", "11")
+            if not self.body_template and not any(
+                    k.lower() == "x-traceparent" for k in h):
                 # W3C traceparent 形状，别只发 32 位 hex
                 h["X-Traceparent"] = ("00-" + uuid.uuid4().hex + "-"
                                       + uuid.uuid4().hex[:16] + "-01")
@@ -2179,18 +2203,18 @@ class YuanbaoAdapter(CookieSiteAdapter):
             "offsetOfMinute": offset_min - int(offset_min / 60) * 60,
         }
         if self.body_template:
-            # 真机原样请求体只换 prompt/会话，其余字段逐字保留
+            # 豆包模板法：真机原样请求体只换 prompt/displayPrompt，
+            # 其余字段逐字保留——offset/conversationId/chatModelId
+            # 都不动（改任何一个都可能让 QIMEI 签名对不上）；
+            # verbatim 对照连文本都不换、整串原样重放。
             import copy
             payload = copy.deepcopy(self.body_template)
-            payload["prompt"] = prompt_text
-            if "displayPrompt" in payload:
-                payload["displayPrompt"] = prompt_text
-            payload["conversationId"] = session_id
-            if "offsetOfHour" in payload:
-                payload["offsetOfHour"] = int(offset_min / 60)
-            if "offsetOfMinute" in payload:
-                payload["offsetOfMinute"] = \
-                    offset_min - int(offset_min / 60) * 60
+            if self.yuanbao_mode != "verbatim":
+                payload["prompt"] = prompt_text
+                if "displayPrompt" in payload:
+                    payload["displayPrompt"] = prompt_text
+            if not payload.get("conversationId"):
+                payload["conversationId"] = session_id
         headers = self._headers(chat=True)
         if not any(k.lower() == "referer" and
                    session_id in str(v)
@@ -2200,7 +2224,8 @@ class YuanbaoAdapter(CookieSiteAdapter):
                 f"{self.agent_id}/{session_id}")
         return ("POST", f"{self.endpoint}/{session_id}",
                 headers,
-                json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                json.dumps(payload, ensure_ascii=False,
+                           separators=(",", ":")).encode("utf-8"))
 
     @staticmethod
     def _find_id(obj):
@@ -2254,14 +2279,15 @@ class YuanbaoAdapter(CookieSiteAdapter):
                         "不是一套（复制 api/chat 请求却新建会话、或"
                         "模型对不上）、头名带 ^ 残留、或内容被过滤。"
                         "重新过滤 api/chat 复制对话 id 那个请求整串"
-                        "覆盖 paste.txt 后立刻跑（会复用该会话只发"
-                        "一发）；还这样把启动行发回来。已停下不重试。")
+                        "覆盖 paste.txt 后立刻跑 --probe-yuanbao-diag "
+                        "三路对照判读；已停下不重试。")
             else:
                 hint = ("「服务繁忙」多半是 QIMEI 签名头缺失/过期或"
                         "请求体不合规：重新对元宝 api/chat 请求"
                         "「复制为 cURL」整串覆盖 paste.txt（要带 "
                         "X-Uskey/X-HY93/X-device-id），复制完立刻"
-                        "再跑；已停下不重试，人工打开网页确认账号正常。")
+                        "跑 --probe-yuanbao-diag 三路对照；已停下"
+                        "不重试，人工打开网页确认账号正常。")
             raise ProviderError("元宝响应抽不到回复。" + detail + hint,
                                 kind="bad_response")
         return reply, session_id
@@ -2316,7 +2342,8 @@ def make_yuanbao_adapter(cfg):
         extra_headers=cfg.get("extra_headers") or {},
         body_template=cfg.get("body_template"),
         content_type=cfg.get("content_type", ""),
-        accept=cfg.get("accept", ""))
+        accept=cfg.get("accept", ""),
+        yuanbao_mode=cfg.get("yuanbao_mode", "signed"))
 
 
 def _valid_kimi_chat_id(value):
@@ -3968,7 +3995,7 @@ def make_qwen_adapter(cfg):
 
 
 # 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
-KNOWN_SITES_TODO = ()  # 豆包/Kimi/DeepSeek/千问实验/默认关；元宝实验不可用（签名绑定请求体，代码保留）
+KNOWN_SITES_TODO = ()  # 豆包/Kimi/DeepSeek/千问/元宝实验/默认关（元宝模板法对照待真测）
 
 SITE_FACTORIES = {
     "doubao": make_doubao_adapter,
@@ -4174,6 +4201,90 @@ def probe_qwen_diag(cfg, prompt_text, transport=None, out=None):
     elif cfg.get("body_template"):
         emit("千问对照结论：三条都没通=签名过期或浏览器指纹对不上，"
              "重新复制整串立刻跑诊断；还不行试国际版路或官方 API 档。")
+    return results
+
+
+def probe_yuanbao_diag(cfg, prompt_text, transport=None, out=None):
+    """元宝模板法三路对照诊断（同千问 --probe-qwen-diag 判读法）。
+
+    前提：paste.txt 是元宝 api/chat/<对话id> 请求整串（带
+    QIMEI 全套签名头 + body 模板 + conversationId），复制完
+    立刻跑（签名时间戳放久过期）。顺序：①unsigned 去 QIMEI
+    签名头换文本（不消耗签名）→ ②signed 带签名、模板只换
+    prompt/displayPrompt（豆包模板法原路）→ ③verbatim 整串
+    原样重放不换文本（对照：这条通而②不通=签名绑请求体；
+    这条也不通=签名过期/指纹对不上）。任一换文本路通了就停
+    并报 yuanbao_mode 值，写进 config 固定走那条。verbatim
+    通不算可用、只作对照。返回 [(路名, 成功bool, 说明)]，
+    说明脱敏不含 cookie/签名值。
+    """
+    cfg = normalize_chat_config(cfg)
+    if (cfg.get("site") or "").strip().lower() != "yuanbao":
+        raise ProviderError(
+            "元宝对照诊断只适用于 site=yuanbao 的配置。",
+            kind="not_configured")
+    if not cfg.get("enabled"):
+        raise ProviderError(
+            "cookie 网页版 provider（yuanbao）默认关：确认风险后在"
+            " capabilities.chat 里把 enabled 打开（true）再用。",
+            kind="not_configured")
+    if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
+        raise ProviderError(
+            "元宝对照诊断没认到 cookie：先把 api/chat 请求整串存"
+            " paste.txt 再跑。", kind="not_configured")
+    if not cfg.get("body_template") or not cfg.get("conversation_id"):
+        raise ProviderError(
+            "元宝对照诊断要 api/chat 整串（带 body 模板和 "
+            "conversationId）：元宝网页发一条，F12 网络页过滤 "
+            "api/chat，右键对话 id 那个请求「复制为 cURL」整串"
+            "覆盖 paste.txt 后立刻跑（贴 create 请求或只贴 "
+            "cookie 判读不了）。", kind="not_configured")
+    results = []
+
+    def emit(line):
+        if out is not None:
+            out(line)
+
+    def attempt(mode, label):
+        sub = dict(cfg, yuanbao_mode=mode)
+        adapter = make_yuanbao_adapter(sub)
+        if transport is not None:
+            adapter.transport = transport
+        try:
+            reply = adapter.chat_text(prompt_text or "你好")
+            results.append((mode, True, reply.strip()[:200]))
+            emit(f"元宝对照 {label}：通了，回复 "
+                 f"{len(reply.strip())} 字")
+            return True
+        except ProviderError as e:
+            results.append((mode, False, f"{e.kind}：{e}"))
+            emit(f"元宝对照 {label}：没通（{e.kind}）{e}")
+            return False
+
+    interval = cfg.get("min_interval_seconds", 8)
+    try:
+        interval = float(interval)
+    except (TypeError, ValueError):
+        interval = 8
+    steps = [("unsigned", "①去签名头换文本"),
+             ("signed", "②带签名模板换文本"),
+             ("verbatim", "③原样重放对照（原话再发一遍）")]
+    for mode, label in steps:
+        if results and interval > 0:
+            time.sleep(interval)
+        if attempt(mode, label) and mode != "verbatim":
+            emit(f"元宝对照结论：{label} 可用，config 里加 "
+                 f"\"yuanbao_mode\": \"{mode}\" 固定走这条，"
+                 "之后普通 --probe/--probe-file 就能发新问题。")
+            return results
+    if any(m == "verbatim" and ok for m, ok, _ in results):
+        emit("元宝对照结论：原样重放通、换文本不通=QIMEI 签名绑"
+             "请求体，cookie 档发不了新问题；要用混元走官方 "
+             "API 档（openai_compat）。")
+    else:
+        emit("元宝对照结论：三条都没通=签名过期或浏览器指纹对不上，"
+             "重新复制 api/chat 整串覆盖 paste.txt 后立刻跑诊断；"
+             "还不行走官方 API 档。")
     return results
 
 
@@ -4648,7 +4759,7 @@ def _selftest():
         {"provider": "cookie_web", "site": "yuanbao", "enabled": True,
          "paste": _ycurl, "min_interval_seconds": 0})
     assert _ycfg["agent_id"] == "agentABC123"
-    assert not any("QIMEI" in d for d in _ycfg["_diag"]), _ycfg["_diag"]
+    assert not any("签名头没认全" in d for d in _ycfg["_diag"]), _ycfg["_diag"]
     assert "X-Uskey" in signature_param_names(_ycfg)
     assert "X-HY92" in signature_param_names(_ycfg)
     _yseen = []
@@ -4702,7 +4813,7 @@ def _selftest():
     _ycfg3 = normalize_chat_config(
         {"provider": "cookie_web", "site": "yuanbao", "enabled": True,
          "paste": _ycmd2})
-    assert not any("QIMEI" in d for d in _ycfg3["_diag"]), _ycfg3["_diag"]
+    assert not any("签名头没认全" in d for d in _ycfg3["_diag"]), _ycfg3["_diag"]
     assert "X-Uskey" in signature_param_names(_ycfg3)
     # config 里旧 paste 没留空 + paste.txt 新整串：以 paste.txt 为准
     # （旧 paste 只有 cookie 时以前 paste.txt 被忽略、签名恒为无）；
@@ -4719,7 +4830,7 @@ def _selftest():
         _loaded = load_chat_config(_cfgp)
     assert _loaded["extra_headers"].get("X-Uskey") == "USKUPPER", _loaded
     assert any("paste.txt" in d for d in _loaded["_diag"])
-    assert not any("QIMEI" in d for d in _loaded["_diag"])
+    assert not any("签名头没认全" in d for d in _loaded["_diag"])
     # 只贴 cookie：诊断明说缺 QIMEI；服务繁忙报错带站点原话
     _ycfg2 = normalize_chat_config(
         {"provider": "cookie_web", "site": "yuanbao", "enabled": True,
@@ -4776,7 +4887,7 @@ def _selftest():
     assert [k for k in _ycfg4["extra_headers"]
             if k.lower() == "x-exp-params"] == ["x-exp-params"]
     assert not any("^" in n for n in signature_param_names(_ycfg4))
-    assert not any("QIMEI" in d for d in _ycfg4["_diag"]), _ycfg4["_diag"]
+    assert not any("签名头没认全" in d for d in _ycfg4["_diag"]), _ycfg4["_diag"]
     _yseen4 = []
     def _yfake4(m, u, h, b):
         _yseen4.append((u, dict(h), json.loads(b.decode())))
@@ -4830,6 +4941,73 @@ def _selftest():
     assert _yb5["chatModelId"] == "hunyuan_omnipotent"
     assert json.loads(_yb5["chatModelExtInfo"])["modelId"] == \
         "hunyuan_gpt_175B_0404"
+    # 元宝模板法三路：unsigned 去 QIMEI 全套、signed 模板只换
+    # prompt/displayPrompt（offset/conversationId 不动、紧凑
+    # 序列化、不补造原请求没有的头）、verbatim 原样重放；
+    # 诊断判读同千问（verbatim 通而 signed 不通=签名绑请求体）
+    _ytpl = {"model": "gpt_175B_0404", "prompt": "原话",
+             "displayPrompt": "原话", "conversationId": "conv-77",
+             "chatModelId": "hunyuan_omnipotent",
+             "offsetOfHour": 8, "offsetOfMinute": 0}
+    _ykw = dict(cookie=_yck, enabled=True, min_interval_seconds=0,
+                agent_id="agentABC123", conversation_id="conv-77",
+                body_template=copy.deepcopy(_ytpl),
+                extra_headers={"X-Uskey": "USK", "X-Bus-Params-Md5": "M",
+                               "X-Timestamp": _yts, "X-HY92": "92",
+                               "X-HY93": "93", "X-device-id": "DEV"})
+    _yrec = []
+    def _yfake6(m, u, h, b):
+        _yrec.append((u, dict(h), b.decode()))
+        return 200, 'data: {"type":"text","msg":"好呀～"}\n'
+    _ya = YuanbaoAdapter(transport=_yfake6, yuanbao_mode="unsigned",
+                         **_ykw)
+    assert _ya.chat_text("新问题") == "好呀～"
+    assert not any(k.lower() in YUANBAO_QIMEI_DROP
+                   for k in _yrec[-1][1]), _yrec[-1][1]
+    _ya = YuanbaoAdapter(transport=_yfake6, yuanbao_mode="signed",
+                         **_ykw)
+    assert _ya.chat_text("新问题") == "好呀～"
+    _yh6, _yb6 = _yrec[-1][1], json.loads(_yrec[-1][2])
+    assert _yh6["X-Uskey"] == "USK" and _yh6["X-HY93"] == "93"
+    assert _yb6["prompt"] == "新问题"
+    assert _yb6["displayPrompt"] == "新问题"
+    assert _yb6["offsetOfHour"] == 8 and _yb6["offsetOfMinute"] == 0
+    assert _yb6["conversationId"] == "conv-77"
+    assert '", "' not in _yrec[-1][2], "模板应紧凑序列化"
+    assert "chat_version" not in _yh6
+    assert "X-Traceparent" not in _yh6
+    _ya = YuanbaoAdapter(transport=_yfake6, yuanbao_mode="verbatim",
+                         **_ykw)
+    assert _ya.chat_text("新问题") == "好呀～"
+    assert json.loads(_yrec[-1][2])["prompt"] == "原话"
+    # 诊断：unsigned 通就停并报模式；signed 不通 verbatim 通
+    # 报签名绑请求体
+    _ydiag_cfg = {"provider": "cookie_web", "site": "yuanbao",
+                  "enabled": True, "cookie": _yck,
+                  "agent_id": "agentABC123",
+                  "conversation_id": "conv-77",
+                  "body_template": copy.deepcopy(_ytpl),
+                  "extra_headers": dict(_ykw["extra_headers"]),
+                  "min_interval_seconds": 0}
+    _ylines = []
+    _yres = probe_yuanbao_diag(_ydiag_cfg, "你好",
+                               transport=_yfake6,
+                               out=_ylines.append)
+    assert _yres[0][0] == "unsigned" and _yres[0][1]
+    assert any("yuanbao_mode" in _l for _l in _ylines)
+    def _yfake7(m, u, h, b):
+        # 只有原话（verbatim）能过，换文本回 400 空响应
+        if json.loads(b.decode()).get("prompt") == "原话":
+            return 200, 'data: {"type":"text","msg":"好呀～"}\n'
+        return 400, ""
+    _ylines = []
+    _yres = probe_yuanbao_diag(_ydiag_cfg, "你好",
+                               transport=_yfake7,
+                               out=_ylines.append)
+    assert [(_m, _ok) for _m, _ok, _ in _yres] == [
+        ("unsigned", False), ("signed", False),
+        ("verbatim", True)], _yres
+    assert any("签名绑" in _l for _l in _ylines)
     # 无法回答报错要说清是请求不合规、不是服务繁忙那套
     try:
         YuanbaoAdapter(cookie=_yck, enabled=True).extract_reply(
@@ -5728,7 +5906,9 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(_selftest())
-    if "--probe-qwen-diag" in sys.argv or "--probe" in sys.argv or any(
+    if "--probe-qwen-diag" in sys.argv or \
+            "--probe-yuanbao-diag" in sys.argv or \
+            "--probe" in sys.argv or any(
             a == "--probe-file" or a.startswith("--probe-file=")
             or a == "--prompt-file" or a.startswith("--prompt-file=")
             for a in sys.argv):
@@ -5747,9 +5927,11 @@ if __name__ == "__main__":
         paste_file = ""
         probe_file = ""
         qwen_diag = "--probe-qwen-diag" in args
+        yuanbao_diag = "--probe-yuanbao-diag" in args
         i = 0
         while i < len(args):
-            if args[i] in ("--probe", "--probe-qwen-diag"):
+            if args[i] in ("--probe", "--probe-qwen-diag",
+                           "--probe-yuanbao-diag"):
                 i += 1
             elif args[i] in ("--probe-file", "--prompt-file"):
                 if i + 1 >= len(args):
@@ -5856,6 +6038,14 @@ if __name__ == "__main__":
             for _d in _cfg.get("_diag") or []:
                 print(f"probe：注意：{_d}", file=sys.stderr, flush=True)
             _diag = {}
+            if yuanbao_diag:
+                # 元宝模板法三路对照：去签名/带签名模板/原样重放
+                _res = probe_yuanbao_diag(
+                    _cfg, _prompt,
+                    out=lambda _l: print(f"probe：{_l}",
+                                         file=sys.stderr, flush=True))
+                sys.exit(0 if any(ok and m != "verbatim"
+                                  for m, ok, _ in _res) else 1)
             if qwen_diag:
                 # 千问 WAF 对照：去签名/带签名/原样重放/国际版
                 _res = probe_qwen_diag(

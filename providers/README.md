@@ -44,7 +44,7 @@ key / cookie 只存本地私有配置，不进仓（见
 |---|---|
 | `base.py` | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
 | `openai_compat.py` | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
-| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/Kimi/DeepSeek/千问适配器（实验、默认关，cookie 本地私有填，临时测试后关；千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填）；DeepSeek 每发先 create_pow_challenge 拿挑战、本地纯 Python 解 DeepSeekHashV1 PoW（约十几秒），鉴权靠整串拆出的 Authorization userToken）+ 元宝适配器（**实验不可用，代码保留**，原因见下「元宝：实验不可用」） |
+| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用+本地摘要重置）+ 示例适配器规格 + 豆包/Kimi/DeepSeek/千问适配器（实验、默认关，cookie 本地私有填，临时测试后关；千问 WAF 签名头整串 cURL 粘贴自动拆（也可私有配置 extra_headers 单独填）；DeepSeek 每发先 create_pow_challenge 拿挑战、本地纯 Python 解 DeepSeekHashV1 PoW（约十几秒），鉴权靠整串拆出的 Authorization userToken）+ 元宝适配器（实验、默认关，模板法三路对照待真测，见下「元宝：模板法对照」） |
 | `media.py` | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
 | `action_parse.py` | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天）；判断类专用解析：怼人 `parse_diss_reply`（名单/冷却校验）、无 @ `parse_ambient_judge`（更严阈值拍板）、推送文案 `validate_push_copy`（码逐字校验）/ `polish_push_copy_or_fallback`（不过回退本地模板） |
 | `ambient.py` | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
@@ -88,36 +88,53 @@ key / cookie 只存本地私有配置，不进仓（见
 | Kimi | 已验证通过 | 会话复用、refresh_token 自动刷新已实装 |
 | DeepSeek | 已验证通过 | 大肥鱼也能当大脑了：PoW 本地求解、会话复用落盘，催眠词完整动作块验通 |
 | 千问 | WAF 对照诊断待真测 | qianwen.com 模板换文本被阿里 WAF punish（rgv587）；已加 `--probe-qwen-diag` 三路对照：①去 bx-* 签名头换文本 ②带签名换文本 ③整串原样重放对照，另有 chat.qwen.ai 国际版路（贴该站整串，Authorization 自动透传）；国际版整串 query/body 的 chat_id 已自动对齐（cmd cURL 的 ^ 转义残留会让两边对不上回 Bad_Request）；哪条通就把 `qwen_mode` 写进 config 固定 |
-| 元宝 | 实验不可用 | QIMEI 签名绑定请求体，代码保留，见下 |
+| 元宝 | 模板法对照待真测 | 旧路换 prompt 回 HTTP 400（疑 QIMEI 签名绑定请求体）；已按豆包模板法改：整串 body 原样只换 prompt/displayPrompt、offset/conversationId 不动、紧凑序列化、模板模式不补造头，加 `--probe-yuanbao-diag` 三路对照（①去 QIMEI 签名头换文本 ②带签名模板换文本 ③整串原样重放），哪条换文本路通把 `yuanbao_mode` 写进 config 固定，见下 |
 
-## 元宝：实验不可用（代码保留，别反复试）
+## 元宝：模板法对照待真测
 
-元宝网页版适配器保留在 `cookie_web.py` 里（整串 cURL 解析、
-QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在），
-但**标实验不可用，不要拿它当半智能体大脑，也不用反复复制
-整串试**。原因已真机验证：
+元宝旧结论是实验不可用：`api/chat` 强制 QIMEI 动态签名
+（`X-Uskey`/`X-Bus-Params-Md5`/`X-Timestamp` 一组，外加
+`X-HY93`/`X-device-id` 等设备指纹头），整串复制
+`api/chat/<对话id>` 请求、签名齐全新鲜、复用
+conversationId/chatModelId、请求体只换
+`prompt`/`displayPrompt`，站点仍回 HTTP 400 空响应，
+疑签名绑定原请求体、透传旧签名发不了新问题。
 
-- 元宝 `api/chat` 强制 QIMEI 动态签名
-  （`X-Uskey`/`X-Bus-Params-Md5`/`X-Timestamp` 一组，外加
-  `X-HY93`/`X-device-id` 等设备指纹头）。这组签名**绑定原
-  请求体**（`X-Bus-Params-Md5` 就是对请求参数算的摘要），
-  不是拿到一组就能随便换内容发。
-- 实测把浏览器 `api/chat/<对话id>` 请求整串复制下来、签名头
-  齐全且新鲜、复用整串的 conversationId/chatModelId、请求体
-  用真机原样 JSON 当模板只换 `prompt`/`displayPrompt`，
-  站点仍回 HTTP 400 空响应（形状不对时回「服务繁忙」
-  /「抱歉，我无法回答这个问题」）。换了 prompt，签名就对不上
-  新请求体，透传旧签名发不了新问题。
-- 签名纯本地无法可靠生成，本仓也不绕过/伪造签名；没有合法的
-  签名生成方式之前，元宝 cookie 档发不了任意新 prompt，
-  等于不可用。站点以后改签名方式、或有合法生成路径时，
-  再按下面一发真测重新验证，通了再改回可用。
-- 这只影响元宝 cookie 网页版档；官方 API 档走腾讯混元
-  （`openai_compat.py`，config 示例已内置 api_key/base_url/model 空字段，填上即可）不受影响。
+豆包整串 body 模板法跑通后，元宝按同一套再试一轮，
+并把之前和浏览器原请求对不上的地方收紧：模板只换
+`prompt`/`displayPrompt`，`offsetOfHour`/
+`conversationId` 等其余字段逐字不动；紧凑序列化贴近
+浏览器原请求；模板模式不补造原请求没有的头
+（`chat_version`/`X-Traceparent` 等有就原样带、没有不加）。
+判读靠三路对照诊断（同千问 `--probe-qwen-diag`）：
+
+```bash
+# config 里 site 改 "yuanbao"、enabled 改 true；
+# 元宝网页发一条，F12 网络页过滤 api/chat，右键对话 id
+# 那个请求「复制为 cURL」整串覆盖 providers/paste.txt，
+# 复制完立刻跑（签名时间戳放久过期）：
+python providers/cookie_web.py --probe-yuanbao-diag "你好"
+```
+
+- ①去签名头换文本通：config 加 `"yuanbao_mode": "unsigned"`
+  固定，之后普通 `--probe` / `--probe-file` 发新问题。
+- ②带签名模板换文本通：加 `"yuanbao_mode": "signed"` 固定
+  （也是默认）。
+- ③原样重放通、①②不通：QIMEI 签名绑请求体，cookie 档
+  发不了新问题，别反复复制整串硬冲，走官方 API 档
+  （腾讯混元，`openai_compat.py`，config 示例已内置
+  api_key/base_url/model 空字段）。
+- 三条都不通：签名过期或浏览器指纹对不上，重新复制
+  api/chat 整串立刻跑诊断；还不行走官方 API 档。
+
+注意③原样重放会把整串里那句原话再发一遍到原会话，
+介意就先在元宝开个新会话随便发一句再复制那条。
+签名纯本地无法可靠生成，本仓不绕过/伪造签名。
+诊断输出不含 cookie/签名值，整段发回即可判读。
 
 ## cookie 档一发真测（填完 cookie 只发一条验证）
 
-适配器默认关（元宝实验不可用，见上，别选它试）。想自己验一站通不通，不用先把
+适配器默认关（元宝模板法对照待真测，见上，先跑诊断再决定）。想自己验一站通不通，不用先把
 整套半智能体接起来，三步：
 
 1. 复制模板为本地私有配置（不进仓）：
@@ -128,8 +145,8 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
 
 2. 改 `capabilities.chat` 段，只动三处：`provider` 是
    `"cookie_web"`，`site` 填 `doubao` / `kimi` /
-   `deepseek` / `qwen` 之一（`yuanbao` 代码保留但实验不可用，
-   签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴。示例里内置的
+   `deepseek` / `qwen` / `yuanbao` 之一（元宝先跑
+   `--probe-yuanbao-diag` 三路对照，见上），`enabled` 改 `true`，剩下整串粘贴。示例里内置的
    `api_key`/`base_url`/`model` 是官方 API 档用的，cookie 档留空不用填；
    切官方 API 时把 `provider` 改 `openai_compat` 再填这三项。
 
@@ -211,9 +228,9 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
 
    其他站：浏览器登录该站网页版随便发一句话，F12「网络」页
    找到发消息的请求（豆包过滤 `completion`、千问过滤
-   `chat`（qianwen.com 的 chat?biz_id=ai_qwen 请求） 复制完立刻跑；千问若回 WAF punish（rgv587），跑 `python providers/cookie_web.py --probe-qwen-diag "你好"` 三路对照（去签名头/带签名/原样重放，通的那条把 `qwen_mode` 写进 config），或登录 chat.qwen.ai 过滤 completions 复制整串试国际版路；下面元宝的
-   过滤/签名细节是保留代码的解析说明、不是推荐试法，
-   元宝实验不可用见上），右键「复制为 cURL」整串存进
+   `chat`（qianwen.com 的 chat?biz_id=ai_qwen 请求） 复制完立刻跑；千问若回 WAF punish（rgv587），跑 `python providers/cookie_web.py --probe-qwen-diag "你好"` 三路对照（去签名头/带签名/原样重放，通的那条把 `qwen_mode` 写进 config），或登录 chat.qwen.ai 过滤 completions 复制整串试国际版路；元宝过滤 `api/chat` 复制对话 id 那个请求
+   整串后立刻跑 `--probe-yuanbao-diag` 三路对照，见上），
+   右键「复制为 cURL」整串存进
    `paste.txt`，
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
    `web_id`/`fp` 等）、请求体里的 `bot_id`/`agentId`、浏览器

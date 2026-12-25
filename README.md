@@ -245,7 +245,7 @@ cookie 网页版：没有 system 角色，靠催眠词模板喂身份/规矩/
 `python3 providers/cookie_web.py --probe "你好"`（只发一条、
 cookie 不回显，填法见 [`providers/README.md`](providers/README.md)）。
 五站真测状态：豆包/Kimi/DeepSeek 已验证通过（大肥鱼也能当大脑了，
-PoW 本地求解+会话复用），千问 WAF 对照诊断待真测（--probe-qwen-diag 三路+国际版），元宝实验不可用，
+PoW 本地求解+会话复用），千问 WAF 对照诊断待真测（--probe-qwen-diag 三路+国际版），元宝模板法三路对照待真测（--probe-yuanbao-diag），
 明细见 providers/README 状态表。
 
 ### 路线 D：智能体
