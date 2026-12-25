@@ -250,11 +250,13 @@ cookie 网页版：没有 system 角色，靠催眠词模板喂身份/规矩/
 `python3 providers/cookie_web.py --probe "你好"`（只发一条、
 cookie 不回显，填法见 [`providers/README.md`](providers/README.md)）。
 五站真测状态：Kimi/DeepSeek 已验证通过（大肥鱼也能当大脑了，
-PoW 本地求解+会话复用）；豆包实验不稳定（默认 template text_only 新鲜整串单发，
-verbatim 原样与只换文本单发曾通；多轮未适配成功：
-同套 id 连发去重、动 id/unique_key/legacy 新建触发
-逐请求签名风控码，别连发试错，优先 DeepSeek/Kimi
-或官方 API 档）；千问/元宝实验不可用
+PoW 本地求解+会话复用）；豆包实验不稳定（时间线：2026-12-24 真机两次通过、
+全通过前文+动作块，当时能用，不是一开始就不能用；
+2026-12-25/26 多次 invalid/限流，字段补齐、新号首发、
+冷却后仍失败，现退化为实验单发、多轮不可用。原因
+未实锤，可能签名/风控变严或试错降分，只能说可能
+这样。默认 template text_only 新鲜整串单发，别连发
+试错，优先 DeepSeek/Kimi 或官方 API 档）；千问/元宝实验不可用
 （WAF/QIMEI 签名绑死，已真测），明细见 providers/README 状态表。
 
 ### 路线 D：智能体
