@@ -29,6 +29,7 @@ messages 进、回复出。没有 function calling，靠 prompts/ 的催眠词
   python3 providers/cookie_web.py --selftest
 """
 import base64
+import copy
 import json
 import os
 import re
@@ -475,7 +476,9 @@ def _paste_body_template(text, out):
         except ValueError:
             continue
         if isinstance(obj, dict) and ("prompt" in obj
-                                      or "chatModelId" in obj):
+                                      or "chatModelId" in obj
+                                      or ("client_meta" in obj
+                                          and "messages" in obj)):
             out["body_template"] = obj
             return
 
@@ -1137,7 +1140,7 @@ class DoubaoAdapter(CookieSiteAdapter):
 
     def __init__(self, *a, extra_query=None, bot_id="",
                  extra_headers=None, session_file=None,
-                 seed_session="", **kw):
+                 seed_session="", body_template=None, **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
         self.bot_id = bot_id or ""  # 整串 bot_id 原样保留，剥离只在配置层
@@ -1152,6 +1155,8 @@ class DoubaoAdapter(CookieSiteAdapter):
         self.session_save_error = ""
         self.last_shape = []
         self.seed_session = seed_session or ""
+        self.body_template = body_template if isinstance(
+            body_template, dict) else None
 
     def _persist_session(self, group_key):
         if not self.session_file:
@@ -1241,6 +1246,59 @@ class DoubaoAdapter(CookieSiteAdapter):
         if _cid == "0":
             _cid = ""
         local_id = "local_" + str(int(time.time() * 1000))
+        if self.body_template:
+            # 整串原始 body 当模板（2026-12-25 真机：猜的形状
+            # 种子续聊与降级新建都回 710020202，整串 body 里
+            # ext/option 等字段猜不全）。只换文本、本地 id、
+            # 会话 id/section 与时间/unique_key，其余逐字保留，
+            # 同步靠 client_meta.conversation_id 原样续聊。
+            payload = copy.deepcopy(self.body_template)
+            cm = payload.setdefault("client_meta", {})
+            if _cid:
+                cm["conversation_id"] = _cid
+            elif session_id is not None and not _cid:
+                # 降级新建：清种子会话，按新会话形状
+                cm["conversation_id"] = "0"
+                cm["last_section_id"] = ""
+            if _section:
+                cm["last_section_id"] = _section
+            if self.bot_id:
+                cm["bot_id"] = self.bot_id
+            cm["local_conversation_id"] = local_id
+            for msg in payload.get("messages") or []:
+                if isinstance(msg, dict):
+                    msg["local_message_id"] = local_id
+                    for blk in msg.get("content_block") or []:
+                        tb = ((blk.get("content") or {})
+                              .get("text_block"))
+                        if isinstance(tb, dict):
+                            tb["text"] = prompt_text
+            opt = payload.get("option")
+            if isinstance(opt, dict):
+                if "create_time_ms" in opt:
+                    opt["create_time_ms"] = int(time.time() * 1000)
+                if "unique_key" in opt:
+                    opt["unique_key"] = str(uuid.uuid4())
+                if "need_create_conversation" in opt:
+                    opt["need_create_conversation"] = not bool(
+                        str(cm.get("conversation_id") or "")
+                        not in ("", "0"))
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+                "Origin": "https://www.doubao.com",
+                "Referer": "https://www.doubao.com/chat/",
+                "Agw-Js-Conv": "str",
+                "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                               "AppleWebKit/537.36 (KHTML, like Gecko) "
+                               "Chrome/131.0.0.0 Safari/537.36"),
+            }
+            for k, v in self.extra_headers.items():
+                if k.lower() not in ("cookie", "content-type", "host",
+                                     "content-length"):
+                    headers[k] = v
+            return ("POST", url, headers,
+                    json.dumps(payload, ensure_ascii=False).encode("utf-8"))
         payload = {
             "client_meta": {
                 "local_conversation_id": local_id,
@@ -1611,6 +1669,7 @@ def make_doubao_adapter(cfg):
                        ("|" + str(cfg["section_id"])
                         if cfg.get("section_id") else ""))
                       if cfg.get("conversation_id") else ""),
+        body_template=cfg.get("body_template"),
         extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
