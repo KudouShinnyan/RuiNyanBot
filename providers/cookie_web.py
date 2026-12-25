@@ -131,8 +131,13 @@ def _paste_from_url(url, out):
         out["_paste_origin"] = f"{parsed.scheme}://{parsed.netloc}"
     qs = urllib.parse.parse_qs(parsed.query)
     for k, vals in qs.items():
-        if vals and vals[0] and len(vals[0]) <= 512:
-            out["extra_query"][k] = vals[0]
+        # cmd cURL 的 ^ 转义残留：URL 末尾 ^" 、参数间 ^& 拆完
+        # 值尾巴会多一个 ^（如 chat_id=xxx^），真发出去和 body
+        # 里的同名字段对不上、站点直接判 Bad_Request，剥掉。
+        k = k.strip().lstrip("^")
+        v = vals[0].rstrip("^") if vals else ""
+        if k and v and len(v) <= 512:
+            out["extra_query"][k] = v
     site = _paste_site(url)
     if site:
         out["site"] = site
@@ -3767,10 +3772,31 @@ class QwenAdapter(CookieSiteAdapter):
             payload = copy.deepcopy(self.body_template)
             if self.qwen_mode != "verbatim":
                 self._replace_text(payload, prompt_text)
+            # chat_id 对齐：国际版 completions 的 query 参数与
+            # body chat_id 必须一致，cmd 整串解析残留的 ^ 或
+            # 旧 query 都会让站点回 Bad_Request。以 body 为准
+            # 同步 query 与 x-chat-id 头；body 没有就用清洗后
+            # 的 query 值补进 body。
+            query = {k: str(v).rstrip("^")
+                     for k, v in self.extra_query.items()}
+            body_cid = str(payload.get("chat_id") or "").rstrip("^")
+            if body_cid:
+                payload["chat_id"] = body_cid
+                if "chat_id" in query or \
+                        "chat.qwen.ai" in self.origin:
+                    query["chat_id"] = body_cid
+            elif query.get("chat_id"):
+                payload["chat_id"] = query["chat_id"]
+                body_cid = query["chat_id"]
             url = self.endpoint
-            if self.extra_query:
-                url += "?" + urllib.parse.urlencode(self.extra_query)
-            return ("POST", url, self._headers(),
+            if query:
+                url += "?" + urllib.parse.urlencode(query)
+            headers = self._headers()
+            if body_cid:
+                for hk in list(headers):
+                    if hk.lower() == "x-chat-id":
+                        headers[hk] = body_cid
+            return ("POST", url, headers,
                     json.dumps(payload, ensure_ascii=False,
                                separators=(",", ":")).encode("utf-8"))
         if not session_id:
@@ -5319,6 +5345,27 @@ def _selftest():
          "extra_headers": {"bx-ua": "SIG"}},
         "你好", transport=fake6, out=_diag_lines.append)
     assert _res[0][0] == "unsigned" and _res[0][1] and len(_res) == 1
+    # cmd 整串 query 尾巴 ^ 残留剥掉；query/body chat_id 不一致
+    # 时以 body 为准对齐（国际版 Bad_Request 的真因）
+    _cmdq = parse_paste(
+        'curl ^"https://chat.qwen.ai/api/v2/chat/completions'
+        '?chat_id=chat-q^" ^\n  -H ^"cookie: cna=x^"')
+    assert _cmdq["extra_query"].get("chat_id") == "chat-q", _cmdq
+    seen6.clear(); _qh.clear()
+    q = QwenAdapter(
+        transport=fake6h, qwen_mode="signed",
+        cookie="cna=x", enabled=True, min_interval_seconds=0,
+        body_template={"chat_id": "chat-q",
+                       "messages": [{"role": "user",
+                                     "content": "在吗"}]},
+        extra_query={"chat_id": "chat-q^"},
+        endpoint_path="/api/v2/chat/completions",
+        paste_origin="https://chat.qwen.ai",
+        extra_headers={"bx-ua": "SIG", "x-chat-id": "chat-q^"})
+    assert q.chat_text("你好") == "好呀～"
+    assert "chat_id=chat-q" in _qh[0][0] and "%5E" not in _qh[0][0]
+    assert _qh[0][2]["chat_id"] == "chat-q"
+    assert _qh[0][1].get("x-chat-id") == "chat-q"
 
     # 一发测试入口：配置校验在发请求前拦下，假 transport 能走通
     for bad_cfg, needle in (

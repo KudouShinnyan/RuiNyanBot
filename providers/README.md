@@ -87,7 +87,7 @@ key / cookie 只存本地私有配置，不进仓（见
 | 豆包 | 回复已验证通过 | 催眠词+完整动作块验通；整串 body 模板原样保留（cmd/bash cURL 都认），只换文本与消息 id，`a_bogus` 默认去掉、失败带原签名重试、再失败降级新建。网页/App 历史同步不追求（回复不一定进会话历史），能回复即可 |
 | Kimi | 已验证通过 | 会话复用、refresh_token 自动刷新已实装 |
 | DeepSeek | 已验证通过 | 大肥鱼也能当大脑了：PoW 本地求解、会话复用落盘，催眠词完整动作块验通 |
-| 千问 | WAF 对照诊断待真测 | qianwen.com 模板换文本被阿里 WAF punish（rgv587）；已加 `--probe-qwen-diag` 三路对照：①去 bx-* 签名头换文本 ②带签名换文本 ③整串原样重放对照，另有 chat.qwen.ai 国际版路（贴该站整串，Authorization 自动透传）；哪条通就把 `qwen_mode` 写进 config 固定 |
+| 千问 | WAF 对照诊断待真测 | qianwen.com 模板换文本被阿里 WAF punish（rgv587）；已加 `--probe-qwen-diag` 三路对照：①去 bx-* 签名头换文本 ②带签名换文本 ③整串原样重放对照，另有 chat.qwen.ai 国际版路（贴该站整串，Authorization 自动透传）；国际版整串 query/body 的 chat_id 已自动对齐（cmd cURL 的 ^ 转义残留会让两边对不上回 Bad_Request）；哪条通就把 `qwen_mode` 写进 config 固定 |
 | 元宝 | 实验不可用 | QIMEI 签名绑定请求体，代码保留，见下 |
 
 ## 元宝：实验不可用（代码保留，别反复试）
