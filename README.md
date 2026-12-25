@@ -250,8 +250,8 @@ cookie 网页版：没有 system 角色，靠催眠词模板喂身份/规矩/
 `python3 providers/cookie_web.py --probe "你好"`（只发一条、
 cookie 不回显，填法见 [`providers/README.md`](providers/README.md)）。
 五站真测状态：Kimi/DeepSeek 已验证通过（大肥鱼也能当大脑了，
-PoW 本地求解+会话复用）；豆包实验不稳定（默认恢复 12-24
-通过版自构造 body 每次新建会话；整串模板续聊多轮
+PoW 本地求解+会话复用）；豆包实验不稳定（默认每次新建会话、整串形状对齐；
+纯 12-24 极简恢复版真机 710020202；整串模板续聊多轮
 未适配成功：同套 id 去重、轮换 id/unique_key 触发
 风控，别连发试错，优先 DeepSeek/Kimi 或官方 API 档）；千问/元宝实验不可用
 （WAF/QIMEI 签名绑死，已真测），明细见 providers/README 状态表。

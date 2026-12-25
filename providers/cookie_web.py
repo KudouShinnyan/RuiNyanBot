@@ -1866,30 +1866,87 @@ class DoubaoAdapter(CookieSiteAdapter):
                  "real_aid": "497858", "samantha_web": "1",
                  "version_code": "20800",
                  "use-olympus-account": "1"}
+            # 2026-12-26 恢复版真机连跑两次 710020202：
+            # 只带四件套+写死固定集与当前整串对不上
+            # （aid/device_platform/fp/tea_uuid/web_tab_id/
+            # pc_version/version_code 等整串实际值被丢或
+            # 被旧写死值盖掉）。改为整串非单次 query 全带、
+            # 整串值覆盖写死默认，只排除单次参数
+            # x-flow-trace/last-event-id/sec-fetch-*。
+            _single_q = {"x-flow-trace", "last-event-id"}
             q.update({k: str(v) for k, v in
                       self.extra_query.items()
-                      if k in _PASTE_QUERY_KEYS
-                      and v not in (None, "")})
+                      if v not in (None, "")
+                      and str(k).lower() not in _single_q
+                      and not str(k).lower().startswith(
+                          "sec-fetch-")})
             url = self.endpoint + "?" + \
                 urllib.parse.urlencode(q)
-            local_id = "local_" + str(int(time.time() * 1000))
+            # id 格式沿整串模板（UUID/local_数字/纯数字
+            # 各自位数），值每发新生成且互不相同：模板路
+            # text_only 通306字的 id 就是这套格式，写死
+            # local_<13位毫秒> 且 conv/msg 共用同一值与
+            # 当前接口形状对不上嫌疑大。
+            _tpl = self.body_template or {}
+            _tpl_cm = _tpl.get("client_meta") or {}
+            _tpl_msgs = [m for m in (_tpl.get("messages") or [])
+                         if isinstance(m, dict)]
+            _tpl_msg = _tpl_msgs[-1] if _tpl_msgs else {}
+            _tpl_blks = [b for b in
+                         (_tpl_msg.get("content_block") or [])
+                         if isinstance(b, dict)]
+            _tpl_blk = _tpl_blks[-1] if _tpl_blks else {}
+            _tpl_opt = _tpl.get("option") or {}
+            def _id_like(orig, fallback_uuid=False):
+                o = str(orig or "")
+                if re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-", o):
+                    return str(uuid.uuid4())
+                m = re.match(r"^(.*?)(\d+)$", o)
+                if m and o:
+                    self._id_counter += 1
+                    base = str(time.time_ns()
+                               + self._id_counter * 7919)
+                    digs = base[-len(m.group(2)):].rjust(
+                        len(m.group(2)), "1")
+                    cand = m.group(1) + digs
+                    return cand if cand != o else \
+                        m.group(1) + str(
+                            (int(m.group(2)) + 1)
+                            % (10 ** len(m.group(2)))).rjust(
+                                len(m.group(2)), "0")
+                if fallback_uuid:
+                    return str(uuid.uuid4())
+                self._id_counter += 1
+                return "local_" + str(
+                    time.time_ns()
+                    + self._id_counter * 7919)[-16:]
+            local_id = _id_like(
+                _tpl_cm.get("local_conversation_id"))
+            _msg_local_id = _id_like(
+                _tpl_msg.get("local_message_id"))
+            if _msg_local_id == local_id:
+                _msg_local_id = _id_like(
+                    _tpl_msg.get("local_message_id"))
             payload = {
                 "client_meta": {
                     "local_conversation_id": local_id,
                     "conversation_id": "",
-                    "bot_id": self.bot_id,
+                    "bot_id": self.bot_id
+                    or str(_tpl_cm.get("bot_id") or ""),
                     "last_section_id": "",
                     "last_message_index": None,
                 },
                 "messages": [{
-                    "local_message_id": local_id,
+                    "local_message_id": _msg_local_id,
                     "content_block": [{
                         "block_type": 10000,
                         "content": {
                             "text_block": {"text": prompt_text},
                             "pc_event_block": "",
                         },
-                        "block_id": str(uuid.uuid4()),
+                        "block_id": _id_like(
+                            _tpl_blk.get("block_id"),
+                            fallback_uuid=True),
                     }],
                     "message_status": 0,
                 }],
@@ -1910,7 +1967,9 @@ class DoubaoAdapter(CookieSiteAdapter):
                     "is_select_text": False,
                     "resend_for_regen": False,
                     "scene_type": 0,
-                    "unique_key": str(uuid.uuid4()),
+                    "unique_key": _id_like(
+                        _tpl_opt.get("unique_key"),
+                        fallback_uuid=True),
                     "start_seq": 0,
                     "need_create_conversation": True,
                     "conversation_init_option": {
@@ -1920,20 +1979,87 @@ class DoubaoAdapter(CookieSiteAdapter):
                     "regen_instruction": "",
                 },
             }
+            # body 骨架对齐整串模板：顶层/client_meta/
+            # option/末条消息/block 里模板有而极简版没有
+            # 的字段补进来（ext 清旧会话关联后保留），
+            # 会话关联与 id/时间/need_create 仍按新建。
+            for _k, _v in _tpl.items():
+                if _k not in payload:
+                    payload[_k] = copy.deepcopy(_v)
+            if "ext" in _tpl:
+                payload["ext"] = _scrub_doubao_ext_new(
+                    copy.deepcopy(_tpl.get("ext")))
+            for _k, _v in _tpl_cm.items():
+                if _k not in payload["client_meta"] and not any(
+                        t in _k for t in
+                        ("section", "parent", "collect")):
+                    payload["client_meta"][_k] = \
+                        copy.deepcopy(_v)
+            for _k, _v in _tpl_opt.items():
+                if _k not in payload["option"] and not any(
+                        t in _k for t in
+                        ("section", "collect", "parent")):
+                    payload["option"][_k] = copy.deepcopy(_v)
+            if isinstance(_tpl_opt.get(
+                    "conversation_init_option"), dict):
+                payload["option"]["conversation_init_option"] = \
+                    copy.deepcopy(
+                        _tpl_opt["conversation_init_option"])
+            for _k, _v in _tpl_msg.items():
+                if _k not in payload["messages"][0] and _k not in (
+                        "parent_message_id", "section_id",
+                        "message_id", "conversation_id",
+                        "parent_id", "content"):
+                    payload["messages"][0][_k] = \
+                        copy.deepcopy(_v)
+            _blk0 = payload["messages"][0]["content_block"][0]
+            for _k, _v in _tpl_blk.items():
+                if _k not in _blk0:
+                    _blk0[_k] = copy.deepcopy(_v)
             headers = {
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream",
                 "Origin": "https://www.doubao.com",
-                "Referer": "https://www.doubao.com/chat/",
+                "Referer": "https://www.doubao.com/chat/"
+                           + local_id,
                 "Agw-Js-Conv": "str",
                 "User-Agent": (
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/131.0.0.0 Safari/537.36"),
             }
+            # headers 对齐整串非单次头（UA/Accept-Language/
+            # sec-ch-ua/sec-fetch-*/Agw-Js-Conv 等），只排除
+            # 单次 last-event-id/x-flow-trace 与逐跳头；
+            # Referer 指新草稿、不许旧会话盖回来。
             for k, v in self.extra_headers.items():
-                if k.lower() in ("user-agent", "referer"):
-                    headers[k] = v
+                if k.lower() in ("cookie", "content-type",
+                                 "host", "content-length",
+                                 "last-event-id",
+                                 "x-flow-trace", "referer"):
+                    continue
+                headers[k] = v
+            headers["Referer"] = \
+                "https://www.doubao.com/chat/" + local_id
+            # 脱敏形状诊断：只打字段名不打值，probe 可整段
+            # 发回判读 invalid param 缺哪块
+            _ext = payload.get("ext")
+            _ext_keys = (sorted(_ext) if isinstance(_ext, dict)
+                         else "无/字符串")
+            self.last_shape = [
+                "legacy query参数名=" + ",".join(sorted(q)),
+                "legacy header名=" + ",".join(sorted(headers)),
+                "legacy body顶层键="
+                + ",".join(sorted(payload)),
+                "legacy client_meta键="
+                + ",".join(sorted(payload["client_meta"])),
+                "legacy option键="
+                + ",".join(sorted(payload["option"])),
+                "legacy message键="
+                + ",".join(sorted(payload["messages"][0])),
+                "legacy block键=" + ",".join(sorted(_blk0)),
+                f"legacy ext键={_ext_keys}",
+            ]
             return ("POST", url, headers, json.dumps(
                 payload, ensure_ascii=False).encode("utf-8"))
         q = {"aid": "497858", "device_platform": "web",
@@ -5432,9 +5558,9 @@ def _selftest():
     assert _cb["content"]["text_block"]["text"] == "唱一句"
     assert seen2[0][3]["option"]["need_create_conversation"] is True
     assert d.sessions.get("default")["session_id"] == "c1"
-    # 默认 legacy=12-24 通过版：有模板/种子/已存也不续聊，
-    # 自构造新建会话、shared local id、极简 option 无 ext、
-    # query 只带整串四件套、headers 不带单次参数
+    # 默认 legacy：有模板/种子/已存也不续聊，每次新建+
+    # 新 id（格式沿模板、互不相同），query/headers 带整串
+    # 非单次参数，body 借模板骨架（ext 清关联保留）
     _legacy_seen = []
     def _fake_legacy(m, u, h, b):
         _legacy_seen.append((u, dict(h), json.loads(b.decode())))
@@ -5443,11 +5569,32 @@ def _selftest():
         cookie=test_ck, enabled=True, min_interval_seconds=0,
         transport=_fake_legacy, bot_id="bot-legacy",
         seed_session="conv-seed|sec1|9",
-        body_template={"client_meta": {"conversation_id": "conv-seed"},
-                       "messages": [], "option": {}, "ext": "{}"},
+        body_template={
+            "client_meta": {"conversation_id": "conv-seed",
+                            "local_conversation_id":
+                            "local_1234567890123456",
+                            "bot_id": "bot-tpl",
+                            "extra_cm": 1},
+            "messages": [{"local_message_id":
+                          "local_1234567890123457",
+                          "content_block": [{
+                              "block_type": 10000,
+                              "block_id":
+                              "123e4567-e89b-12d3-a456-426614174000",
+                              "content": {"text_block":
+                                          {"text": "旧"}}}] ,
+                          "extra_msg": 2}],
+            "option": {"unique_key":
+                       "123e4567-e89b-12d3-a456-426614174001",
+                       "extra_opt": 3},
+            "ext": {"conversation_id": "conv-seed",
+                    "keep_me": 1}},
         extra_query={"a_bogus": "AB", "msToken": "MT",
                      "device_id": "D1", "web_id": "W1",
-                     "x-flow-trace": "TRACE", "fp": "FP"},
+                     "x-flow-trace": "TRACE", "fp": "FP",
+                     "tea_uuid": "TU", "web_tab_id": "WT",
+                     "pc_version": "9.9.9",
+                     "last-event-id": "EVT"},
         extra_headers={"User-Agent": "UA-LEGACY",
                        "Referer": "https://www.doubao.com/chat/conv-seed",
                        "last-event-id": "EVT",
@@ -5456,21 +5603,33 @@ def _selftest():
     assert len(_legacy_seen) == 1 and not _dlgc.reused_session
     _lu, _lh, _lb = _legacy_seen[0]
     assert "a_bogus=AB" in _lu and "msToken=MT" in _lu
-    assert "x-flow-trace" not in _lu and "fp=" not in _lu
+    assert "x-flow-trace" not in _lu
+    assert "last-event-id" not in _lu
+    assert "fp=FP" in _lu and "tea_uuid=TU" in _lu
+    assert "web_tab_id=WT" in _lu and "pc_version=9.9.9" in _lu
     assert _lh.get("User-Agent") == "UA-LEGACY"
     assert "last-event-id" not in _lh
-    assert "sec-fetch-dest" not in _lh
+    assert _lh.get("sec-fetch-dest") == "empty"
+    assert _lh.get("Referer", "").endswith(
+        _lb["client_meta"]["local_conversation_id"])
+    assert "conv-seed" not in _lh.get("Referer", "")
     assert _lb["client_meta"]["conversation_id"] == ""
     assert _lb["client_meta"]["last_section_id"] == ""
     assert _lb["client_meta"]["last_message_index"] is None
-    assert _lb["client_meta"]["local_conversation_id"] == \
+    assert _lb["client_meta"]["local_conversation_id"] != \
         _lb["messages"][0]["local_message_id"]
-    assert _lb["client_meta"]["local_conversation_id"].startswith(
-        "local_")
+    assert len(_lb["client_meta"]["local_conversation_id"]) == 22
+    assert _lb["client_meta"].get("extra_cm") == 1
+    assert _lb["messages"][0].get("extra_msg") == 2
+    assert _lb["option"].get("extra_opt") == 3
     assert _lb["option"]["need_create_conversation"] is True
     assert _lb["option"]["unique_key"] != \
         _lb["messages"][0]["content_block"][0]["block_id"]
-    assert "ext" not in _lb
+    assert _lb["ext"] == {"conversation_id": "", "keep_me": 1}
+    assert any("legacy query参数名=" in _x and "fp" in _x
+               for _x in _dlgc.last_shape)
+    assert all("AB" not in _x and "conv-seed" not in _x
+               for _x in _dlgc.last_shape)
     # 豆包会话落盘复用：内存本来就能续聊，probe 新进程靠落盘
     # 读回 conversation_id；失效清掉新建重试一次
     import tempfile as _tf3
