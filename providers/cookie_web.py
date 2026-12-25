@@ -1466,8 +1466,10 @@ class DoubaoAdapter(CookieSiteAdapter):
         self._force_new = False
         self._local_conversation_id = ""
         # 诊断模式（--probe-doubao-diag 用，单发不叠重试）：
-        # seed=种子续聊 / new=降级新建 / verbatim=整串原样重放
-        # / ids_only=原文本只换 id。空=正常三段尝试。
+        # keep_all=保留全部原参数换文本+换 id（正常路第一段）
+        # / text_only=只换文本 / ids_only=原文本只换 id
+        # / seed=去签名参数换文本 / new=降级新建
+        # / verbatim=整串原样重放。空=正常尝试。
         self.doubao_mode = str(doubao_mode or "").strip().lower()
         self._id_counter = 0
         # 整串实际路径是 completion 就用它（站点换路径时写死
@@ -1476,11 +1478,13 @@ class DoubaoAdapter(CookieSiteAdapter):
         ep = str(endpoint_path or "").strip()
         if ep.endswith("/completion") and ep.startswith("/"):
             self.endpoint = "https://www.doubao.com" + ep
-        # a_bogus 是绑定原请求体/查询的反爬签名，换文本后原样
-        # 带上会被站点判 invalid param（710020202）。默认去掉
-        # a_bogus 只留 msToken 等设备参数；失败再带原签名重试
-        # 一次对照（之前能回复时带的是旧签名、站点未严格校验）。
-        self.sig_mode = "strip"
+        # 2026-12-26 四路诊断：verbatim 原样重放通，证明整串
+        # 解析/cookie/新鲜签名没问题；去 a_bogus/x-flow-trace/
+        # last-event-id 的换文本路被 710022002 访问频繁污染、
+        # 没法定性。正常路改为最接近 verbatim 的走法：保留
+        # 全部原参数，只换文本+id/时间；失败（非限流）再试
+        # 去签名参数版。
+        self.sig_mode = "keep_all"
 
     def _persist_session(self, group_key):
         if not self.session_file:
@@ -1534,21 +1538,21 @@ class DoubaoAdapter(CookieSiteAdapter):
                 s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
-        # 尝试顺序：种子续聊去 a_bogus -> 种子续聊带原签名
-        # -> 降级新建去 a_bogus。风控/鉴权类不重试。
+        # 尝试顺序：保留全部原参数换文本 -> 去签名参数换文本
+        # -> 降级新建（保留原参数）。限流（710022002）/风控/
+        # 鉴权类立刻停、不连试，免得把访问频繁越试越重。
         # 诊断模式只发一发、结果可判读，不叠重试把证据搅混。
-        if self.doubao_mode == "verbatim":
-            attempts = [("keep", False)]
+        if self.doubao_mode in ("verbatim", "keep_all",
+                                 "text_only", "ids_only"):
+            attempts = [("keep_all", False)]
         elif self.doubao_mode == "new":
-            attempts = [("strip", True)]
-        elif self.doubao_mode in ("seed", "ids_only"):
+            attempts = [("keep_all", True)]
+        elif self.doubao_mode == "seed":
             attempts = [("strip", False)]
         else:
-            attempts = [("strip", False)]
-            if self.extra_query.get("a_bogus"):
-                attempts.append(("keep", False))
+            attempts = [("keep_all", False), ("strip", False)]
             if reused_saved:
-                attempts.append(("strip", True))
+                attempts.append(("keep_all", True))
         reply = None
         for i, (mode, reset) in enumerate(attempts):
             self.sig_mode = mode
@@ -1586,14 +1590,15 @@ class DoubaoAdapter(CookieSiteAdapter):
              "real_aid": "497858", "samantha_web": "1",
              "version_code": "20800", "use-olympus-account": "1"}
         _verbatim = self.doubao_mode == "verbatim"
+        # keep_all：a_bogus/x-flow-trace 等原参数全保留（最接近
+        # 已验通的 verbatim）；strip 才去掉签名/单次参数对照
+        _keep_params = getattr(self, "sig_mode", "keep_all") \
+            == "keep_all"
+        _text_only = self.doubao_mode == "text_only"
         q.update({k: str(v) for k, v in self.extra_query.items()
                   if v not in (None, "")
-                  and not (getattr(self, "sig_mode", "strip") == "strip"
-                           and k == "a_bogus")
-                  # x-flow-trace 是浏览器那一发的单次追踪 id，
-                  # 原样复用到新请求（还连试三段）可能被判
-                  # invalid param；正常路去掉，verbatim 对照保留
-                  and not (k == "x-flow-trace" and not _verbatim)})
+                  and not (not _keep_params
+                           and k in ("a_bogus", "x-flow-trace"))})
         url = self.endpoint + "?" + urllib.parse.urlencode(q)
         # 形状回退（2026-12-25 真机）：1630657 版形状能回复
         # （临时会话）；之后"对齐网页"加 ext/option 额外字段、
@@ -1710,7 +1715,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                                "parent_id"):
                         if _k in msg:
                             msg[_k] = ""
-                if "local_message_id" in msg:
+                if "local_message_id" in msg and not _text_only:
                     msg["local_message_id"] = _local_like(
                         msg.get("local_message_id"))
                 if isinstance(msg.get("content"), str):
@@ -1720,7 +1725,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                     if not isinstance(blk, dict):
                         continue
                     # block_id 沿原格式换新，别沿用旧消息的
-                    if "block_id" in blk:
+                    if "block_id" in blk and not _text_only:
                         blk["block_id"] = _local_like(
                             blk.get("block_id"))
                     if _text_done:
@@ -1736,9 +1741,9 @@ class DoubaoAdapter(CookieSiteAdapter):
                             _text_done = True
             opt = payload.get("option")
             if isinstance(opt, dict) and not _verbatim:
-                if "create_time_ms" in opt:
+                if "create_time_ms" in opt and not _text_only:
                     opt["create_time_ms"] = int(time.time() * 1000)
-                if "unique_key" in opt:
+                if "unique_key" in opt and not _text_only:
                     # 沿模板原格式换新（数字/UUID/local_）
                     opt["unique_key"] = _local_like(
                         opt.get("unique_key")) \
@@ -1780,11 +1785,10 @@ class DoubaoAdapter(CookieSiteAdapter):
                 if k.lower() in ("cookie", "content-type", "host",
                                  "content-length"):
                     continue
-                # last-event-id 是浏览器那一发 SSE 的续传 id、
-                # x-flow-trace 是单次追踪 id，原样复用到新
-                # 请求可能被判 invalid param；正常路去掉，
-                # verbatim 对照保留
-                if not _verbatim and k.lower() in (
+                # keep_all 保留 last-event-id/x-flow-trace 原头
+                # （verbatim 通证明原样带没问题）；strip 对照
+                # 才去掉这两个单次参数
+                if not _keep_params and k.lower() in (
                         "last-event-id", "x-flow-trace"):
                     continue
                 headers[k] = v
@@ -1874,8 +1878,10 @@ class DoubaoAdapter(CookieSiteAdapter):
         }
         for k, v in self.extra_headers.items():
             if k.lower() in ("cookie", "content-type", "host",
-                             "content-length",
-                             "last-event-id", "x-flow-trace"):
+                             "content-length"):
+                continue
+            if not _keep_params and k.lower() in (
+                    "last-event-id", "x-flow-trace"):
                 continue
             if k.lower() == "referer" and getattr(
                     self, "_force_new", False):
@@ -2164,6 +2170,15 @@ class DoubaoAdapter(CookieSiteAdapter):
                 reply = best  # 快照比增量更全（增量漏了尾巴）
         if not reply:
             detail = ("；站点返回错误：" + errors[0]) if errors else ""
+            if any("710022002" in e or "访问频繁" in e
+                   for e in errors):
+                # 限流不是签名/参数问题：立刻停、冷却后再试，
+                # 连发重试只会把限制续上，诊断结果也被污染
+                raise ProviderError(
+                    "豆包限流（710022002 当前服务访问频繁）："
+                    "先停至少 10 分钟别再发、别重新复制整串，"
+                    "冷却后再只跑一条命令验证。" + detail,
+                    kind="risk")
             raise ProviderError(
                 "豆包响应抽不到回复：签名参数 a_bogus 可能绑定原请求体或已过期"
                 "（710020202 多半是这个）/bot_id 缺失或不对/接口已变/被限流；"
@@ -4393,22 +4408,24 @@ def _doubao_template_text(cfg):
 
 
 def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
-    """豆包四路对照诊断（新鲜整串立刻跑，每路只发一发）。
+    """豆包最小变量对照诊断（新鲜整串立刻跑，每路只发一发）。
 
-    前提：paste.txt 是现有会话里刚发一条复制的 completion
-    整串（带 body 模板+cid）。顺序与判读：
-    ①seed 种子续聊换文本（正常路修复版：id 保格式互不相同、
-    去单次 trace/event）→ 通就是修好了，普通 probe 即可；
-    ②new 降级新建换文本（绕开旧 section/index）→ 通说明
-    种子续聊的 section/index 已旧，新建路可用；
-    ③verbatim 整串原样重放不换文本（原话再发一遍）→ 通
-    说明整串/签名/cookie 本身活着，问题在脚本改动；
-    ④ids_only 原文本只换 id/时间（去 a_bogus）→ 通而①②
-    不通=换文本被拒（签名绑请求体文本）；不通而③通=换
-    id/时间或去签名/trace 被拒。③也不通=整串解析/签名
-    过期/指纹对不上，与换不换文本无关。
-    任一换文本路（①②）通了就停。返回 [(路名, 成功, 说明)]，
-    说明脱敏不含 cookie/签名值。"""
+    2026-12-26 上一轮四路已证明 verbatim 原样重放通（整串
+    解析/cookie/新鲜签名没问题），但去签名参数的换文本路被
+    710022002 访问频繁污染、降级新建 invalid，没法定性。
+    本轮不再重放 verbatim/新建，只隔离三个变量，全部保留
+    a_bogus/x-flow-trace/last-event-id 原参数：
+    ①keep_all 换文本+换 id/时间（=正常路第一段）→ 通就
+    是修好了，普通 probe 即可；
+    ②text_only 只换文本（id/时间/参数全原样）→ 通而①不通
+    =换 id/时间被拒；
+    ③ids_only 原文本只换 id/时间 → 通而①②不通=换文本
+    被拒（签名绑请求体文本）；
+    ④seed 去签名/单次参数换文本+换 id → 通而①不通=原
+    签名参数复用被拒，正常路应改回去参数版。
+    每路间隔至少 30 秒；任一路遇 710022002 访问频繁立刻
+    停并提示冷却，本轮结果作废、不连发。①或④通了就停。
+    返回 [(路名, 成功, 说明)]，说明脱敏不含 cookie/签名值。"""
     cfg = normalize_chat_config(cfg)
     if (cfg.get("site") or "").strip().lower() != "doubao":
         raise ProviderError(
@@ -4439,7 +4456,9 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
         emit("豆包形状 " + line)
     orig_text = _doubao_template_text(cfg)
     emit(f"豆包形状 模板原文本长={len(orig_text)}字"
-         f"（verbatim/ids_only 用原文本，不打印内容）")
+         f"（ids_only 用原文本，不打印内容）")
+    emit("豆包对照 最小变量四路、每路间隔至少 30 秒；"
+         "遇访问频繁立刻停，冷却至少 10 分钟再说")
 
     def attempt(mode, label, text):
         sub = dict(cfg, doubao_mode=mode)
@@ -4462,34 +4481,49 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
         interval = float(interval)
     except (TypeError, ValueError):
         interval = 8
-    steps = [("seed", "①种子续聊换文本", prompt_text or "你好"),
-             ("new", "②降级新建换文本", prompt_text or "你好"),
-             ("verbatim", "③整串原样重放对照（原话再发一遍）",
-              orig_text),
-             ("ids_only", "④原文本只换id/时间", orig_text)]
+    # 诊断连发最容易触发访问频繁：间隔下限 30 秒
+    # （自测传 0 时不睡，假 transport 不联网）
+    if interval > 0:
+        interval = max(interval, 30)
+    steps = [("keep_all", "①保留全部原参数换文本+换id",
+              prompt_text or "你好"),
+             ("text_only", "②只换文本（id/时间/参数全原样）",
+              prompt_text or "你好"),
+             ("ids_only", "③原文本只换id/时间", orig_text),
+             ("seed", "④去签名/单次参数换文本+换id",
+              prompt_text or "你好")]
     for mode, label, text in steps:
         if results and interval > 0:
+            emit(f"豆包对照 等 {int(interval)} 秒再发下一路"
+                 "（防访问频繁）…")
             time.sleep(interval)
-        if attempt(mode, label, text) and mode in ("seed", "new"):
+        good = attempt(mode, label, text)
+        if good and mode in ("keep_all", "seed"):
             emit(f"豆包对照结论：{label} 可用，之后普通 "
                  "--probe/--probe-file 就能发新问题"
                  "（不用写 doubao_mode）。")
             return results
+        if not good and "710022002" in results[-1][2]:
+            emit("豆包对照结论：遇 710022002 访问频繁立刻停，"
+                 "本轮后面的路没发、结果不能定性；停至少 "
+                 "10 分钟别再发，冷却后重新复制整串只跑"
+                 "这一条诊断命令。")
+            return results
     ok = {m for m, good, _ in results if good}
-    if "verbatim" in ok and "ids_only" in ok:
-        emit("豆包对照结论：原样重放和只换id都通、换文本不通"
-             "=签名绑请求体文本（a_bogus/msToken 换文本即失效），"
-             "cookie 档发不了新问题；走官方 API 档或 DeepSeek/"
-             "Kimi cookie 档。")
-    elif "verbatim" in ok:
-        emit("豆包对照结论：原样重放通、只换id/时间（去签名/"
-             "trace）不通=改动 id/时间或去掉的单次参数被服务端"
-             "校验，把本诊断输出（形状行）发回维护者定位字段。")
+    if "text_only" in ok:
+        emit("豆包对照结论：只换文本通、换 id/时间不通="
+             "新生成的 id/时间被服务端校验，把本诊断输出"
+             "（形状行）发回维护者定位字段。")
+    elif "ids_only" in ok:
+        emit("豆包对照结论：只换 id 通、换文本不通="
+             "签名绑请求体文本（a_bogus/msToken 换文本即"
+             "失效），cookie 档发不了新问题；走官方 API "
+             "档或 DeepSeek/Kimi cookie 档。")
     else:
-        emit("豆包对照结论：原样重放也不通=整串解析丢字段/"
-             "签名过期/浏览器指纹对不上，与换文本无关；确认是"
-             "现有会话刚复制的 completion 整串立刻跑的，把形状"
-             "行发回维护者。")
+        emit("豆包对照结论：四路都不通（且没遇限流）="
+             "换文本和换 id 单独都被拒，或整串已过期；"
+             "确认是冷却后现有会话刚复制的 completion "
+             "整串立刻跑的，把形状行发回维护者。")
     return results
 
 
@@ -5208,8 +5242,8 @@ def _selftest():
             pass
         assert _read_doubao_session_file(_dbf4) == \
             {"default": "3841234567890123456|sec-new"}
-        # 四路诊断：换文本两路挂、原样与只换id通=签名绑文本；
-        # 正常路去掉单次 trace/event，verbatim 保留
+        # 最小变量诊断：换文本挂、原文本只换id通=签名绑文本；
+        # keep_all/text_only/ids_only 全保留原参数，seed 才去
         _diag_seen = []
         def _fake_diag(m, u, h, b):
             body = json.loads(b.decode())
@@ -5237,28 +5271,45 @@ def _selftest():
                                   transport=_fake_diag,
                                   out=_diag_out.append)
         assert [(m, ok) for m, ok, _ in _dres] == [
-            ("seed", False), ("new", False),
-            ("verbatim", True), ("ids_only", True)], _dres
+            ("keep_all", False), ("text_only", False),
+            ("ids_only", True), ("seed", False)], _dres
         assert any("签名绑请求体文本" in x for x in _diag_out)
         assert any(x.startswith("豆包形状 client_meta键=")
                    for x in _diag_out)
-        # seed 路：去 a_bogus/trace/event；verbatim 全保留
-        assert "a_bogus" not in _diag_seen[0][0]
-        assert "x-flow-trace" not in _diag_seen[0][0]
-        assert "last-event-id" not in _diag_seen[0][1]
-        assert "a_bogus=AB" in _diag_seen[2][0]
-        assert "x-flow-trace=TRACE" in _diag_seen[2][0]
-        assert _diag_seen[2][1].get("last-event-id") == "EVT"
-        # verbatim body 与模板逐字一致；ids_only 只换 id
-        assert _diag_seen[2][2] == _tpl_exist
-        assert _diag_seen[3][2]["messages"][-1][
+        # keep_all 全保留原参数；seed 才去 a_bogus/trace/event
+        assert "a_bogus=AB" in _diag_seen[0][0]
+        assert "x-flow-trace=TRACE" in _diag_seen[0][0]
+        assert _diag_seen[0][1].get("last-event-id") == "EVT"
+        assert "a_bogus" not in _diag_seen[3][0]
+        assert "x-flow-trace" not in _diag_seen[3][0]
+        assert "last-event-id" not in _diag_seen[3][1]
+        # text_only 只换文本：id/时间与模板逐字一致
+        _tb = _diag_seen[1][2]
+        assert _tb["messages"][-1]["local_message_id"] == \
+            _tpl_exist["messages"][-1]["local_message_id"]
+        assert _tb["option"]["unique_key"] == \
+            _tpl_exist["option"]["unique_key"]
+        assert _tb["messages"][-1]["content_block"][0][
+            "content"]["text_block"]["text"] == "你好"
+        # ids_only 原文本只换 id
+        assert _diag_seen[2][2]["messages"][-1][
             "local_message_id"] != _tpl_exist["messages"][-1][
             "local_message_id"]
-        # new 路 Referer 对齐新草稿、cid 空、ext 旧关联已清
-        assert _diag_seen[1][2]["client_meta"][
-            "conversation_id"] == ""
-        assert "3841234567890123456" not in _diag_seen[1][1].get(
-            "Referer", "")
+        # 遇 710022002 立刻停：只发一路、不连发
+        _freq_seen = []
+        def _fake_freq(m, u, h, b):
+            _freq_seen.append(u)
+            return 200, ('event: STREAM_ERROR\ndata: '
+                         '{"error_code":710022002,"error_msg":'
+                         '"当前服务访问频繁，请稍后重试"}\n')
+        _freq_out = []
+        _fres = probe_doubao_diag(_diag_cfg, "你好",
+                                  transport=_fake_freq,
+                                  out=_freq_out.append)
+        assert [(m, ok) for m, ok, _ in _fres] == \
+            [("keep_all", False)], _fres
+        assert len(_freq_seen) == 1
+        assert any("立刻停" in x for x in _freq_out)
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
@@ -6209,7 +6260,7 @@ def _selftest():
     probe_seen.clear()
     out = probe_once(_cfg, "你好", transport=fake_probe)
     assert out == "好呀～" and "msToken=MT1" in probe_seen[0]
-    assert "a_bogus" not in probe_seen[0]  # 签名绑定原请求体，默认去掉
+    assert "a_bogus=AB1" in probe_seen[0]  # 正常路保留原签名参数
 
     # 填了却报没填的坑：键名大小写、PowerShell/fetch 整串、
     # paste 只贴 URL 时保留单独填的 cookie、填错段诊断
@@ -6288,10 +6339,12 @@ def _selftest():
         200, _notify + _chunk("好呀") + _chunk("～完整版"))[0] == \
         "好呀～完整版"
     try:
-        _d.extract_reply(200, '{"code":710022002,"message":"参数错误"}')
-        raise AssertionError("错误 JSON 应报 bad_response 带 code")
+        _d.extract_reply(200, '{"code":710022002,"message":'
+                              '"当前服务访问频繁，请稍后重试"}')
+        raise AssertionError("限流应报 risk 带 code")
     except ProviderError as e:
-        assert e.kind == "bad_response" and "710022002" in str(e)
+        assert e.kind == "risk" and "710022002" in str(e)
+        assert "10 分钟" in str(e)
     _sum = response_summary(
         200, "sessionid=SECRETVALUE123 token=abc "
              "https://x/?msToken=MTSECRET " + "A" * 40,
@@ -6673,7 +6726,7 @@ if __name__ == "__main__":
                     _cfg, _prompt,
                     out=lambda _l: print(f"probe：{_l}",
                                          file=sys.stderr, flush=True))
-                sys.exit(0 if any(ok and m in ("seed", "new")
+                sys.exit(0 if any(ok and m in ("keep_all", "seed")
                                   for m, ok, _ in _res) else 1)
             if yuanbao_diag:
                 # 元宝模板法三路对照：去签名/带签名模板/原样重放
