@@ -601,6 +601,45 @@ def _body_variants(s):
     return variants
 
 
+def _extract_doubao_ext(s):
+    """从整串/候选里捞豆包顶层 ext（内层转义 JSON 串或 dict）。
+
+    真机 ACK=0 时模板只有 client_meta/messages/option、ext 缺失：
+    旧捞法只试第一个 "ext" 匹配，前面有同名内层键/字符串里的
+    ext 时 raw_decode 失败就放弃，顶层真 ext 再没机会。逐个匹配
+    都试，优先能 json 解析成 dict 的字符串、其次 dict、取最长。
+    """
+    dec = json.JSONDecoder()
+    best = None
+    best_score = -1
+    for cand in _body_variants(s or ""):
+        for m in re.finditer(r'"ext"\s*:\s*', cand):
+            i = m.end()
+            if i >= len(cand) or cand[i] not in '"{':
+                continue
+            try:
+                val, _ = dec.raw_decode(cand[i:])
+            except ValueError:
+                continue
+            if isinstance(val, dict):
+                score = 50 + len(val)
+            elif isinstance(val, str):
+                score = len(val)
+                try:
+                    inner = json.loads(val)
+                except ValueError:
+                    inner = None
+                if isinstance(inner, dict):
+                    score += 1000 + len(inner)
+                elif not val.strip().startswith("{"):
+                    continue
+            else:
+                continue
+            if score > best_score:
+                best, best_score = val, score
+    return best
+
+
 def _assemble_doubao_template(s):
     """最外层 body 解析失败时（真机：只认到内层 option dict、
     无 messages），分别捞 client_meta/messages/option/ext
@@ -639,16 +678,9 @@ def _assemble_doubao_template(s):
                 msgs = obj
         if ext is None:
             # ext 可能是内层转义 JSON 串，也可能是 dict；
-            # 两种都原样捞，漏掉 ext 可能让服务端只回临时
-            # 会话（ACK conversation_id=0、不进历史）
-            m = re.search(r'"ext"\s*:\s*["{]', cand)
-            if m:
-                try:
-                    val, _ = dec.raw_decode(cand[m.end() - 1:])
-                    if isinstance(val, (str, dict)):
-                        ext = val
-                except ValueError:
-                    pass
+            # 漏掉 ext 可能让服务端只回临时会话
+            # （ACK conversation_id=0、不进历史）
+            ext = _extract_doubao_ext(cand)
         if cm is not None and msgs is not None \
                 and opt is not None and ext is not None:
             break
@@ -705,12 +737,22 @@ def _paste_body_template(text, out):
     fetch body、-Body、JSON.stringify；解析不出退回构造形状。
     模板只进内存配置，不回显、不落日志。"""
     t = text or ""
+    # ext 原始候选计数（脱敏）：ACK=0 且模板无 ext 时分清
+    # 整串本来没 ext、还是有但没捞到
+    out["_ext_diag"] = (
+        f"整串ext键出现{len(re.findall(chr(34) + 'ext' + chr(34), t))}次/"
+        f"cmd形{len(re.findall('ext', t))}次ext字样")
     cands = _body_candidates(t)
     best = None
     for cand in cands:
         obj = _try_body_json(cand)
         if obj is not None:
             if "client_meta" in obj and "messages" in obj:
+                if "ext" not in obj:
+                    _ext = _extract_doubao_ext(cand) or \
+                        _extract_doubao_ext(t)
+                    if _ext is not None:
+                        obj = dict(obj, ext=_ext)
                 out["body_template"] = obj
                 return
             if best is None or len(obj) > len(best):
@@ -719,6 +761,10 @@ def _paste_body_template(text, out):
     for cand in cands + [t]:
         obj = _assemble_doubao_template(cand)
         if obj is not None:
+            if "ext" not in obj:
+                _ext = _extract_doubao_ext(t)
+                if _ext is not None:
+                    obj = dict(obj, ext=_ext)
             out["body_template"] = obj
             return
     if best is not None:
@@ -990,7 +1036,7 @@ def normalize_chat_config(cfg):
             # 直接复用那个会话、不再新建（只 Kimi 用得上）
             cfg["chat_id"] = got["chat_id"]
         for _k in ("body_template", "content_type", "accept",
-                   "_paste_url_path", "_body_diag"):
+                   "_paste_url_path", "_body_diag", "_ext_diag"):
             if got.get(_k):
                 cfg[_k] = got[_k]
         if got.get("site") and not cfg.get("_site_explicit"):
@@ -1500,7 +1546,8 @@ def doubao_request_diag(cfg):
     elif isinstance(ext, str):
         lines.append(f"ext=字符串len{len(ext)}")
     elif tpl:
-        lines.append("ext=无（模板顶层没有这一段）")
+        lines.append("ext=无（模板顶层没有这一段，"
+                     + str(cfg.get("_ext_diag") or "无计数") + "）")
     return lines
 
 
@@ -5483,6 +5530,12 @@ def _selftest():
         "content"]["text_block"]["text"] == "hi"
     assert _got_broken["option"]["need_create_conversation"] is False
     assert _got_broken["ext"] == '{"a":1}'
+    # ext 前有同名内层键挡路：逐个匹配试，顶层真 ext 不能漏
+    _broken2 = _broken.replace(
+        '"need_create_conversation":false,',
+        '"need_create_conversation":false,"ext":123,')
+    _got_broken2 = parse_paste(_broken2).get("body_template") or {}
+    assert _got_broken2.get("ext") == '{"a":1}', _got_broken2
     # 整串没 bot_id：不塞扩展 bot 假装，来源报缺失并提示重复制
     _cfg3 = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
