@@ -926,6 +926,7 @@ def _canonical_keys(cfg):
             "agent_id", "conversation_id", "model", "plugin",
             "ext_model_id", "body_template", "content_type", "accept",
             "scenario", "thinking", "search", "qwen_mode", "yuanbao_mode",
+            "doubao_mode",
             "model_type", "min_interval_seconds", "timeout_seconds",
             "paste_file", "chat_id", "session_file", "section_id",
             "reuse_session", "refresh_token", "token_file",
@@ -1385,6 +1386,38 @@ def _doubao_session_file_for_cfg(cfg):
 
 
 
+def _scrub_doubao_ext_new(ext):
+    """降级新建时清 ext 里嵌的旧会话关联 id。
+
+    ext 是 dict 或内层 JSON 字符串；只清 conversation/section/
+    message/collect/parent 类关联键的值，其余配置原样保留。
+    解析不了就原样返回，不猜。"""
+    link_keys = ("conversation_id", "conversationId", "section_id",
+                 "last_section_id", "message_id", "local_message_id",
+                 "collect_id", "parent_message_id", "parent_id")
+
+    def walk(o):
+        if isinstance(o, dict):
+            return {k: ("" if k in link_keys else
+                        None if k == "last_message_index" else walk(v))
+                    for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return o
+
+    if isinstance(ext, dict):
+        return walk(ext)
+    if isinstance(ext, str) and ext.strip().startswith("{"):
+        try:
+            inner = json.loads(ext)
+        except ValueError:
+            return ext
+        if isinstance(inner, dict):
+            return json.dumps(walk(inner), ensure_ascii=False,
+                              separators=(",", ":"))
+    return ext
+
+
 class DoubaoAdapter(CookieSiteAdapter):
     """豆包网页版主聊天适配器（实验，默认关，未永久启用）。
 
@@ -1413,7 +1446,7 @@ class DoubaoAdapter(CookieSiteAdapter):
     def __init__(self, *a, extra_query=None, bot_id="",
                  extra_headers=None, session_file=None,
                  seed_session="", body_template=None,
-                 endpoint_path="", **kw):
+                 endpoint_path="", doubao_mode="", **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
         self.bot_id = bot_id or ""  # 整串 bot_id 原样保留，剥离只在配置层
@@ -1432,6 +1465,11 @@ class DoubaoAdapter(CookieSiteAdapter):
             body_template, dict) else None
         self._force_new = False
         self._local_conversation_id = ""
+        # 诊断模式（--probe-doubao-diag 用，单发不叠重试）：
+        # seed=种子续聊 / new=降级新建 / verbatim=整串原样重放
+        # / ids_only=原文本只换 id。空=正常三段尝试。
+        self.doubao_mode = str(doubao_mode or "").strip().lower()
+        self._id_counter = 0
         # 整串实际路径是 completion 就用它（站点换路径时写死
         # endpoint 会 invalid param）；不是 completion 的路径
         # （误复制别的请求）不采纳，仍用默认。
@@ -1498,11 +1536,19 @@ class DoubaoAdapter(CookieSiteAdapter):
                 reused_saved = True
         # 尝试顺序：种子续聊去 a_bogus -> 种子续聊带原签名
         # -> 降级新建去 a_bogus。风控/鉴权类不重试。
-        attempts = [("strip", False)]
-        if self.extra_query.get("a_bogus"):
-            attempts.append(("keep", False))
-        if reused_saved:
-            attempts.append(("strip", True))
+        # 诊断模式只发一发、结果可判读，不叠重试把证据搅混。
+        if self.doubao_mode == "verbatim":
+            attempts = [("keep", False)]
+        elif self.doubao_mode == "new":
+            attempts = [("strip", True)]
+        elif self.doubao_mode in ("seed", "ids_only"):
+            attempts = [("strip", False)]
+        else:
+            attempts = [("strip", False)]
+            if self.extra_query.get("a_bogus"):
+                attempts.append(("keep", False))
+            if reused_saved:
+                attempts.append(("strip", True))
         reply = None
         for i, (mode, reset) in enumerate(attempts):
             self.sig_mode = mode
@@ -1539,10 +1585,15 @@ class DoubaoAdapter(CookieSiteAdapter):
              "language": "zh", "pc_version": "3.13.0",
              "real_aid": "497858", "samantha_web": "1",
              "version_code": "20800", "use-olympus-account": "1"}
+        _verbatim = self.doubao_mode == "verbatim"
         q.update({k: str(v) for k, v in self.extra_query.items()
                   if v not in (None, "")
                   and not (getattr(self, "sig_mode", "strip") == "strip"
-                           and k == "a_bogus")})
+                           and k == "a_bogus")
+                  # x-flow-trace 是浏览器那一发的单次追踪 id，
+                  # 原样复用到新请求（还连试三段）可能被判
+                  # invalid param；正常路去掉，verbatim 对照保留
+                  and not (k == "x-flow-trace" and not _verbatim)})
         url = self.endpoint + "?" + urllib.parse.urlencode(q)
         # 形状回退（2026-12-25 真机）：1630657 版形状能回复
         # （临时会话）；之后"对齐网页"加 ext/option 额外字段、
@@ -1552,6 +1603,10 @@ class DoubaoAdapter(CookieSiteAdapter):
         _parts = str(session_id or "").split("|")
         _cid = _parts[0] if _parts else ""
         _section = _parts[1] if len(_parts) > 1 else ""
+        # 已存会话第三段是上次 ACK 带回的 last_message_index
+        # （下一发该带的值）；种子模板里的 index 是复制那刻
+        # 旧值，续聊时有已存新值就覆盖，没有才保留模板的
+        _msg_index = _parts[2] if len(_parts) > 2 else ""
         if _cid == "0":
             _cid = ""
         local_id = "local_" + str(int(time.time() * 1000))
@@ -1568,65 +1623,119 @@ class DoubaoAdapter(CookieSiteAdapter):
                 tpl_cid = ""
             force_new = bool(getattr(self, "_force_new", False)) \
                 or session_id == ""
-            # local id 沿模板原格式：模板是 UUID 就发 UUID、
-            # 是 local_ 前缀才发 local_、纯数字发时间戳数字，
-            # 别把格式改了被判 invalid param。
+            # local id 沿模板原格式且每个字段互不相同：模板是
+            # UUID 就发 UUID、local_<数字> 保持数字位数、纯数字
+            # 保持位数。旧实现所有 local_ 字段共用同一个
+            # local_<毫秒>（位数还比模板短），local_message_id/
+            # block_id/unique_key/local_conversation_id 全撞
+            # 同一个值，服务端按重复 id 判 invalid param 的
+            # 嫌疑很大（时好时坏、和长短句无关）。
+            def _digits_like(length):
+                self._id_counter += 1
+                base = str(time.time_ns() + self._id_counter * 7919)
+                if len(base) >= length:
+                    return base[-length:]
+                return base.rjust(length, "1")
+
             def _local_like(orig):
                 o = str(orig or "")
                 if re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-", o):
                     return str(uuid.uuid4())
-                if o.isdigit():
-                    return str(int(time.time() * 1000))
-                return local_id
-            if force_new:
-                cm["conversation_id"] = "0"
+                m = re.match(r"^(.*?)(\d+)$", o)
+                if m and o:
+                    return m.group(1) + _digits_like(len(m.group(2)))
+                self._id_counter += 1
+                return "local_" + _digits_like(16)
+            if _verbatim:
+                # 原样重放对照：body 一字不改（文本由诊断入口
+                # 传模板原文本），只判整串本身还活不活
+                pass
+            elif force_new:
+                # 新建形状对齐无模板路已验通的空 cid：旧实现
+                # 写 "0"，而 "0" 正是 ACK 占位/种子续聊被判
+                # 710020202 的值，降级新建一直失败嫌疑在此。
+                cm["conversation_id"] = ""
                 cm["last_section_id"] = ""
                 if "last_message_index" in cm:
                     # 旧会话的序号带进新会话是脏数据，清掉
                     cm["last_message_index"] = None
+                # client_meta 里其余旧会话关联字段一并清
+                for _k in list(cm):
+                    if _k in ("conversation_id", "last_section_id",
+                              "last_message_index", "bot_id",
+                              "local_conversation_id"):
+                        continue
+                    if any(t in _k for t in ("section", "parent",
+                                             "collect")):
+                        cm[_k] = ""
                 if "local_conversation_id" in cm:
                     cm["local_conversation_id"] = _local_like(
                         cm.get("local_conversation_id"))
                 self._local_conversation_id = str(
                     cm.get("local_conversation_id") or local_id)
+                # ext 里若嵌着旧会话关联 id 也清（dict 或
+                # JSON 字符串两种形状都认，其余配置原样）
+                if "ext" in payload:
+                    payload["ext"] = _scrub_doubao_ext_new(
+                        payload.get("ext"))
             elif _cid and _cid != tpl_cid:
                 # 草稿已建好/已存真会话：切已有会话形状，
                 # local id 仍保留模板那个（草稿→真会话的映射）
                 cm["conversation_id"] = _cid
                 if _section:
                     cm["last_section_id"] = _section
+                if _msg_index.isdigit():
+                    cm["last_message_index"] = int(_msg_index)
             else:
-                # 同一会话：cid/local 不动，section 用会话
-                # 带的新值覆盖模板旧值（已存优先时 _section
-                # 是上次回复的新 section，模板里是复制那刻
-                # 的旧值，只补空不覆盖等于每跑退回旧值）
+                # 同一会话：cid/local 不动，section/index 用
+                # 会话带的新值覆盖模板旧值（已存优先时是上次
+                # 回复的新值，模板里是复制那刻的旧值，只补空
+                # 不覆盖等于每跑退回旧值）
                 if _section:
                     cm["last_section_id"] = _section
-            if self.bot_id:
+                if _msg_index.isdigit():
+                    cm["last_message_index"] = int(_msg_index)
+            if self.bot_id and not _verbatim:
                 cm["bot_id"] = self.bot_id
-            for msg in payload.get("messages") or []:
-                if isinstance(msg, dict):
-                    if "local_message_id" in msg:
-                        msg["local_message_id"] = _local_like(
-                            msg.get("local_message_id"))
-                    if isinstance(msg.get("content"), str):
-                        msg["content"] = prompt_text
-                    for blk in msg.get("content_block") or []:
-                        if not isinstance(blk, dict):
-                            continue
-                        # block_id 沿原格式换新，别沿用旧消息的
-                        if "block_id" in blk:
-                            blk["block_id"] = _local_like(
-                                blk.get("block_id"))
-                        content = blk.get("content")
-                        if isinstance(content, dict):
-                            tb = content.get("text_block")
-                            if isinstance(tb, dict):
-                                tb["text"] = prompt_text
-                            elif isinstance(content.get("text"), str):
-                                content["text"] = prompt_text
+            # 只改最后一条消息（当前要发的那条）：模板里若带
+            # 历史消息/多块，旧实现把每条文本都换成 prompt、
+            # 每个 id 都换新，等于伪造历史，服务端校验不过。
+            _msgs = [m for m in (payload.get("messages") or [])
+                     if isinstance(m, dict)]
+            if _msgs and not _verbatim:
+                msg = _msgs[-1]
+                if force_new:
+                    for _k in ("parent_message_id", "section_id",
+                               "message_id", "conversation_id",
+                               "parent_id"):
+                        if _k in msg:
+                            msg[_k] = ""
+                if "local_message_id" in msg:
+                    msg["local_message_id"] = _local_like(
+                        msg.get("local_message_id"))
+                if isinstance(msg.get("content"), str):
+                    msg["content"] = prompt_text
+                _text_done = False
+                for blk in msg.get("content_block") or []:
+                    if not isinstance(blk, dict):
+                        continue
+                    # block_id 沿原格式换新，别沿用旧消息的
+                    if "block_id" in blk:
+                        blk["block_id"] = _local_like(
+                            blk.get("block_id"))
+                    if _text_done:
+                        continue
+                    content = blk.get("content")
+                    if isinstance(content, dict):
+                        tb = content.get("text_block")
+                        if isinstance(tb, dict):
+                            tb["text"] = prompt_text
+                            _text_done = True
+                        elif isinstance(content.get("text"), str):
+                            content["text"] = prompt_text
+                            _text_done = True
             opt = payload.get("option")
-            if isinstance(opt, dict):
+            if isinstance(opt, dict) and not _verbatim:
                 if "create_time_ms" in opt:
                     opt["create_time_ms"] = int(time.time() * 1000)
                 if "unique_key" in opt:
@@ -1647,6 +1756,14 @@ class DoubaoAdapter(CookieSiteAdapter):
                                "related_deleted_message_ids"):
                         if isinstance(opt.get(_k), list):
                             opt[_k] = []
+                    for _k in list(opt):
+                        if _k in ("need_create_conversation",
+                                  "conversation_init_option",
+                                  "collect_id", "start_seq"):
+                            continue
+                        if any(t in _k for t in
+                               ("section", "collect", "parent")):
+                            opt[_k] = ""
                 elif _cid and _cid != tpl_cid:
                     opt["need_create_conversation"] = False
             headers = {
@@ -1660,9 +1777,27 @@ class DoubaoAdapter(CookieSiteAdapter):
                                "Chrome/131.0.0.0 Safari/537.36"),
             }
             for k, v in self.extra_headers.items():
-                if k.lower() not in ("cookie", "content-type", "host",
-                                     "content-length"):
-                    headers[k] = v
+                if k.lower() in ("cookie", "content-type", "host",
+                                 "content-length"):
+                    continue
+                # last-event-id 是浏览器那一发 SSE 的续传 id、
+                # x-flow-trace 是单次追踪 id，原样复用到新
+                # 请求可能被判 invalid param；正常路去掉，
+                # verbatim 对照保留
+                if not _verbatim and k.lower() in (
+                        "last-event-id", "x-flow-trace"):
+                    continue
+                headers[k] = v
+            if force_new and not _verbatim:
+                # 降级新建 Referer 不能还指旧会话（extra_headers
+                # 里是复制那刻的 /chat/<旧cid>），对齐新草稿
+                headers["Referer"] = (
+                    "https://www.doubao.com/chat/"
+                    + str(self._local_conversation_id or ""))
+            elif not _verbatim and _cid and headers.get(
+                    "Referer", "").rstrip("/").endswith("/chat"):
+                headers["Referer"] = (
+                    "https://www.doubao.com/chat/" + _cid)
             return ("POST", url, headers,
                     json.dumps(payload, ensure_ascii=False).encode("utf-8"))
         # 无模板构造形状：local id 本进程内稳定（同一草稿
@@ -1677,10 +1812,15 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "conversation_id": _cid,
                 "bot_id": self.bot_id,
                 "last_section_id": _section or "",
-                "last_message_index": None,
+                "last_message_index": (int(_msg_index)
+                                       if _msg_index.isdigit()
+                                       else None),
             },
             "messages": [{
-                "local_message_id": local_id,
+                # 与 local_conversation_id 互不相同（旧实现
+                # 共用同一个值，重复 id 嫌疑同模板路）
+                "local_message_id": "local_" + str(
+                    time.time_ns() + 7919)[-16:],
                 "content_block": [{
                     "block_type": 10000,
                     "content": {
@@ -1733,9 +1873,14 @@ class DoubaoAdapter(CookieSiteAdapter):
                            "Chrome/131.0.0.0 Safari/537.36"),
         }
         for k, v in self.extra_headers.items():
-            if k.lower() not in ("cookie", "content-type", "host",
-                                 "content-length"):
-                headers[k] = v
+            if k.lower() in ("cookie", "content-type", "host",
+                             "content-length",
+                             "last-event-id", "x-flow-trace"):
+                continue
+            if k.lower() == "referer" and getattr(
+                    self, "_force_new", False):
+                continue  # 旧会话 Referer 别盖掉新草稿的
+            headers[k] = v
         return ("POST", url, headers,
                 json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
@@ -1761,6 +1906,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         errors, snapshots = [], []
         session_id = None
         section_id = ""
+        ack_msg_index = None
         acc = ""
         thinking_ids = set()
 
@@ -1773,7 +1919,7 @@ class DoubaoAdapter(CookieSiteAdapter):
             return v if isinstance(v, (dict, list)) else None
 
         def scan_meta(o, depth=0):
-            nonlocal session_id, section_id
+            nonlocal session_id, section_id, ack_msg_index
             if depth > 12:
                 return
             o = loads_maybe(o) if isinstance(o, str) else o
@@ -1798,6 +1944,17 @@ class DoubaoAdapter(CookieSiteAdapter):
                 _sec = str(o.get("section_id") or "").strip()
                 if _sec and _sec != "0" and not section_id:
                     section_id = _sec
+                # ACK query_list[].message_index 是刚发那条
+                # 用户消息的序号；下一发 last_message_index
+                # 应是回复那条（+1）。不落盘的话每跑都带
+                # 模板复制那刻的旧 index，越续越旧。
+                if ack_msg_index is None and isinstance(
+                        o.get("query_list"), list):
+                    for _q in o["query_list"]:
+                        if isinstance(_q, dict) and isinstance(
+                                _q.get("message_index"), int):
+                            ack_msg_index = _q["message_index"]
+                            break
                 conv = o.get("conversation")
                 if isinstance(conv, dict):
                     v = str(conv.get("id") or
@@ -2016,6 +2173,8 @@ class DoubaoAdapter(CookieSiteAdapter):
                 kind="bad_response")
         if session_id and section_id:
             session_id = f"{session_id}|{section_id}"
+            if ack_msg_index is not None:
+                session_id += f"|{ack_msg_index + 1}"
         return reply, session_id
 def urllib_transport(timeout=60):
     """标准库 transport 工厂。cookie 只进请求头，不进日志/异常。"""
@@ -2049,6 +2208,7 @@ def make_doubao_adapter(cfg):
                       if cfg.get("conversation_id") else ""),
         body_template=cfg.get("body_template"),
         endpoint_path=cfg.get("_paste_url_path") or "",
+        doubao_mode=cfg.get("doubao_mode") or "",
         extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
@@ -4152,6 +4312,187 @@ def read_probe_prompt(path):
     return text
 
 
+def _doubao_template_shape(cfg):
+    """模板形状摘要（只报键名/类型/长度，不报任何值）。
+
+    判读 invalid param 时要知道模板到底带了哪些字段、
+    ext 是什么形状、id 是什么格式——这些不看值也能看。"""
+    tpl = cfg.get("body_template") or {}
+    cm = tpl.get("client_meta") or {}
+    opt = tpl.get("option") or {}
+    msgs = tpl.get("messages") or []
+    msg = msgs[-1] if msgs and isinstance(msgs[-1], dict) else {}
+    blks = [b for b in (msg.get("content_block") or [])
+            if isinstance(b, dict)]
+    ext = tpl.get("ext")
+    if isinstance(ext, dict):
+        ext_desc = "dict 键=" + ",".join(sorted(ext))
+    elif isinstance(ext, str):
+        try:
+            inner = json.loads(ext)
+        except ValueError:
+            inner = None
+        ext_desc = ("JSON串 键=" + ",".join(sorted(inner))
+                    if isinstance(inner, dict)
+                    else f"字符串 长{len(ext)}")
+    else:
+        ext_desc = "无" if ext is None else type(ext).__name__
+
+    def id_desc(v):
+        s = str(v or "")
+        if not s:
+            return "空"
+        kind = ("uuid" if re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-", s)
+                else "local_数字" if re.match(r"^local_\d+$", s)
+                else "纯数字" if s.isdigit() else "其他")
+        return f"{kind}/长{len(s)}"
+
+    return [
+        "模板顶层键=" + ",".join(sorted(tpl)),
+        "client_meta键=" + ",".join(sorted(cm)),
+        f"cid={id_desc(cm.get('conversation_id'))} "
+        f"section={id_desc(cm.get('last_section_id'))} "
+        f"local_conv={id_desc(cm.get('local_conversation_id'))} "
+        f"last_message_index={cm.get('last_message_index')!r} "
+        f"bot_id={'有' if cm.get('bot_id') else '无'}",
+        "option键=" + ",".join(sorted(opt)),
+        f"need_create={opt.get('need_create_conversation')!r} "
+        f"unique_key={id_desc(opt.get('unique_key'))} "
+        f"collect_id={'有' if opt.get('collect_id') else '空/无'} "
+        f"start_seq={opt.get('start_seq')!r}",
+        f"messages={len(msgs)}条 末条键=" + ",".join(sorted(msg))
+        + f" local_msg={id_desc(msg.get('local_message_id'))} "
+        + f"blocks={len(blks)} block键="
+        + (",".join(sorted(blks[-1])) if blks else "无"),
+        "ext=" + ext_desc,
+        "query参数名=" + ",".join(sorted(cfg.get("extra_query") or {})),
+        "header名=" + ",".join(sorted(cfg.get("extra_headers") or {})),
+    ]
+
+
+def _doubao_template_text(cfg):
+    """模板末条消息的原文本（verbatim/ids_only 对照用，不打印）。"""
+    msgs = (cfg.get("body_template") or {}).get("messages") or []
+    for msg in reversed(msgs):
+        if not isinstance(msg, dict):
+            continue
+        if isinstance(msg.get("content"), str) and msg["content"]:
+            return msg["content"]
+        for blk in msg.get("content_block") or []:
+            if not isinstance(blk, dict):
+                continue
+            content = blk.get("content")
+            if isinstance(content, dict):
+                tb = content.get("text_block")
+                if isinstance(tb, dict) and tb.get("text"):
+                    return tb["text"]
+                if isinstance(content.get("text"), str) \
+                        and content["text"]:
+                    return content["text"]
+    return ""
+
+
+def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
+    """豆包四路对照诊断（新鲜整串立刻跑，每路只发一发）。
+
+    前提：paste.txt 是现有会话里刚发一条复制的 completion
+    整串（带 body 模板+cid）。顺序与判读：
+    ①seed 种子续聊换文本（正常路修复版：id 保格式互不相同、
+    去单次 trace/event）→ 通就是修好了，普通 probe 即可；
+    ②new 降级新建换文本（绕开旧 section/index）→ 通说明
+    种子续聊的 section/index 已旧，新建路可用；
+    ③verbatim 整串原样重放不换文本（原话再发一遍）→ 通
+    说明整串/签名/cookie 本身活着，问题在脚本改动；
+    ④ids_only 原文本只换 id/时间（去 a_bogus）→ 通而①②
+    不通=换文本被拒（签名绑请求体文本）；不通而③通=换
+    id/时间或去签名/trace 被拒。③也不通=整串解析/签名
+    过期/指纹对不上，与换不换文本无关。
+    任一换文本路（①②）通了就停。返回 [(路名, 成功, 说明)]，
+    说明脱敏不含 cookie/签名值。"""
+    cfg = normalize_chat_config(cfg)
+    if (cfg.get("site") or "").strip().lower() != "doubao":
+        raise ProviderError(
+            "豆包对照诊断只适用于 site=doubao 的配置。",
+            kind="not_configured")
+    if not cfg.get("enabled"):
+        raise ProviderError(
+            "cookie 网页版 provider（doubao）默认关：确认风险后在"
+            " capabilities.chat 里把 enabled 打开（true）再用。",
+            kind="not_configured")
+    if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
+        raise ProviderError(
+            "豆包对照诊断没认到 cookie：先把 completion 请求整串存"
+            " paste.txt 再跑。", kind="not_configured")
+    if not cfg.get("body_template") or not cfg.get("conversation_id"):
+        raise ProviderError(
+            "豆包对照诊断要现有会话的 completion 整串（带 body "
+            "模板和 conversation_id）：豆包网页现有会话发一条，"
+            "F12 过滤 completion，右键该请求「复制为 cURL」整串"
+            "覆盖 paste.txt 后立刻跑。", kind="not_configured")
+    results = []
+
+    def emit(line):
+        if out is not None:
+            out(line)
+
+    for line in _doubao_template_shape(cfg):
+        emit("豆包形状 " + line)
+    orig_text = _doubao_template_text(cfg)
+    emit(f"豆包形状 模板原文本长={len(orig_text)}字"
+         f"（verbatim/ids_only 用原文本，不打印内容）")
+
+    def attempt(mode, label, text):
+        sub = dict(cfg, doubao_mode=mode)
+        adapter = make_doubao_adapter(sub)
+        if transport is not None:
+            adapter.transport = transport
+        try:
+            reply = adapter.chat_text(text or "你好")
+            results.append((mode, True, reply.strip()[:200]))
+            emit(f"豆包对照 {label}：通了，回复 "
+                 f"{len(reply.strip())} 字")
+            return True
+        except ProviderError as e:
+            results.append((mode, False, f"{e.kind}：{e}"))
+            emit(f"豆包对照 {label}：没通（{e.kind}）{e}")
+            return False
+
+    interval = cfg.get("min_interval_seconds", 8)
+    try:
+        interval = float(interval)
+    except (TypeError, ValueError):
+        interval = 8
+    steps = [("seed", "①种子续聊换文本", prompt_text or "你好"),
+             ("new", "②降级新建换文本", prompt_text or "你好"),
+             ("verbatim", "③整串原样重放对照（原话再发一遍）",
+              orig_text),
+             ("ids_only", "④原文本只换id/时间", orig_text)]
+    for mode, label, text in steps:
+        if results and interval > 0:
+            time.sleep(interval)
+        if attempt(mode, label, text) and mode in ("seed", "new"):
+            emit(f"豆包对照结论：{label} 可用，之后普通 "
+                 "--probe/--probe-file 就能发新问题"
+                 "（不用写 doubao_mode）。")
+            return results
+    ok = {m for m, good, _ in results if good}
+    if "verbatim" in ok and "ids_only" in ok:
+        emit("豆包对照结论：原样重放和只换id都通、换文本不通"
+             "=签名绑请求体文本（a_bogus/msToken 换文本即失效），"
+             "cookie 档发不了新问题；走官方 API 档或 DeepSeek/"
+             "Kimi cookie 档。")
+    elif "verbatim" in ok:
+        emit("豆包对照结论：原样重放通、只换id/时间（去签名/"
+             "trace）不通=改动 id/时间或去掉的单次参数被服务端"
+             "校验，把本诊断输出（形状行）发回维护者定位字段。")
+    else:
+        emit("豆包对照结论：原样重放也不通=整串解析丢字段/"
+             "签名过期/浏览器指纹对不上，与换文本无关；确认是"
+             "现有会话刚复制的 completion 整串立刻跑的，把形状"
+             "行发回维护者。")
+    return results
+
+
 def probe_qwen_diag(cfg, prompt_text, transport=None, out=None):
     """千问 WAF 对照诊断：依次试三条换文本路 + 一条原样重放。
 
@@ -4777,12 +5118,12 @@ def _selftest():
             seed_session="1234567890123456789012",
             body_template=copy.deepcopy(_tpl_draft))
         assert _dd3.chat_text("你好") == "临时"
-        # 降级新建真清种子：cid=0、need_create=True、换新 local
+        # 降级新建真清种子：cid 空（不是 ACK 占位 "0"）、need_create=True、换新 local
         _seen_force = []
         def _fake_force(m, u, h, b):
             body = json.loads(b.decode())
             _seen_force.append((h.get("Referer"), body))
-            if body["client_meta"]["conversation_id"] != "0":
+            if body["client_meta"]["conversation_id"] != "":
                 return 200, _err710
             return 200, _sse_ack
         _dd4 = DoubaoAdapter(
@@ -4795,11 +5136,24 @@ def _selftest():
         assert _dd4.chat_text("你好") == "好呀～"
         assert _dd4.session_reset
         _bf = _seen_force[-1][1]
-        assert _bf["client_meta"]["conversation_id"] == "0"
+        assert _bf["client_meta"]["conversation_id"] == ""
         assert _bf["option"]["need_create_conversation"] is True
         assert _bf["client_meta"]["local_conversation_id"] != \
             "local_1431000000000001"
         assert _bf["client_meta"]["local_conversation_id"]
+        # 新 local 保格式保位数、Referer 对齐新草稿不指旧会话
+        assert re.match(r"^local_\d{16}$",
+                        _bf["client_meta"]["local_conversation_id"])
+        assert _seen_force[-1][0].endswith(
+            "/chat/" + _bf["client_meta"]["local_conversation_id"])
+        # 各 id 字段互不相同（旧实现全共用一个 local_<毫秒>）
+        _ids = {_bf["client_meta"]["local_conversation_id"],
+                _bf["messages"][-1]["local_message_id"],
+                _bf["messages"][-1]["content_block"][0]["block_id"],
+                _bf["option"]["unique_key"]}
+        assert len(_ids) == 4, _ids
+        assert re.match(r"^local_\d{16}$",
+                        _bf["messages"][-1]["local_message_id"])
         # 已有会话模板：同一会话已存新 section 优先于种子
         # 旧 section（每跑退回旧 section 会时好时坏）；
         # 不同会话种子优先，不被旧已存劫持
@@ -4854,6 +5208,57 @@ def _selftest():
             pass
         assert _read_doubao_session_file(_dbf4) == \
             {"default": "3841234567890123456|sec-new"}
+        # 四路诊断：换文本两路挂、原样与只换id通=签名绑文本；
+        # 正常路去掉单次 trace/event，verbatim 保留
+        _diag_seen = []
+        def _fake_diag(m, u, h, b):
+            body = json.loads(b.decode())
+            _diag_seen.append((u, dict(h), body))
+            text = body["messages"][-1]["content_block"][0][
+                "content"]["text_block"]["text"]
+            if text == "hi":
+                return 200, _sse_ack
+            return 200, _err710
+        _diag_cfg = {
+            "provider": "cookie_web", "site": "doubao",
+            "enabled": True, "cookie": test_ck,
+            "min_interval_seconds": 0, "reuse_session": False,
+            "body_template": copy.deepcopy(_tpl_exist),
+            "conversation_id": "3841234567890123456",
+            "section_id": "sec-old",
+            "extra_query": {"a_bogus": "AB", "msToken": "MT",
+                            "x-flow-trace": "TRACE"},
+            "extra_headers": {
+                "last-event-id": "EVT",
+                "Referer": "https://www.doubao.com/chat/"
+                           "3841234567890123456"}}
+        _diag_out = []
+        _dres = probe_doubao_diag(_diag_cfg, "你好",
+                                  transport=_fake_diag,
+                                  out=_diag_out.append)
+        assert [(m, ok) for m, ok, _ in _dres] == [
+            ("seed", False), ("new", False),
+            ("verbatim", True), ("ids_only", True)], _dres
+        assert any("签名绑请求体文本" in x for x in _diag_out)
+        assert any(x.startswith("豆包形状 client_meta键=")
+                   for x in _diag_out)
+        # seed 路：去 a_bogus/trace/event；verbatim 全保留
+        assert "a_bogus" not in _diag_seen[0][0]
+        assert "x-flow-trace" not in _diag_seen[0][0]
+        assert "last-event-id" not in _diag_seen[0][1]
+        assert "a_bogus=AB" in _diag_seen[2][0]
+        assert "x-flow-trace=TRACE" in _diag_seen[2][0]
+        assert _diag_seen[2][1].get("last-event-id") == "EVT"
+        # verbatim body 与模板逐字一致；ids_only 只换 id
+        assert _diag_seen[2][2] == _tpl_exist
+        assert _diag_seen[3][2]["messages"][-1][
+            "local_message_id"] != _tpl_exist["messages"][-1][
+            "local_message_id"]
+        # new 路 Referer 对齐新草稿、cid 空、ext 旧关联已清
+        assert _diag_seen[1][2]["client_meta"][
+            "conversation_id"] == ""
+        assert "3841234567890123456" not in _diag_seen[1][1].get(
+            "Referer", "")
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
@@ -6108,6 +6513,7 @@ if __name__ == "__main__":
         sys.exit(_selftest())
     if "--probe-qwen-diag" in sys.argv or \
             "--probe-yuanbao-diag" in sys.argv or \
+            "--probe-doubao-diag" in sys.argv or \
             "--probe" in sys.argv or any(
             a == "--probe-file" or a.startswith("--probe-file=")
             or a == "--prompt-file" or a.startswith("--prompt-file=")
@@ -6128,10 +6534,12 @@ if __name__ == "__main__":
         probe_file = ""
         qwen_diag = "--probe-qwen-diag" in args
         yuanbao_diag = "--probe-yuanbao-diag" in args
+        doubao_diag = "--probe-doubao-diag" in args
         i = 0
         while i < len(args):
             if args[i] in ("--probe", "--probe-qwen-diag",
-                           "--probe-yuanbao-diag"):
+                           "--probe-yuanbao-diag",
+                           "--probe-doubao-diag"):
                 i += 1
             elif args[i] in ("--probe-file", "--prompt-file"):
                 if i + 1 >= len(args):
@@ -6238,7 +6646,7 @@ if __name__ == "__main__":
                 + (f"，session={_db_sess_desc}"
                    if _cfg.get("site") == "doubao" else ""))
             _api_mode = _api_probe_cfg(_cfg) is not None and \
-                not (qwen_diag or yuanbao_diag)
+                not (qwen_diag or yuanbao_diag or doubao_diag)
             if _api_mode:
                 # api_key 已填就优先官方 API 档，provider/site
                 # 还是模板默认也不用改；key 不回显
@@ -6260,6 +6668,13 @@ if __name__ == "__main__":
                     print(f"probe：注意：{_d}",
                           file=sys.stderr, flush=True)
             _diag = {}
+            if doubao_diag:
+                _res = probe_doubao_diag(
+                    _cfg, _prompt,
+                    out=lambda _l: print(f"probe：{_l}",
+                                         file=sys.stderr, flush=True))
+                sys.exit(0 if any(ok and m in ("seed", "new")
+                                  for m, ok, _ in _res) else 1)
             if yuanbao_diag:
                 # 元宝模板法三路对照：去签名/带签名模板/原样重放
                 _res = probe_yuanbao_diag(
