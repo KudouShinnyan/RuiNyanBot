@@ -155,7 +155,7 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
       ```
 
    3. 把剪贴板整串贴进 `providers/paste.txt` **覆盖**保存
-      （不是追加；config 里 `paste` 留空），然后直接跳到
+      （不是追加；config 里不用填 paste），然后直接跳到
       第 3 步跑 probe。启动行 `auth=认到了`、`refresh=认到了`
       就是带上了；token 对里本来没有 cookie，启动时那句
       「paste 没拆出 cookie」的注意行可以不管。
