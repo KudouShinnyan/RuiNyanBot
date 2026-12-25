@@ -339,6 +339,21 @@ def recent_own_images(ctx, limit=1):
     return out
 
 
+_TRAD2SIMP = str.maketrans({
+    "與": "与", "夢": "梦", "飛": "飞", "龍": "龙",
+    "櫻": "樱", "桜": "樱", "貓": "猫", "調": "调", "戲": "戏",
+    "閨": "闺", "葉": "叶",
+})
+
+
+def _norm_avatar_name(name):
+    """头像库存名字归一: 去@空格括号、英文小写、常见繁简异体统一。
+    登记名和群里叫法不一致 (英文名/繁体昵称/群昵称) 时靠 aliases
+    登记同一人, 查询侧归一兜底, 免得存了却查不到误报没存。"""
+    s = str(name or "").strip().lstrip("@").lower().translate(_TRAD2SIMP)
+    return re.sub(r"[\s【】\[\]()（）·・_-]+", "", s)
+
+
 def avatar_from_index(name):
     """本地头像库存按名字/别名查 (QQ 拿不到头像时的库存口径)。
     索引不存在 (公开仓默认) 或查不到返回 None, 不猜。"""
@@ -350,10 +365,13 @@ def avatar_from_index(name):
         return None
     if not isinstance(idx, dict):
         return None
-    want = name.strip().lstrip("@")
+    want = _norm_avatar_name(name)
+    if not want:
+        return None
     for key, rec in idx.items():
-        names = [key] + list((rec or {}).get("aliases") or [])
-        if want in names or any(want and want in n for n in names):
+        names = [_norm_avatar_name(n) for n in
+                 [key] + list((rec or {}).get("aliases") or [])]
+        if want in names or any(want in n for n in names if n):
             for field in ("master", "file"):
                 rel = (rec or {}).get(field)
                 if rel:
