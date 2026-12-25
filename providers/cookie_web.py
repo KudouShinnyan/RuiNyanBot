@@ -1157,6 +1157,11 @@ class DoubaoAdapter(CookieSiteAdapter):
         self.seed_session = seed_session or ""
         self.body_template = body_template if isinstance(
             body_template, dict) else None
+        # a_bogus 是绑定原请求体/查询的反爬签名，换文本后原样
+        # 带上会被站点判 invalid param（710020202）。默认去掉
+        # a_bogus 只留 msToken 等设备参数；失败再带原签名重试
+        # 一次对照（之前能回复时带的是旧签名、站点未严格校验）。
+        self.sig_mode = "strip"
 
     def _persist_session(self, group_key):
         if not self.session_file:
@@ -1201,31 +1206,32 @@ class DoubaoAdapter(CookieSiteAdapter):
                 s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
-        try:
-            reply = super().chat_text(prompt_text,
-                                      group_key=group_key)
-        except ProviderError as e:
-            # 已存会话失效（会话被删回 4xx，或 200 但抽不到
-            # 回复）：清掉新建重试一次。401/403 鉴权过期、
-            # 429 限流新建也救不了，不重试不绕过。只重试一次。
-            stale = reused_saved and (
-                self.last_status in (400, 404, 409, 410, 422) or
-                e.kind == "bad_response")
-            if not stale:
-                raise
-            # 种子/已存续聊失败自动降级新会话（临时回复，
-            # 不进历史也比没回复强）；session_reset 只在降级
-            # 真成功后才置，失败如实标 reset_failed，不假成功
-            s["session_id"] = None
-            self.reused_session = False
-            self._persist_session(group_key)
+        # 尝试顺序：种子续聊去 a_bogus -> 种子续聊带原签名
+        # -> 降级新建去 a_bogus。风控/鉴权类不重试。
+        attempts = [("strip", False)]
+        if self.extra_query.get("a_bogus"):
+            attempts.append(("keep", False))
+        if reused_saved:
+            attempts.append(("strip", True))
+        reply = None
+        for i, (mode, reset) in enumerate(attempts):
+            self.sig_mode = mode
+            if reset:
+                s["session_id"] = None
+                self.reused_session = False
+                self._persist_session(group_key)
             try:
                 reply = super().chat_text(prompt_text,
                                           group_key=group_key)
-            except ProviderError:
-                self.session_reset_failed = True
-                raise
-            self.session_reset = True
+                if reset:
+                    self.session_reset = True
+                break
+            except ProviderError as e:
+                if e.kind in ("risk", "expired") or \
+                        i == len(attempts) - 1:
+                    if reset:
+                        self.session_reset_failed = True
+                    raise
         self._persist_session(group_key)
         return reply
 
@@ -1235,7 +1241,9 @@ class DoubaoAdapter(CookieSiteAdapter):
              "real_aid": "497858", "samantha_web": "1",
              "version_code": "20800", "use-olympus-account": "1"}
         q.update({k: str(v) for k, v in self.extra_query.items()
-                  if v not in (None, "")})
+                  if v not in (None, "")
+                  and not (getattr(self, "sig_mode", "strip") == "strip"
+                           and k == "a_bogus")})
         url = self.endpoint + "?" + urllib.parse.urlencode(q)
         # 形状回退（2026-12-25 真机）：1630657 版形状能回复
         # （临时会话）；之后"对齐网页"加 ext/option 额外字段、
@@ -1727,6 +1735,11 @@ class YuanbaoAdapter(CookieSiteAdapter):
         self.extra_headers = clean_extra_headers(extra_headers)
         self.body_template = body_template if isinstance(
             body_template, dict) else None
+        # a_bogus 是绑定原请求体/查询的反爬签名，换文本后原样
+        # 带上会被站点判 invalid param（710020202）。默认去掉
+        # a_bogus 只留 msToken 等设备参数；失败再带原签名重试
+        # 一次对照（之前能回复时带的是旧签名、站点未严格校验）。
+        self.sig_mode = "strip"
         # 贴的是 create 请求时它的 application/json 不能带到聊天；
         # 只有 api/chat 整串（带 conversation_id）的才算聊天值
         self.content_type = (content_type or "") if conversation_id else ""
@@ -4673,7 +4686,7 @@ def _selftest():
     probe_seen.clear()
     out = probe_once(_cfg, "你好", transport=fake_probe)
     assert out == "好呀～" and "msToken=MT1" in probe_seen[0]
-    assert "a_bogus=AB1" in probe_seen[0]
+    assert "a_bogus" not in probe_seen[0]  # 签名绑定原请求体，默认去掉
 
     # 填了却报没填的坑：键名大小写、PowerShell/fetch 整串、
     # paste 只贴 URL 时保留单独填的 cookie、填错段诊断
