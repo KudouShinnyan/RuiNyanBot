@@ -93,13 +93,13 @@ key / cookie 只存本地私有配置，不进仓（见
 状态以本地真 cookie 实测为准，没测过的不冒充通过：
 
 <table>
-<thead><tr><th width="15%">站点</th><th width="18%">状态</th><th>说明</th></tr></thead>
+<thead><tr><th width="14%" style="white-space:nowrap">站点</th><th width="22%" style="white-space:nowrap">状态</th><th>说明</th></tr></thead>
 <tbody>
-<tr><td>豆包</td><td><strong>实验不稳定</strong></td><td>新鲜整串单发曾通、多轮未解，详见下节</td></tr>
-<tr><td>Kimi</td><td>已验证通过</td><td>会话复用、refresh_token 自动刷新已实装</td></tr>
-<tr><td>DeepSeek</td><td>已验证通过</td><td>PoW 本地求解、会话复用落盘、动作块验通</td></tr>
-<tr><td>千问</td><td>实验不可用</td><td>WAF 拦死，见下节</td></tr>
-<tr><td>元宝</td><td>实验不可用</td><td>QIMEI 签名绑死，见下节</td></tr>
+<tr><td>豆包</td><td style="white-space:nowrap"><strong>实验不稳定</strong></td><td>新鲜整串单发曾通、多轮未解，详见下节</td></tr>
+<tr><td>Kimi</td><td style="white-space:nowrap">已验证通过</td><td>会话复用、refresh_token 自动刷新已实装</td></tr>
+<tr><td>DeepSeek</td><td style="white-space:nowrap">已验证通过</td><td>PoW 本地求解、会话复用落盘、动作块验通</td></tr>
+<tr><td>千问</td><td style="white-space:nowrap">实验不可用</td><td>WAF 拦死，见下节</td></tr>
+<tr><td>元宝</td><td style="white-space:nowrap">实验不可用</td><td>QIMEI 签名绑死，见下节</td></tr>
 </tbody>
 </table>
 
