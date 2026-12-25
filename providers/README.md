@@ -84,7 +84,7 @@ key / cookie 只存本地私有配置，不进仓（见
 
 | 站点 | 状态 | 说明 |
 |---|---|---|
-| 豆包 | 回复已验证通过 | 催眠词+完整动作块验通；整串 body 模板原样保留（cmd/bash cURL 都认），草稿种子的 `conversation_id`/`local_conversation_id`/`need_create_conversation` 不改、建好后已存真 id 优先续聊；ACK 回 0 是临时会话不进历史，probe 会明说；已有会话种子 `last_message_index` 首次复用 +2 跳过网页那轮、之后按 ACK `message_index` 递增并存进度（原样重发会撞号不落库），block_id/unique_key 沿原格式换新、sec-fetch/last-event-id 头保留、已有会话 Referer 指回会话页，待真机复测进会话同步；probe 打印落库字段枚举值定位 |
+| 豆包 | 回复已验证通过 | 催眠词+完整动作块验通；整串 body 模板原样保留（cmd/bash cURL 都认），只换文本与消息 id，`a_bogus` 默认去掉、失败带原签名重试、再失败降级新建。网页/App 历史同步不追求（回复不一定进会话历史），能回复即可 |
 | Kimi | 已验证通过 | 会话复用、refresh_token 自动刷新已实装 |
 | DeepSeek | 已验证通过 | 大肥鱼也能当大脑了：PoW 本地求解、会话复用落盘，催眠词完整动作块验通 |
 | 千问 | 未真测 | 适配器已写，WAF 签名头整串粘贴自动拆，待真 cookie 验证 |
