@@ -112,7 +112,14 @@ def _paste_site(url):
 def _paste_from_url(url, out):
     # 原请求 query 尽量整串保留（aid/fp/设备参数等都可能被站点校验，
     # 只挑签名四件套会和浏览器请求对不上）；只进内存配置不回显。
-    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    parsed = urllib.parse.urlparse(url)
+    # 整串 URL 路径单独记下（只路径不带 query）：适配器写死的
+    # endpoint 与浏览器实际路径对不上时（如 /samantha/chat/
+    # completion vs /chat/completion）站点只回 invalid param，
+    # probe 诊断要能看出复制的到底是哪个请求。
+    if parsed.path and parsed.path != "/":
+        out["_paste_url_path"] = parsed.path
+    qs = urllib.parse.parse_qs(parsed.query)
     for k, vals in qs.items():
         if vals and vals[0] and len(vals[0]) <= 512:
             out["extra_query"][k] = vals[0]
@@ -699,7 +706,8 @@ def normalize_chat_config(cfg):
             # 整串是续聊请求时带当前会话 id，最新整串为准，
             # 直接复用那个会话、不再新建（只 Kimi 用得上）
             cfg["chat_id"] = got["chat_id"]
-        for _k in ("body_template", "content_type", "accept"):
+        for _k in ("body_template", "content_type", "accept",
+                   "_paste_url_path"):
             if got.get(_k):
                 cfg[_k] = got[_k]
         if got.get("site") and not cfg.get("_site_explicit"):
@@ -1113,6 +1121,80 @@ def doubao_shape_lines(text, max_lines=40):
         out.append(d + (f" ×{seen[d]}" if seen[d] > 1 else ""))
     return out
 
+def doubao_request_diag(cfg):
+    """豆包请求形状诊断（脱敏，可整段发回）：整串 URL 路径、
+    body 模板认到没、顶层/client_meta/option 键名、
+    conversation_id 是否占位、messages 结构。只报键名/类型/
+    长度/占位与否，绝不带任何值与正文。710020202 时靠它
+    分清是路径不对、模板没解析到（退回猜形状）、种子会话
+    是占位、还是 messages 结构和代码预期对不上。"""
+    cfg = cfg or {}
+    lines = []
+    path = str(cfg.get("_paste_url_path") or "")
+    lines.append("整串URL路径=" + (path or "没认到（整串里没有URL？）")
+                 + "，适配器endpoint=/chat/completion")
+    tpl = cfg.get("body_template")
+    if not isinstance(tpl, dict):
+        lines.append("body模板=没认到（退回构造形状，"
+                     "整串 --data-raw 可能没解析出来）")
+        tpl = {}
+    else:
+        lines.append("body模板=认到了，顶层键="
+                     + ",".join(sorted(str(k) for k in tpl)))
+    cm = tpl.get("client_meta") if isinstance(
+        tpl.get("client_meta"), dict) else {}
+    if cm:
+        lines.append("client_meta键="
+                     + ",".join(sorted(str(k) for k in cm)))
+    cid = str(cm.get("conversation_id") or cfg.get(
+        "conversation_id") or "")
+    lines.append("conversation_id="
+                 + ("占位0" if cid == "0" else
+                    f"真值len{len(cid)}" if cid else "空/没认到")
+                 + "，last_section_id="
+                 + ("有" if cm.get("last_section_id")
+                    or cfg.get("section_id") else "无")
+                 + "，bot_id="
+                 + (f"len{len(str(cfg.get('bot_id')))}"
+                    f"（{cfg.get('_bot_id_source') or '配置'}）"
+                    if cfg.get("bot_id") else "缺失"))
+    msgs = tpl.get("messages")
+    if isinstance(msgs, list) and msgs:
+        for i, msg in enumerate(msgs[:3]):
+            if not isinstance(msg, dict):
+                lines.append(f"messages[{i}]=非dict({type(msg).__name__})")
+                continue
+            blocks = msg.get("content_block")
+            bdesc = []
+            if isinstance(blocks, list):
+                for blk in blocks[:4]:
+                    if isinstance(blk, dict):
+                        content = blk.get("content")
+                        ckeys = (",".join(sorted(
+                            str(k) for k in content))
+                            if isinstance(content, dict)
+                            else type(content).__name__)
+                        bdesc.append(
+                            f"type={blk.get('block_type')}"
+                            f"/content键={ckeys}")
+                    else:
+                        bdesc.append(type(blk).__name__)
+            lines.append(
+                f"messages[{i}]键="
+                + ",".join(sorted(str(k) for k in msg))
+                + f"，content_block={len(blocks) if isinstance(blocks, list) else '无'}块"
+                + ("[" + ";".join(bdesc) + "]" if bdesc else ""))
+    elif tpl:
+        lines.append("messages=无/空（模板形状对不上）")
+    opt = tpl.get("option")
+    if isinstance(opt, dict):
+        lines.append("option键=" + ",".join(sorted(str(k) for k in opt)))
+    ext = tpl.get("ext")
+    if isinstance(ext, dict):
+        lines.append("ext键=" + ",".join(sorted(str(k) for k in ext)))
+    return lines
+
+
 class DoubaoAdapter(CookieSiteAdapter):
     """豆包网页版主聊天适配器（实验，默认关，未永久启用）。
 
@@ -1140,7 +1222,8 @@ class DoubaoAdapter(CookieSiteAdapter):
 
     def __init__(self, *a, extra_query=None, bot_id="",
                  extra_headers=None, session_file=None,
-                 seed_session="", body_template=None, **kw):
+                 seed_session="", body_template=None,
+                 endpoint_path="", **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
         self.bot_id = bot_id or ""  # 整串 bot_id 原样保留，剥离只在配置层
@@ -1157,6 +1240,12 @@ class DoubaoAdapter(CookieSiteAdapter):
         self.seed_session = seed_session or ""
         self.body_template = body_template if isinstance(
             body_template, dict) else None
+        # 整串实际路径是 completion 就用它（站点换路径时写死
+        # endpoint 会 invalid param）；不是 completion 的路径
+        # （误复制别的请求）不采纳，仍用默认。
+        ep = str(endpoint_path or "").strip()
+        if ep.endswith("/completion") and ep.startswith("/"):
+            self.endpoint = "https://www.doubao.com" + ep
         # a_bogus 是绑定原请求体/查询的反爬签名，换文本后原样
         # 带上会被站点判 invalid param（710020202）。默认去掉
         # a_bogus 只留 msToken 等设备参数；失败再带原签名重试
@@ -1272,15 +1361,34 @@ class DoubaoAdapter(CookieSiteAdapter):
                 cm["last_section_id"] = _section
             if self.bot_id:
                 cm["bot_id"] = self.bot_id
-            cm["local_conversation_id"] = local_id
+            # local id 沿模板原格式：模板是 UUID 就发 UUID、
+            # 是 local_ 前缀才发 local_，别把格式改了被判
+            # invalid param；模板没有才用 local_ 兜底。
+            def _local_like(orig):
+                o = str(orig or "")
+                if re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-", o):
+                    return str(uuid.uuid4())
+                return local_id
+            if "local_conversation_id" in cm:
+                cm["local_conversation_id"] = _local_like(
+                    cm.get("local_conversation_id"))
             for msg in payload.get("messages") or []:
                 if isinstance(msg, dict):
-                    msg["local_message_id"] = local_id
+                    if "local_message_id" in msg:
+                        msg["local_message_id"] = _local_like(
+                            msg.get("local_message_id"))
+                    if isinstance(msg.get("content"), str):
+                        msg["content"] = prompt_text
                     for blk in msg.get("content_block") or []:
-                        tb = ((blk.get("content") or {})
-                              .get("text_block"))
-                        if isinstance(tb, dict):
-                            tb["text"] = prompt_text
+                        if not isinstance(blk, dict):
+                            continue
+                        content = blk.get("content")
+                        if isinstance(content, dict):
+                            tb = content.get("text_block")
+                            if isinstance(tb, dict):
+                                tb["text"] = prompt_text
+                            elif isinstance(content.get("text"), str):
+                                content["text"] = prompt_text
             opt = payload.get("option")
             if isinstance(opt, dict):
                 if "create_time_ms" in opt:
@@ -1678,6 +1786,7 @@ def make_doubao_adapter(cfg):
                         if cfg.get("section_id") else ""))
                       if cfg.get("conversation_id") else ""),
         body_template=cfg.get("body_template"),
+        endpoint_path=cfg.get("_paste_url_path") or "",
         extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
@@ -5018,6 +5127,10 @@ if __name__ == "__main__":
                   file=sys.stderr, flush=True)
             for _d in _cfg.get("_diag") or []:
                 print(f"probe：注意：{_d}", file=sys.stderr, flush=True)
+            if _cfg.get("site") == "doubao":
+                for _rl in doubao_request_diag(_cfg):
+                    print(f"probe：请求形状 {_rl}",
+                          file=sys.stderr, flush=True)
             _diag = {}
             try:
                 reply = probe_once(_cfg, _prompt, diag_out=_diag)
