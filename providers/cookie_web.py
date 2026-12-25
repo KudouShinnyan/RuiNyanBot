@@ -30,6 +30,7 @@ messages 进、回复出。没有 function calling，靠 prompts/ 的催眠词
 """
 import base64
 import copy
+import hashlib
 import json
 import os
 import re
@@ -926,7 +927,8 @@ def _canonical_keys(cfg):
             "agent_id", "conversation_id", "model", "plugin",
             "ext_model_id", "body_template", "content_type", "accept",
             "scenario", "thinking", "search", "qwen_mode", "yuanbao_mode",
-            "doubao_mode",
+            "doubao_mode", "doubao_min_interval_seconds",
+            "doubao_cooldown_seconds", "doubao_state_file",
             "model_type", "min_interval_seconds", "timeout_seconds",
             "paste_file", "chat_id", "session_file", "section_id",
             "reuse_session", "refresh_token", "token_file",
@@ -1418,6 +1420,45 @@ def _scrub_doubao_ext_new(ext):
     return ext
 
 
+
+def _doubao_state_file_for_cfg(cfg):
+    """豆包本地限速/冷却/去重状态落盘位置。
+
+    config 显式 doubao_state_file 优先（相对路径按 config
+    同目录算）；否则 config 同目录 doubao_state.local.json
+    （.gitignore 已挡 *.local.json）。没 config 目录（离线
+    自测直接构造）返回空串=只用内存状态，不往仓里写文件。
+    reuse_session=false 不影响状态文件：冷却/限速与会话
+    复用是两回事，关会话复用不能把冷却也关掉。"""
+    cfg = cfg or {}
+    base = str(cfg.get("_config_dir") or "")
+    path = str(cfg.get("doubao_state_file") or "").strip()
+    if path:
+        return path if os.path.isabs(path) else os.path.join(
+            base or os.path.dirname(os.path.abspath(__file__)), path)
+    return os.path.join(base, "doubao_state.local.json") if base else ""
+
+
+def _read_doubao_state(path):
+    """读豆包本地状态（last_send_at/cooldown_until/回复哈希）。
+    文件不存在/坏了返回空 dict，不抛错、不回显内容。"""
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _fmt_wait(seconds):
+    seconds = max(0, int(seconds + 0.999))
+    if seconds >= 60:
+        return f"{seconds // 60} 分 {seconds % 60} 秒"
+    return f"{seconds} 秒"
+
+
 class DoubaoAdapter(CookieSiteAdapter):
     """豆包网页版主聊天适配器（实验，默认关，未永久启用）。
 
@@ -1446,8 +1487,34 @@ class DoubaoAdapter(CookieSiteAdapter):
     def __init__(self, *a, extra_query=None, bot_id="",
                  extra_headers=None, session_file=None,
                  seed_session="", body_template=None,
-                 endpoint_path="", doubao_mode="", **kw):
+                 endpoint_path="", doubao_mode="",
+                 state_file=None,
+                 doubao_min_interval_seconds=None,
+                 doubao_cooldown_seconds=600, clock=None, **kw):
+        _base_interval = kw.get(
+            "min_interval_seconds", a[2] if len(a) > 2 else 8)
         super().__init__(*a, **kw)
+        # 本地限速/冷却/去重状态：跨进程落盘（state_file），
+        # 没文件就内存记。默认最小间隔 60 秒（豆包风控比
+        # 通用 8 秒敏感得多，连发只会续限流）；显式传
+        # doubao_min_interval_seconds 可改，传 0 关本地限速
+        # （自测/确知在干什么时）。直接构造且通用间隔为 0
+        # 时默认也关，免得离线自测被自己拦住。冷却默认
+        # 600 秒，遇 710022002/710022004 记录截止时间，
+        # 冷却期内直接报错不真发。
+        self.state_file = state_file or None
+        if doubao_min_interval_seconds is not None:
+            self.doubao_min_interval = max(
+                0.0, float(doubao_min_interval_seconds))
+        elif not _base_interval:
+            self.doubao_min_interval = 0.0
+        else:
+            self.doubao_min_interval = max(
+                60.0, float(_base_interval))
+        self.doubao_cooldown = max(
+            0.0, float(doubao_cooldown_seconds or 0))
+        self._clock = clock or time.time
+        self._state_mem = {}
         self.extra_query = dict(extra_query or {})
         self.bot_id = bot_id or ""  # 整串 bot_id 原样保留，剥离只在配置层
         self.extra_headers = {str(k): str(v) for k, v in
@@ -1524,7 +1591,64 @@ class DoubaoAdapter(CookieSiteAdapter):
             self.session_save_error = str(e.strerror or e)
             self.session_saved = False
 
+    def _load_state(self):
+        st = _read_doubao_state(self.state_file) \
+            if self.state_file else {}
+        merged = dict(self._state_mem)
+        merged.update(st)
+        return merged
+
+    def _save_state(self, state):
+        self._state_mem = dict(state)
+        if not self.state_file:
+            return
+        tmp = self.state_file + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(state, f, ensure_ascii=False)
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, self.state_file)
+        except OSError:
+            pass  # 状态存不下不挡回复，内存里还有一份
+
+    def _local_gate(self):
+        """发送前本地闸门：冷却期内/最小间隔内直接报错，
+        不真发、不连发续限流。返回 (state, now)。"""
+        state = self._load_state()
+        now = float(self._clock())
+        cooldown_until = float(state.get("cooldown_until") or 0)
+        if cooldown_until > now:
+            raise ProviderError(
+                "豆包本地冷却中（上次遇 710022002/710022004 "
+                f"限流）：还剩 {_fmt_wait(cooldown_until - now)}，"
+                "这条没真发。冷却期内别连发试错、别换号轮换，"
+                "急用先切 DeepSeek/Kimi 或官方 API 档兜底；"
+                "冷却后再新鲜复制整串只跑一条验证。",
+                kind="risk")
+        last_send = float(state.get("last_send_at") or 0)
+        if self.doubao_min_interval > 0 and last_send and \
+                now - last_send < self.doubao_min_interval:
+            remain = self.doubao_min_interval - (now - last_send)
+            raise ProviderError(
+                "豆包本地限速：距上一发太近，还剩 "
+                f"{_fmt_wait(remain)} 才能再发，这条没真发。"
+                "豆包风控对连发敏感，间隔拉开再发；急用先切 "
+                "DeepSeek/Kimi 或官方 API 档兜底。",
+                kind="rate_limited")
+        return state, now
+
     def chat_text(self, prompt_text, group_key="default"):
+        # 基本配置没齐时先报配置问题，别拿冷却挡在前面
+        if self.enabled and self.cookie and \
+                not self.cookie.startswith("YOUR_") and \
+                self.transport is not None:
+            _gate_state, _gate_now = self._local_gate()
+        else:
+            _gate_state, _gate_now = self._load_state(), \
+                float(self._clock())
         s = self.sessions.get(group_key)
         reused_saved = False
         if not s["session_id"] and (self.session_file
@@ -1610,6 +1734,12 @@ class DoubaoAdapter(CookieSiteAdapter):
                 # 接着用；提前清掉会退回种子旧 section，
                 # 变成时好时坏。降级成功后末尾 _persist
                 # 会把新会话写回去覆盖。
+            # 每一发都记 last_send_at（降级连发也算），
+            # 跨进程限速靠它；闸门只在入口查一次，
+            # 本轮降级不被自己的间隔拦住
+            _gate_state["last_send_at"] = float(self._clock())
+            _gate_state["site"] = "doubao"
+            self._save_state(_gate_state)
             try:
                 reply = super().chat_text(prompt_text,
                                           group_key=group_key)
@@ -1617,6 +1747,31 @@ class DoubaoAdapter(CookieSiteAdapter):
                     self.session_reset = True
                 break
             except ProviderError as e:
+                _is_limit = e.kind == "rate_limited" or (
+                    e.kind == "risk" and any(
+                        c in str(e) for c in
+                        ("710022002", "710022004",
+                         "访问频繁", "rate limited")))
+                if _is_limit and self.doubao_cooldown > 0:
+                    _until = float(self._clock()) + \
+                        self.doubao_cooldown
+                    _gate_state["cooldown_until"] = _until
+                    # 错误文案里两个 code 都写了，认 detail
+                    # 里的 code= 才分得清是哪一个
+                    _gate_state["cooldown_reason"] = (
+                        "710022004" if "code=710022004" in str(e)
+                        or "error_code\":710022004" in str(e)
+                        else "710022002")
+                    self._save_state(_gate_state)
+                    if reset:
+                        self.session_reset_failed = True
+                    raise ProviderError(
+                        f"{e} 本地已记录冷却 "
+                        f"{_fmt_wait(self.doubao_cooldown)}，"
+                        "冷却期内 probe/发送会直接报剩余时间、"
+                        "不真发；急用先切 DeepSeek/Kimi 或"
+                        "官方 API 档兜底。",
+                        kind=e.kind) from e
                 if e.kind in ("risk", "expired") or \
                         i == len(attempts) - 1:
                     if reset:
@@ -1639,6 +1794,36 @@ class DoubaoAdapter(CookieSiteAdapter):
                 _parts[0] = _seed_cid
                 s["session_id"] = "|".join(_parts)
         self._persist_session(group_key)
+        # 回复去重检测：与上一条回复哈希相同、但问题不同
+        # = 服务端去重重放（纯 text_only 同一套 id 连发
+        # 实测回复一字不差），不报成功。短回复（嗯/好/收到
+        # 这类）合法重复概率高，只对 >=12 字的回复判，
+        # 免得误杀正常短答。
+        _reply_norm = re.sub(r"\s+", "", str(reply or ""))
+        _reply_hash = hashlib.sha256(
+            _reply_norm.encode("utf-8")).hexdigest()
+        _prompt_hash = hashlib.sha256(
+            str(prompt_text or "").encode("utf-8")).hexdigest()
+        _prev_reply = str(_gate_state.get(
+            "last_reply_sha256") or "")
+        _prev_prompt = str(_gate_state.get(
+            "last_prompt_sha256") or "")
+        if _prev_reply and _prev_reply == _reply_hash and \
+                _prev_prompt != _prompt_hash and \
+                len(_reply_norm) >= 12:
+            _gate_state["last_send_at"] = float(self._clock())
+            self._save_state(_gate_state)
+            raise ProviderError(
+                "豆包回复与上一条一字不差、但问题不同，判为"
+                "服务端去重重放（同一套 id 被判重放，回的是"
+                "缓存回复），这条不算成功。别连发重试；隔开"
+                "间隔、新鲜复制整串后再单发验证，或切 "
+                "DeepSeek/Kimi/官方 API 档兜底。",
+                kind="bad_response")
+        _gate_state["last_reply_sha256"] = _reply_hash
+        _gate_state["last_prompt_sha256"] = _prompt_hash
+        _gate_state["last_send_at"] = float(self._clock())
+        self._save_state(_gate_state)
         return reply
 
     def build_request(self, prompt_text, session_id=None):
@@ -2367,6 +2552,11 @@ def make_doubao_adapter(cfg):
         body_template=cfg.get("body_template"),
         endpoint_path=cfg.get("_paste_url_path") or "",
         doubao_mode=cfg.get("doubao_mode") or "",
+        state_file=_doubao_state_file_for_cfg(cfg) or None,
+        doubao_min_interval_seconds=cfg.get(
+            "doubao_min_interval_seconds"),
+        doubao_cooldown_seconds=cfg.get(
+            "doubao_cooldown_seconds", 600),
         extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
@@ -4602,7 +4792,7 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
     orig_text = _doubao_template_text(cfg)
     emit(f"豆包形状 模板原文本长={len(orig_text)}字"
          f"（ids_only 用原文本，不打印内容）")
-    emit("豆包对照 最小变量四路、每路间隔至少 30 秒；"
+    emit("豆包对照 最小变量四路、每路间隔至少 60 秒；"
          "遇限流（710022002/710022004）立刻停，"
          "冷却至少 10 分钟再说")
 
@@ -4627,10 +4817,16 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
         interval = float(interval)
     except (TypeError, ValueError):
         interval = 8
-    # 诊断连发最容易触发访问频繁：间隔下限 30 秒
-    # （自测传 0 时不睡，假 transport 不联网）
+    # 诊断连发最容易触发访问频繁：间隔下限与豆包本地
+    # 限速对齐（默认 60 秒，config 可改
+    # doubao_min_interval_seconds；自测传 0 时不睡，
+    # 假 transport 不联网）。本地状态闸门也会拦间隔内
+    # 的下一路，睡够间隔才不会被自己拦下
+    _db_interval = cfg.get("doubao_min_interval_seconds")
+    if _db_interval is None:
+        _db_interval = 60 if interval > 0 else 0
     if interval > 0:
-        interval = max(interval, 30)
+        interval = max(interval, 30, float(_db_interval or 0))
     steps = [("uk_only", "①只换文本+只轮换unique_key",
               prompt_text or "你好"),
              ("text_only", "②只换文本（id/时间/参数全原样）",
@@ -5520,6 +5716,87 @@ def _selftest():
         except ProviderError as e:
             assert e.kind == "risk" and "710022004" in str(e)
         assert len(_lim_seen) == 1
+        # 本地限速/冷却落盘 + 回复去重检测（假时钟，不联网）：
+        # 最小间隔内第二发直接报错不真发；遇限流记录冷却
+        # 截止，跨实例（新进程）冷却期内也不真发并报剩余；
+        # 不同问题回复一字不差判去重重放不报成功
+        _stf = os.path.join(_dbtd, "doubao_state.local.json")
+        _now = [1000000.0]
+        _long_reply = "这是一条足够长的回复用来测去重重放检测"
+        _sse_long = ("event: SSE_ACK\ndata: " + json.dumps(_ack) +
+                     "\nevent: STREAM_MSG_NOTIFY\ndata: " +
+                     json.dumps({"message": {
+                         "conversationId": "3841234567890123456",
+                         "content_block": [{"block_type": 10000,
+                             "content": {"text_block": {
+                                 "text": _long_reply}}}]}}) +
+                     "\ndata: [DONE]\n")
+        _gate_seen = []
+        def _fake_gate(m, u, h, b):
+            _gate_seen.append(u)
+            return 200, _sse_long
+        def _gate_adapter(transport):
+            return DoubaoAdapter(
+                cookie=test_ck, enabled=True,
+                min_interval_seconds=8, transport=transport,
+                session_file=_dbf4, state_file=_stf,
+                doubao_min_interval_seconds=60,
+                doubao_cooldown_seconds=600,
+                clock=lambda: _now[0],
+                seed_session="3841234567890123456|sec-old|15",
+                body_template=copy.deepcopy(_tpl_exist))
+        _dg = _gate_adapter(_fake_gate)
+        assert _dg.chat_text("问题一") == _long_reply
+        assert len(_gate_seen) == 1
+        # 间隔内（+10 秒）新实例也拦：不真发、报剩余
+        _now[0] += 10
+        try:
+            _gate_adapter(_fake_gate).chat_text("问题二")
+            raise AssertionError("限速内应报错")
+        except ProviderError as e:
+            assert e.kind == "rate_limited" and "没真发" in str(e)
+            assert "50 秒" in str(e), str(e)
+        assert len(_gate_seen) == 1
+        # 过间隔（+61 秒）真发，但回复与上一条相同、
+        # 问题不同 = 去重重放，不报成功
+        _now[0] += 51
+        try:
+            _gate_adapter(_fake_gate).chat_text("问题二")
+            raise AssertionError("去重重放应报错")
+        except ProviderError as e:
+            assert "去重重放" in str(e), str(e)
+        assert len(_gate_seen) == 2
+        # 遇限流记录冷却：状态文件有 cooldown_until，
+        # 冷却期内新实例直接报剩余、不真发
+        _now[0] += 61
+        _lim2_seen = []
+        def _fake_lim2(m, u, h, b):
+            _lim2_seen.append(u)
+            return 200, ('event: STREAM_ERROR\ndata: '
+                         '{"error_code":710022002,"error_msg":'
+                         '"当前服务访问频繁，请稍后重试"}\n')
+        try:
+            _gate_adapter(_fake_lim2).chat_text("问题三")
+            raise AssertionError("应报限流")
+        except ProviderError as e:
+            assert e.kind == "risk" and "本地已记录冷却" in str(e)
+        assert len(_lim2_seen) == 1
+        _st = _read_doubao_state(_stf)
+        assert _st.get("cooldown_until", 0) > _now[0] + 500, _st
+        assert _st.get("cooldown_reason") == "710022002"
+        _now[0] += 60
+        try:
+            _gate_adapter(_fake_gate).chat_text("问题四")
+            raise AssertionError("冷却期内应报错")
+        except ProviderError as e:
+            assert e.kind == "risk" and "本地冷却中" in str(e)
+            assert "9 分" in str(e), str(e)
+        assert len(_gate_seen) == 2  # 冷却期内没真发
+        # 状态文件路径：有 config 目录才落盘，自测无目录不写仓
+        assert _doubao_state_file_for_cfg(
+            {"_config_dir": _dbtd}).endswith(
+            "doubao_state.local.json")
+        assert _doubao_state_file_for_cfg({}) == ""
         # 换账号：已存是旧号会话、新号整串模板在但种子
         # 为空（新会话整串）时不许注入旧 cid/section/index
         with open(_dbf4, "w", encoding="utf-8") as _f:
