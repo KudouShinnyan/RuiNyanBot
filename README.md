@@ -26,16 +26,16 @@ provider 分档混搭，不改变对话大脑属于哪一类：
   指令走本地核心先受理，自由对话、上下文发挥、现编歌词、扒谱
   还原、生图、查资料、维护仓库由 agent 在后面完善。交接方法、
   人设口径文件见 [`agent/`](agent/README.md)。
-- **API**：官方 API 原生接入当大脑（自填 `base_url` + key +
+- **半智能体（官方 API）**：官方 API 原生接入当大脑（自填 `base_url` + key +
   模型名）。API 有 system 角色，规则直接下发，不用催眠；本地
   仍用标签喂上下文、用动作标记协议接结果并解析校验兜底。
   按量计费，稳定性按官方接口走。见
   [`providers/README.md`](providers/README.md)。
-- **催眠**：cookie 网页版当大脑。网页版没有 system 角色，靠
+- **半智能体（cookie 网页版）**：cookie 网页版当大脑。网页版没有 system 角色，靠
   催眠词模板把身份/规矩/动作标记协议喂进去，本地解析校验
   兜底。能用免费档，但 cookie 会过期、可能被风控，默认关、
   标实验。见 [`providers/README.md`](providers/README.md)。
-- **本地**：没有 AI 大脑，纯程序运行。不是离线——QQ官方 /
+- **纯本地**：没有 AI 大脑，纯程序运行。不是离线——QQ官方 /
   Telegram / Discord / OneBot / NoneBot 等平台照接，兑换码
   巡检等联网功能照常；只是聊天与判断走本地确定性规则/模板/
   数据，拉下来就能跑。效果可差一截但功能完整，零模型成本、
@@ -81,7 +81,7 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 
 四类模式能力对比：
 
-| 功能 | 智能体 | API | 催眠 | 本地 |
+| 功能 | 智能体 | 半智能体（官方 API） | 半智能体（cookie 网页版） | 纯本地 |
 |---|---|---|---|---|
 | 秒回指令（285 条） | ✅ 本地核心 | ✅ 本地核心 | ✅ 本地核心 | ✅ 本地核心 |
 | 聊天/上下文 | ✅ agent 思考 | ✅ 官方 API+本地标签 | ✅ 网页版+催眠词/本地标签 | ⚠️ 模板库随机抽（`core/templates.py`） |
@@ -111,8 +111,8 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 的人私聊可见。配置模板见
 [`examples/diss_config.example.json`](examples/diss_config.example.json)，
 完整口径见 [`core/diss.md`](core/diss.md)。触发判断在上层：
-智能体由 agent 按上下文精准判断，API/催眠走大脑 provider，
-本地用 `core/diss.py` 粗筛 + `core/templates.py` 模板兜底。
+智能体由 agent 按上下文精准判断，半智能体（官方 API / cookie 网页版）走大脑 provider，
+纯本地用 `core/diss.py` 粗筛 + `core/templates.py` 模板兜底。
 
 </details>
 
@@ -205,12 +205,12 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 
 ## 快速开始
 
-先选路线：**路线 A 本地**（无 AI 大脑、纯程序，配置好就能用）、
-**路线 B API**（官方 API 原生接入当大脑）、
-**路线 C 催眠**（cookie 网页版当大脑，靠催眠词，标实验）或
+先选路线：**路线 A 纯本地**（无 AI 大脑、纯程序，配置好就能用）、
+**路线 B 半智能体（官方 API）**（官方 API 原生接入当大脑）、
+**路线 C 半智能体（cookie 网页版）**（cookie 网页版当大脑，靠催眠词，标实验）或
 **路线 D 智能体**（交给 AI agent 驱动，功能最全）。
 
-### 路线 A：本地
+### 路线 A：纯本地
 
 1. clone 本仓，跑安装与自检（自动装能自动的依赖、解码成品
    素材，授权/大文件给手动清单；自检认文件不认来源）：
@@ -227,7 +227,7 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
    （含教搭自己的私有覆盖仓）。
 4. 先用单次调用验证核心（见下方命令），再接真实群。
 
-### 路线 B：API
+### 路线 B：半智能体（官方 API）
 
 在路线 A 基础上配 `providers/config.json`（复制
 `providers/config.example.json`）：对话大脑填官方 API 的
@@ -235,7 +235,7 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 不用催眠；生图/生视频/语音按能力分档选 provider，可混搭。
 key 只存本地私有配置不进仓。
 
-### 路线 C：催眠
+### 路线 C：半智能体（cookie 网页版）
 
 同样在路线 A 基础上配 `providers/config.json`，对话大脑选
 cookie 网页版：没有 system 角色，靠催眠词模板喂身份/规矩/
@@ -526,7 +526,7 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
 - 仓库本身：建议定期 pull 上游更新。智能体由 agent
   按实际情况检查（建议每周一次，先看最近提交，有相关
   实质变化才拉，没变化跳过），细节见 `agent/README.md`
-  「定期 pull 更新」。API/催眠/本地手动 `git pull`，
+  「定期 pull 更新」。半智能体（官方 API / cookie 网页版）/纯本地手动 `git pull`，
   或自设定时脚本拉取。各模式更新后都请原样实测示例
   指令（`/菜单`、`/材料 芙宁娜`、`#签到`）通过再启用，
   私人配置不要被覆盖，出问题回滚到 pull 前的版本。
@@ -553,7 +553,7 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
   概率类改动请保持可复算，别临场发挥。
 - **别名**：`data/plugin/aliases.json` 可手工加；运行时学到的别名
   存在同一文件的 learned 段，同步不会冲掉。
-- **接 AI 对话**：智能体见 `agent/`；API/催眠配
+- **接 AI 对话**：智能体见 `agent/`；半智能体（官方 API / cookie 网页版）配
   `providers/`；本地适配器只转发指令，其余消息走模板库或
   你的上层逻辑。核心 `--serve` 逐行 JSON 协议方便任何语言调用。
 - **私有配置**：真实配置不要改在公开仓里，按
