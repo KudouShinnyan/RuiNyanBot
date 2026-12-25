@@ -1532,12 +1532,15 @@ class DoubaoAdapter(CookieSiteAdapter):
             body_template, dict) else None
         self._force_new = False
         self._local_conversation_id = ""
-        # 诊断模式（--probe-doubao-diag 用，单发不叠重试）：
-        # text_only=只换文本（正常路第一段，见下）
-        # / keep_all=保留全部原参数换文本+换 id
+        # 诊断/显式模式（单发不叠重试）：
+        # text_only=整串模板只换文本续聊已有会话
+        # / uk_only=模板只换文本+只轮换 unique_key
+        # / keep_all=模板保留全部原参数换文本+换 id
         # / ids_only=原文本只换 id / seed=去签名参数换文本
-        # / new=降级新建 / verbatim=整串原样重放。
-        # 空=正常尝试（text_only 优先）。
+        # / new=模板降级新建 / verbatim=整串原样重放。
+        # 空/legacy/fresh=正常路：恢复 2026-12-24 真机
+        # 通过版行为（见下），自构造 body、每次新建会话，
+        # 不用整串模板/种子/已存会话续聊。
         self.doubao_mode = str(doubao_mode or "").strip().lower()
         self._text_only_attempt = False
         self._rotate_unique_key = False
@@ -1549,24 +1552,25 @@ class DoubaoAdapter(CookieSiteAdapter):
         ep = str(endpoint_path or "").strip()
         if ep.endswith("/completion") and ep.startswith("/"):
             self.endpoint = "https://www.doubao.com" + ep
-        # 2026-12-26 最小变量诊断定性：verbatim 原样重放通；
-        # 保留全部原参数换文本+换 id 回 710022004 rate
-        # limited、原文本只换 id/时间回 710022002 访问频繁，
-        # 而只换文本（id/时间/参数全原样）通、回复 306 字。
-        # 即签名不绑文本，换整套 id/时间才触发风控限流。
-        # 但同日换号真机：text_only 连发两条不同问题（你好/
-        # 444 字 prompt）回复一字不差——同一套 id 被服务端
-        # 去重判重放，回的是原消息的缓存回复，新问题根本
-        # 没被回答。曾改「只换文本 + 只轮换 unique_key」想
-        # 破去重，但轮换后多发均限流、第三个号首发也回
-        # 710022004 rate limited——证据上唯一干净通过的
-        # 只有纯 text_only 单发。正常路默认因此改回纯
-        # text_only；unique_key 轮换只作去重检测后的显式
-        # 降级/诊断选项（doubao_mode="uk_only" 或诊断
-        # --probe-doubao-diag 第二路），不作默认首发，避免
-        # 首发就触发风控。多轮未适配成功、单发可用：去重
-        # 检测命中就报错，提示重新复制整串或切兜底。
-        # 遇限流立刻停、不连试。
+        # 版本考古（2026-12-26 对比 git 历史）：12-24
+        # 真机通过版（5de3762）是自构造 body、每次新建
+        # 会话：conversation_id=""、need_create=True、
+        # local_conversation_id=local_message_id=local_<ms>、
+        # block_id/unique_key 新 UUID、create_time=now、
+        # last_section=""、last_message_index=None、极简
+        # option 无 ext、query 固定集+整串四件套
+        # (msToken/a_bogus/device_id/web_id)、headers
+        # 极简+UA/Referer。两次 HTTP200 抽到回复、后全
+        # 通过（前文+完整动作块）才跳去测其他站。
+        # 12-25 后为会话复用/整串模板改成续聊已有会话：
+        # 模板全字段、种子/已存 section/index、整串 query/
+        # headers 全保留、text_only 同套 id——单发曾通
+        # 306 字，但连发去重重放，换 id/轮换 unique_key
+        # 又触发 710022002/710022004 限流（第三个号首发
+        # 也限流）。即后来改动把默认路径换离了通过版。
+        # 正常路因此恢复通过版行为为默认；模板续聊只作
+        # 显式诊断/降级。保留后来有益的推荐追问过滤、
+        # 本地限速冷却、去重检测。遇限流立刻停、不连试。
         self.sig_mode = "keep_all"
 
     def _persist_session(self, group_key):
@@ -1656,8 +1660,13 @@ class DoubaoAdapter(CookieSiteAdapter):
                 float(self._clock())
         s = self.sessions.get(group_key)
         reused_saved = False
-        if not s["session_id"] and (self.session_file
-                                    or self.seed_session):
+        _legacy = self.doubao_mode in ("", "legacy", "fresh")
+        if _legacy:
+            # 12-24 通过版：每次新建会话，不注入种子/已存
+            s["session_id"] = None
+            self.reused_session = False
+        if not _legacy and not s["session_id"] and (
+                self.session_file or self.seed_session):
             saved = _read_doubao_session_file(
                 self.session_file).get(group_key, "") \
                 if self.session_file else ""
@@ -1687,13 +1696,10 @@ class DoubaoAdapter(CookieSiteAdapter):
                 s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
-        # 尝试顺序（有整串模板时）：纯 text_only（只换
-        # 文本，唯一干净通过的模式）-> 保留全部原参数换
-        # 文本+换整套 id -> 去签名参数换文本 -> 降级新建。
-        # unique_key 轮换不在默认顺序里：轮换后多发均
-        # 限流（含第三个号首发 710022004），只作去重
-        # 检测后的显式降级/诊断选项（doubao_mode=
-        # "uk_only"），避免首发就触发风控。限流（710022002
+        # 尝试顺序：默认 legacy 只发一发（12-24 通过版
+        # 自构造新建会话，不叠降级连发）；显式模板模式
+        # 才走模板路。unique_key 轮换不在默认顺序里，
+        # 只作去重检测后的显式降级/诊断选项。限流（710022002
         # 访问频繁/710022004 rate limited，extract_reply
         # 归 kind=risk）/风控/鉴权类立刻停、不连试；只有
         # 非限流失败才走后面的降级。无模板时没有原 id 可
@@ -1712,6 +1718,16 @@ class DoubaoAdapter(CookieSiteAdapter):
             attempts = [("keep_all", True, False, False)]
         elif self.doubao_mode == "seed":
             attempts = [("strip", False, False, False)]
+        elif _legacy:
+            attempts = [("legacy", False, False, False)]
+        elif self.doubao_mode == "template":
+            # 显式模板续聊链：text_only 先行，非限流失败
+            # 才降级；默认不走这条（见版本考古注释）
+            attempts = [("keep_all", False, True, False),
+                        ("keep_all", False, False, False),
+                        ("strip", False, False, False)]
+            if reused_saved:
+                attempts.append(("keep_all", True, False, False))
         elif self.body_template:
             attempts = [("keep_all", False, True, False),
                         ("keep_all", False, False, False),
@@ -1800,7 +1816,8 @@ class DoubaoAdapter(CookieSiteAdapter):
             if _parts[0] != _seed_cid:
                 _parts[0] = _seed_cid
                 s["session_id"] = "|".join(_parts)
-        self._persist_session(group_key)
+        if not _legacy:
+            self._persist_session(group_key)
         # 回复去重检测：与上一条回复哈希相同、但问题不同
         # = 服务端去重重放（纯 text_only 同一套 id 连发
         # 实测回复一字不差），不报成功。短回复（嗯/好/收到
@@ -1837,6 +1854,88 @@ class DoubaoAdapter(CookieSiteAdapter):
         return reply
 
     def build_request(self, prompt_text, session_id=None):
+        if getattr(self, "sig_mode", "") == "legacy" or \
+                self.doubao_mode in ("legacy", "fresh"):
+            # 2026-12-24 真机通过版（5de3762）原样行为：
+            # 自构造极简 body、每次新建会话，不用整串模板/
+            # 种子/已存 section/index。query 固定集+整串
+            # 四件套，headers 极简+UA/Referer，bot_id 用
+            # 整串抽到的（配置层缺失时按现口径提示/兜底）。
+            q = {"aid": "497858", "device_platform": "web",
+                 "language": "zh", "pc_version": "3.13.0",
+                 "real_aid": "497858", "samantha_web": "1",
+                 "version_code": "20800",
+                 "use-olympus-account": "1"}
+            q.update({k: str(v) for k, v in
+                      self.extra_query.items()
+                      if k in _PASTE_QUERY_KEYS
+                      and v not in (None, "")})
+            url = self.endpoint + "?" + \
+                urllib.parse.urlencode(q)
+            local_id = "local_" + str(int(time.time() * 1000))
+            payload = {
+                "client_meta": {
+                    "local_conversation_id": local_id,
+                    "conversation_id": "",
+                    "bot_id": self.bot_id,
+                    "last_section_id": "",
+                    "last_message_index": None,
+                },
+                "messages": [{
+                    "local_message_id": local_id,
+                    "content_block": [{
+                        "block_type": 10000,
+                        "content": {
+                            "text_block": {"text": prompt_text},
+                            "pc_event_block": "",
+                        },
+                        "block_id": str(uuid.uuid4()),
+                    }],
+                    "message_status": 0,
+                }],
+                "option": {
+                    "send_message_scene": "",
+                    "create_time_ms": int(time.time() * 1000),
+                    "collect_id": "",
+                    "is_audio": False,
+                    "answer_with_suggest": False,
+                    "tts_switch": False,
+                    "need_deep_think": 0,
+                    "click_clear_context": False,
+                    "from_suggest": False,
+                    "is_regen": False,
+                    "is_replace": False,
+                    "disable_sse_cache": False,
+                    "select_text_action": "",
+                    "is_select_text": False,
+                    "resend_for_regen": False,
+                    "scene_type": 0,
+                    "unique_key": str(uuid.uuid4()),
+                    "start_seq": 0,
+                    "need_create_conversation": True,
+                    "conversation_init_option": {
+                        "need_ack_conversation": True},
+                    "regen_query_id": [],
+                    "edit_query_id": [],
+                    "regen_instruction": "",
+                },
+            }
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+                "Origin": "https://www.doubao.com",
+                "Referer": "https://www.doubao.com/chat/",
+                "Agw-Js-Conv": "str",
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"),
+            }
+            for k, v in self.extra_headers.items():
+                if k.lower() in ("user-agent", "referer"):
+                    headers[k] = v
+            return ("POST", url, headers, json.dumps(
+                payload, ensure_ascii=False).encode("utf-8"))
         q = {"aid": "497858", "device_platform": "web",
              "language": "zh", "pc_version": "3.13.0",
              "real_aid": "497858", "samantha_web": "1",
@@ -5333,6 +5432,45 @@ def _selftest():
     assert _cb["content"]["text_block"]["text"] == "唱一句"
     assert seen2[0][3]["option"]["need_create_conversation"] is True
     assert d.sessions.get("default")["session_id"] == "c1"
+    # 默认 legacy=12-24 通过版：有模板/种子/已存也不续聊，
+    # 自构造新建会话、shared local id、极简 option 无 ext、
+    # query 只带整串四件套、headers 不带单次参数
+    _legacy_seen = []
+    def _fake_legacy(m, u, h, b):
+        _legacy_seen.append((u, dict(h), json.loads(b.decode())))
+        return 200, sse
+    _dlgc = DoubaoAdapter(
+        cookie=test_ck, enabled=True, min_interval_seconds=0,
+        transport=_fake_legacy, bot_id="bot-legacy",
+        seed_session="conv-seed|sec1|9",
+        body_template={"client_meta": {"conversation_id": "conv-seed"},
+                       "messages": [], "option": {}, "ext": "{}"},
+        extra_query={"a_bogus": "AB", "msToken": "MT",
+                     "device_id": "D1", "web_id": "W1",
+                     "x-flow-trace": "TRACE", "fp": "FP"},
+        extra_headers={"User-Agent": "UA-LEGACY",
+                       "Referer": "https://www.doubao.com/chat/conv-seed",
+                       "last-event-id": "EVT",
+                       "sec-fetch-dest": "empty"})
+    assert _dlgc.chat_text("新问题") == "好呀～"
+    assert len(_legacy_seen) == 1 and not _dlgc.reused_session
+    _lu, _lh, _lb = _legacy_seen[0]
+    assert "a_bogus=AB" in _lu and "msToken=MT" in _lu
+    assert "x-flow-trace" not in _lu and "fp=" not in _lu
+    assert _lh.get("User-Agent") == "UA-LEGACY"
+    assert "last-event-id" not in _lh
+    assert "sec-fetch-dest" not in _lh
+    assert _lb["client_meta"]["conversation_id"] == ""
+    assert _lb["client_meta"]["last_section_id"] == ""
+    assert _lb["client_meta"]["last_message_index"] is None
+    assert _lb["client_meta"]["local_conversation_id"] == \
+        _lb["messages"][0]["local_message_id"]
+    assert _lb["client_meta"]["local_conversation_id"].startswith(
+        "local_")
+    assert _lb["option"]["need_create_conversation"] is True
+    assert _lb["option"]["unique_key"] != \
+        _lb["messages"][0]["content_block"][0]["block_id"]
+    assert "ext" not in _lb
     # 豆包会话落盘复用：内存本来就能续聊，probe 新进程靠落盘
     # 读回 conversation_id；失效清掉新建重试一次
     import tempfile as _tf3
@@ -5353,13 +5491,13 @@ def _selftest():
                      {"block_type": 10000, "content": {
                          "text_block": {"text": "好呀～"}}}]}})
                 + "\ndata: [DONE]\n")
-        _db1 = DoubaoAdapter(cookie=test_ck, enabled=True,
+        _db1 = DoubaoAdapter(doubao_mode="template", cookie=test_ck, enabled=True,
                              min_interval_seconds=0,
                              transport=_fake_db, session_file=_dbf)
         assert _db1.chat_text("第一句") == "好呀～"
         assert _read_doubao_session_file(_dbf) == \
             {"default": "conv-db1"}
-        _db2 = DoubaoAdapter(cookie=test_ck, enabled=True,
+        _db2 = DoubaoAdapter(doubao_mode="template", cookie=test_ck, enabled=True,
                              min_interval_seconds=0,
                              transport=_fake_db, session_file=_dbf)
         assert _db2.chat_text("第二句") == "好呀～"
@@ -5371,7 +5509,7 @@ def _selftest():
         with open(_dbf, "w", encoding="utf-8") as _f:
             json.dump({"site": "doubao",
                        "sessions": {"default": "conv-stale"}}, _f)
-        _db3 = DoubaoAdapter(cookie=test_ck, enabled=True,
+        _db3 = DoubaoAdapter(doubao_mode="template", cookie=test_ck, enabled=True,
                              min_interval_seconds=0,
                              transport=_fake_db, session_file=_dbf)
         assert _db3.chat_text("还活着吗") == "好呀～"
@@ -5392,13 +5530,13 @@ def _selftest():
                      "content": {"text_block": {
                          "text": "临时回复"}}}]}})
                 + "\ndata: [DONE]\n")
-        _db4 = DoubaoAdapter(cookie=test_ck, enabled=True,
+        _db4 = DoubaoAdapter(doubao_mode="template", cookie=test_ck, enabled=True,
                              min_interval_seconds=0,
                              transport=_fake_seed,
                              seed_session="conv-seed|sec1")
         assert _db4.chat_text("你好") == "临时回复"
         assert _db4.session_reset and not _db4.session_reset_failed
-        _db5 = DoubaoAdapter(
+        _db5 = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=lambda m, u, h, b: (200, _err710),
             seed_session="conv-seed|sec1")
@@ -5429,14 +5567,14 @@ def _selftest():
         def _fake_ack(m, u, h, b):
             body = json.loads(b.decode()); _seen_ack.append(body)
             return 200, _sse_ack
-        _dba = DoubaoAdapter(cookie=test_ck, enabled=True,
+        _dba = DoubaoAdapter(doubao_mode="template", cookie=test_ck, enabled=True,
                               min_interval_seconds=0,
                               transport=_fake_ack, session_file=_dbf2)
         assert _dba.chat_text("第一句") == "好呀～"
         assert _read_doubao_session_file(_dbf2) == \
             {"default": "3841234567890123456|3841234567890123999"}, \
             _read_doubao_session_file(_dbf2)
-        _dbb = DoubaoAdapter(cookie=test_ck, enabled=True,
+        _dbb = DoubaoAdapter(doubao_mode="template", cookie=test_ck, enabled=True,
                               min_interval_seconds=0,
                               transport=_fake_ack, session_file=_dbf2)
         assert _dbb.chat_text("第二句") == "好呀～"
@@ -5476,7 +5614,7 @@ def _selftest():
             body = json.loads(b.decode())
             _seen_draft.append((h.get("Referer"), body))
             return 200, _sse_ack
-        _dd1 = DoubaoAdapter(
+        _dd1 = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_draft, session_file=_dbf3,
             seed_session="1234567890123456789012",
@@ -5495,7 +5633,7 @@ def _selftest():
         assert _b1["ext"] == '{"a":1}'
         assert _seen_draft[0][0].endswith(
             "/chat/local_1431000000000001")
-        _dd2 = DoubaoAdapter(
+        _dd2 = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_draft, session_file=_dbf3,
             seed_session="1234567890123456789012",
@@ -5518,7 +5656,7 @@ def _selftest():
              "content_block": [{"block_type": 10000, "content":
                  {"text_block": {"text": "临时"}}}]}}) +
             "\ndata: [DONE]\n")
-        _dd3 = DoubaoAdapter(
+        _dd3 = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=lambda m, u, h, b: (200, _sse_tmp),
             seed_session="1234567890123456789012",
@@ -5532,7 +5670,7 @@ def _selftest():
             if body["client_meta"]["conversation_id"] != "":
                 return 200, _err710
             return 200, _sse_ack
-        _dd4 = DoubaoAdapter(
+        _dd4 = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_force,
             seed_session="1234567890123456789012",
@@ -5578,7 +5716,7 @@ def _selftest():
             body = json.loads(b.decode())
             _seen_exist.append(body)
             return 200, _sse_ack
-        _de1 = DoubaoAdapter(
+        _de1 = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_exist, session_file=_dbf4,
             seed_session="3841234567890123456|sec-old",
@@ -5588,7 +5726,7 @@ def _selftest():
             "last_section_id"] == "sec-new", _seen_exist[0]
         assert _seen_exist[0]["option"][
             "need_create_conversation"] is False
-        _de2 = DoubaoAdapter(
+        _de2 = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_exist, session_file=_dbf4,
             seed_session="9991234567890123456|sec-seed",
@@ -5602,7 +5740,7 @@ def _selftest():
         with open(_dbf4, "w", encoding="utf-8") as _f:
             json.dump({"site": "doubao", "sessions": {
                 "default": "3841234567890123456|sec-new"}}, _f)
-        _de3 = DoubaoAdapter(
+        _de3 = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=lambda m, u, h, b: (200, _err710),
             session_file=_dbf4,
@@ -5706,7 +5844,7 @@ def _selftest():
         def _fake_norm(m, u, h, b):
             _norm_seen.append(json.loads(b.decode()))
             return 200, _sse_ack
-        _dn = DoubaoAdapter(
+        _dn = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_norm, session_file=_dbf4,
             seed_session="3841234567890123456|sec-old|15",
@@ -5736,7 +5874,7 @@ def _selftest():
             return 200, ('event: STREAM_ERROR\ndata: '
                          '{"error_code":710022004,"error_msg":'
                          '"rate limited"}\n')
-        _dl = DoubaoAdapter(
+        _dl = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_lim, session_file=_dbf4,
             seed_session="3841234567890123456|sec-old|15",
@@ -5766,7 +5904,7 @@ def _selftest():
             _gate_seen.append(u)
             return 200, _sse_long
         def _gate_adapter(transport):
-            return DoubaoAdapter(
+            return DoubaoAdapter(doubao_mode="template", 
                 cookie=test_ck, enabled=True,
                 min_interval_seconds=8, transport=transport,
                 session_file=_dbf4, state_file=_stf,
@@ -5838,7 +5976,7 @@ def _selftest():
         def _fake_swap(m, u, h, b):
             _swap_seen.append(json.loads(b.decode()))
             return 200, _sse_ack
-        _dswap = DoubaoAdapter(
+        _dswap = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=_fake_swap, session_file=_dbf4,
             seed_session="",
@@ -5885,7 +6023,7 @@ def _selftest():
                              "text": " 你是怎么知道我在的？"},
                                      "text": " 你是怎么知道我在的？"}}]}})
             + "\ndata: [DONE]\n")
-        _d_sug = DoubaoAdapter(cookie=test_ck, enabled=True,
+        _d_sug = DoubaoAdapter(doubao_mode="template", cookie=test_ck, enabled=True,
                                min_interval_seconds=0)
         _rep_sug, _sess_sug = _d_sug.extract_reply(200, _sse_sug)
         assert _rep_sug == "好的，有什么事吗？", _rep_sug
@@ -5906,7 +6044,7 @@ def _selftest():
                      "content": {"text_block": {
                          "text": "新回复"}}}]}}]})
             + "\ndata: [DONE]\n")
-        _dbog = DoubaoAdapter(
+        _dbog = DoubaoAdapter(doubao_mode="template", 
             cookie=test_ck, enabled=True, min_interval_seconds=0,
             transport=lambda m, u, h, b: (200, _sse_bogus_cid),
             session_file=_dbf4,
@@ -7272,7 +7410,10 @@ if __name__ == "__main__":
             # 与 chat_text 一致：同会话已存优先、不同会话
             # 种子优先（换账号不串号）；有整串模板但没种子
             # cid（新会话整串）不用已存，防旧账号会话注入
+            _db_mode = str(_cfg.get("doubao_mode") or "").lower()
             _db_sess_desc = (
+                "每次新建（12-24通过版默认）"
+                if _db_mode in ("", "legacy", "fresh") else
                 "每次新建（reuse_session=false）"
                 if not _db_sess_file else
                 "复用已存会话" if _db_saved and _db_seed_cid
