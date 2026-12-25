@@ -1528,7 +1528,14 @@ class DoubaoAdapter(CookieSiteAdapter):
             # 带回的新值，整串种子里的 section 是复制那一刻的
             # 旧值，每跑一次都退回旧 section 会时好时坏
             # （710020202）。不同会话时种子优先：使用者刚复制
-            # 的新会话就是想复用的那个，别被旧已存劫持。
+            # 的新会话就是想复用的那个，别被旧已存劫持——
+            # 换账号测试时新号整串的 conversation 不同，
+            # 靠这条不串号。整串模板在但种子为空（新号复制
+            # 的是新会话、没 conversation_id）时也不许用
+            # 已存：已存是上一个账号/会话的 cid+section+
+            # index，注入新号模板就是跨账号串号；模板形状
+            # 本身就是新会话，以模板为准。无模板（只填
+            # cookie）才靠已存续聊。
             _seed_cid = str(self.seed_session or "").split("|")[0]
             _saved_cid = str(saved or "").split("|")[0]
             if saved and _saved_cid and _saved_cid == _seed_cid:
@@ -1539,7 +1546,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                 s["session_id"] = self.seed_session
                 self.reused_session = True
                 reused_saved = True
-            elif saved:
+            elif saved and not self.body_template:
                 s["session_id"] = saved
                 self.reused_session = True
                 reused_saved = True
@@ -5402,6 +5409,27 @@ def _selftest():
         except ProviderError as e:
             assert e.kind == "risk" and "710022004" in str(e)
         assert len(_lim_seen) == 1
+        # 换账号：已存是旧号会话、新号整串模板在但种子
+        # 为空（新会话整串）时不许注入旧 cid/section/index
+        with open(_dbf4, "w", encoding="utf-8") as _f:
+            json.dump({"site": "doubao", "sessions": {
+                "default": "9991234567890123456|sec-other|99"}}, _f)
+        _swap_seen = []
+        def _fake_swap(m, u, h, b):
+            _swap_seen.append(json.loads(b.decode()))
+            return 200, _sse_ack
+        _dswap = DoubaoAdapter(
+            cookie=test_ck, enabled=True, min_interval_seconds=0,
+            transport=_fake_swap, session_file=_dbf4,
+            seed_session="",
+            body_template=copy.deepcopy(_tpl_exist))
+        assert _dswap.chat_text("你好") == "好呀～"
+        assert _swap_seen[0]["client_meta"][
+            "conversation_id"] == "3841234567890123456"
+        assert _swap_seen[0]["client_meta"][
+            "last_section_id"] == "sec-old"
+        assert _swap_seen[0]["client_meta"][
+            "last_message_index"] == 15
 
 
     # 元宝适配器：默认关 + 假 transport 建会话→SSE 全链路（不联网）
@@ -6754,13 +6782,17 @@ if __name__ == "__main__":
                 _cfg.get("conversation_id") or "")
             # 与 chat_text 实际选择一致：同一会话已存优先
             # （section 更新），不同会话种子优先
+            # 与 chat_text 一致：同会话已存优先、不同会话
+            # 种子优先（换账号不串号）；有整串模板但没种子
+            # cid（新会话整串）不用已存，防旧账号会话注入
             _db_sess_desc = (
                 "每次新建（reuse_session=false）"
                 if not _db_sess_file else
-                "复用已存会话" if _db_saved and (
-                    not _db_seed_cid or _db_saved.split("|")[0]
-                    == _db_seed_cid) else
+                "复用已存会话" if _db_saved and _db_seed_cid
+                and _db_saved.split("|")[0] == _db_seed_cid else
                 "复用整串种子会话" if _db_seed_cid else
+                "复用已存会话" if _db_saved
+                and not _cfg.get("body_template") else
                 "新建后保存复用")
             _kimi_sess_desc = (
                 "每次新建（reuse_session=false）"

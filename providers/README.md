@@ -181,6 +181,19 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    发送的去重风险待多轮真测。想开新会话就删
    `doubao_session.local.json`，或加
    `"reuse_session": false` 每次新建不落盘。
+   **换账号测试**：已存会话文件只有一个槽位、不分账号；
+   新号整串是已有会话（带不同 `conversation_id`）时
+   种子优先、不会串号，新号整串是新会话时脚本也不会
+   把旧号已存注入模板。但最干净还是换号前先删（或
+   改名备份）`providers/doubao_session.local.json`，
+   `paste.txt` 用新号现有会话刚发的 `completion` 整串
+   覆盖，并确认 `config.json` 里没手动留旧号的
+   `bot_id`/`conversation_id`/`section_id`（整串抽到
+   的会覆盖，抽不到时旧值会残留）；启动行应是
+   `session=复用整串种子会话` 或`新建后保存复用`，
+   若显示`复用已存会话`说明还在用旧号会话，先停下
+   删已存文件再测。换号只为隔离限流状态验证一发，
+   别多号轮换连发绕限流。
 
    **Kimi 全新弄直接走控制台 token 对，不用先去「网络」页
    过滤 `chat` 复制 `Chat` 请求：**
