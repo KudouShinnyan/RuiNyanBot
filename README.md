@@ -231,7 +231,9 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 
 在路线 A 基础上配 `providers/config.json`（复制
 `providers/config.example.json`）：对话大脑填官方 API 的
-`base_url` + key + 模型名，规则走 system 角色直接下发，
+`api_key` + `base_url` + `model` 三项并打开 `enabled`，
+`api_key` 填了就优先走官方 API，`provider`/`site` 保持模板
+默认不用改、不用 paste.txt；规则走 system 角色直接下发，
 不用催眠；生图/生视频/语音按能力分档选 provider，可混搭。
 key 只存本地私有配置不进仓。想零成本先试，推荐智谱 BigModel
 免费档（已真测通：回复+唱歌动作块都正常）：
