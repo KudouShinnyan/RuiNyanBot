@@ -126,6 +126,8 @@ def _paste_from_url(url, out):
     # probe 诊断要能看出复制的到底是哪个请求。
     if parsed.path and parsed.path != "/":
         out["_paste_url_path"] = parsed.path
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        out["_paste_origin"] = f"{parsed.scheme}://{parsed.netloc}"
     qs = urllib.parse.parse_qs(parsed.query)
     for k, vals in qs.items():
         if vals and vals[0] and len(vals[0]) <= 512:
@@ -1001,7 +1003,7 @@ def normalize_chat_config(cfg):
             # 直接复用那个会话、不再新建（只 Kimi 用得上）
             cfg["chat_id"] = got["chat_id"]
         for _k in ("body_template", "content_type", "accept",
-                   "_paste_url_path"):
+                   "_paste_url_path", "_paste_origin"):
             if got.get(_k):
                 cfg[_k] = got[_k]
         if got.get("site") and not cfg.get("_site_explicit"):
@@ -2264,7 +2266,8 @@ class YuanbaoAdapter(CookieSiteAdapter):
         if not self.enabled or not self.cookie or \
                 self.cookie.startswith("YOUR_") or self.transport is None:
             return super().chat_text(prompt_text, group_key=group_key)
-        if not self.sessions.get(group_key)["session_id"]:
+        if not self.body_template and \
+                not self.sessions.get(group_key)["session_id"]:
             self._limiter.wait()
             method, url, headers, body = self.build_create_request()
             headers = dict(headers); headers.setdefault("Cookie", self.cookie)
@@ -3659,22 +3662,62 @@ class QwenAdapter(CookieSiteAdapter):
     create_endpoint = "https://chat.qwen.ai/api/v2/chats/new"
 
     def __init__(self, *a, model="qwen3.7-plus", thinking=False,
-                 extra_headers=None, **kw):
+                 extra_headers=None, body_template=None,
+                 extra_query=None, endpoint_path="",
+                 paste_origin="", content_type="", accept="",
+                 **kw):
         super().__init__(*a, **kw)
         self.model = model or "qwen3.7-plus"
         self.thinking = bool(thinking)
-        self.extra_headers = {str(k): str(v) for k, v in
-                              (extra_headers or {}).items()
-                              if v not in (None, "")}
+        self.extra_headers = clean_extra_headers(extra_headers)
+        self.body_template = body_template if isinstance(
+            body_template, dict) else None
+        self.extra_query = dict(extra_query or {})
+        self.content_type = content_type or ""
+        self.accept = accept or ""
+        origin = str(paste_origin or "").rstrip("/")
+        if origin and urllib.parse.urlparse(origin).netloc.endswith(
+                ("qianwen.com", "qwen.ai")):
+            self.origin = origin
+            ep = str(endpoint_path or "")
+            if ep.startswith("/") and ep != "/":
+                self.endpoint = origin + ep
+        else:
+            self.origin = "https://chat.qwen.ai"
 
     def _headers(self):
-        h = {"Content-Type": "application/json",
-             "Accept": "text/event-stream",
-             "Origin": "https://chat.qwen.ai",
-             "Referer": "https://chat.qwen.ai/",
-             "Version": "0.2.66", "Source": "web"}
+        h = {"Content-Type": self.content_type or "application/json",
+             "Accept": self.accept or "text/event-stream",
+             "Origin": self.origin,
+             "Referer": self.origin + "/"}
+        if "chat.qwen.ai" in self.origin:
+            h.update({"Version": "0.2.66", "Source": "web"})
+        # 整串签名头（bx-ua/bx-umidtoken/x-* 等）原样保留覆盖默认
         h.update(self.extra_headers)
         return h
+
+    @staticmethod
+    def _replace_text(obj, prompt_text):
+        """模板只换用户文本，其余字段逐字保留（签名可能绑 body）。"""
+        keys = ("content", "text", "query", "prompt", "input",
+                "question", "message")
+        if isinstance(obj, dict):
+            msgs = obj.get("messages")
+            if isinstance(msgs, list) and msgs:
+                for m in reversed(msgs):
+                    if isinstance(m, dict) and QwenAdapter._replace_text(
+                            m, prompt_text):
+                        return True
+            for k in keys:
+                if isinstance(obj.get(k), str) and obj[k]:
+                    obj[k] = prompt_text
+                    return True
+            return any(QwenAdapter._replace_text(v, prompt_text)
+                       for v in obj.values())
+        if isinstance(obj, list):
+            return any(QwenAdapter._replace_text(v, prompt_text)
+                       for v in reversed(obj))
+        return False
 
     def build_create_request(self):
         payload = {"title": "新对话", "models": [self.model],
@@ -3684,6 +3727,15 @@ class QwenAdapter(CookieSiteAdapter):
                 json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
     def build_request(self, prompt_text, session_id=None):
+        if self.body_template:
+            payload = copy.deepcopy(self.body_template)
+            self._replace_text(payload, prompt_text)
+            url = self.endpoint
+            if self.extra_query:
+                url += "?" + urllib.parse.urlencode(self.extra_query)
+            return ("POST", url, self._headers(),
+                    json.dumps(payload, ensure_ascii=False,
+                               separators=(",", ":")).encode("utf-8"))
         if not session_id:
             raise ProviderError(
                 "千问还没建会话：先走 chats/new 拿 chat_id。",
@@ -3756,6 +3808,29 @@ class QwenAdapter(CookieSiteAdapter):
                     parts.append(delta["content"])
                 if delta.get("response_id"):
                     response_id = str(delta["response_id"])
+        if not parts:
+            # qianwen.com 形状未知：递归捞 delta/text/answer 串
+            def walk(o):
+                if isinstance(o, dict):
+                    for k, v in o.items():
+                        if k in ("delta", "text", "answer", "reply") \
+                                and isinstance(v, str) and v:
+                            parts.append(v)
+                        elif k == "content" and isinstance(v, str) and v:
+                            parts.append(v)
+                        else:
+                            walk(v)
+                elif isinstance(o, list):
+                    for v in o:
+                        walk(v)
+            for line in (text or "").splitlines():
+                line = line.strip()
+                if line.startswith("data:"):
+                    line = line[5:].strip()
+                try:
+                    walk(json.loads(line))
+                except ValueError:
+                    continue
         reply = "".join(parts).strip()
         if not reply:
             raise ProviderError(
@@ -3771,7 +3846,8 @@ class QwenAdapter(CookieSiteAdapter):
         if not self.enabled or not self.cookie or \
                 self.cookie.startswith("YOUR_") or self.transport is None:
             return super().chat_text(prompt_text, group_key=group_key)
-        if not self.sessions.get(group_key)["session_id"]:
+        if not self.body_template and \
+                not self.sessions.get(group_key)["session_id"]:
             self._limiter.wait()
             method, url, headers, body = self.build_create_request()
             headers = dict(headers)
@@ -3810,7 +3886,13 @@ def make_qwen_adapter(cfg):
         transport=urllib_transport(cfg.get("timeout_seconds", 60)),
         model=cfg.get("model", "qwen3.7-plus"),
         thinking=cfg.get("thinking", False),
-        extra_headers=cfg.get("extra_headers") or {})
+        extra_headers=cfg.get("extra_headers") or {},
+        body_template=cfg.get("body_template"),
+        extra_query=cfg.get("extra_query") or {},
+        endpoint_path=cfg.get("_paste_url_path", ""),
+        paste_origin=cfg.get("_paste_origin", ""),
+        content_type=cfg.get("content_type", ""),
+        accept=cfg.get("accept", ""))
 
 
 # 已知可按需加的站（都未在本仓真机验证，逐站填适配器后自行验证）：
@@ -5036,6 +5118,21 @@ def _selftest():
     assert seen6[1][2]["version"] == "2.1"
     q.chat_text("然后呢")
     assert len(seen6) == 3 and seen6[2][2]["parent_id"] == "r1"
+    seen6.clear()
+    q = QwenAdapter(cookie="a=b", enabled=True,
+                    min_interval_seconds=0, transport=fake6,
+                    body_template={"messages": [{"role": "user",
+                                                  "content": "在吗"}],
+                                   "biz": "keep"},
+                    extra_query={"biz_id": "ai_qwen"},
+                    endpoint_path="/api/chat",
+                    paste_origin="https://www.qianwen.com",
+                    extra_headers={"bx-ua": "SIG", "x-chat-id": "C1"})
+    # fake6 非 chats/new 回 SSE；模板模式不建会话、签名头保留
+    assert q.chat_text("你好") == "好呀～"
+    assert len(seen6) == 1 and "qianwen.com/api/chat" in seen6[0][1]
+    assert seen6[0][2]["messages"][0]["content"] == "你好"
+    assert seen6[0][2]["biz"] == "keep"
 
     # 一发测试入口：配置校验在发请求前拦下，假 transport 能走通
     for bad_cfg, needle in (
