@@ -113,7 +113,7 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
   等于不可用。站点以后改签名方式、或有合法生成路径时，
   再按下面一发真测重新验证，通了再改回可用。
 - 这只影响元宝 cookie 网页版档；官方 API 档走腾讯混元
-  （`openai_compat.py` 自填 base_url+key）不受影响。
+  （`openai_compat.py`，config 示例已内置 api_key/base_url/model 空字段，填上即可）不受影响。
 
 ## cookie 档一发真测（填完 cookie 只发一条验证）
 
@@ -129,7 +129,9 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
 2. 改 `capabilities.chat` 段，只动三处：`provider` 是
    `"cookie_web"`，`site` 填 `doubao` / `kimi` /
    `deepseek` / `qwen` 之一（`yuanbao` 代码保留但实验不可用，
-   签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴。
+   签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴。示例里内置的
+   `api_key`/`base_url`/`model` 是官方 API 档用的，cookie 档留空不用填；
+   切官方 API 时把 `provider` 改 `openai_compat` 再填这三项。
 
    豆包会话默认复用、不每次新建：适配器内存里本来就靠
    `conversation_id` 续聊，只是 probe 每跑一次是新进程、
