@@ -126,7 +126,7 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    cp providers/config.example.json providers/config.json
    ```
 
-2. 改 `capabilities.chat` 段，只动四处：`provider` 是
+2. 改 `capabilities.chat` 段，只动三处：`provider` 是
    `"cookie_web"`，`site` 填 `doubao` / `kimi` /
    `deepseek` / `qwen` 之一（`yuanbao` 代码保留但实验不可用，
    签名绑定请求体，见上，别选），`enabled` 改 `true`，剩下整串粘贴。
@@ -206,10 +206,11 @@ QIMEI 签名头透传、会话/模型复用、SSE 解析、probe 诊断都在）
    就能定位 patch 形状。
 
    其他站：浏览器登录该站网页版随便发一句话，F12「网络」页
-   找到发消息的请求（豆包过滤 `completion`；下面元宝的
+   找到发消息的请求（豆包过滤 `completion`、千问过滤
+   `completions` 复制完立刻跑；下面元宝的
    过滤/签名细节是保留代码的解析说明、不是推荐试法，
-   元宝实验不可用见上），右键「复制为 cURL」整串贴进
-   `paste` 字段，
+   元宝实验不可用见上），右键「复制为 cURL」整串存进
+   `paste.txt`，
    cookie、原请求 query 整串（豆包 `msToken`/`a_bogus`/`device_id`/
    `web_id`/`fp` 等）、请求体里的 `bot_id`/`agentId`、浏览器
    `User-Agent`、各站签名头整串保留（元宝 QIMEI 全套
