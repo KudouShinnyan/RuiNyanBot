@@ -451,43 +451,169 @@ def _paste_scan_curl_headers(text, out):
             out["auth_token"] = m.group(1)
 
 
-def _paste_body_template(text, out):
-    """捞整串 --data-raw 的 JSON 请求体当模板（元宝用）。
+def _body_template_ok(obj):
+    return isinstance(obj, dict) and (
+        "prompt" in obj or "chatModelId" in obj
+        or ("client_meta" in obj and "messages" in obj)
+        or isinstance(obj.get("messages"), list)
+        or isinstance(obj.get("client_meta"), dict))
 
-    请求体字段形状靠猜对不上时站点只回「无法回答」或 400 空响应；
-    整串里本来就有真机原样请求体，保存下来发时只换
-    prompt/displayPrompt/conversationId，其余字段逐字保留，
-    官网加字段也不用改代码。cmd/bash 的引号转义
-    转义先还原再 json 解析；解析不出就不存、退回构造形状。
+
+def _shell_token(t, i):
+    """从 i 处读一个 shell 参数（单/双引号、$'..'、cmd ^ 转义、
+    PowerShell 反引号转义、bash '\\'' 拼单引号），返回 (值, 结束位)。
+    读不出返回 (None, i)。"""
+    n = len(t)
+    while i < n and t[i] in " \t\r\n":
+        i += 1
+    if i >= n:
+        return None, i
+    # 续行符跳过
+    if t[i] in "\\^`" and i + 1 < n and t[i + 1] in "\r\n":
+        return _shell_token(t, i + 2)
+    out = []
+    while i < n:
+        c = t[i]
+        if c in " \t\r\n":
+            break
+        if c == "$" and i + 1 < n and t[i + 1] == "'":
+            i += 2
+            while i < n and t[i] != "'":
+                if t[i] == "\\" and i + 1 < n:
+                    esc = {"n": "\n", "t": "\t", "r": "\r",
+                           "'": "'", "\\": "\\", '"': '"'}
+                    if t[i + 1] == "u" and i + 5 < n:
+                        try:
+                            out.append(chr(int(t[i + 2:i + 6], 16)))
+                            i += 6
+                            continue
+                        except ValueError:
+                            pass
+                    out.append(esc.get(t[i + 1], t[i + 1]))
+                    i += 2
+                else:
+                    out.append(t[i]); i += 1
+            i += 1  # 收尾单引号
+            continue
+        if c == "'":
+            i += 1
+            while i < n and t[i] != "'":
+                out.append(t[i]); i += 1
+            i += 1
+            continue
+        if c == '"':
+            i += 1
+            while i < n and t[i] != '"':
+                if t[i] == "^" and i + 1 < n:
+                    # cmd 转义：^" 是字面引号、^^ 是 ^、^{ 等还原
+                    nxt = t[i + 1]
+                    if nxt == '"':
+                        out.append('"'); i += 2; continue
+                    if nxt in "^{}\\[\\],:&|<>%":
+                        out.append(nxt); i += 2; continue
+                if t[i] == "`" and i + 1 < n:
+                    # PowerShell 转义：`" `$ ``
+                    out.append(t[i + 1]); i += 2; continue
+                if t[i] == "\\" and i + 1 < n and \
+                        t[i + 1] in '"\\$`':
+                    out.append(t[i + 1]); i += 2; continue
+                out.append(t[i]); i += 1
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            out.append(t[i + 1]); i += 2; continue
+        if c == "^" and i + 1 < n and t[i + 1] not in "\r\n":
+            out.append(t[i + 1]); i += 2; continue
+        out.append(c); i += 1
+    return "".join(out), i
+
+
+def _body_candidates(t):
+    """整串里所有像请求体的候选字符串：curl 数据参数、fetch body、
+    PowerShell -Body、JSON.stringify({...})。"""
+    cands = []
+    for m in re.finditer(
+            r"(?i)(?:--data(?:-raw|-binary|-ascii|-urlencode)?"
+            r"|--form-string|-d|-Body)\b\s*=?", t):
+        val, _ = _shell_token(t, m.end())
+        if val:
+            cands.append(val)
+    # fetch / Invoke-WebRequest: "body": "..." / body: `...`
+    for m in re.finditer(r"(?i)[\"']?body[\"']?\s*[:=]\s*", t):
+        i = m.end()
+        if t.startswith("JSON.stringify", i):
+            j = t.find("{", i)
+            if j >= 0:
+                cands.append(t[j:])
+            continue
+        if i < len(t) and t[i] in "\"'`":
+            # JS 字符串：用 json 解双引号串，单引号/反引号手工还原
+            q = t[i]
+            if q == '"':
+                try:
+                    val, _ = json.JSONDecoder().raw_decode(t[i:])
+                    if isinstance(val, str):
+                        cands.append(val)
+                    continue
+                except ValueError:
+                    pass
+            val, _ = _shell_token(t, i)
+            if val:
+                cands.append(val)
+        elif i < len(t) and t[i] == "{":
+            cands.append(t[i:])
+    return cands
+
+
+def _try_body_json(s):
+    """候选串逐层还原转义后 json 解析，认到请求体形状返回 dict。"""
+    if not s:
+        return None
+    variants = [s]
+    # cmd ^ 转义残留
+    v = s.replace("^^", "\x00").replace('^\\^"', '\\"') \
+        .replace('^"', '"')
+    v = re.sub(r"\^([{}[\],:&|<>])", r"\1", v).replace("\x00", "^")
+    if v != s:
+        variants.append(v)
+    # fetch body 双层转义：\" -> "（内层 \\" 会变 \"，正好）
+    if '\\"' in s:
+        variants.append(s.replace('\\"', '"'))
+    dec = json.JSONDecoder()
+    for cand in variants:
+        cand = cand.strip()
+        # raw_decode 容忍尾随垃圾（参数后面还跟别的 curl 选项）
+        for start in [m.start() for m in re.finditer(r"\{", cand)][:40]:
+            try:
+                obj, _ = dec.raw_decode(cand[start:])
+            except ValueError:
+                continue
+            if isinstance(obj, str):
+                obj = _try_body_json(obj)
+            if _body_template_ok(obj):
+                return obj
+    return None
+
+
+def _paste_body_template(text, out):
+    """捞整串请求体当模板（豆包/元宝用）。
+
+    请求体字段形状靠猜对不上时站点只回 invalid param /「无法回答」；
+    整串里本来就有真机原样请求体，保存下来发时只换文本/会话 id，
+    其余字段逐字保留。认 curl --data-raw/--data/--data-binary/-d
+    （bash 单引号、cmd ^ 转义、PowerShell 反引号、$'..'）、
+    fetch body、-Body、JSON.stringify；解析不出退回构造形状。
     模板只进内存配置，不回显、不落日志。"""
     t = text or ""
-    i = max(t.rfind("--data-raw"), t.rfind("--data-binary"),
-            t.rfind("--data"), t.rfind(" -d "))
-    seg = t[i:] if i >= 0 else t
-    a, b = seg.find("{"), seg.rfind("}")
-    if a < 0 or b <= a:
-        return
-    def _unescape(x, bash=False):
-        x = x.replace("^^", "\x00").replace('^\\^"', '\\"') \
-            .replace('^"', '"')
-        x = re.sub(r"\^([{}[\],:])", r"\1", x)  # ^{ ^} 等 cmd 转义
-        if bash:
-            x = x.replace('\\"', '"')
-        return x.replace("\x00", "^")
-    # 内层 JSON 字符串（chatModelExtInfo）的引号必须保留 \" 形状，
-    # 全还原成裸引号会解析失败；bash 形状才需要第二候选
-    for cand in (_unescape(seg[a:b + 1]),
-                 _unescape(seg[a:b + 1], bash=True)):
-        try:
-            obj = json.loads(cand)
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and ("prompt" in obj
-                                      or "chatModelId" in obj
-                                      or ("client_meta" in obj
-                                          and "messages" in obj)):
+    for cand in _body_candidates(t):
+        obj = _try_body_json(cand)
+        if obj is not None:
             out["body_template"] = obj
             return
+    # 兜底：全文平衡扫描（整串只有 body JSON 或格式没认到时）
+    obj = _try_body_json(t)
+    if obj is not None:
+        out["body_template"] = obj
 
 
 def parse_paste(text):
@@ -585,6 +711,11 @@ def parse_paste(text):
         _paste_kimi_tokens(text, out)
         _paste_body_template(text, out)
         return out
+    # fetch 等没认到 cookie 的形状也捞 body 模板/URL，别整串丢掉
+    _paste_scan_kv_headers(text, out)
+    _paste_bot_id(text, out)
+    _paste_doubao_context(text, out)
+    _paste_body_template(text, out)
     _paste_kimi_tokens(text, out)
     if out.get("refresh_token") or out.get("auth_token"):
         if out.get("auth_token"):
@@ -4976,6 +5107,27 @@ def _selftest():
     assert _pl2["client_meta"]["last_section_id"] == "98765432109876543"
     assert _pl2["option"]["need_create_conversation"] is False
 
+    # body 模板各整串格式：bash 单引号/cmd/fetch/PowerShell/-d
+    _body = ('{"client_meta":{"bot_id":"123","conversation_id":"456"},'
+             '"messages":[{"content":"hi"}]}')
+    for _paste in (
+            "curl 'https://x/chat/completion' -H 'cookie: " + _ck +
+            "' --data-raw '" + _body + "'",
+            "curl https://x/chat/completion -H 'cookie: " + _ck +
+            "' -d '" + _body + "'",
+            "curl https://x/chat/completion -H 'cookie: " + _ck +
+            "' --data-binary='" + _body + "'",
+            'fetch("https://x/chat/completion", {"headers":'
+            '{"cookie":"' + _ck + '"},"body":"' +
+            _body.replace('"', '\\"') + '","method":"POST"})',
+            "fetch('https://x/chat/completion',{body:"
+            "JSON.stringify(" + _body + ")})",
+            'Invoke-WebRequest -Uri "https://x/chat/completion" '
+            '-Body "{`"client_meta`":{`"bot_id`":`"123`"},'
+            '`"messages`":[{`"content`":`"hi`"}]}"'):
+        _tpl = parse_paste(_paste).get("body_template") or {}
+        assert _tpl.get("client_meta", {}).get("bot_id") == "123", _paste
+        assert _tpl.get("messages"), _paste
     # --probe-file：多行 prompt 从文件读（BOM/空/不存在都处理）
     import os as _os, tempfile as _tf
     with _tf.TemporaryDirectory() as _td:
