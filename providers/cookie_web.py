@@ -221,7 +221,13 @@ def _clean_cookie(value):
     return v if _looks_like_cookie(v) else ""
 
 
-DOUBAO_DEFAULT_BOT_ID = "7338286299411103781"
+# 7338286299411103781 是豆包图片/扩展 bot（公开逆向资料
+# EXTENSION_BOT_ID），不是主聊天 bot。主聊天正常网页请求
+# client_meta 不带 bot_id；硬塞扩展 bot 会话不进历史
+# （2026-12-25 真机：ACK conversation_id 恒 0 临时会话）。
+# 只保留常量供识别旧配置，默认不再注入。
+DOUBAO_EXTENSION_BOT_ID = "7338286299411103781"
+DOUBAO_DEFAULT_BOT_ID = DOUBAO_EXTENSION_BOT_ID
 
 
 def _paste_bot_id(text, out):
@@ -239,6 +245,24 @@ def _paste_bot_id(text, out):
         if not _is_placeholder(m.group(1)):
             out["bot_id"] = m.group(1)
             return
+
+def _paste_doubao_context(text, out):
+    """从整串捞豆包已有会话 conversation_id/last_section_id。
+
+    在网页已有会话里复制 completion 整串时，请求体
+    client_meta 带真 conversation_id（非 0）与
+    last_section_id，Referer 是 /chat/<id>。捞到就直接
+    复用那个会话续聊、同步历史，不新建。"""
+    t = (text or "").replace('^\\"', '"').replace('^"', '"') \
+        .replace('\\"', '"')
+    if not out.get("conversation_id"):
+        m = re.search(r'conversation_id"?\s*[:=]\s*"?(\d{6,})', t)
+        if m and m.group(1) != "0":
+            out["conversation_id"] = m.group(1)
+    if not out.get("section_id"):
+        m = re.search(r'last_section_id"?\s*[:=]\s*"?(\d{6,})', t)
+        if m and m.group(1) != "0":
+            out["section_id"] = m.group(1)
 
 
 def _paste_agent_id(text, out):
@@ -472,6 +496,7 @@ def parse_paste(text):
         _paste_scan_kv_headers(text, out)
         _paste_scan_curl_headers(text, out)
         _paste_bot_id(text, out)
+        _paste_doubao_context(text, out)
         _paste_agent_id(text, out)
         _paste_yuanbao_context(text, out)
         _paste_kimi_chat_id(text, out)
@@ -576,7 +601,7 @@ def _canonical_keys(cfg):
             "ext_model_id", "body_template", "content_type", "accept",
             "scenario", "thinking", "search",
             "model_type", "min_interval_seconds", "timeout_seconds",
-            "paste_file", "chat_id", "session_file",
+            "paste_file", "chat_id", "session_file", "section_id",
             "reuse_session", "refresh_token", "token_file",
             "auto_refresh") else key)
         if canon not in out or out[canon] in (None, "", False):
@@ -643,6 +668,8 @@ def normalize_chat_config(cfg):
         # 签名和 conversationId/chatModelId 是一套，不能拆开用
         if got.get("conversation_id"):
             cfg["conversation_id"] = got["conversation_id"]
+        if got.get("section_id"):
+            cfg["section_id"] = got["section_id"]
         if got.get("model"):
             cfg["model"] = got["model"]
         if got.get("plugin"):
@@ -667,11 +694,13 @@ def normalize_chat_config(cfg):
                                if v and not _is_placeholder(v)})
                 cfg[key] = (clean_extra_headers(merged)
                             if key == "extra_headers" else merged)
-    if (cfg.get("site") == "doubao" and not cfg.get("bot_id")):
-        # 整串里没 bot_id（只贴 URL/Cookie 或请求体没带）时用
-        # 豆包默认助手 bot_id 兜底，空 bot_id 站点回 invalid param
-        cfg["bot_id"] = DOUBAO_DEFAULT_BOT_ID
-        cfg["_bot_id_default"] = True
+    if cfg.get("site") == "doubao":
+        # 主聊天正常请求不带 bot_id；旧默认扩展 bot 会让
+        # 会话变临时不进历史，清掉。整串真带 bot_id 才保留。
+        if str(cfg.get("bot_id") or "") == DOUBAO_EXTENSION_BOT_ID:
+            cfg.pop("bot_id", None)
+            diag.append("bot_id 是图片扩展 bot，已去掉走主聊天形状")
+        cfg["_bot_id_default"] = not cfg.get("bot_id")
     if cfg.get("extra_headers"):
         cfg["extra_headers"] = clean_extra_headers(cfg["extra_headers"])
     if cfg.get("site") == "kimi":
@@ -1079,10 +1108,11 @@ class DoubaoAdapter(CookieSiteAdapter):
     endpoint = "https://www.doubao.com/chat/completion"
 
     def __init__(self, *a, extra_query=None, bot_id="",
-                 extra_headers=None, session_file=None, **kw):
+                 extra_headers=None, session_file=None,
+                 seed_session="", **kw):
         super().__init__(*a, **kw)
         self.extra_query = dict(extra_query or {})
-        self.bot_id = bot_id or DOUBAO_DEFAULT_BOT_ID
+        self.bot_id = ("" if str(bot_id or "") == DOUBAO_EXTENSION_BOT_ID else (bot_id or ""))
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
                               if v not in (None, "")}
@@ -1092,6 +1122,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         self.session_reset = False
         self.session_save_error = ""
         self.last_shape = []
+        self.seed_session = seed_session or ""
 
     def _persist_session(self, group_key):
         if not self.session_file:
@@ -1126,6 +1157,11 @@ class DoubaoAdapter(CookieSiteAdapter):
                 self.session_file).get(group_key, "")
             if saved:
                 s["session_id"] = saved
+                self.reused_session = True
+                reused_saved = True
+            elif self.seed_session:
+                # 整串来自网页已有会话：复用那个会话续聊
+                s["session_id"] = self.seed_session
                 self.reused_session = True
                 reused_saved = True
         try:
@@ -1169,9 +1205,10 @@ class DoubaoAdapter(CookieSiteAdapter):
         local_id = "local_" + str(uuid.uuid4())
         payload = {
             "client_meta": {
-                "local_conversation_id": local_id,
+                # 已有会话正常形状 local_conversation_id 为空；
+                # 新会话才带 local_<uuid> 让服务端建会话
+                "local_conversation_id": "" if _cid else local_id,
                 "conversation_id": _cid or "0",
-                "bot_id": self.bot_id,
                 "last_section_id": _section or "",
                 "last_message_index": None,
             },
@@ -1180,10 +1217,16 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "content_block": [{
                     "block_type": 10000,
                     "content": {
-                        "text_block": {"text": prompt_text},
+                        "text_block": {"text": prompt_text,
+                                       "icon_url": "",
+                                       "icon_url_dark": "",
+                                       "summary": ""},
                         "pc_event_block": "",
                     },
                     "block_id": str(uuid.uuid4()),
+                    "parent_id": "",
+                    "meta_info": [],
+                    "append_fields": [],
                 }],
                 "message_status": 0,
             }],
@@ -1212,8 +1255,20 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "regen_query_id": [],
                 "edit_query_id": [],
                 "regen_instruction": "",
+                "is_from_click_option": False,
+                "is_ai_playground": False,
+                "is_old_user": True,
+                "recovery_option": {
+                    "is_recovery": False,
+                    "req_create_time_sec": int(time.time()),
+                    "append_sse_event_scene": 0},
+                "message_storage_type": 0,
             },
+            "ext": {"use_deep_think": "0", "collection_id": "",
+                    "commerce_credit_config_enable": "0"},
         }
+        if self.bot_id:
+            payload["client_meta"]["bot_id"] = self.bot_id
         headers = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
@@ -1531,6 +1586,10 @@ def make_doubao_adapter(cfg):
         extra_query=cfg.get("extra_query") or {},
         bot_id=cfg.get("bot_id", ""),
         session_file=_doubao_session_file_for_cfg(cfg) or None,
+        seed_session=((str(cfg.get("conversation_id")) +
+                       ("|" + str(cfg["section_id"])
+                        if cfg.get("section_id") else ""))
+                      if cfg.get("conversation_id") else ""),
         extra_headers=cfg.get("extra_headers") or {})
 
 class YuanbaoAdapter(CookieSiteAdapter):
@@ -4622,10 +4681,17 @@ def _selftest():
     _cfg3 = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
          "cookie": _ck})
-    assert _cfg3["bot_id"] == DOUBAO_DEFAULT_BOT_ID
+    assert not _cfg3.get("bot_id")
     assert _cfg3.get("_bot_id_default")
     assert DoubaoAdapter(cookie=_ck, enabled=True).bot_id == \
-        DOUBAO_DEFAULT_BOT_ID
+        ""
+    _pl = json.loads(DoubaoAdapter(cookie="sessionid=x", enabled=True).build_request("hi")[3])
+    assert "bot_id" not in _pl["client_meta"]
+    assert _pl["option"]["need_create_conversation"] is True
+    assert _pl["ext"]["use_deep_think"] == "0"
+    _pl2 = json.loads(DoubaoAdapter(cookie="sessionid=x", enabled=True).build_request("hi", session_id="12345678901234567|98765432109876543")[3])
+    assert _pl2["client_meta"]["local_conversation_id"] == ""
+    assert _pl2["option"]["need_create_conversation"] is False
 
     # --probe-file：多行 prompt 从文件读（BOM/空/不存在都处理）
     import os as _os, tempfile as _tf
@@ -4762,7 +4828,7 @@ if __name__ == "__main__":
                 + "，pow=本地求解（约十几秒）"
                 + f"，session={_ds_sess_desc}"
                 if _cfg.get("site") == "deepseek" else
-                "bot_id=" + ("用默认" if _cfg.get("_bot_id_default")
+                "bot_id=" + ("主聊天不带" if _cfg.get("_bot_id_default")
                              else "认到了" if _cfg.get("bot_id")
                              else "没认到")
                 + (f"，session={_db_sess_desc}"
