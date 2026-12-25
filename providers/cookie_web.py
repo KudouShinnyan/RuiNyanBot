@@ -954,7 +954,7 @@ class ExampleSiteAdapter(CookieSiteAdapter):
 
 def _valid_doubao_conversation_id(value):
     v = str(value or "").strip()
-    return v if re.match(r"^[0-9A-Za-z][0-9A-Za-z_\-]{3,127}$", v) \
+    return v if re.match(r"^[0-9A-Za-z][0-9A-Za-z_\-|]{3,255}$", v) and not v.startswith("0|") \
         else ""
 
 
@@ -1157,17 +1157,26 @@ class DoubaoAdapter(CookieSiteAdapter):
         q.update({k: str(v) for k, v in self.extra_query.items()
                   if v not in (None, "")})
         url = self.endpoint + "?" + urllib.parse.urlencode(q)
-        local_id = "local_" + str(int(time.time() * 1000))
+        # 真机实测（2026-12-25）：conversation_id="" +
+        # local_<时间戳> 时服务端不建真会话，ACK 回
+        # conversation_id="0"、网页/App 历史不同步。公开逆向
+        # 形状：新会话 conversation_id="0"、local id 用 UUID，
+        # ACK 才回真 conversation_id+section_id；续聊带
+        # last_section_id、need_create_conversation=false。
+        _cid, _, _section = str(session_id or "").partition("|")
+        if _cid == "0":
+            _cid = ""
+        local_id = "local_" + str(uuid.uuid4())
         payload = {
             "client_meta": {
                 "local_conversation_id": local_id,
-                "conversation_id": session_id or "",
+                "conversation_id": _cid or "0",
                 "bot_id": self.bot_id,
-                "last_section_id": "",
+                "last_section_id": _section or "",
                 "last_message_index": None,
             },
             "messages": [{
-                "local_message_id": local_id,
+                "local_message_id": str(uuid.uuid4()),
                 "content_block": [{
                     "block_type": 10000,
                     "content": {
@@ -1197,7 +1206,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "scene_type": 0,
                 "unique_key": str(uuid.uuid4()),
                 "start_seq": 0,
-                "need_create_conversation": not bool(session_id),
+                "need_create_conversation": not bool(_cid),
                 "conversation_init_option": {
                     "need_ack_conversation": True},
                 "regen_query_id": [],
@@ -1246,6 +1255,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         不进正文。错误 JSON 如实报。"""
         errors, snapshots = [], []
         session_id = None
+        section_id = ""
         acc = ""
         thinking_ids = set()
         self.last_shape = doubao_shape_lines(text)
@@ -1259,7 +1269,7 @@ class DoubaoAdapter(CookieSiteAdapter):
             return v if isinstance(v, (dict, list)) else None
 
         def scan_meta(o, depth=0):
-            nonlocal session_id
+            nonlocal session_id, section_id
             if depth > 12:
                 return
             o = loads_maybe(o) if isinstance(o, str) else o
@@ -1276,6 +1286,9 @@ class DoubaoAdapter(CookieSiteAdapter):
                     v = str(o.get(k) or "").strip()
                     if v and v != "0" and not v.startswith("local_"):
                         session_id = v
+                _sec = str(o.get("section_id") or "").strip()
+                if _sec and _sec != "0":
+                    section_id = _sec
                 conv = o.get("conversation")
                 if isinstance(conv, dict):
                     v = str(conv.get("id") or
@@ -1489,6 +1502,8 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "接口已变/被限流，已停下不重试；重新复制一整串 cURL "
                 "覆盖 paste 再试，或人工打开网页确认。" + detail,
                 kind="bad_response")
+        if session_id and section_id:
+            session_id = f"{session_id}|{section_id}"
         return reply, session_id
 def urllib_transport(timeout=60):
     """标准库 transport 工厂。cookie 只进请求头，不进日志/异常。"""
@@ -2409,7 +2424,7 @@ def build_deepseek_pow_header(challenge, answer,
 
 def _valid_deepseek_session_id(value):
     v = str(value or "").strip()
-    return v if re.match(r"^[0-9A-Za-z][0-9A-Za-z_\-]{3,127}$", v) \
+    return v if re.match(r"^[0-9A-Za-z][0-9A-Za-z_\-|]{3,255}$", v) and not v.startswith("0|") \
         else ""
 
 
@@ -3495,6 +3510,8 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
                 getattr(adapter, "reused_session", False))
             diag_out["refreshed"] = bool(
                 getattr(adapter, "refreshed", False))
+            diag_out["session_synced"] = bool(
+                adapter.sessions.get("default")["session_id"])
             diag_out["token_save_error"] = getattr(
                 adapter, "token_save_error", "")
             diag_out["session_save_error"] = getattr(
@@ -3617,7 +3634,7 @@ def _selftest():
                       min_interval_seconds=0, transport=fake2)
     assert d.chat_text("唱一句") == "好呀～"
     assert "/chat/completion?" in seen2[0][1] and "/samantha/" not in seen2[0][1]
-    assert seen2[0][3]["client_meta"]["conversation_id"] == ""
+    assert seen2[0][3]["client_meta"]["conversation_id"] == "0"
     _cb = seen2[0][3]["messages"][0]["content_block"][0]
     assert _cb["block_type"] == 10000
     assert _cb["content"]["text_block"]["text"] == "唱一句"
@@ -3633,6 +3650,8 @@ def _selftest():
             body = json.loads(b.decode())
             _seen_db.append(body)
             cid = body["client_meta"]["conversation_id"]
+            if cid == "0":
+                cid = ""
             if cid == "conv-stale":
                 return 404, '{"code":404,"message":"not found"}'
             return 200, ("data: " + json.dumps(
@@ -3672,9 +3691,10 @@ def _selftest():
             "doubao_session.local.json")
         # 真机形状：ACK conversation_id="0"+local_，真 id 在
         # 后续 NOTIFY 的 conversationId / conversation.id 里
-        _ack = {"ack_client_meta": {"conversation_id": "0",
+        _ack = {"ack_client_meta": {
+                 "conversation_id": "3841234567890123456",
                  "local_conversation_id": "local_123",
-                 "section_id": "0"}}
+                 "section_id": "3841234567890123999"}}
         _notify = {"message": {"conversationId": "3841234567890123456",
                     "content_block": [{"block_type": 10000,
                      "content": {"text_block": {"text": "好呀～"}}}]}}
@@ -3691,7 +3711,7 @@ def _selftest():
                               transport=_fake_ack, session_file=_dbf2)
         assert _dba.chat_text("第一句") == "好呀～"
         assert _read_doubao_session_file(_dbf2) == \
-            {"default": "3841234567890123456"}, \
+            {"default": "3841234567890123456|3841234567890123999"}, \
             _read_doubao_session_file(_dbf2)
         _dbb = DoubaoAdapter(cookie=test_ck, enabled=True,
                               min_interval_seconds=0,
@@ -3700,8 +3720,15 @@ def _selftest():
         assert _dbb.reused_session
         assert _seen_ack[1]["client_meta"]["conversation_id"] == \
             "3841234567890123456"
+        assert _seen_ack[1]["client_meta"]["last_section_id"] == \
+            "3841234567890123999"
+        assert _seen_ack[0]["client_meta"]["conversation_id"] == "0"
+        assert _seen_ack[0]["client_meta"][
+            "local_conversation_id"].startswith("local_")
+        assert len(_seen_ack[0]["client_meta"][
+            "local_conversation_id"]) > 40
         _shape_db = "\n".join(_dba.last_shape)
-        assert "SSE_ACK" in _shape_db and "conversation_id:0" in _shape_db
+        assert "SSE_ACK" in _shape_db
         assert "3841234567890123456" not in _shape_db
 
 
@@ -4754,6 +4781,13 @@ if __name__ == "__main__":
             finally:
                 if _diag.get("summary"):
                     print(f"probe：{_diag['summary']}",
+                          file=sys.stderr, flush=True)
+                if _cfg.get("site") == "doubao" and \
+                        not _diag.get("session_synced"):
+                    print("probe：注意：服务端没回真 "
+                          "conversation_id（ACK 为 0），这次是"
+                          "临时会话、网页/App 历史不会同步，"
+                          "下次仍新建；把形状行发回定位。",
                           file=sys.stderr, flush=True)
                 if _diag.get("refreshed"):
                     print("probe：注意：access token 已过期，"
