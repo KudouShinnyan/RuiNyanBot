@@ -143,7 +143,7 @@ def resolve(cmd):
     return None, lang
 
 
-_SLASH_EXTRA = ["大脑","大脑帮助","自动切换","上传Cookie","上传API","删除凭证","凭证状态","测大脑","专属功能","专属菜单","怼人设置","夺舍","生成设置","音源设置",
+_SLASH_EXTRA = ["大脑","大脑帮助","自动切换","上传Cookie","上传API","删除凭证","凭证状态","测大脑","专属功能","专属菜单","怼人设置","怼人目标","怼人形式","怼人冷却","怼人文案池","怼人文案","怼人开关","怼人关键词","夺舍","生成设置","音源设置",
                 "显示模式","图片模式","巡检","巡查","群类型","群類型","推码","推碼",
                 "推码频道","推碼頻道","群开关","群開關","原神","星铁","原神星铁",
                 "星鐵","スターレイル","绝区零","絕區零","崩坏三","崩壞三","崩三",
@@ -2723,7 +2723,7 @@ def main():
     if a.cmd.strip().lstrip("/") in ("推码频道","推碼頻道","コード配信チャンネル","codechannel","code-channel"):
         import codes_channel as _cc
         emit({"ok": True, "text": _cc.handle(ctx, a.arg)})
-    if a.cmd.strip().lstrip("/") in ("批准群","拒绝群","待批准群","新群批准","信任名单","重启桥接","清缓存","备份导出","怼人目标"):
+    if a.cmd.strip().lstrip("/") in ("批准群","拒绝群","待批准群","新群批准","信任名单","重启桥接","清缓存","备份导出","怼人目标","怼人形式","怼人冷却","怼人文案池","怼人文案","怼人开关","怼人关键词"):
         import owner_ops as _ops
         emit({"ok": True, "text": _ops.handle(ctx, a.cmd.strip().lstrip("/"), a.arg)})
     if a.cmd.strip().lstrip("/") in ("更新","アップデート","update"):
@@ -2739,15 +2739,17 @@ def main():
         # 大脑切换/凭证管理(2026-12-26): 菜单只主人私信, 群里指令
         # 生效不显示菜单结果私信确认, 别人发安静吞掉(认账号)。
         import brain_menu as _bm
-        _pdir = os.path.join(os.path.dirname(BASE), "providers")
+        _pdir = os.path.join(BASE, "data", "providers")
         os.makedirs(_pdir, exist_ok=True)
         _cfgp = os.path.join(_pdir, "config.json")
         if not os.path.exists(_cfgp):
             with open(_cfgp, "w", encoding="utf-8") as _f:
-                json.dump({"brain_mode": "agent", "capabilities": {"chat": {
-                    "provider": "cookie_web", "site": "doubao",
-                    "enabled": False, "upload_enabled": False,
-                    "api_key": "", "base_url": "", "model": ""}}}, _f,
+                json.dump({"brain": "agent", "auto_switch": {
+                    "enabled": False, "preferred": "agent"},
+                    "fallback_order": ["agent", "api", "cookie:deepseek",
+                                       "cookie:kimi", "cookie:doubao",
+                                       "local"],
+                    "upload_enabled": False, "display": "text"}, _f,
                     ensure_ascii=False, indent=2)
             os.chmod(_cfgp, 0o600)
         _att_text = None
@@ -2764,28 +2766,35 @@ def main():
             emit(_r or {"ok": True, "unknown": True})
         def _probe():
             import subprocess as _sp
-            _repo = os.path.join(os.path.dirname(BASE), "providers",
-                                 "cookie_web.py")
+            _repo = os.path.join(os.path.dirname(BASE), "ruinyanbot-repo",
+                                 "providers", "cookie_web.py")
             _out = _sp.run(["python3", _repo, "--config", _cfgp,
                             "--probe", "你好"], capture_output=True,
                            text=True, timeout=120)
             if _out.returncode != 0:
                 raise RuntimeError((_out.stderr or "probe 失败").strip()[-200:])
             return _out.stdout
-        _r = _bm.handle_command(a.cmd.strip().lstrip("/"), a.arg, ctx,
+        _brain_arg, _brain_text = _strip_text_suffix(a.arg) \
+            if a.cmd.strip().lstrip("/") == "大脑" else (a.arg, False)
+        if _brain_text:
+            ctx["force_text"] = True
+        _r = _bm.handle_command(a.cmd.strip().lstrip("/"), _brain_arg, ctx,
                                 _pdir, _cfgp, attachment_text=_att_text,
                                 probe_fn=_probe)
         # 大脑菜单图片模式(2026-12-26): /大脑 无参跟随 /显示模式 菜单
         # 图片设置, 主人私信菜单图/群里状态表图, 只发图不附文字,
         # 渲染失败退文本, 编号与文本版一致仍可回复切换。
-        if a.cmd.strip().lstrip("/") == "大脑" and not (a.arg or "").strip() \
-                and _r.get("text"):
+        if (((a.cmd.strip().lstrip("/") == "大脑"
+              and not (a.arg or "").strip())
+             or _r.get("help_image")) and _r.get("text")
+                and not ctx.get("force_text")):
             try:
                 import image_mode as _im_brain
                 if _im_brain.load_config().get("menu") == "image":
-                    _kind = "menu" if (ctx.get("group_kind") in (None, "", "c2c")
-                                       and (ctx.get("from_owner")
-                                            or ctx.get("is_owner"))) else "status"
+                    _kind = "help" if _r.get("help_image") else (
+                        "menu" if (ctx.get("group_kind") in (None, "", "c2c")
+                                   and (ctx.get("from_owner")
+                                        or ctx.get("is_owner"))) else "status")
                     _img = run("image_mode.py", "render-brain", ctx, _kind,
                                timeout=30)
                     if _img.get("image_path"):

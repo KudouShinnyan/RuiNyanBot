@@ -6,6 +6,15 @@
 AI 理解是谁后调本脚本 CLI 落配置; 对不上账号就追问, 不硬猜。
 群里不露设置过程, 普通人无权。
 
+固定命令(主人/信任私信, 纯本地/半智能体兜底; 智能体模式直接
+大白话说「以后某某骂你就怼回去」即可, 不用背命令):
+  /怼人目标 添加|删除 <昵称>  /怼人形式 <文字 语音 唱歌 生图%>
+  /怼人冷却 [秒|作息 秒]  /怼人文案 添加|删除 <池名> <文案>
+  /怼人文案池 列表|查看 <池名>|新建 <池名> [触发]|删除 <池名>|恢复 <池名>
+  /怼人文案池 绑定|解绑 <池名> <昵称>   (文案池注册表, 按需增减;
+  默认内置 通用/作息/工作 三池, 目标可绑多池, 纯本地可用)
+  /怼人开关 开|关|群开 <群标识>|群关 <群标识>  /怼人关键词 添加|删除 [指代] <词>
+
 CLI(供AI/维护调用, 输出JSON):
   diss.py show
   diss.py add-target <昵称> [--hash <sender_uid哈希>]
@@ -95,6 +104,9 @@ def default_config():
         "insult_words": list(DEFAULT_INSULT),
         "ref_words": list(DEFAULT_REF),
         "form_ratio": {"text": 0.7, "voice": 0.15, "sing": 0.05, "image": 0.1},
+        "cooldown_seconds": 45,
+        "reply_templates": ["就这？骂人都没新词了", "我有名字，叫锐喵，别张口就来",
+                            "嘴硬是你的本事，怼回去是我的"],
         "groups": {"default_enabled": True, "disabled_groups": []},
         "note": "怼人配置(2026-12-19模板化): 私信自然语言设置, 群里不露;"
                 "目标认sender_uid哈希(sha256(member_openid)前16位)防冒充昵称",
@@ -114,6 +126,79 @@ def default_config():
     return cfg
 
 
+# ---- 文案池注册表(2026-12-26): 不固定通用/作息, 按需增减 ----
+# 每池 {id,name,trigger,builtin,templates,bound[昵称]}; 目标可绑多池。
+# 默认内置三池; 内置池可删(记 deleted_builtin 防自动复活), 可恢复。
+# 旧字段 cfg.reply_templates / watch.reply_templates / job_reply_templates
+# 与池双向同步(保存时池->旧字段), 旧代码/口径读旧字段不丢文案。
+BUILTIN_POOLS = [
+    {"id": "general", "name": "通用", "trigger": "骂人/阴阳锐喵或主人"},
+    {"id": "schedule", "name": "作息", "trigger": "盯作息/催睡觉/阴阳白天出现"},
+    {"id": "job", "name": "工作", "trigger": "指向群主问做什么工作"},
+]
+def _builtin_templates(pid):
+    if pid == "general":
+        return ["就这？骂人都没新词了", "我有名字，叫锐喵，别张口就来",
+                "嘴硬是你的本事，怼回去是我的"]
+    if pid == "schedule":
+        return list(SCHEDULE_WATCH["reply_templates"])
+    if pid == "job":
+        return list(SCHEDULE_WATCH["job_reply_templates"])
+    return []
+
+def ensure_pools(cfg):
+    """旧配置迁移建池(不丢文案) + 补齐结构。返回是否改动。"""
+    changed = False
+    pools = cfg.get("pools")
+    if not isinstance(pools, list):
+        pools = []
+        watch_names = [t.get("nickname") for t in cfg.get("targets") or [] if t.get("watch")]
+        plain_names = [t.get("nickname") for t in cfg.get("targets") or [] if not t.get("watch")]
+        def merged(key):
+            out = []
+            for t in cfg.get("targets") or []:
+                for x in ((t.get("watch") or {}).get(key) or []):
+                    if x not in out: out.append(x)
+            return out
+        seeds = {"general": (list(cfg.get("reply_templates") or []) or _builtin_templates("general"), plain_names),
+                 "schedule": (merged("reply_templates") or _builtin_templates("schedule"), watch_names),
+                 "job": (merged("job_reply_templates") or _builtin_templates("job"), watch_names)}
+        for b in BUILTIN_POOLS:
+            tpl, bound = seeds[b["id"]]
+            pools.append({**b, "builtin": True, "templates": tpl,
+                          "bound": [n for n in bound if n]})
+        cfg["pools"] = pools; changed = True
+    for pool in pools:
+        for k, v in (("templates", []), ("bound", []), ("trigger", "自定义"),
+                     ("builtin", False)):
+            if k not in pool:
+                pool[k] = v; changed = True
+    return changed
+
+def sync_legacy(cfg):
+    """池 -> 旧字段, 供仍读旧字段的代码/口径。"""
+    by_id = {p.get("id"): p for p in cfg.get("pools") or []}
+    if "general" in by_id:
+        cfg["reply_templates"] = list(by_id["general"].get("templates") or [])
+    for t in cfg.get("targets") or []:
+        w = t.get("watch")
+        if w:
+            if "schedule" in by_id:
+                w["reply_templates"] = list(by_id["schedule"].get("templates") or [])
+            if "job" in by_id:
+                w["job_reply_templates"] = list(by_id["job"].get("templates") or [])
+
+def find_pool(cfg, name):
+    name = (name or "").strip()
+    for pool in cfg.get("pools") or []:
+        if name in (pool.get("name"), pool.get("id")):
+            return pool
+    return None
+
+def pool_names(cfg):
+    return "、".join(p.get("name", "?") for p in cfg.get("pools") or []) or "（无）"
+
+
 def load():
     try:
         cfg = json.load(open(CONFIG, encoding="utf-8"))
@@ -125,6 +210,10 @@ def load():
                 else:
                     r["image"] = 0.0; cfg["form_ratio"] = r
                 save(cfg)
+            if "cooldown_seconds" not in cfg:
+                cfg["cooldown_seconds"] = 45
+            if ensure_pools(cfg):
+                save(cfg)
             return cfg
     except Exception:
         pass
@@ -134,6 +223,8 @@ def load():
 
 
 def save(cfg):
+    if isinstance(cfg.get("pools"), list):
+        sync_legacy(cfg)
     os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
     tmp = CONFIG + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -166,28 +257,263 @@ def resolve_nickname(name):
 
 def render_settings(cfg=None):
     cfg = cfg or load()
-    targets = "、".join(t.get("nickname", "?") for t in cfg.get("targets") or []) or "（还没设）"
     ratio = cfg.get("form_ratio") or {}
-    form = "多数文字、偶尔语音/生图整人、很少唱歌"
-    if ratio:
-        form += (f"（文字{round(ratio.get('text',0)*100)}%/语音{round(ratio.get('voice',0)*100)}%"
-                 f"/唱歌{round(ratio.get('sing',0)*100)}%/生图{round(ratio.get('image',0)*100)}%）")
-    state = "开着" if cfg.get("enabled") else "关着"
-    return "\n".join([
+    form = (f"文字{round(ratio.get('text',0)*100)}%/语音{round(ratio.get('voice',0)*100)}%"
+            f"/唱歌{round(ratio.get('sing',0)*100)}%/生图{round(ratio.get('image',0)*100)}%")
+    lines = [
         "/怼人设置",
         "━━━━━━━━",
-        f"状态：{state}",
-        f"当前目标：{targets}",
-        f"关键词：骂词表{len(cfg.get('insult_words') or [])}个 + 指代词"
-        f"（{'/'.join(cfg.get('ref_words') or [])}）",
-        f"形式：{form}",
+        "智能体模式直接大白话说就行，如「以后某某骂你就怼回去」"
+        "「别怼某某了」「语音少一点」；下面固定命令是纯本地/半智能体兜底。",
+        f"状态：{'开着' if cfg.get('enabled') else '关着'}",
+    ]
+    ensure_pools(cfg)
+    targets = cfg.get("targets") or []
+    if not targets:
+        lines.append("【目标】还没设")
+    for t in targets:
+        name = t.get("nickname", "?")
+        watch = t.get("watch") or {}
+        bound = [p["name"] for p in cfg.get("pools") or [] if name in (p.get("bound") or [])]
+        if watch:
+            lines += [
+                f"【watch · {name}】",
+                "触发：盯作息/催睡觉/阴阳白天出现 + 指向群主问做什么工作（只认本人账号）",
+                f"冷却：{watch.get('cooldown_seconds', 300)}秒（独立）",
+                f"绑定文案池：{'、'.join(bound) or '无'}",
+            ]
+        else:
+            lines += [
+                f"【通用怼人 · {name}】",
+                f"触发：骂词{len(cfg.get('insult_words') or [])}个 + 指代词"
+                f"（{'/'.join(cfg.get('ref_words') or [])}）粗筛，精准判断真骂才怼",
+                f"形式：{form}　冷却：{cfg.get('cooldown_seconds', 45)}秒",
+                f"绑定文案池：{'、'.join(bound) or '无'}",
+            ]
+    lines.append("【文案池】按需增减，目标可绑多池")
+    for p in cfg.get("pools") or []:
+        lines.append(f"· {p.get('name')}池{'（内置）' if p.get('builtin') else ''}"
+                     f" {len(p.get('templates') or [])}句 · 触发：{p.get('trigger')}"
+                     f" · 绑定：{'、'.join(p.get('bound') or []) or '无'}")
+    lines += [
         "━━━━━━━━",
-        "加目标：私信说「以后某某骂你就怼回去」",
-        "删目标：私信说「别怼某某了」",
-        "改关键词：私信说「怼人关键词加上某某」",
-        "开关：私信说「怼人关掉/打开」",
+        "固定命令（私信发，群里不露）：",
+        "/怼人目标 添加 昵称",
+        "/怼人目标 删除 昵称",
+        "/怼人形式 70 15 5 10　文字/语音/唱歌/生图百分比",
+        "/怼人冷却 45　通用冷却秒数；/怼人冷却 作息 300 改 watch",
+        "/怼人文案池 列表　/怼人文案池 查看 池名（文案内容+绑定谁）",
+        "/怼人文案池 新建 池名　/怼人文案池 删除 池名　/怼人文案池 恢复 通用",
+        "/怼人文案池 绑定 池名 昵称　/怼人文案池 解绑 池名 昵称",
+        "/怼人文案 添加 池名 文案　/怼人文案 删除 池名 文案或编号",
+        "/怼人关键词 添加 词　/怼人关键词 添加 指代 词",
+        "/怼人开关 开　/怼人开关 关　/怼人开关 群关 群标识",
+        "复制指令：/怼人设置 文字",
         "（设置只在私信，群里不露）",
-    ])
+    ]
+    return "\n".join(lines)
+
+
+def _pool_view(cfg, pool):
+    out = [f"【{pool.get('name')}池{'（内置）' if pool.get('builtin') else ''}"
+           f" {len(pool.get('templates') or [])}句】",
+           f"触发：{pool.get('trigger')}",
+           f"绑定：{'、'.join(pool.get('bound') or []) or '无'}"]
+    out += [f"{i+1}. {x}" for i, x in enumerate(pool.get("templates") or [])]
+    return "\n".join(out)
+
+def handle_pool_command(cfg, parts):
+    ensure_pools(cfg)
+    act = parts[0] if parts else "列表"
+    if act in ("列表", "list"):
+        out = ["【怼人文案池】按需增减，目标可绑多池"]
+        for p in cfg.get("pools") or []:
+            out.append(f"· {p.get('name')}池{'（内置）' if p.get('builtin') else ''}"
+                       f" {len(p.get('templates') or [])}句 · 触发：{p.get('trigger')}"
+                       f" · 绑定：{'、'.join(p.get('bound') or []) or '无'}")
+        out.append("查看内容：/怼人文案池 查看 池名　新建：/怼人文案池 新建 池名")
+        return "\n".join(out)
+    if act in ("查看", "看") and len(parts) > 1:
+        pool = find_pool(cfg, parts[1])
+        return _pool_view(cfg, pool) if pool else f"没有「{parts[1]}」池，现在有：{pool_names(cfg)}"
+    if act in ("新建", "加") and len(parts) > 1:
+        name = parts[1]
+        if find_pool(cfg, name):
+            return f"「{name}」池已经有了，发 /怼人文案池 查看 {name} 看内容。"
+        trigger = " ".join(parts[2:]).strip() or "自定义（绑定目标命中时智能体判断选用）"
+        cfg["pools"].append({"id": "pool_" + name, "name": name, "trigger": trigger,
+                             "builtin": False, "templates": [], "bound": []})
+        save(cfg)
+        return (f"新建「{name}」池了。加文案：/怼人文案 添加 {name} 文案；"
+                f"绑人：/怼人文案池 绑定 {name} 昵称")
+    if act in ("删除", "删") and len(parts) > 1:
+        pool = find_pool(cfg, parts[1])
+        if not pool:
+            return f"没有「{parts[1]}」池，现在有：{pool_names(cfg)}"
+        cfg["pools"].remove(pool)
+        if pool.get("builtin"):
+            cfg.setdefault("deleted_builtin_pools", [])
+            if pool["id"] not in cfg["deleted_builtin_pools"]:
+                cfg["deleted_builtin_pools"].append(pool["id"])
+        save(cfg)
+        extra = f"内置池可恢复：/怼人文案池 恢复 {pool['name']}" if pool.get("builtin") else ""
+        return f"「{pool['name']}」池删了（{len(pool.get('templates') or [])}句）。{extra}"
+    if act == "恢复" and len(parts) > 1:
+        b = next((x for x in BUILTIN_POOLS if parts[1] in (x["name"], x["id"])), None)
+        if not b:
+            return "只能恢复内置池：通用、作息、工作。"
+        if find_pool(cfg, b["name"]):
+            return f"「{b['name']}」池还在，不用恢复。"
+        watch_names = [t.get("nickname") for t in cfg.get("targets") or [] if t.get("watch")]
+        plain_names = [t.get("nickname") for t in cfg.get("targets") or [] if not t.get("watch")]
+        bound = plain_names if b["id"] == "general" else watch_names
+        cfg["pools"].append({**b, "builtin": True,
+                             "templates": _builtin_templates(b["id"]),
+                             "bound": [n for n in bound if n]})
+        if b["id"] in (cfg.get("deleted_builtin_pools") or []):
+            cfg["deleted_builtin_pools"].remove(b["id"])
+        save(cfg)
+        return f"「{b['name']}」池恢复了（默认{len(_builtin_templates(b['id']))}句）。"
+    if act in ("绑定", "解绑") and len(parts) > 2:
+        pool = find_pool(cfg, parts[1])
+        if not pool:
+            return f"没有「{parts[1]}」池，现在有：{pool_names(cfg)}"
+        nick = " ".join(parts[2:]).strip()
+        if nick not in [t.get("nickname") for t in cfg.get("targets") or []]:
+            return (f"目标里没有「{nick}」，先 /怼人目标 添加 {nick}，"
+                    "再绑池。现有目标：" + "、".join(
+                        t.get("nickname", "?") for t in cfg.get("targets") or []))
+        bound = pool.setdefault("bound", [])
+        if act == "绑定":
+            if nick not in bound: bound.append(nick)
+            save(cfg); return f"「{pool['name']}」池绑上「{nick}」了，现在绑：{'、'.join(bound)}"
+        if nick in bound: bound.remove(nick)
+        save(cfg); return f"「{pool['name']}」池解绑「{nick}」了，现在绑：{'、'.join(bound) or '无'}"
+    return ("用法：/怼人文案池 列表　/怼人文案池 查看 池名　/怼人文案池 新建 池名 [触发]\n"
+            "/怼人文案池 删除 池名　/怼人文案池 恢复 通用　/怼人文案池 绑定 池名 昵称　/怼人文案池 解绑 池名 昵称")
+
+
+def handle_fixed_command(cmd, arg):
+    """固定命令入口(/怼人形式等), 返回回复文本。权限由调用方把关。"""
+    cfg = load()
+    parts = (arg or "").strip().split()
+    if cmd == "怼人形式":
+        if not parts:
+            r = cfg.get("form_ratio") or {}
+            return (f"当前形式：文字{round(r.get('text',0)*100)}%/语音{round(r.get('voice',0)*100)}%"
+                    f"/唱歌{round(r.get('sing',0)*100)}%/生图{round(r.get('image',0)*100)}%\n"
+                    "改：/怼人形式 70 15 5 10")
+        try:
+            vals = [float(v) for v in re.split(r"[,，\s]+", (arg or "").strip()) if v]
+            assert len(vals) == 4 and all(v >= 0 for v in vals) and sum(vals) > 0
+        except Exception:
+            return "格式：/怼人形式 文字 语音 唱歌 生图 百分比，如 /怼人形式 70 15 5 10"
+        tot = sum(vals)
+        cfg["form_ratio"] = {k: round(v/tot, 4)
+                             for k, v in zip(("text","voice","sing","image"), vals)}
+        save(cfg)
+        return handle_fixed_command("怼人形式", "")
+    if cmd == "怼人冷却":
+        watch_cd = [str((t.get("watch") or {}).get("cooldown_seconds", 300))
+                    for t in cfg.get("targets") or [] if t.get("watch")]
+        if not parts:
+            return (f"通用冷却 {cfg.get('cooldown_seconds', 45)} 秒"
+                    + (f"，watch 冷却 {'/'.join(watch_cd)} 秒" if watch_cd else "")
+                    + "\n改：/怼人冷却 60　watch：/怼人冷却 作息 300")
+        kind = "作息" if parts[0] in ("作息", "watch") else ""
+        num = parts[1] if kind and len(parts) > 1 else parts[0]
+        try:
+            secs = int(num); assert 0 <= secs <= 86400
+        except Exception:
+            return "格式：/怼人冷却 60　或　/怼人冷却 作息 300"
+        if kind:
+            n = 0
+            for t in cfg.get("targets") or []:
+                if t.get("watch"):
+                    t["watch"]["cooldown_seconds"] = secs; n += 1
+            if not n:
+                return "还没有 watch 目标，先加作息 watch 再改冷却。"
+            save(cfg); return f"watch 冷却改成 {secs} 秒了（{n}个目标）。"
+        cfg["cooldown_seconds"] = secs; save(cfg)
+        return f"通用怼人冷却改成 {secs} 秒了。"
+    if cmd == "怼人文案池":
+        return handle_pool_command(cfg, parts)
+    if cmd == "怼人文案":
+        ensure_pools(cfg)
+        if not parts or parts[0] in ("列表", "list"):
+            if len(parts) > 1:
+                pool = find_pool(cfg, parts[1])
+                return _pool_view(cfg, pool) if pool else f"没有「{parts[1]}」池，现在有：{pool_names(cfg)}"
+            return handle_pool_command(cfg, ["列表"])
+        act = parts[0]
+        if act not in ("添加", "加", "删除", "删"):
+            return "用法：/怼人文案 添加 池名 文案　/怼人文案 删除 池名 文案或编号　/怼人文案 列表 [池名]"
+        rest = parts[1:]
+        pool = find_pool(cfg, rest[0]) if rest else None
+        if pool:
+            rest = rest[1:]
+        else:
+            pool = find_pool(cfg, "通用")
+            if not pool:
+                return f"没说清哪个池，现在有：{pool_names(cfg)}。格式：/怼人文案 {act} 池名 文案"
+        text = " ".join(rest).strip()
+        if not text:
+            return f"没说文案。格式：/怼人文案 {act} {pool['name']} 文案"
+        tpl = pool.setdefault("templates", [])
+        if act in ("添加", "加"):
+            if text not in tpl:
+                tpl.append(text)
+            save(cfg); return f"「{pool['name']}」池加上「{text}」了（共{len(tpl)}句）。"
+        if text in tpl:
+            tpl.remove(text)
+        elif text.isdigit() and 1 <= int(text) <= len(tpl):
+            text = tpl.pop(int(text) - 1)
+        else:
+            return f"「{pool['name']}」池里没找到「{text}」，发 /怼人文案池 查看 {pool['name']} 看编号。"
+        save(cfg); return f"「{pool['name']}」池删掉「{text}」了（剩{len(tpl)}句）。"
+    if cmd == "怼人开关":
+        if not parts:
+            dis = (cfg.get("groups") or {}).get("disabled_groups") or []
+            return (f"怼人{'开着' if cfg.get('enabled') else '关着'}"
+                    f"（单独关掉的群 {len(dis)} 个）\n"
+                    "改：/怼人开关 开|关　单群：/怼人开关 群关 群标识")
+        if parts[0] in ("开", "打开", "on"):
+            cfg["enabled"] = True; save(cfg); return "怼人打开了。"
+        if parts[0] in ("关", "关掉", "off"):
+            cfg["enabled"] = False; save(cfg); return "怼人关掉了，安静挨骂。"
+        if parts[0] in ("群开", "群关") and len(parts) > 1:
+            groups = cfg.setdefault("groups", {"default_enabled": True, "disabled_groups": []})
+            dis = groups.setdefault("disabled_groups", [])
+            gid = parts[1]
+            if parts[0] == "群关" and gid not in dis:
+                dis.append(gid)
+            if parts[0] == "群开" and gid in dis:
+                dis.remove(gid)
+            save(cfg)
+            return f"这个群怼人已{'关' if parts[0]=='群关' else '开'}。"
+        return "用法：/怼人开关 开|关　/怼人开关 群关 群标识　/怼人开关 群开 群标识"
+    if cmd == "怼人关键词":
+        if not parts or parts[0] in ("列表", "list"):
+            return (f"骂词{len(cfg.get('insult_words') or [])}个：{'、'.join(cfg.get('insult_words') or [])}\n"
+                    f"指代词：{'、'.join(cfg.get('ref_words') or [])}\n"
+                    "加：/怼人关键词 添加 词　指代：/怼人关键词 添加 指代 词")
+        act, rest = parts[0], parts[1:]
+        ref = bool(rest and rest[0] == "指代")
+        if ref:
+            rest = rest[1:]
+        word = " ".join(rest).strip()
+        if act not in ("添加", "加", "删除", "删") or not word:
+            return "用法：/怼人关键词 添加 [指代] 词　/怼人关键词 删除 [指代] 词"
+        words = cfg.setdefault("ref_words" if ref else "insult_words", [])
+        if act in ("添加", "加"):
+            if word not in words:
+                words.append(word)
+            save(cfg); return f"怼人{'指代' if ref else ''}关键词加上「{word}」了。"
+        if word in words:
+            words.remove(word); save(cfg)
+            return f"怼人关键词去掉「{word}」了。"
+        return f"关键词里没有「{word}」。"
+    return "没这个怼人命令。"
 
 
 def render_exclusive(owner=False):

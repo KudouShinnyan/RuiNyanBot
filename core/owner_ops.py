@@ -254,7 +254,7 @@ def handle_diss_target(ctx, arg):
     cfg = diss.load(); targets = cfg.get("targets") or []
     if not parts or parts[0] in ("列表", "list"):
         names = "、".join(t.get("nickname", "?") for t in targets) or "（空）"
-        return f"怼人目标：{names}\n加：/怼人目标 加 <昵称>　删：/怼人目标 删 <昵称>"
+        return f"怼人目标：{names}\n添加：/怼人目标 添加 <昵称>　删除：/怼人目标 删除 <昵称>"
     if parts[0] in ("加", "添加", "add") and len(parts) > 1:
         r = subprocess.run([sys.executable, os.path.join(BASE, "diss.py"),
                             "add-target", parts[1]], capture_output=True, text=True, timeout=30)
@@ -268,7 +268,7 @@ def handle_diss_target(ctx, arg):
             d = json.loads(r.stdout.strip().splitlines()[-1])
             return d.get("text") or d.get("error", "没删掉。")
         except Exception: return "没删掉。"
-    return "用法：/怼人目标（看）/怼人目标 加 <昵称>/怼人目标 删 <昵称>"
+    return "用法：/怼人目标（看）/怼人目标 添加 <昵称>/怼人目标 删除 <昵称>"
 def handle(ctx, cmd, arg):
     if not is_dm(ctx): return "这个在私聊里设置，群里不聊这个。"
     if not designated(ctx): return "这个暂时只给指定的人用哦。"
@@ -280,6 +280,13 @@ def handle(ctx, cmd, arg):
     if cmd == "清缓存": return handle_clear_cache(ctx, arg)
     if cmd == "备份导出": return handle_backup(ctx, arg)
     if cmd == "怼人目标": return handle_diss_target(ctx, arg)
+    if cmd in ("怼人形式", "怼人冷却", "怼人文案池","怼人文案", "怼人开关", "怼人关键词"):
+        sys.path.insert(0, BASE)
+        try:
+            import diss as _diss
+            return _diss.handle_fixed_command(cmd, arg)
+        except Exception:
+            return "怼人模块没找到。"
     return "没这个专属命令。"
 def main():
     import argparse
