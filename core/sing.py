@@ -56,7 +56,7 @@ TEXTS = {
                   "· 回主题，比如「怼人」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
-                  "· 发 MIDI/mp3/VOCALOID工程（vsqx/vpr/ustx）文件 @我唱歌：直接读文件唱，工程文件认准人声轨音符歌词，MIDI自动挑主旋律轨，没歌词先用「啦」哼唱（先发文件再 @我唱歌也行）\n"
+                  "· 发 MIDI/mp3/VOCALOID工程（vsqx/vpr/ustx）文件 @我唱歌：直接读文件唱，工程文件认准人声轨音符歌词，MIDI自动挑主旋律轨，没歌词先用「啦」哼唱，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
@@ -926,7 +926,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         engine = "local"
     # 结合模式(2026-12-22项目口径): 带伴奏显式选项, 默认纯干声。
     # /唱歌 带伴奏 主题 或自然语言「带伴奏唱」; Suno档本身完整编曲不叠。
-    accompaniment = bool(pv_mode)  # 点唱带 PV 默认带伴奏
+    accompaniment = bool(pv_mode) or bool(ctx.get("file_sing"))  # 点唱带 PV/带文件唱默认带伴奏(2026-12-26: 文件唱伴奏丢了的教训; 说纯干声仍可关)
     accompaniment_density = None
     if engine == "local":
         # 伴奏密度(2026-12-25): 带伴奏清淡/伴奏丰富 等写法先摘密度,
@@ -2064,6 +2064,18 @@ def notes_from_project(raw, lyric_chars=None):
     return notes, "".join(display), len(merged)
 
 
+def _align_note(lyric_chars, n_notes):
+    """音符/歌词数量对齐交代(2026-12-26): 对不齐明说, 不硬凑。"""
+    if not lyric_chars:
+        return ""
+    if len(lyric_chars) == n_notes:
+        return f"歌词{len(lyric_chars)}字和音符一一对齐。"
+    if len(lyric_chars) < n_notes:
+        return (f"歌词{len(lyric_chars)}字比音符{n_notes}个少，多的音符用「啦」/拖腔补，"
+                "对齐方式先说清。")
+    return (f"歌词{len(lyric_chars)}字比音符{n_notes}个多，只唱前{n_notes}字对齐音符，"
+            "多的字没硬塞。")
+
 def cmd_sing_file(ctx, arg):
     path = ctx.get("media_path") or ""
     name = ctx.get("media_name") or os.path.basename(path)
@@ -2072,6 +2084,7 @@ def cmd_sing_file(ctx, arg):
     stem = re.sub(r"\.(mid|midi|mp3|wav|m4a|ustx|vsqx|vpr)$", "", name, flags=re.I)
     title = (ctx.get("title") or stem or "文件点唱")[:29]
     arg = (arg or "").strip()
+    ctx = dict(ctx, file_sing=True)  # 文件直读不追问+默认带伴奏
     lyric_chars = None
     m = re.search(r"歌词[:：]\s*(.+)", arg, re.S)
     if m:
@@ -2100,21 +2113,35 @@ def cmd_sing_file(ctx, arg):
             notes = notes_from_melody(tr["notes"], mid["bpm"], lyric_chars)
             ctx = dict(ctx, bpm=mid["bpm"], title=title)
             info = f"收到 {name}，共{len(mid['tracks'])}轨（{track_list}），挑了第{idx+1}轨主旋律照着唱"
+            info += _align_note(lyric_chars, len([n for n in notes if n[0] != "R"]))
             info += "，带 MIDI 里的歌词。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？告诉我下次带词唱。"
         else:
             mel, bpm = notes_from_mp3(path)
             notes = notes_from_melody(mel, bpm, lyric_chars)
             ctx = dict(ctx, bpm=bpm, title=title)
-            info = f"收到 {name}，扒了主旋律照着唱（粗扒，调子走向照原曲）"
+            info = f"收到 {name}，扒了主旋律照着唱（mp3粗扒：只扒音高走向，节奏/装饰音靠补，本地音源做不到跟原唱一模一样，调子走向照原曲）"
+            info += _align_note(lyric_chars, len([n for n in notes if n[0] != "R"]))
             info += "。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？"
     except Exception as e:
         return {"ok": True, "text": f"这个文件没读成（{e}），换个 MIDI/mp3 再发我试试。"}
+    if not re.search(r"纯干声|干声版|不要伴奏|no accompaniment", arg, re.I):
+        info += "默认带伴奏唱（要纯干声说一声）。"
     lyrics = "".join(n[0] for n in notes if n[0] != "R")
     r = cmd_sing(ctx, f"歌词:{display_lyrics or lyrics}", notes=notes, display_lyrics=display_lyrics or lyrics)
     if r.get("text"):
         r["text"] = info + "\n" + r["text"]
     return r
 
+
+def sing_file_rules_selftest():
+    assert _align_note(list("abc"), 3).endswith("一一对齐。")
+    assert "多的音符" in _align_note(list("ab"), 5)
+    assert "没硬塞" in _align_note(list("abcdef"), 3)
+    assert _align_note(None, 3) == ""
+    src = open(__file__, encoding="utf-8").read()
+    assert 'ctx.get("file_sing")' in src and "默认带伴奏唱" in src
+    assert "mp3粗扒" in src and "直接读文件唱" in src
+    print("sing file rules selftest ok")
 
 def main():
     p = argparse.ArgumentParser()
@@ -2131,6 +2158,8 @@ def main():
                    help="展示版歌词(人名原样); 与 --notes 同用时 notes 写发音")
     p.add_argument("--bpm", type=int, default=0)
     a = p.parse_args()
+    if a.sub == "selftest":
+        sing_file_rules_selftest(); return
     if a.sub == "worker":
         worker(a.job)
         return
