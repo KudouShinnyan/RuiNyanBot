@@ -900,48 +900,51 @@ def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
 # ---------------- 混音优化 (2026-12-26 伴奏覆盖人声教训) ----------------
 # 旧混音伴奏固定 volume=0.5 硬叠: 外部伴奏 mp3 平均 -10dB、人声
 # -24dB 时伴奏比人声响 13dB 直接盖住。现按实际情况优化:
-# 1) 先量人声/伴奏平均响度(volumedetect), 人声归一到约 -17dB
-#    (压缩兜峰值), 伴奏基准压到人声下方约 6dB;
-# 2) sidechain ducking: 人声段伴奏再自动压低, 间奏/前奏无人声时
-#    伴奏自动恢复基准音量, 不用人工切段;
+# 1) 先量人声/伴奏门控响度, 人声自然响度只微调(增益封顶 +3dB
+#    不硬拉防失真), 伴奏基准只压到人声下方约 2dB 保留存在感;
+# 2) sidechain ducking 温和档: 人声段伴奏自动小压, 间奏/前奏
+#    无人声时伴奏自动恢复基准音量, 不用人工切段;
+# (二修: 首版人声硬拉 +9dB、伴奏压太小, 改平衡档。)
 # 3) 最后整体 loudnorm + limiter 防爆音。量不到响度时退回保守增益。
 
-def _mean_volume_db(path):
+def _integrated_loudness(path):
+    """门控综合响度 LUFS(loudnorm input_i, 静音段不稀释); 量不到 None。"""
     try:
-        r = subprocess.run(["ffmpeg", "-i", path, "-af", "volumedetect",
-                            "-f", "null", "-"], capture_output=True,
-                           text=True, timeout=120)
-        m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", r.stderr)
+        r = subprocess.run(["ffmpeg", "-i", path, "-af",
+                            "loudnorm=print_format=json", "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=300)
+        m = re.search(r'"input_i"\s*:\s*"(-?[\d.]+)"', r.stderr)
         return float(m.group(1)) if m else None
     except Exception:
         return None
 
 def mix_gains(vocal_mean, acc_mean):
-    """由平均响度算 (人声增益dB, 伴奏增益dB)。纯函数可自测。"""
+    """由门控响度算 (人声增益dB, 伴奏增益dB)。纯函数可自测。
+    人声自然响度微调封顶 +3dB; 伴奏基准人声下方 2dB。"""
     if vocal_mean is None:
-        vocal_mean = -24.0
+        vocal_mean = -23.0
     if acc_mean is None:
         acc_mean = -16.0
-    vocal_gain = max(-3.0, min(12.0, -17.0 - vocal_mean))
+    vocal_gain = max(-2.0, min(3.0, -20.0 - vocal_mean))
     vocal_level = vocal_mean + vocal_gain
-    acc_gain = max(-24.0, min(6.0, (vocal_level - 6.0) - acc_mean))
+    acc_gain = max(-20.0, min(3.0, (vocal_level - 2.0) - acc_mean))
     return round(vocal_gain, 1), round(acc_gain, 1)
 
 def mix_vocal_accompaniment(vocal, acc, out, delay_ms=0):
-    """人声+伴奏混音: 人声归一、伴奏基准压低、人声段 ducking、
-    间奏恢复。delay_ms 为人声延迟进(前奏)。"""
-    vg, ag = mix_gains(_mean_volume_db(vocal), _mean_volume_db(acc))
+    """人声+伴奏混音: 人声自然响度、伴奏保留存在感、人声段温和
+    ducking、间奏恢复。delay_ms 为人声延迟进(前奏)。"""
+    vg, ag = mix_gains(_integrated_loudness(vocal),
+                       _integrated_loudness(acc))
     _run(["ffmpeg", "-y", "-i", vocal, "-i", acc, "-filter_complex",
           f"[0:a]aresample=48000,adelay={int(delay_ms)}|{int(delay_ms)},"
           "highpass=f=70,"
-          "acompressor=threshold=-20dB:ratio=3:attack=10:release=200,"
           f"volume={vg}dB,asplit=2[v][sc];"
           f"[1:a]aresample=48000,volume={ag}dB[acc];"
-          "[acc][sc]sidechaincompress=threshold=0.02:ratio=10:"
-          "attack=15:release=350:makeup=1[duck];"
+          "[acc][sc]sidechaincompress=threshold=0.04:ratio=3.5:"
+          "attack=25:release=450:makeup=1[duck];"
           "[v][duck]amix=inputs=2:duration=longest:"
           "dropout_transition=0:normalize=0,"
-          "loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95[out]",
+          "loudnorm=I=-15:TP=-1.5:LRA=11,alimiter=limit=0.95[out]",
           "-map", "[out]", "-codec:a", "libmp3lame", "-b:a", "192k", out],
          timeout=300)
     return vg, ag
