@@ -45,7 +45,7 @@ Identify/心跳/Resume，断线自动重连；缺 websockets 库时如实
 - **私聊（C2C）回复/发图**：`/v2/users/{openid}/...`。
 - **主动发言**：不带 `msg_id` 发送（需资料卡开主动发言权限、
   受频次限制；被拒如实报错不反复试）。已确认能主动发言的群
-  填 `proactive_groups`，等待提示就不带回复窗口说明。
+  填 `proactive_groups`，等待提示就不带回复窗口说明；上层/AI 手写提示误带那句时，发送前也会自动剥掉（不能/不确定能主动发言的群保留）。
 - **撤回自己发的消息**：`recall_group_message`（官方限约
   2 分钟内，message_id 查投递日志）。
 - access_token 自动缓存、提前 60 秒刷新，401 时刷新重试一次。

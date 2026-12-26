@@ -166,6 +166,27 @@ def wait_hint_text(can_proactive):
     return base + "要是等太久还没发出来就是回复窗口过了，再 @ 我一下就行。"
 
 
+# 出站确定性拦截: 上层/AI 手写等待提示可能照模板误带窗口句进能主动
+# 发言的群 (只靠提示词口径拦不住)。send_group_text 发送前统一剥掉
+# 模板句; 不能/不确定能主动发言的群保留。只命中模板句式 (等太久/
+# 超时 + 回复窗口 + 再@), 讨论机制本身的正常句子不动。
+WAIT_WINDOW_NOTE_RE = re.compile(
+    r"[^。！？\n]*(?:等太久|超過一小時|超过一小时|1時間たっても|"
+    r"after an hour)[^。！？\n]*(?:回复窗口|回覆窗口|返信期限|"
+    r"reply window)[^。！？\n]*(?:再\s*@|もう一度@|@ me again)"
+    r"[^。！？\n]*[。！？]?", re.I)
+
+
+def strip_wait_window_note(text, can_proactive):
+    """已确认能主动发言的群剥掉回复窗口模板句, 其余原样。"""
+    t = str(text or "")
+    if not t or not can_proactive:
+        return t
+    out = WAIT_WINDOW_NOTE_RE.sub("", t)
+    out = re.sub(r"[ \t]+\n", "\n", out)
+    return re.sub(r"\n{3,}", "\n\n", out).strip()
+
+
 def contains_bilibili_link(text):
     return bool(BILIBILI_LINK_RE.search(text or ""))
 
@@ -409,7 +430,10 @@ def _send(cfg, log, path, body, dedup_key):
 
 
 def send_group_text(cfg, group_openid, content, msg_id=None, log=None):
-    """带 msg_id=被动回复（msg_seq 递增）；不带=主动发言。"""
+    """带 msg_id=被动回复（msg_seq 递增）；不带=主动发言。
+    已确认能主动发言的群 (proactive_groups) 出站剥回复窗口模板句。"""
+    content = strip_wait_window_note(
+        content, group_openid in cfg.get("proactive_groups", []))
     body = {"content": content[:4000], "msg_type": 0}
     if msg_id:
         body["msg_id"] = msg_id
@@ -812,6 +836,14 @@ def selftest():
           "再 @ 我一下" in wait_hint_text(None)
           and "一小时" not in wait_hint_text(False)
           and "回复窗口" not in wait_hint_text(True))
+    _shot = ("在唱了，稍等一下，好了发语音条~\n"
+             "要是等太久还没发出来，就是回复窗口过了，再 @ 我一下就行。")
+    check("出站剥窗口句：能主动发言剥掉、不能/不确定保留、讨论句不动",
+          "回复窗口" not in strip_wait_window_note(_shot, True)
+          and strip_wait_window_note(_shot, False) == _shot
+          and strip_wait_window_note(_shot, None) == _shot
+          and strip_wait_window_note("回复窗口是60分钟。", True)
+          == "回复窗口是60分钟。")
     alloc = MsgSeqAllocator()
     check("msg_seq 同 msg_id 递增、不同 msg_id 独立",
           [alloc.next("m1"), alloc.next("m1"), alloc.next("m2")] == [1, 2, 1])
