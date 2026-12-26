@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""唱歌 PV (2026-12-26): 唱歌存档 + 动态漫镜头语言, 无 Galgame 对话框。
+
+入口 (sing.py 转发): /唱歌 PV [歌名] [PV字幕|卡拉OK|普通字幕] [角色 <名>]
+  角色默认锐喵立绘差分; 换角色查图库/头像库存/存档生图参考, 无库存明说降级回锐喵。
+  无歌名=最近一首存档; 字幕默认 PV字幕。
+点唱带 PV: /唱歌 带伴奏 PV 主题 -> 唱完音频先发, PV 补发 (sing.py job 标记)。
+时间轴: 存档 score.json 音符时值 (本地档); 无 score 按歌词行均分时长估算。
+副歌: 重复歌词行自动识别, 高潮镜头推近+粒子加密+暖色辉光。
+素材: 存档 pv_assets/key*.{webp,png,jpg} 优先复用 (智能体生图补 3-6 张存这里,
+  换字幕只重合成不重生); 没有则现成素材降级 (动态漫背景+锐喵立绘),
+  回复明说降级。纯本地无生图 provider 时走降级版, 不冒充生图素材。
+合成: PIL 逐帧 (Ken Burns 推拉/横移+交叉淡化+余烬粒子) -> ffmpeg 合音频。
+  无对话层/说话人框, 只有歌词字幕三档: pv(大字排版)/karaoke(逐字变色)/plain(整句底栏)。
+"""
+import json, math, os, random, re, subprocess, sys
+from fractions import Fraction
+
+# 仓库版: core/pv.py, 数据在仓库根 data/ (QQ_DATA_DIR 可覆盖)
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.environ.get("QQ_DATA_DIR") or os.path.join(BASE, "data")
+ARCHIVE_DIR = os.path.join(DATA, "sing_archive")
+ASSET_DIR = os.path.join(DATA, "motion_comic_assets")
+FONT_CANDIDATES = [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+]
+W, H, FPS = 720, 1280, 24
+SUB_MODES = {"pv": "PV字幕", "karaoke": "卡拉OK字幕", "plain": "普通字幕"}
+_SUB_WORDS = [
+    ("karaoke", r"卡拉\s*(?:OK|ＯＫ|ok)|karaoke|逐字"),
+    ("plain", r"普通字幕|普通|plain|整句"),
+    ("pv", r"PV字幕|pv字幕|大字"),
+]
+
+
+def parse_pv_arg(arg):
+    """认 PV 入口: 返回 (歌名或'', 字幕档, 角色名) 或 None。
+    形如 PV / PV 歌名 / PV 卡拉OK / PV 歌名 普通字幕 角色 芙宁娜 / 歌名 PV。
+    角色默认锐喵。"""
+    a = (arg or "").strip()
+    m = re.search(r"(?<![A-Za-z])PV(?![A-Za-z])|ＰＶ|pv(?![A-Za-z])", a)
+    if not m:
+        return None
+    rest = (a[:m.start()] + " " + a[m.end():]).strip(" ，,、:：")
+    role = "锐喵"
+    rm = re.search(r"角色\s*[:：]?\s*(\S+)", rest)
+    if rm:
+        role = rm.group(1).strip(" ，,、")
+        rest = (rest[:rm.start()] + " " + rest[rm.end():]).strip(" ，,、")
+    mode = "pv"
+    for name, pat in _SUB_WORDS:
+        mm = re.search(pat, rest, re.I)
+        if mm:
+            mode = name
+            rest = (rest[:mm.start()] + " " + rest[mm.end():]).strip(" ，,、")
+            break
+    return rest, mode, role
+
+
+def strip_pv_flag(arg):
+    """点唱带 PV: 返回 (去掉 PV 的参数, 字幕档或 None)。"""
+    got = parse_pv_arg(arg)
+    if not got:
+        return arg, None, "锐喵"
+    return got
+
+
+def find_archive(title=""):
+    """按歌名找存档 (精确>包含>最近); 返回 (dir, meta) 或 (None, None)。"""
+    idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
+    rows = []
+    if os.path.isfile(idx):
+        for line in open(idx, encoding="utf-8"):
+            try:
+                rows.append(json.loads(line))
+            except Exception:
+                pass
+    rows = [r for r in rows if os.path.isfile(
+        os.path.join(ARCHIVE_DIR, r.get("id", ""), "meta.json"))]
+    if not rows:
+        return None, None
+    pick = None
+    if title:
+        t = re.sub(r"\s+", "", title)
+        for r in reversed(rows):
+            if re.sub(r"\s+", "", r.get("title", "")) == t:
+                pick = r; break
+        if not pick:
+            for r in reversed(rows):
+                if t in re.sub(r"\s+", "", r.get("title", "")):
+                    pick = r; break
+        if not pick:
+            return None, None
+    else:
+        pick = rows[-1]
+    d = os.path.join(ARCHIVE_DIR, pick["id"])
+    meta = json.load(open(os.path.join(d, "meta.json"), encoding="utf-8"))
+    return d, meta
+
+
+def timeline(archive_dir, meta):
+    """歌词行时间轴: [{text,start,end,chars:[(ch,start,end)],chorus}]。
+    score.json 音符时值优先; 带伴奏有 4 拍前奏偏移 (local_sing adelay)。"""
+    bpm = float(meta.get("bpm") or 120)
+    beat = 60.0 / bpm
+    offset = 4 * beat if meta.get("accompaniment") else 0.0
+    lines = []
+    score_path = os.path.join(archive_dir, "score.json")
+    if os.path.isfile(score_path):
+        try:
+            score = json.load(open(score_path, encoding="utf-8"))
+            t, cur = offset, []
+            for note in score.get("notes") or []:
+                ch, dur = note[0], float(Fraction(str(note[2]))) * 4 * beat
+                if ch in ("SP", "AP", "R"):
+                    if cur:
+                        lines.append(cur); cur = []
+                else:
+                    cur.append((ch, t, t + dur))
+                t += dur
+            if cur:
+                lines.append(cur)
+        except Exception:
+            lines = []
+    if not lines:  # 无谱面: 歌词按空格/标点分行均分 (Suno 等)
+        text = (meta.get("lyrics") or "").strip()
+        parts = [p for p in re.split(r"[\s，。！？、；：,.!?;]+", text) if p]
+        total = float(meta.get("duration") or 30)
+        span = max(1.0, (total - offset)) / max(1, len(parts))
+        for i, p in enumerate(parts):
+            s = offset + i * span
+            step = span / max(1, len(p))
+            lines.append([(c, s + j * step, s + (j + 1) * step)
+                          for j, c in enumerate(p)])
+    out = []
+    counts = {}
+    for cur in lines:
+        text = "".join(c for c, _, _ in cur)
+        counts[text] = counts.get(text, 0) + 1
+    for cur in lines:
+        text = "".join(c for c, _, _ in cur)
+        out.append({"text": text, "start": cur[0][1], "end": cur[-1][2],
+                    "chars": cur, "chorus": counts.get(text, 0) > 1})
+    return out
+
+
+def audio_path(archive_dir, meta):
+    for name in ("song.mp3", "accompaniment.mp3", "vocal.mp3"):
+        p = os.path.join(archive_dir, name)
+        if os.path.isfile(p):
+            return p
+    f = (meta.get("files") or {}).get("mp3")
+    return f if f and os.path.isfile(f) else None
+
+
+def audio_duration(path, fallback=30.0):
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                            "format=duration", "-of", "csv=p=0", path],
+                           capture_output=True, text=True, timeout=30)
+        return float(r.stdout.strip())
+    except Exception:
+        return fallback
+
+
+def collect_assets(archive_dir):
+    """素材: 存档 pv_assets/key* 优先 (生图补齐存这里复用);
+    没有 -> 现成素材降级 (动态漫背景), 返回 (paths, degraded)。"""
+    d = os.path.join(archive_dir, "pv_assets")
+    keys = []
+    if os.path.isdir(d):
+        keys = sorted(os.path.join(d, f) for f in os.listdir(d)
+                      if re.match(r"key\d+\.(webp|png|jpe?g)$", f, re.I))
+    if keys:
+        return keys, False
+    bgs = [os.path.join(ASSET_DIR, f) for f in
+           ("bg_riverside.jpg", "bg_street.jpg", "bg_classroom.jpg",
+            "bg_bedroom.jpg")]
+    bgs = [p for p in bgs if os.path.isfile(p)]
+    return bgs, True
+
+
+def _font(size):
+    from PIL import ImageFont
+    for fp in FONT_CANDIDATES:
+        if os.path.isfile(fp):
+            try:
+                return ImageFont.truetype(fp, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _cover(img, w, h):
+    from PIL import Image
+    s = max(w / img.width, h / img.height)
+    img = img.resize((int(img.width * s) + 1, int(img.height * s) + 1),
+                     Image.LANCZOS)
+    x, y = (img.width - w) // 2, (img.height - h) // 2
+    return img.crop((x, y, x + w, y + h))
+
+
+def _ken_burns(img, t01, chorus, seed):
+    """镜头: 主歌慢推+横移, 副歌推得更狠; 裁切窗插值。"""
+    from PIL import Image
+    zoom0, zoom1 = (1.02, 1.22) if chorus else (1.0, 1.10)
+    z = zoom0 + (zoom1 - zoom0) * t01
+    cw, ch = int(W / z), int(H / z)
+    drift = (seed % 3 - 1) * 0.03
+    cx = 0.5 + drift * (t01 - 0.5) * 2
+    cy = 0.46 - 0.03 * t01
+    x = int(max(0, min(img.width - cw, cx * img.width - cw / 2)))
+    y = int(max(0, min(img.height - ch, cy * img.height - ch / 2)))
+    return img.crop((x, y, x + cw, y + ch)).resize((W, H), Image.LANCZOS)
+
+
+def _particles(draw, t, chorus, rng_points):
+    n = 90 if chorus else 45
+    for i in range(n):
+        px, py, sp, sz = rng_points[i % len(rng_points)]
+        y = (py - t * sp) % 1.0
+        x = (px + 0.02 * math.sin(t * 1.3 + i)) % 1.0
+        a = int(90 + 120 * abs(math.sin(t * 2 + i * 1.7)))
+        r = sz * (2.2 if chorus else 1.6)
+        draw.ellipse([x * W - r, y * H - r, x * W + r, y * H + r],
+                     fill=(255, 190, 110, a))
+
+
+def _text_center(draw, text, y, font, fill, stroke=3):
+    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke)
+    x = (W - (bbox[2] - bbox[0])) // 2 - bbox[0]
+    draw.text((x, y), text, font=font, fill=fill,
+              stroke_width=stroke, stroke_fill=(10, 10, 18, 220))
+
+
+def _draw_subtitle(frame, line, t, mode, title):
+    from PIL import Image, ImageDraw
+    d = ImageDraw.Draw(frame, "RGBA")
+    if line is None:  # 前奏/尾奏: 歌名卡
+        _text_center(d, f"《{title}》", int(H * 0.40), _font(52),
+                     (255, 240, 210, 255), stroke=4)
+        _text_center(d, "PV", int(H * 0.40) + 84, _font(34),
+                     (255, 205, 120, 235), stroke=3)
+        return
+    text = line["text"]
+    if mode == "pv":
+        size = 64 if line["chorus"] else 56
+        font = _font(size)
+        while size > 30 and d.textlength(text, font=font) > W * 0.92:
+            size -= 4; font = _font(size)
+        y = int(H * (0.72 if line["chorus"] else 0.76))
+        # 淡入
+        a = min(1.0, max(0.0, (t - line["start"]) / 0.25))
+        fill = (255, 225, 160, int(255 * a)) if line["chorus"] \
+            else (255, 255, 255, int(255 * a))
+        _text_center(d, text, y, font, fill, stroke=4)
+    elif mode == "karaoke":
+        font = _font(46)
+        while d.textlength(text, font=font) > W * 0.94 and font.size > 26:
+            font = _font(font.size - 4)
+        total = d.textlength(text, font=font)
+        x = (W - total) / 2
+        y = int(H * 0.86)
+        d.rectangle([0, y - 18, W, y + 78], fill=(12, 12, 20, 150))
+        for ch, s, e in line["chars"]:
+            done = t >= e
+            cur = s <= t < e
+            fill = (255, 205, 90, 255) if (done or cur) else (240, 240, 240, 255)
+            d.text((x, y), ch, font=font, fill=fill,
+                   stroke_width=2, stroke_fill=(10, 10, 18, 220))
+            x += d.textlength(ch, font=font)
+    else:  # plain 整句底栏, 无说话人框
+        font = _font(42)
+        while d.textlength(text, font=font) > W * 0.92 and font.size > 24:
+            font = _font(font.size - 4)
+        y = int(H * 0.875)
+        d.rectangle([0, y - 16, W, y + 72], fill=(12, 12, 20, 165))
+        _text_center(d, text, y, font, (255, 255, 255, 255), stroke=2)
+
+
+_SPRITE_SETS = {
+    "锐喵": ["ruimiao_front.png", "expr_happy.png", "expr_proud.png",
+             "expr_thinking.png", "expr_surprised.png"],
+    "飛龍在天": ["cp_feilong_happy.png", "cp_feilong_proud.png",
+                 "cp_feilong_angry.png", "cp_feilong_thinking.png"],
+    "调戏闺蜜": ["cp_tiaoxi_neutral.png", "cp_tiaoxi_happy.png",
+                 "cp_tiaoxi_proud.png", "cp_tiaoxi_thinking.png"],
+}
+_ROLE_ALIASES = {"飞龙在天": "飛龍在天", "飛龍": "飛龍在天", "飞龙": "飛龍在天",
+                 "大叔": "飛龍在天", "闺蜜": "调戏闺蜜", "ruimiao": "锐喵"}
+
+
+def resolve_role(role, archive_dir):
+    """角色素材解析: 返回 dict(kind, name, sprites/gallery/avatar, note)。
+    顺序: 存档生图参考 role_<名>* > 内置透明差分(锐喵/CP) > 图库立绘
+    > 头像库存(徽章降级) > 无库存降级回锐喵并明说。"""
+    name = _ROLE_ALIASES.get((role or "锐喵").strip(), (role or "锐喵").strip())
+    d = os.path.join(archive_dir, "pv_assets")
+    if os.path.isdir(d):
+        refs = sorted(os.path.join(d, f) for f in os.listdir(d)
+                      if f.startswith(f"role_{name}") and
+                      re.search(r"\.(webp|png|jpe?g)$", f, re.I))
+        if refs:
+            return {"kind": "gallery", "name": name, "images": refs,
+                    "note": f"角色{name}用存档生图参考图"}
+    if name in _SPRITE_SETS:
+        sprites = [os.path.join(ASSET_DIR, f) for f in _SPRITE_SETS[name]]
+        sprites = [p for p in sprites if os.path.isfile(p)]
+        if sprites:
+            return {"kind": "sprites", "name": name, "sprites": sprites,
+                    "note": f"角色{name}立绘差分"}
+    gal = os.path.join(DATA, "gallery")
+    if os.path.isdir(gal):
+        cands = [x for x in os.listdir(gal)
+                 if x == name or x.endswith("·" + name) or name in x]
+        cands.sort(key=lambda x: (x != name, len(x)))
+        for c in cands:
+            cd = os.path.join(gal, c)
+            if os.path.isdir(cd):
+                imgs = sorted(os.path.join(cd, f) for f in os.listdir(cd)
+                              if re.search(r"\.(webp|png|jpe?g)$", f, re.I))
+                if imgs:
+                    return {"kind": "gallery", "name": name,
+                            "images": imgs[:6],
+                            "note": f"角色{name}用图库立绘（{c}）"}
+    idx = os.path.join(DATA, "reference", "avatar_index.json")
+    if os.path.isfile(idx):
+        try:
+            table = json.load(open(idx, encoding="utf-8"))
+        except Exception:
+            table = {}
+        for k, v in table.items():
+            names = [k] + list(v.get("aliases") or [])
+            if name in names or any(name in n for n in names):
+                f = v.get("master") or v.get("file") or ""
+                p = f if os.path.isabs(f) else os.path.join(os.path.dirname(DATA), f)
+                if os.path.isfile(p):
+                    return {"kind": "avatar", "name": name, "avatar": p,
+                            "note": f"角色{name}只有头像库存，PV 里用头像徽章降级"
+                                    "（不是立绘差分；发一张立绘/参考图可升级）"}
+    sprites = [os.path.join(ASSET_DIR, f) for f in _SPRITE_SETS["锐喵"]]
+    return {"kind": "sprites", "name": "锐喵",
+            "sprites": [p for p in sprites if os.path.isfile(p)],
+            "note": f"角色{name}本地没库存（图库/头像都没有），降级回锐喵立绘"}
+
+
+
+def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
+    """合成 PV mp4; 返回 (out_path, notes, assets_used)。notes 含降级明说。"""
+    from PIL import Image, ImageDraw
+    lines = timeline(archive_dir, meta)
+    audio = audio_path(archive_dir, meta)
+    if not audio:
+        raise FileNotFoundError("存档没有音频")
+    dur = audio_duration(audio, float(meta.get("duration") or 30))
+    assets, degraded = collect_assets(archive_dir)
+    role_info = resolve_role(role, archive_dir)
+    notes = [role_info["note"]]
+    if role_info["kind"] == "gallery":
+        assets = role_info["images"]  # 换角色: 图库/生图参考当分镜图
+        degraded = False
+    if degraded:
+        notes.append("没有生图关键图，用现成素材（动态漫背景）降级合成")
+    if not assets:
+        raise FileNotFoundError("没有可用素材")
+    # 每行分镜: 素材轮换, 副歌行优先靠后的高潮图 (key3 起)
+    imgs = []
+    for p in assets:
+        im = Image.open(p).convert("RGB")
+        imgs.append(_cover(im, int(W * 1.25), int(H * 1.25)))
+    sprites = []
+    if role_info["kind"] == "sprites":
+        for sp in role_info["sprites"]:
+            im = Image.open(sp).convert("RGBA")
+            im.thumbnail((int(W * 0.58), int(H * 0.50)), Image.LANCZOS)
+            sprites.append(im)
+    avatar = None
+    if role_info["kind"] == "avatar":
+        from PIL import ImageDraw as _ID
+        av = _cover(Image.open(role_info["avatar"]).convert("RGB"), 220, 220)
+        mask = Image.new("L", (220, 220), 0)
+        _ID.Draw(mask).ellipse([0, 0, 220, 220], fill=255)
+        avatar = Image.new("RGBA", (236, 236), (0, 0, 0, 0))
+        _ID.Draw(avatar).ellipse([0, 0, 236, 236], fill=(255, 205, 120, 255))
+        avatar.paste(av, (8, 8), mask)
+    title = meta.get("title") or "无题"
+    if not out_path:
+        stem = re.sub(r'[\\/:*?"<>|《》\x00-\x1f]', " ", title).strip()[:80]
+        out_path = os.path.join(archive_dir, f"《{stem}》（PV）.mp4")
+    rng = random.Random(20261226)
+    points = [(rng.random(), rng.random(), rng.uniform(0.015, 0.05),
+               rng.uniform(0.8, 2.0)) for _ in range(120)]
+
+    def shot_for(i, line):
+        if line and line["chorus"] and len(imgs) >= 3:
+            return imgs[2 + (i % max(1, len(imgs) - 2))] if len(imgs) > 3 \
+                else imgs[2]
+        return imgs[i % len(imgs)]
+
+    # 分段: 前奏歌名卡 + 每行一镜 + 尾奏定格
+    segs = []
+    first = lines[0]["start"] if lines else dur
+    if first > 0.3:
+        segs.append((0.0, first, None, imgs[0], False))
+    for i, ln in enumerate(lines):
+        end = lines[i + 1]["start"] if i + 1 < len(lines) else min(dur, ln["end"] + 1.2)
+        segs.append((ln["start"], max(end, ln["end"]), ln,
+                     shot_for(i, ln), ln["chorus"]))
+    if segs and segs[-1][1] < dur:
+        s0, _, ln, im, ch = segs[-1]
+        segs[-1] = (s0, dur, ln, im, ch)
+
+    cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+           "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+           "-i", audio, "-map", "0:v", "-map", "1:a",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23",
+           "-preset", "medium", "-c:a", "aac", "-b:a", "160k",
+           "-shortest", "-movflags", "+faststart", out_path]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    total_frames = int(dur * FPS)
+    fade = 0.4
+    try:
+        for f in range(total_frames):
+            t = f / FPS
+            si = next((i for i, s in enumerate(segs) if s[0] <= t < s[1]),
+                      len(segs) - 1)
+            s0, s1, ln, im, chorus = segs[si]
+            t01 = min(1.0, max(0.0, (t - s0) / max(0.1, s1 - s0)))
+            frame = _ken_burns(im, t01, chorus, si)
+            # 与下一镜交叉淡化
+            if si + 1 < len(segs) and t > s1 - fade:
+                ns = segs[si + 1]
+                nf = _ken_burns(ns[3], 0.0, ns[4], si + 1)
+                frame = Image.blend(frame, nf, (t - (s1 - fade)) / fade)
+            frame = frame.convert("RGBA")
+            if sprites:
+                # 差分: 副歌用靠前的燃版, 主歌轮换; 右下前景, 轻微浮动
+                sp = sprites[(1 + si) % len(sprites)] if chorus \
+                    else sprites[si % len(sprites)]
+                bob = int(6 * math.sin(t * 2.2))
+                frame.alpha_composite(
+                    sp, (W - sp.width - int(W * 0.02),
+                         H - sp.height - int(H * 0.13) + bob))
+            if avatar is not None:
+                frame.alpha_composite(avatar, (W - 256, int(H * 0.62)))
+            if chorus:  # 高潮暖色辉光
+                glow = Image.new("RGBA", (W, H), (255, 160, 60, 26))
+                frame.alpha_composite(glow)
+            d = ImageDraw.Draw(frame, "RGBA")
+            _particles(d, t, chorus, points)
+            # 暗角
+            _draw_subtitle(frame, ln, t, mode, title)
+            proc.stdin.write(frame.convert("RGB").tobytes())
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=300)
+    if proc.returncode != 0 or not os.path.isfile(out_path):
+        raise RuntimeError("ffmpeg 合成失败")
+    return out_path, notes, len(assets)
+
+
+def selftest():
+    assert parse_pv_arg("PV") == ("", "pv", "锐喵")
+    assert parse_pv_arg("PV 夜幕 卡拉OK") == ("夜幕", "karaoke", "锐喵")
+    assert parse_pv_arg("PV 角色 芙宁娜") == ("", "pv", "芙宁娜")
+    assert parse_pv_arg("PV 夜幕 普通字幕 角色 飛龍") == ("夜幕", "plain", "飛龍")
+    assert parse_pv_arg("PV 普通字幕") == ("", "plain", "锐喵")
+    assert parse_pv_arg("古风 江南") is None
+    d, meta = find_archive("夜幕压城风卷旌旗 孤身立")
+    assert d, "样片存档不存在"
+    lines = timeline(d, meta)
+    assert len(lines) >= 8 and any(l["chorus"] for l in lines), lines
+    assets, degraded = collect_assets(d)
+    for r in ("锐喵", "芙宁娜", "不存在的角色xyz"):
+        print("role", r, resolve_role(r, d)["kind"], resolve_role(r, d)["note"])
+    print("selftest ok: lines", len(lines), "chorus",
+          sum(l["chorus"] for l in lines), "assets", len(assets),
+          "degraded", degraded)
+    return True
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+        selftest()
+    elif len(sys.argv) > 2 and sys.argv[1] == "render":
+        title = sys.argv[2]
+        mode = sys.argv[3] if len(sys.argv) > 3 else "pv"
+        role = sys.argv[4] if len(sys.argv) > 4 else "锐喵"
+        d, meta = find_archive(title)
+        if not d:
+            print("找不到存档:", title); sys.exit(1)
+        out, notes, n = render_pv(d, meta, mode, role=role)
+        print(out, f"assets={n}", "; ".join(notes))
+    else:
+        print(__doc__)
