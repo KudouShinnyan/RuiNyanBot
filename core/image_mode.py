@@ -909,7 +909,8 @@ def render_brain(ctx, kind="menu"):
                          item["key"] == cur))
         footer = "回复编号切换 · 删 编号 删凭证 · /大脑 文字看文本版"
     auto = bm.auto_config(cfg)
-    order = " > ".join(bm._key_label(k, cfg, pdir) for k in auto["order"])
+    order = " > ".join(bm._key_label(k, cfg, pdir)
+                       for k in bm.sync_fallback_order(auto["order"], pdir))
     auto_line = (f"自动切换：{'开' if auto['enabled'] else '关'}"
                  f" · 首选 {bm._key_label(auto['preferred'], cfg, pdir)}")
     W, pad, row_h = 1080, 44, 64

@@ -748,7 +748,9 @@ def _key_label(key, cfg, providers_dir):
 
 def render_auto(cfg, providers_dir):
     a = auto_config(cfg)
-    order = " > ".join(_key_label(k, cfg, providers_dir) for k in a["order"])
+    order = " > ".join(_key_label(k, cfg, providers_dir)
+                       for k in sync_fallback_order(a["order"],
+                                                    providers_dir))
     return ("自动切换：" + ("开" if a["enabled"] else "关")
             + f"（/自动切换 开|关）\n兜底顺序：{order}"
             + f"\n首选：{_key_label(a['preferred'], cfg, providers_dir)}，"
