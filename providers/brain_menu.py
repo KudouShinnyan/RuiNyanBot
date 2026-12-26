@@ -233,7 +233,9 @@ def switch_brain(config_path, providers_dir, choice):
                                          if it["index"] > 1 else ""))
                 names.add(SITES[it["site"]][0]
                           + (str(it["index"]) if it["index"] > 1 else ""))
-            if low in names or ALIASES.get(choice) == it["key"]:
+            if low in names or ALIASES.get(choice) == it["key"] or \
+                    (it.get("site") and ALIASES.get(choice) == it["site"]
+                     and it["index"] == 1):
                 item = it
                 break
         if item is None and ALIASES.get(choice) in ("agent", "api", "local"):
