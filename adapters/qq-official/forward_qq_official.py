@@ -123,12 +123,53 @@ def is_async_command(text):
     return any(head == c or head.startswith(c) for c in ASYNC_COMMANDS)
 
 
-def should_forward(text, cfg):
+# 明显要机器人做事没@也要接：发 MIDI/mp3 等音乐文件+唱歌相关话、或
+# 「发工程/伴奏也发/唱这个/帮我找歌」入队转发；普通闲聊/分享歌曲/
+# 自述「我来找一个」/@别人做事不接。完整版桥另有 45 秒 ambient
+# 冷却攒批与「刚聊过唱歌才接单独文件」的上下文判定，这里是精简版。
+_MUSIC_FILE_RE = re.compile(
+    r"\.(mid|midi|mp3|wav|flac|m4a|ogg|opus|aac|ustx|ust|vsqx|svp)$", re.I)
+
+
+def task_trigger(text, attachments=None):
     t = (text or "").strip()
-    if not t:
-        return False
+    if re.match(r"@[^\s@]{1,20}\s", t):
+        return None
+    atts = attachments or []
+    music = any(_MUSIC_FILE_RE.search(a.get("filename") or "")
+                or str(a.get("content_type") or "").lower().startswith("audio/")
+                or "midi" in str(a.get("content_type") or "").lower()
+                for a in atts if isinstance(a, dict))
+    if music:
+        if re.search(r"(照着|唱|扒谱|扒一下|原曲|伴奏|工程|精准|识别|轨道"
+                     r"|试试|能唱|会唱|不会|没救|来一首|处理)", t):
+            return "task-sing-file"
+        return None
+    if not t or len(t) > 80 or re.match(r"我(来|去|要|想|自己)", t):
+        return None
+    if re.match(r"(把)?(工程文件|工程|伴奏|音频文件|音频|干声|混音|MIDI|mid)"
+                r"(也)?(发|发一下|发来|发出来|给我|出来)?[。！!~～]*$", t, re.I) \
+            or re.match(r"(发|发下|发一下)(工程文件|工程|伴奏|音频文件|音频|干声|混音)"
+                        r"[。！!~～]*$", t):
+        return "task-file-request"
+    if re.search(r"(照着(这个|它|原曲|上面)?唱|唱(这个|这首|一下这个|出来)"
+                 r"|把这个唱|扒谱|扒(一下|个)谱|^(来一首|唱一首|唱首))", t):
+        return "task-sing"
+    if re.match(r"(帮我|帮忙|能不能|能帮|你|找(一首|个)?歌|搜(一首|个)?歌)", t) \
+            and re.match(r"(帮我|帮忙|能不能|能帮|你)?(找|搜)(一首|个|一下|下)?"
+                         r"[^，。]{0,16}(歌|MIDI|mid|谱子|伴奏)", t, re.I):
+        return "task-sing"
+    return None
+
+
+def should_forward(text, cfg, attachments=None):
+    t = (text or "").strip()
     if t[:1] in ("/", "#"):
         return True
+    if task_trigger(t, attachments):
+        return True
+    if not t:
+        return False
     return command_head(t) in cfg.get("keywords", [])
 
 
@@ -612,7 +653,11 @@ def parse_event(cfg, event_type, d):
 
 def handle_event(cfg, log, event_type, d):
     ev = parse_event(cfg, event_type, d)
-    if not ev or not ev["text"]:
+    if not ev:
+        return None
+    if not ev["text"]:
+        # 单独发音乐文件带做事话才有文本；纯文件精简版不接（完整版
+        # 靠近10分钟唱歌上下文判定），避免分享歌曲被误接
         return None
     switches = load_switches(cfg)
     action, reply = bilibili_action(
@@ -632,7 +677,7 @@ def handle_event(cfg, log, event_type, d):
             r = {"text": "B站链接解析失败了：这边还没接上解析功能，"
                          "链接先存着，接上后就能看了。"}
         return _reply_result(cfg, log, ev, r)
-    if not should_forward(ev["text"], cfg):
+    if not should_forward(ev["text"], cfg, ev["context"].get("attachments")):
         return None
     if is_async_command(ev["text"]):
         can = ev["group_openid"] in cfg.get("proactive_groups", []) \
@@ -829,6 +874,16 @@ def selftest():
     check("指令识别 / 与关键词与闲聊",
           should_forward("/菜单", cfg) and should_forward("运势", cfg)
           and not should_forward("今天天气不错", cfg))
+    check("明显做事没@也接、闲聊不接",
+          task_trigger("照着唱都不会", [{"filename": "x.mp3"}]) == "task-sing-file"
+          and task_trigger("发工程文件") == "task-file-request"
+          and task_trigger("伴奏也发") == "task-file-request"
+          and task_trigger("唱这个") == "task-sing"
+          and task_trigger("帮我找一首歌的MIDI") == "task-sing"
+          and task_trigger("我来找一个") is None
+          and task_trigger("这首歌真好听", [{"filename": "x.mp3"}]) is None
+          and task_trigger("今天天气不错") is None
+          and should_forward("唱这个", cfg))
     check("异步指令名单（唱歌/说/编曲）",
           is_async_command("/唱歌 主题") and is_async_command("/说 你好")
           and is_async_command("/编曲") and not is_async_command("/菜单"))
