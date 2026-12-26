@@ -497,32 +497,25 @@ def render_settings(cfg=None):
     ]
     ensure_pools(cfg)
     targets = cfg.get("targets") or []
-    if not targets:
-        lines.append("【目标】还没设")
-    for t in targets:
-        name = t.get("nickname", "?")
-        watch = t.get("watch") or {}
-        bound = [p["name"] for p in cfg.get("pools") or [] if name in (p.get("bound") or [])]
-        if watch:
-            lines += [
-                f"【watch · {name}】",
-                "触发：盯作息/催睡觉/阴阳白天出现 + 指向群主问做什么工作（只认本人账号）",
-                f"冷却：{watch.get('cooldown_seconds', 300)}秒（独立）",
-                f"绑定文案池：{'、'.join(bound) or '无'}",
-            ]
+    lines.append(f"目标：{len(targets)}人（认账号不认昵称，绑定关系在各池里看）")
+    lines.append("【文案池】按需增减，目标可绑多池、池可绑多人")
+    for pool in cfg.get("pools") or []:
+        bound = pool.get("bound") or []
+        lines.append(f"【{pool.get('name')}池{'（内置）' if pool.get('builtin') else ''}】"
+                     f"{len(pool.get('templates') or [])}句 · 绑定{len(bound)}人")
+        lines.append(f"触发：{pool.get('trigger')}")
+        kw = pool.get("keywords") or []; tags = pool.get("semantic_tags") or []
+        if kw or tags:
+            lines.append(f"关键词{len(kw)}个 · 语义标签：{'、'.join(tags) or '无'}")
+        # 冷却/形式按池性质: 作息/工作走 watch 独立冷却, 其余通用
+        if pool.get("name") in ("作息", "工作"):
+            cd = 300
+            for t in targets:
+                if t.get("nickname") in bound and (t.get("watch") or {}).get("cooldown_seconds"):
+                    cd = t["watch"]["cooldown_seconds"]; break
+            lines.append(f"冷却：{cd}秒（独立）· 形式：文字")
         else:
-            lines += [
-                f"【通用怼人 · {name}】",
-                f"触发：骂词{len(cfg.get('insult_words') or [])}个 + 指代词"
-                f"（{'/'.join(cfg.get('ref_words') or [])}）粗筛，精准判断真骂才怼",
-                f"形式：{form}　冷却：{cfg.get('cooldown_seconds', 45)}秒",
-                f"绑定文案池：{'、'.join(bound) or '无'}",
-            ]
-    lines.append("【文案池】按需增减，目标可绑多池")
-    for p in cfg.get("pools") or []:
-        lines.append(f"· {p.get('name')}池{'（内置）' if p.get('builtin') else ''}"
-                     f" {len(p.get('templates') or [])}句 · 触发：{p.get('trigger')}"
-                     f" · 绑定{len(p.get('bound') or [])}人")
+            lines.append(f"形式：{form}　冷却：{cfg.get('cooldown_seconds', 45)}秒")
     lines += [
         "━━━━━━━━",
         "固定命令（私信发，群里不露）：",
