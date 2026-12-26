@@ -27,7 +27,7 @@ CLI(供AI/维护调用, 输出JSON):
 add-target 不带 --hash 时从 data/chatlog.jsonl 按 sender_name 精确匹配
 找 sender_uid; 找不到/多个候选返回 ok:false + candidates, 让AI追问。
 """
-import argparse, json, os, random, re, sys
+import argparse, datetime, json, os, random, re, sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.environ.get("DISS_CONFIG_PATH") or os.path.join(BASE, "data", "diss_config.json")
@@ -131,19 +131,73 @@ def default_config():
 # 默认内置三池; 内置池可删(记 deleted_builtin 防自动复活), 可恢复。
 # 旧字段 cfg.reply_templates / watch.reply_templates / job_reply_templates
 # 与池双向同步(保存时池->旧字段), 旧代码/口径读旧字段不丢文案。
+# 池 v2(2026-12-26): 池 = 触发规则(关键词/正则/语义标签) + 文案模板
+# (变量 {昵称}{时段}{第几次}{关键词}{群名}) + 绑定关系。整句模板优先,
+# 片段(open/close)只做可选修饰且整句校验防怪句; 权重+最近发过降权防重复。
+# 纯本地模板填充, 半智能体语义标签喂模型判断, 智能体池作参考不照抄。
 BUILTIN_POOLS = [
-    {"id": "general", "name": "通用", "trigger": "骂人/阴阳锐喵或主人"},
-    {"id": "schedule", "name": "作息", "trigger": "盯作息/催睡觉/阴阳白天出现"},
-    {"id": "job", "name": "工作", "trigger": "指向群主问做什么工作"},
+    {"id": "general", "name": "通用", "trigger": "骂人/阴阳锐喵或主人",
+     "keywords": [], "patterns": [],
+     "semantic_tags": ["骂锐喵", "阴阳锐喵", "骂主人", "把锐喵当没名字工具"],
+     "fragments": {"open": ["哟，{昵称}，", "啧，"],
+                   "close": ["下次换句新鲜的。", "记住了没？"]}},
+    {"id": "schedule", "name": "作息", "trigger": "盯作息/催睡觉/阴阳白天出现",
+     "keywords": ["还不睡", "不睡觉", "白天睡", "作息", "熬夜", "通宵"],
+     "patterns": SCHEDULE_WATCH["patterns"][:6],
+     "semantic_tags": ["盯作息", "催睡觉", "阴阳白天出现"],
+     "fragments": {"open": ["又来了，{昵称}，", "查房的来了，"],
+                   "close": ["作息警察也该下班了。", "你先睡你的。"]}},
+    {"id": "job", "name": "工作", "trigger": "指向群主问做什么工作",
+     "keywords": ["做什么工作", "干什么工作", "什么工作", "做什么的"],
+     "patterns": SCHEDULE_WATCH["patterns"][6:],
+     "semantic_tags": ["问群主工作", "查户口式打听"],
+     "fragments": {"open": ["又查户口了，{昵称}，", "打听得挺细啊，"],
+                   "close": ["工资又不分你。", "下次换个问题。"]}},
 ]
+_OLD_BUILTIN_TEMPLATES = {
+    "general": ["就这？骂人都没新词了", "我有名字，叫锐喵，别张口就来",
+                "嘴硬是你的本事，怼回去是我的"],
+    "schedule": list(SCHEDULE_WATCH["reply_templates"]),
+    "job": list(SCHEDULE_WATCH["job_reply_templates"]),
+}
 def _builtin_templates(pid):
     if pid == "general":
-        return ["就这？骂人都没新词了", "我有名字，叫锐喵，别张口就来",
-                "嘴硬是你的本事，怼回去是我的"]
+        return [
+            "就这？{昵称}骂人都没新词了",
+            "我有名字，叫锐喵，别张口就来",
+            "嘴硬是你的本事，怼回去是我的",
+            "{时段}就这么有精神，把劲儿用在抽卡上早出金了",
+            "「{关键词}」都说出口了，{昵称}你词汇量就到这儿？",
+            "这都{第几次}了，{昵称}你还挺坚持",
+            "在{群名}骂我，胆子不小，词儿倒是挺旧",
+            "行行行，你最会说了，我记小本本了",
+        ]
     if pid == "schedule":
-        return list(SCHEDULE_WATCH["reply_templates"])
+        return [
+            "又来查房了？群主{时段}醒着犯法啊",
+            "谁规定我白天必须睡，{昵称}你给我排的班？",
+            "作息警察下班吧，没人给你发工资",
+            "你是闹钟成精了？天天催人睡觉",
+            "我{时段}出现你难受，那你闭眼",
+            "群主不睡你睡不着是吧",
+            "白天冒泡还要跟{昵称}报备？",
+            "你熬不住就睡，别盯着别人作息找平衡",
+            "你自己不也醒着呢，查房的先交代自己作息",
+            "这都{第几次}查房了，{昵称}你比闹钟还准时",
+            "在{群名}盯作息，你是把群当考勤机了？",
+            "群主的作息归群主管，你的作息归你自己管",
+        ]
     if pid == "job":
-        return list(SCHEDULE_WATCH["job_reply_templates"])
+        return [
+            "又查户口了？群主做什么工作还要跟{昵称}报备",
+            "对群主这么感兴趣，暗恋就直说",
+            "群主的工作是当群主，你的工作是打听群主？",
+            "问这么细，{昵称}你是来应聘还是来相亲",
+            "群主做什么工作关你什么事，工资又不分你",
+            "这都{第几次}问工作了，答案还是不告诉你",
+            "{时段}就查户口，{昵称}你比人事还敬业",
+            "在{群名}问这个，你是想给群主发 offer？",
+        ]
     return []
 
 def ensure_pools(cfg):
@@ -170,23 +224,40 @@ def ensure_pools(cfg):
         cfg["pools"] = pools; changed = True
     for pool in pools:
         for k, v in (("templates", []), ("bound", []), ("trigger", "自定义"),
-                     ("builtin", False)):
+                     ("builtin", False), ("keywords", []), ("patterns", []),
+                     ("semantic_tags", []),
+                     ("fragments", {"open": [], "close": []})):
             if k not in pool:
                 pool[k] = v; changed = True
+        b = next((x for x in BUILTIN_POOLS if x["id"] == pool.get("id")), None)
+        if b and pool.get("builtin"):
+            for k in ("keywords", "patterns", "semantic_tags", "fragments"):
+                if not pool.get(k):
+                    pool[k] = json.loads(json.dumps(b[k])); changed = True
+            cur = [template_text(x) for x in pool.get("templates") or []]
+            old = _OLD_BUILTIN_TEMPLATES.get(b["id"], [])
+            if cur and all(x in old for x in cur) and cur != _builtin_templates(b["id"]):
+                pool["templates"] = _builtin_templates(b["id"]); changed = True
+            elif cur and not any("{" in x for x in cur):
+                extra = [x for x in cur if x not in old]
+                pool["templates"] = _builtin_templates(b["id"]) + extra
+                changed = True
+    if cfg.get("pool_version") != 2:
+        cfg["pool_version"] = 2; changed = True
     return changed
 
 def sync_legacy(cfg):
     """池 -> 旧字段, 供仍读旧字段的代码/口径。"""
     by_id = {p.get("id"): p for p in cfg.get("pools") or []}
     if "general" in by_id:
-        cfg["reply_templates"] = list(by_id["general"].get("templates") or [])
+        cfg["reply_templates"] = [template_text(x) for x in by_id["general"].get("templates") or []]
     for t in cfg.get("targets") or []:
         w = t.get("watch")
         if w:
             if "schedule" in by_id:
-                w["reply_templates"] = list(by_id["schedule"].get("templates") or [])
+                w["reply_templates"] = [template_text(x) for x in by_id["schedule"].get("templates") or []]
             if "job" in by_id:
-                w["job_reply_templates"] = list(by_id["job"].get("templates") or [])
+                w["job_reply_templates"] = [template_text(x) for x in by_id["job"].get("templates") or []]
 
 def find_pool(cfg, name):
     name = (name or "").strip()
@@ -198,6 +269,163 @@ def find_pool(cfg, name):
 def pool_names(cfg):
     return "、".join(p.get("name", "?") for p in cfg.get("pools") or []) or "（无）"
 
+
+
+# ---- 池 v2 引擎: 变量渲染 / 触发匹配 / 加权防重复抽句 ----
+POOL_VARS = ("昵称", "时段", "第几次", "关键词", "群名")
+
+def template_text(entry):
+    if isinstance(entry, dict):
+        return str(entry.get("text") or "")
+    return str(entry or "")
+
+def template_weight(entry):
+    if isinstance(entry, dict):
+        try:
+            return max(0.01, float(entry.get("weight", 1)))
+        except Exception:
+            return 1.0
+    return 1.0
+
+def validate_template(text):
+    t = str(text or "").strip()
+    if not t:
+        return "文案是空的"
+    if len(t) > 80:
+        return "文案太长了（80字内，一句收）"
+    for var in re.findall(r"\{([^{}]*)\}", t):
+        if var not in POOL_VARS:
+            return "变量 {%s} 不认，只认：" % var + " ".join("{%s}" % v for v in POOL_VARS)
+    if t.count("{") != t.count("}"):
+        return "变量括号没配平"
+    if re.search(r"^[，。！？、；：]", t):
+        return "开头是标点，读着怪"
+    if re.search(r"([，。！？])\1", t):
+        return "标点重复了，读着怪"
+    return None
+
+def _period(hour=None):
+    h = datetime.datetime.now().hour if hour is None else int(hour)
+    if h < 5: return "深夜"
+    if h < 8: return "早上"
+    if h < 11: return "上午"
+    if h < 13: return "中午"
+    if h < 18: return "下午"
+    if h < 23: return "晚上"
+    return "深夜"
+
+def render_template(text, ctx=None):
+    ctx = ctx or {}
+    vals = {
+        "昵称": str(ctx.get("昵称") or ctx.get("nickname") or "这位"),
+        "时段": str(ctx.get("时段") or _period(ctx.get("hour"))),
+        "第几次": "第%d次" % int(ctx.get("count") or ctx.get("第几次") or 1),
+        "关键词": str(ctx.get("关键词") or ctx.get("keyword") or ""),
+        "群名": str(ctx.get("群名") or ctx.get("group") or "这个群"),
+    }
+    out = str(text or "")
+    for k, v in vals.items():
+        out = out.replace("{%s}" % k, v)
+    return out.strip()
+
+def validate_rendered(text):
+    t = str(text or "").strip()
+    if not t or "{" in t or "}" in t:
+        return False
+    if re.search(r"^[，。！？、；：]|[，。！？]{2}|「」|『』", t):
+        return False
+    return len(t) <= 90
+
+def _safe_search(pat, t):
+    try:
+        return bool(re.search(pat, t))
+    except Exception:
+        return False
+
+def match_pools(cfg, text, nickname=None):
+    ensure_pools(cfg)
+    t = str(text or "")
+    if re.search(r"师傅|空调|修空调", t):
+        return []
+    out = []
+    for pool in cfg.get("pools") or []:
+        if nickname and nickname not in (pool.get("bound") or []):
+            continue
+        kw_hit = next((k for k in pool.get("keywords") or [] if k and k in t), "")
+        pat_hit = any(_safe_search(pat, t) for pat in pool.get("patterns") or [])
+        if kw_hit or pat_hit:
+            out.append({"pool": pool.get("name"), "pool_id": pool.get("id"),
+                        "keyword": kw_hit, "score": 2 if kw_hit else 1,
+                        "semantic_tags": pool.get("semantic_tags") or []})
+    return sorted(out, key=lambda x: -x["score"])
+
+def pick_reply(cfg, pool_name, ctx=None, rng=None, record=False):
+    ensure_pools(cfg)
+    pool = find_pool(cfg, pool_name)
+    if not pool:
+        return None
+    ctx = dict(ctx or {})
+    rng = rng or random
+    recent = (cfg.get("diss_recent") or {}).get(pool.get("id")) or []
+    if not ctx.get("count"):
+        ctx["count"] = len(recent) + 1
+    cands = []
+    for entry in pool.get("templates") or []:
+        tpl = template_text(entry)
+        if "{关键词}" in tpl and not (ctx.get("关键词") or ctx.get("keyword")):
+            continue
+        rendered = render_template(tpl, ctx)
+        if not validate_rendered(rendered):
+            continue
+        w = template_weight(entry)
+        if rendered in recent[-3:]:
+            w *= 0.03
+        elif rendered in recent:
+            w *= 0.2
+        cands.append((rendered, w))
+    if not cands:
+        return None
+    if len(cands) > 1 and recent:
+        fresh = [c for c in cands if c[0] != recent[-1]]
+        if fresh:
+            cands = fresh
+    total = sum(w for _, w in cands)
+    x = rng.random() * total; acc = 0.0; picked = cands[-1][0]
+    for text, w in cands:
+        acc += w
+        if x < acc:
+            picked = text; break
+    frag = pool.get("fragments") or {}
+    opens = [render_template(o, ctx) for o in frag.get("open") or []]
+    closes = [render_template(c, ctx) for c in frag.get("close") or []]
+    if opens and rng.random() < 0.3 and not picked.startswith(("哟", "啧", "又")):
+        cand = rng.choice(opens) + picked
+        if validate_rendered(cand):
+            picked = cand
+    if closes and rng.random() < 0.25:
+        close = rng.choice(closes)
+        if close not in picked:
+            base = picked if picked[-1:] in "。！？" else picked + "。"
+            cand = base + close
+            if validate_rendered(cand):
+                picked = cand
+    if record:
+        hist = cfg.setdefault("diss_recent", {}).setdefault(pool.get("id"), [])
+        hist.append(picked)
+        del hist[:-8]
+    return picked
+
+def pool_semantic_hint(cfg, nickname=None):
+    ensure_pools(cfg)
+    out = []
+    for pool in cfg.get("pools") or []:
+        if nickname and nickname not in (pool.get("bound") or []):
+            continue
+        out.append({"pool": pool.get("name"),
+                    "semantic_tags": pool.get("semantic_tags") or [],
+                    "style_examples": [template_text(x) for x in
+                                       (pool.get("templates") or [])[:3]]})
+    return out
 
 def load():
     try:
@@ -294,7 +522,7 @@ def render_settings(cfg=None):
     for p in cfg.get("pools") or []:
         lines.append(f"· {p.get('name')}池{'（内置）' if p.get('builtin') else ''}"
                      f" {len(p.get('templates') or [])}句 · 触发：{p.get('trigger')}"
-                     f" · 绑定：{'、'.join(p.get('bound') or []) or '无'}")
+                     f" · 绑定{len(p.get('bound') or [])}人")
     lines += [
         "━━━━━━━━",
         "固定命令（私信发，群里不露）：",
@@ -305,7 +533,8 @@ def render_settings(cfg=None):
         "/怼人文案池 列表　/怼人文案池 查看 池名（文案内容+绑定谁）",
         "/怼人文案池 新建 池名　/怼人文案池 删除 池名　/怼人文案池 恢复 通用",
         "/怼人文案池 绑定 池名 昵称　/怼人文案池 解绑 池名 昵称",
-        "/怼人文案 添加 池名 文案　/怼人文案 删除 池名 文案或编号",
+        "/怼人文案 添加 池名 文案（变量 {昵称}{时段}{第几次}{关键词}{群名}）",
+        "/怼人文案池 关键词 添加 池名 词　/怼人文案池 语义 添加 池名 标签",
         "/怼人关键词 添加 词　/怼人关键词 添加 指代 词",
         "/怼人开关 开　/怼人开关 关　/怼人开关 群关 群标识",
         "复制指令：/怼人设置 文字",
@@ -314,12 +543,22 @@ def render_settings(cfg=None):
     return "\n".join(lines)
 
 
-def _pool_view(cfg, pool):
+def _pool_view(cfg, pool, page=1):
+    bound = pool.get("bound") or []
+    per = 10
+    pages = max(1, (len(bound) + per - 1) // per)
+    page = min(max(1, page), pages)
+    names = bound[(page-1)*per:page*per]
     out = [f"【{pool.get('name')}池{'（内置）' if pool.get('builtin') else ''}"
            f" {len(pool.get('templates') or [])}句】",
            f"触发：{pool.get('trigger')}",
-           f"绑定：{'、'.join(pool.get('bound') or []) or '无'}"]
-    out += [f"{i+1}. {x}" for i, x in enumerate(pool.get("templates") or [])]
+           f"关键词：{'、'.join(pool.get('keywords') or []) or '无'}"
+           f"　语义标签：{'、'.join(pool.get('semantic_tags') or []) or '无'}",
+           f"绑定{len(bound)}人" + (f"（第{page}/{pages}页）：{'、'.join(names)}" if bound else "")]
+    if pages > 1:
+        out.append(f"看下一页：/怼人文案池 查看 {pool.get('name')} {page+1 if page < pages else 1}")
+    out += [f"{i+1}. {template_text(x)}" for i, x in enumerate(pool.get("templates") or [])]
+    out.append("变量可用：{昵称}{时段}{第几次}{关键词}{群名}")
     return "\n".join(out)
 
 def handle_pool_command(cfg, parts):
@@ -330,19 +569,36 @@ def handle_pool_command(cfg, parts):
         for p in cfg.get("pools") or []:
             out.append(f"· {p.get('name')}池{'（内置）' if p.get('builtin') else ''}"
                        f" {len(p.get('templates') or [])}句 · 触发：{p.get('trigger')}"
-                       f" · 绑定：{'、'.join(p.get('bound') or []) or '无'}")
+                       f" · 绑定{len(p.get('bound') or [])}人")
         out.append("查看内容：/怼人文案池 查看 池名　新建：/怼人文案池 新建 池名")
         return "\n".join(out)
     if act in ("查看", "看") and len(parts) > 1:
         pool = find_pool(cfg, parts[1])
-        return _pool_view(cfg, pool) if pool else f"没有「{parts[1]}」池，现在有：{pool_names(cfg)}"
+        page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
+        return _pool_view(cfg, pool, page) if pool else f"没有「{parts[1]}」池，现在有：{pool_names(cfg)}"
+    if act in ("关键词", "语义") and len(parts) > 3:
+        sub, pool = parts[1], find_pool(cfg, parts[2])
+        if not pool:
+            return f"没有「{parts[2]}」池，现在有：{pool_names(cfg)}"
+        key = "keywords" if act == "关键词" else "semantic_tags"
+        word = " ".join(parts[3:]).strip()
+        words = pool.setdefault(key, [])
+        if sub in ("添加", "加"):
+            if word not in words: words.append(word)
+            save(cfg); return f"「{pool['name']}」池{act}加上「{word}」了（共{len(words)}个）。"
+        if sub in ("删除", "删"):
+            if word in words: words.remove(word)
+            save(cfg); return f"「{pool['name']}」池{act}去掉「{word}」了（剩{len(words)}个）。"
+        return f"用法：/怼人文案池 {act} 添加 池名 词　/怼人文案池 {act} 删除 池名 词"
     if act in ("新建", "加") and len(parts) > 1:
         name = parts[1]
         if find_pool(cfg, name):
             return f"「{name}」池已经有了，发 /怼人文案池 查看 {name} 看内容。"
         trigger = " ".join(parts[2:]).strip() or "自定义（绑定目标命中时智能体判断选用）"
         cfg["pools"].append({"id": "pool_" + name, "name": name, "trigger": trigger,
-                             "builtin": False, "templates": [], "bound": []})
+                             "builtin": False, "templates": [], "bound": [],
+                             "keywords": [], "patterns": [], "semantic_tags": [],
+                             "fragments": {"open": [], "close": []}})
         save(cfg)
         return (f"新建「{name}」池了。加文案：/怼人文案 添加 {name} 文案；"
                 f"绑人：/怼人文案池 绑定 {name} 昵称")
@@ -367,7 +623,7 @@ def handle_pool_command(cfg, parts):
         watch_names = [t.get("nickname") for t in cfg.get("targets") or [] if t.get("watch")]
         plain_names = [t.get("nickname") for t in cfg.get("targets") or [] if not t.get("watch")]
         bound = plain_names if b["id"] == "general" else watch_names
-        cfg["pools"].append({**b, "builtin": True,
+        cfg["pools"].append({**json.loads(json.dumps(b)), "builtin": True,
                              "templates": _builtin_templates(b["id"]),
                              "bound": [n for n in bound if n]})
         if b["id"] in (cfg.get("deleted_builtin_pools") or []):
@@ -386,9 +642,9 @@ def handle_pool_command(cfg, parts):
         bound = pool.setdefault("bound", [])
         if act == "绑定":
             if nick not in bound: bound.append(nick)
-            save(cfg); return f"「{pool['name']}」池绑上「{nick}」了，现在绑：{'、'.join(bound)}"
+            save(cfg); return f"「{pool['name']}」池绑上「{nick}」了，现在绑{len(bound)}人"
         if nick in bound: bound.remove(nick)
-        save(cfg); return f"「{pool['name']}」池解绑「{nick}」了，现在绑：{'、'.join(bound) or '无'}"
+        save(cfg); return f"「{pool['name']}」池解绑「{nick}」了，现在绑{len(bound)}人"
     return ("用法：/怼人文案池 列表　/怼人文案池 查看 池名　/怼人文案池 新建 池名 [触发]\n"
             "/怼人文案池 删除 池名　/怼人文案池 恢复 通用　/怼人文案池 绑定 池名 昵称　/怼人文案池 解绑 池名 昵称")
 
@@ -461,13 +717,17 @@ def handle_fixed_command(cmd, arg):
             return f"没说文案。格式：/怼人文案 {act} {pool['name']} 文案"
         tpl = pool.setdefault("templates", [])
         if act in ("添加", "加"):
-            if text not in tpl:
+            err = validate_template(text)
+            if err:
+                return f"这句没加上：{err}。变量可用：{{昵称}}{{时段}}{{第几次}}{{关键词}}{{群名}}"
+            if text not in [template_text(x) for x in tpl]:
                 tpl.append(text)
             save(cfg); return f"「{pool['name']}」池加上「{text}」了（共{len(tpl)}句）。"
-        if text in tpl:
-            tpl.remove(text)
+        hit = next((x for x in tpl if template_text(x) == text), None)
+        if hit is not None:
+            tpl.remove(hit)
         elif text.isdigit() and 1 <= int(text) <= len(tpl):
-            text = tpl.pop(int(text) - 1)
+            text = template_text(tpl.pop(int(text) - 1))
         else:
             return f"「{pool['name']}」池里没找到「{text}」，发 /怼人文案池 查看 {pool['name']} 看编号。"
         save(cfg); return f"「{pool['name']}」池删掉「{text}」了（剩{len(tpl)}句）。"
@@ -700,6 +960,38 @@ def main():
             disabled.remove(a.arg)
         save(cfg)
         emit({"ok": True, "text": "这个群怼人已" + ("关" if a.action == "group-off" else "开") + "。"})
+    if a.action == "pick-reply":
+        try:
+            ctx = json.loads(a.ctx) if a.ctx and a.ctx != "{}" else {}
+        except Exception:
+            ctx = {}
+        rng = random.Random(a.seed) if a.seed is not None else random
+        text = pick_reply(cfg, a.arg, ctx, rng=rng, record=True)
+        if text:
+            save(cfg)
+        emit({"ok": bool(text), "text": text or "", "pool": a.arg})
+    if a.action == "match-pool":
+        emit({"ok": True, "matches": match_pools(cfg, a.arg, a.hash or None),
+              "semantic_hint": pool_semantic_hint(cfg, a.hash or None)})
+    if a.action == "selftest":
+        import copy
+        cfg2 = copy.deepcopy(cfg); ensure_pools(cfg2)
+        rng = random.Random(42)
+        samples = []
+        for name in ("通用", "作息", "工作"):
+            for i in range(10):
+                t = pick_reply(cfg2, name,
+                               {"昵称": "小明", "关键词": "笨", "群名": "示例群",
+                                "hour": 9 + i}, rng=rng, record=True)
+                assert t and validate_rendered(t), (name, t)
+                samples.append(t)
+        assert match_pools(cfg2, "群主还不睡觉"), "schedule match"
+        assert match_pools(cfg2, "感兴趣群主是做什么工作的"), "job match"
+        assert not match_pools(cfg2, "师傅你是做什么工作的"), "ac meme excluded"
+        assert validate_template("{昵称}你好") is None
+        assert validate_template("{未知}你好") is not None
+        emit({"ok": True, "samples": samples,
+              "unique": len(set(samples)), "total": len(samples)})
     emit({"ok": False, "error": f"未知动作 {a.action}"})
 
 

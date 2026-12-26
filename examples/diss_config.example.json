@@ -68,5 +68,67 @@
         "note": "通用例子, 不对应具体人; diss.py add-schedule-watch 可写入完整版"
       }
     }
+  ],
+  "pool_version": 2,
+  "pools": [
+    {
+      "id": "general",
+      "name": "通用",
+      "trigger": "骂人/阴阳机器人或主人",
+      "builtin": true,
+      "keywords": [],
+      "patterns": [],
+      "semantic_tags": [
+        "骂机器人",
+        "阴阳机器人"
+      ],
+      "templates": [
+        "就这？{昵称}骂人都没新词了",
+        "我有名字，别张口就来",
+        {
+          "text": "这都{第几次}了，{昵称}你还挺坚持",
+          "weight": 1
+        }
+      ],
+      "fragments": {
+        "open": [
+          "哟，{昵称}，"
+        ],
+        "close": [
+          "下次换句新鲜的。"
+        ]
+      },
+      "bound": [
+        "示例群友甲"
+      ]
+    },
+    {
+      "id": "schedule",
+      "name": "作息",
+      "trigger": "盯作息/催睡觉",
+      "builtin": true,
+      "keywords": [
+        "还不睡",
+        "不睡觉"
+      ],
+      "patterns": [
+        "(群主|主人).{0,6}(还不睡|不睡觉)"
+      ],
+      "semantic_tags": [
+        "盯作息",
+        "催睡觉"
+      ],
+      "templates": [
+        "又来查房了？群主{时段}醒着犯法啊",
+        "作息警察下班吧"
+      ],
+      "fragments": {
+        "open": [],
+        "close": []
+      },
+      "bound": [
+        "示例群友甲"
+      ]
+    }
   ]
 }
