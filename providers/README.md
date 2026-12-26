@@ -319,7 +319,9 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
 API 也多份管理：`api.<name>.txt`（如 `api.zhipu.txt`、
 `api.deepseek.txt`，备用 `api.zhipu.2.txt` 显示「官方 API · 智谱2」），
-每份含 api_key/base_url/model 三项（key=value 或 JSON，校验格式），
+每份含 api_key/base_url/model 三项（任意顺序，key=value/JSON/裸 key），
+已知平台（智谱/DeepSeek/Kimi/千问/OpenAI）只发 key 自动补
+base_url+默认 model 并明说补了什么，缺项追问补发合并、超时取消，
 扫描与 cookie 站并列进菜单切换，切换写回 config；状态只显示模型名
 与 key 有无打码不露 key；`/上传API zhipu` 传 txt 或直接发三项文本自动命名，
 删除二次确认。`.gitignore` 挡 `api*.txt`。

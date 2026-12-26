@@ -88,36 +88,76 @@ def api_filename(name, index=1):
     return f"api.{name}.txt" if index <= 1 else f"api.{name}.{index}.txt"
 
 
-def parse_api_text(text):
-    """api.<name>.txt 内容: JSON 或 key=value 三项 api_key/base_url/model。
-    返回 dict 或抛 ValueError; 不回显 key。"""
+# 已知平台预设: 只发 key(或 key+model)自动补 base_url/model, 回复明说
+API_PRESETS = {
+    "zhipu": {"base_url": "https://open.bigmodel.cn/api/paas/v4",
+              "model": "glm-4-flash"},
+    "deepseek": {"base_url": "https://api.deepseek.com",
+                 "model": "deepseek-chat"},
+    "kimi": {"base_url": "https://api.moonshot.cn/v1",
+             "model": "moonshot-v1-8k"},
+    "moonshot": {"base_url": "https://api.moonshot.cn/v1",
+                 "model": "moonshot-v1-8k"},
+    "qwen": {"base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+             "model": "qwen-turbo"},
+    "openai": {"base_url": "https://api.openai.com/v1",
+               "model": "gpt-4o-mini"},
+    # 豆包方舟 model 是接入点 id, 不能猜, 只补 base_url 后追问 model
+    "doubao": {"base_url": "https://ark.cn-beijing.volces.com/api/v3"},
+}
+API_FIELDS = ("api_key", "base_url", "model")
+
+
+class MissingApiFields(ValueError):
+    def __init__(self, partial, missing):
+        super().__init__("缺 " + "/".join(missing))
+        self.partial, self.missing = partial, missing
+
+
+def parse_api_partial(text):
+    """任意顺序解析三项(JSON/key=value/key: value/裸 key 一行)。
+    只返回认出的项, 不校验齐全, 不回显 key。"""
     text = (text or "").strip()
     data = {}
     if text.startswith("{"):
         try:
             obj = json.loads(text)
         except Exception:
-            raise ValueError("API 文件 JSON 解析不了，没存。")
+            raise ValueError("API 内容 JSON 解析不了，没存。")
         if isinstance(obj, dict):
             data = {k: str(obj.get(k) or "").strip()
-                    for k in ("api_key", "base_url", "model")}
-    else:
-        for line in text.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            k = k.strip().lower()
-            if k in ("api_key", "base_url", "model"):
-                data[k] = v.strip().strip('"').strip("'")
-    missing = [k for k in ("api_key", "base_url", "model")
-               if not data.get(k)]
-    if missing:
-        raise ValueError("API 文件缺 " + "/".join(missing)
-                         + "，三项 api_key/base_url/model 都要有，没存。")
-    if not data["base_url"].startswith(("http://", "https://")):
-        raise ValueError("API 文件 base_url 不像网址，没存。")
+                    for k in API_FIELDS if str(obj.get(k) or "").strip()}
+        return data
+    for line in text.splitlines():
+        line = line.strip().strip(",")
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"^(api_key|base_url|model)\s*[=:]\s*(.+)$", line, re.I)
+        if m:
+            data[m.group(1).lower()] = m.group(2).strip().strip('"').strip("'")
+        elif "=" not in line and ":" not in line and " " not in line \
+                and len(line) >= 8 and "api_key" not in data:
+            data["api_key"] = line.strip('"').strip("'")  # 裸 key
     return data
+
+
+def parse_api_text(text, name=None, partial=None):
+    """三项任意顺序; 已知平台自动补全; 缺项抛 MissingApiFields 追问。
+    返回 (data, filled) filled=自动补的字段名。"""
+    data = dict(partial or {})
+    data.update(parse_api_partial(text))
+    filled = []
+    preset = API_PRESETS.get(name or "", {})
+    for k, v in preset.items():
+        if not data.get(k):
+            data[k] = v
+            filled.append(k)
+    missing = [k for k in API_FIELDS if not data.get(k)]
+    if missing:
+        raise MissingApiFields(data, missing)
+    if not data["base_url"].startswith(("http://", "https://")):
+        raise ValueError("API base_url 不像网址，没存。")
+    return data, filled
 
 
 def scan_apis(providers_dir):
@@ -138,7 +178,7 @@ def scan_apis(providers_dir):
         try:
             with open(os.path.join(providers_dir, name),
                       encoding="utf-8", errors="ignore") as f:
-                parsed = parse_api_text(f.read(100000))
+                parsed = parse_api_text(f.read(100000))[0]
             model, has_key = parsed["model"], bool(parsed["api_key"])
         except Exception:
             pass
@@ -302,7 +342,7 @@ def _migrate_api_file(providers_dir, chat):
         if os.path.exists(path):
             try:
                 with open(path, encoding="utf-8", errors="ignore") as f:
-                    if parse_api_text(f.read(100000)) == trio:
+                    if parse_api_text(f.read(100000))[0] == trio:
                         return f"api:zhipu" + (f":{index}" if index > 1
                                                 else "")
             except Exception:
@@ -364,7 +404,7 @@ def chat_config_from_state(cfg, providers_dir):
         try:
             with open(os.path.join(providers_dir, fname),
                       encoding="utf-8", errors="ignore") as f:
-                chat.update(parse_api_text(f.read(100000)))
+                chat.update(parse_api_text(f.read(100000))[0])
         except Exception:
             pass
         return chat
@@ -603,8 +643,9 @@ def save_uploaded_paste(providers_dir, site, index, text):
             + "。发 /大脑 看编号切换。")
 
 
-def save_uploaded_api(providers_dir, name, index, text):
-    parsed = parse_api_text(text)  # 校验三项, 不回显 key
+def save_uploaded_api(providers_dir, name, index, text, partial=None):
+    parsed, filled = parse_api_text(text, name, partial)  # 不回显 key
+    text = "".join(f"{k}={parsed[k]}\n" for k in API_FIELDS)
     fname = api_filename(name, index)
     path = os.path.join(providers_dir, fname)
     os.makedirs(providers_dir, exist_ok=True)
@@ -618,6 +659,8 @@ def save_uploaded_api(providers_dir, name, index, text):
     label = API_NAMES.get(name, name) + (str(index) if index > 1 else "")
     return (f"已存为 {fname}（官方 API · {label}，模型 {parsed['model']}，"
             "key 已填打码不显示）"
+            + (f"，自动补全 {'/'.join(filled)}（不对可重传改）"
+               if filled else "")
             + (f"，旧份备份为 {backup}" if backup else "")
             + "。发 /大脑 看编号切换。")
 
@@ -925,7 +968,7 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                                        arg.replace(" ", ""))
             nm = {"智谱": "zhipu", "深度求索": "deepseek"}.get(
                 m.group(1), m.group(1).lower()) if m else ""
-            if nm in API_NAMES:
+            if nm and re.fullmatch(r"[a-z0-9_-]+", nm):
                 kind, site = "api", nm
                 index = int(m.group(2) or 1) if m else 1
             elif site:
@@ -943,6 +986,13 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                 fn = save_uploaded_api if kind == "api" else save_uploaded_paste
                 return {"ok": True, "text": fn(
                     providers_dir, site, index, attachment_text)}
+            except MissingApiFields as e:
+                st = _load_state(providers_dir)
+                st["upload"] = {"kind": kind, "site": site, "index": index,
+                                "partial": e.partial, "ts": time.time()}
+                _save_state(providers_dir, st)
+                return {"ok": True, "text": "还缺 " + "/".join(e.missing)
+                        + "，补发这一项就行，10 分钟内有效。"}
             except ValueError as e:
                 return {"ok": True, "text": str(e)}
         st = _load_state(providers_dir)
@@ -954,8 +1004,9 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                 (str(index) if index > 1 else "")
             fname = api_filename(site, index)
             return {"ok": True, "text":
-                    f"好，传 {label}：发任意名 txt，或直接发三项文本，内容三项 "
-                    "api_key/base_url/model（key=value 或 JSON），"
+                    f"好，传 {label}：发任意名 txt，或直接发文本，"
+                    "api_key/base_url/model 任意顺序（已知平台只发 key "
+                    "自动补全，缺项我会追问），"
                     f"校验后自动命名为 {fname}（10 分钟内有效）。"}
         label = SITES[site][0] + (str(index) if index > 1 else "")
         return {"ok": True, "text":
@@ -1062,17 +1113,31 @@ def handle_attachment(ctx, providers_dir, config_path, attachment_text):
     cfg = load_config(config_path)
     if not upload_enabled(cfg):
         return {"ok": True, "text": "上传凭证已关闭，这份内容没存。"}
+    try:
+        if pend.get("kind") == "api":
+            msg = save_uploaded_api(providers_dir, pend["site"],
+                                    pend.get("index", 1), attachment_text,
+                                    pend.get("partial"))
+        else:
+            msg = save_uploaded_paste(providers_dir, pend["site"],
+                                      pend.get("index", 1), attachment_text)
+    except MissingApiFields as e:
+        st = _load_state(providers_dir)
+        st["upload"] = {**pend, "partial": e.partial, "ts": time.time()}
+        _save_state(providers_dir, st)
+        return {"ok": True, "text":
+                "还缺 " + "/".join(e.missing) + "，补发这一项就行"
+                "（如 model=xxx），我合并存文件；10 分钟内有效，"
+                "超时自动取消。已收到的不重复发。"}
+    except ValueError as e:
+        st = _load_state(providers_dir)
+        st.pop("upload", None)
+        _save_state(providers_dir, st)
+        return {"ok": True, "text": str(e)}
     st = _load_state(providers_dir)
     st.pop("upload", None)
     _save_state(providers_dir, st)
-    try:
-        fn = save_uploaded_api if pend.get("kind") == "api" \
-            else save_uploaded_paste
-        return {"ok": True, "text": fn(
-            providers_dir, pend["site"], pend.get("index", 1),
-            attachment_text)}
-    except ValueError as e:
-        return {"ok": True, "text": str(e)}
+    return {"ok": True, "text": msg}
 
 
 # 私信直接发文本内容与发 txt 同一条路
@@ -1133,6 +1198,17 @@ def _selftest():
         r = handle_text(owner_dm, td, cfg_path,
                         "api_key=<redacted>\nbase_url=https://open.bigmodel.cn/api/paas/v4\nmodel=glm-4-flash")
         assert "api.zhipu.txt" in r["text"] and "sk-direct" not in r["text"]
+        # 任意顺序 + 只发 key 自动补全 + 缺项追问合并
+        handle_command("上传API", "zhipu", owner_dm, td, cfg_path)
+        r = handle_text(owner_dm, td, cfg_path, "sk-onlykey")
+        assert "自动补全" in r["text"] and "glm-4-flash" in r["text"]
+        handle_command("上传API", "customx", owner_dm, td, cfg_path)
+        r = handle_text(owner_dm, td, cfg_path,
+                        "model=m1\napi_key=<redacted>")
+        assert "还缺 base_url" in r["text"]
+        r = handle_text(owner_dm, td, cfg_path,
+                        "base_url=https://x.example/v1")
+        assert "api.customx.txt" in r["text"]
         # 非主人/群里直发不接
         assert handle_text(member_group, td, cfg_path, "curl x") is None
         # 删除确认 + 删正在用的切回智能体
