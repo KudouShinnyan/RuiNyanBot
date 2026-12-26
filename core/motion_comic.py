@@ -18,7 +18,7 @@
 
 工程层: 结构化 JSON {assets, shots[{background,camera,layers,
 dialogue,sfx}]} —— 剧本/分镜/图层/时间轴全在文件里, 可手改再渲染。
-资产层: 角色定妆三视图 (纯色背景) 自动裁切+泛洪抠图成透明立绘
+资产层: 角色透明差分/定妆图 (三视图抠图已停用, 不作素材)
         (front/side/back); 表情差分图若在 assets 里给了路径就整层
         替换, 没给时用表情符号层 (汗/怒筋/问号/心/音符) + 动作
         (点头/抖动/倾斜) 表达, 不假装改了脸。
@@ -63,13 +63,9 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
-# 定妆三视图源图: 环境变量 > data/reference/ruimiao-turnaround.png >
-# data/reference/ruimiao-2d-manju.webp (整图场景, 只作背景不抠图)
-TURNAROUND_CANDIDATES = [
-    _env("TURNAROUND") or "",
-    os.path.join(DATA, "reference", "ruimiao-turnaround.png"),
-    os.path.join(BASE, "data", "reference", "ruimiao-turnaround.png"),
-]
+# 三视图抠图素材已彻底停用 (2026-12-26): 不再从带虚线人设图抠立绘,
+# 只用 expr_* 透明差分/定妆图。ruimiao_front/side/back 已移出素材目录。
+TURNAROUND_CANDIDATES = []
 SCENE_CANDIDATES = [
     _env("SCENE") or "",
     os.path.join(DATA, "reference", "ruimiao-2d-manju.webp"),
@@ -81,7 +77,7 @@ SCENE_CANDIDATES = [
 # 直接排除; 从三视图抠出的立绘带横穿身体的透明缝 (参考线位置整行透明),
 # 内容检测一并排除, 免得换个名字又混进来。
 _DASHED_NAME = re.compile(
-    r"turnaround|reference[-_ ]?sheet|character[-_ ]?sheet|"
+    r"ruimiao[_-](?:front|side|back)\b|turnaround|reference[-_ ]?sheet|character[-_ ]?sheet|"
     r"model[-_ ]?sheet|sprite[-_ ]?sheet|三视图|人设图|设定图|虚线|dashed",
     re.I)
 _dashed_cache = {}
@@ -1350,10 +1346,6 @@ def draw_subtitle(img, speaker, text):
 # 露在抹除椭圆外, 眨眼/口型时底图残留成双眼双嘴 (shy/walk 嘴
 # 中心还偏位)。未标定的立绘不画脸。
 FACE_ANCHORS = {
-    "ruimiao_front": {
-        "eyes": [(0.2454, 0.1531, 0.0646, 0.0140),
-                 (0.5161, 0.1448, 0.0735, 0.0151)],
-        "mouth": (0.3960, 0.1900, 0.0430, 0.0083)},
     "expr_happy": {
         "eyes": [(0.4751, 0.1791, 0.0473, 0.0160),
                  (0.6525, 0.1705, 0.0532, 0.0149)],
@@ -1389,10 +1381,6 @@ def _leg(x0, x1, y0=0.595):
 
 
 RIGS = {
-    "ruimiao_front": {  # 臂只露袖条/手藏身后, 切了乱飘, 不切臂
-        "leg_l": (_leg(0.18, 0.42), (0.31, 0.60)),
-        "leg_r": (_leg(0.43, 0.68), (0.55, 0.60)),
-    },
     "expr_happy": {  # arm_l 为已举起的手臂, 挥手真摆臂
         "arm_l": ([(0.005, 0.01), (0.23, 0.01), (0.24, 0.09),
                    (0.315, 0.16), (0.40, 0.29), (0.31, 0.33),

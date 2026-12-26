@@ -60,7 +60,7 @@ TEXTS = {
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
                   "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI，要音频文件发 /唱歌 音频（带伴奏的会问你要干声/伴奏/混音）\n"
-                  "· 做 PV：/唱歌 PV [歌名] [PV字幕/卡拉OK/普通字幕] [角色 名]，不带歌名做最近一首，角色默认锐喵；点唱带 PV 唱完自动补发 PV\n"
+                  "· 做 PV：/唱歌 PV [歌名] [PV字幕/卡拉OK/普通字幕] [横屏/竖屏] [角色 名]，默认竖屏、不带歌名做最近一首，角色默认锐喵，横竖屏素材复用只重合成；点唱带 PV 唱完自动补发 PV\n"
                   "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
                   "直接 @我喊唱歌也行，那我就随意发挥啦"),
         "denied": "Suno 完整编曲版暂时只给指定的人点哦，本地音源版所有人都能点，直接 /唱歌 主题 就行。",
@@ -889,12 +889,12 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     # 带语种=导出对应语种近音映射工程, 本地生成不走 AI)
     # 唱歌 PV: PV 开头/只带字幕角色/歌名命中存档 -> 存档 PV;
     # 其余带 PV 是点唱主题, 摘掉 PV 继续唱, 唱完补发 (job 标记)。
-    pv_mode, pv_role = None, "锐喵"
+    pv_mode, pv_role, pv_aspect = None, "锐喵", "portrait"
     if not notes:
         import pv as _pvmod
         _pvgot = _pvmod.parse_pv_arg(arg)
         if _pvgot:
-            _pvtitle, pv_mode, pv_role = _pvgot
+            _pvtitle, pv_mode, pv_role, pv_aspect = _pvgot
             _starts_pv = bool(re.match(r"\s*(?:PV|pv|ＰＶ)(?![A-Za-z])", arg))
             _d, _m = _pvmod.find_archive(_pvtitle) if _pvtitle else (None, None)
             # PV+风格/歌词词=点唱新歌; PV+纯歌名没存档=报错提示
@@ -902,7 +902,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                 r"古风|搖滾|摇滚|抒情|兒歌|儿歌|流行|中國風|中国风|带伴奏|"
                 r"歌词[:：]|唱一首|新歌", _pvtitle))
             if (_starts_pv and not _new_song) or not _pvtitle or _d:
-                return send_pv(ctx, _pvtitle, pv_mode, pv_role, lang)
+                return send_pv(ctx, _pvtitle, pv_mode, pv_role, lang, pv_aspect)
             arg = _pvtitle  # 点唱主题带 PV
     _audio_req = parse_audio_request(arg)
     if _audio_req is not False:
@@ -1125,7 +1125,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
            or ctx.get("accompaniment_density"),
            "target_lang": target_lang,
            "reuse_from": (reuse_meta or {}).get("id") or "",
-           "pv_mode": pv_mode, "pv_role": pv_role,
+           "pv_mode": pv_mode, "pv_role": pv_role, "pv_aspect": pv_aspect,
            "internal": bool(ctx.get("internal"))}
 
     def enqueue(state):
@@ -1237,9 +1237,12 @@ def pv_worker(job_path):
             _pv_send_video(ctx, "", f"没找到《{title}》的存档，PV 没做成。") \
                 if False else None
             return
+        _aspect = job.get("aspect") or "portrait"
         out, notes, _n = _pv.render_pv(d, meta, job.get("mode") or "pv",
-                                       role=job.get("role") or "锐喵")
-        out = export_named(out, meta.get("title") or title, "PV")
+                                       role=job.get("role") or "锐喵",
+                                       aspect=_aspect)
+        out = export_named(out, meta.get("title") or title,
+                           "PV横屏" if _aspect == "landscape" else "PV")
         text = f"🎬《{meta.get('title') or title}》PV 好啦"
         extra = [n for n in notes if "降级" in n or "徽章" in n]
         if extra:
@@ -1247,7 +1250,8 @@ def pv_worker(job_path):
         _pv_send_video(ctx, out, text)
         # 投稿文案附后: 抖音/B站标题简介标签, 可复制单独成行
         try:
-            copy_text = _pv.post_copy(meta, job.get("role") or "锐喵")
+            copy_text = _pv.post_copy(meta, job.get("role") or "锐喵",
+                                          job.get("aspect") or "portrait")
             with open(os.path.join(d, "pv_post.txt"), "w",
                       encoding="utf-8") as f:
                 f.write(copy_text)
@@ -1274,7 +1278,7 @@ def pv_worker(job_path):
         log("pv worker exception", type(e).__name__, str(e)[:200])
 
 
-def send_pv(ctx, title, mode, role, lang):
+def send_pv(ctx, title, mode, role, lang, aspect="portrait"):
     """存档 PV 入口: 校验存档后异步合成, 先回等待提示。"""
     import pv as _pv
     d, meta = _pv.find_archive(title)
@@ -1286,13 +1290,14 @@ def send_pv(ctx, title, mode, role, lang):
     real_title = meta.get("title") or title
     if os.environ.get("SING_NO_SPAWN"):
         return {"ok": True, "text": f"🎬 在做《{real_title}》的 PV 了",
-                "pv_title": real_title, "pv_mode": mode, "pv_role": role}
+                "pv_title": real_title, "pv_mode": mode, "pv_role": role,
+                "pv_aspect": aspect}
     jobs = os.path.join(DATA, "pv_jobs")
     os.makedirs(jobs, exist_ok=True)
     jp = os.path.join(jobs, uuid.uuid4().hex[:12] + ".json")
     with open(jp, "w", encoding="utf-8") as f:
         json.dump({"ctx": ctx, "title": real_title, "mode": mode,
-                   "role": role}, f, ensure_ascii=False)
+                   "role": role, "aspect": aspect}, f, ensure_ascii=False)
     os.chmod(jp, 0o600)
     logf = open(os.path.join(DATA, "sing_worker.log"), "a", encoding="utf-8")
     subprocess.Popen([sys.executable, os.path.abspath(__file__),
@@ -1300,7 +1305,7 @@ def send_pv(ctx, title, mode, role, lang):
                      stdout=logf, stderr=logf, start_new_session=True, cwd=BASE)
     sub = _pv.SUB_MODES.get(mode, "PV字幕")
     return {"ok": True,
-            "text": f"🎬 在做《{real_title}》的 PV 了（{sub}，角色{role}），"
+            "text": f"🎬 在做《{real_title}》的 PV 了（{sub}，{'横屏16:9' if aspect == 'landscape' else '竖屏9:16'}，角色{role}），"
                     "合成要一会儿，好了发视频~"}
 
 def send_archive(ctx, kind, lang, target_lang=None):
@@ -1739,7 +1744,7 @@ def run_job(job):
                         "proactive": job.get("proactive") or "unknown"}
                 send_pv(_ctx, meta.get("title") or job["title"],
                         job["pv_mode"], job.get("pv_role") or "锐喵",
-                        job["lang"])
+                        job["lang"], job.get("pv_aspect") or "portrait")
             except Exception as e:
                 log(job["id"], "pv spawn fail", type(e).__name__)
         return ok

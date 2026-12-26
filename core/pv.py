@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """唱歌 PV (2026-12-26): 唱歌存档 + 动态漫镜头语言, 无 Galgame 对话框。
 
-入口 (sing.py 转发): /唱歌 PV [歌名] [PV字幕|卡拉OK|普通字幕] [角色 <名>]
+入口 (sing.py 转发): /唱歌 PV [歌名] [PV字幕|卡拉OK|普通字幕] [横屏|竖屏] [角色 <名>] (默认竖屏9:16, 横屏16:9; 素材复用只重合成)
   角色默认锐喵立绘差分; 换角色查图库/头像库存/存档生图参考, 无库存明说降级回锐喵。
   无歌名=最近一首存档; 字幕默认 PV字幕。
 点唱带 PV: /唱歌 带伴奏 PV 主题 -> 唱完音频先发, PV 补发 (sing.py job 标记)。
 时间轴: 存档 score.json 音符时值 (本地档); 无 score 按歌词行均分时长估算。
 副歌: 重复歌词行自动识别, 高潮镜头推近+粒子加密+暖色辉光。
 素材: 存档 pv_assets/key*.{webp,png,jpg} 优先复用 (智能体生图补 3-6 张存这里,
+  生图提示词二选一: 纯场景无角色, 或锐喵本人融入画面; 带其他角色主体的
+  关键图也可按需求当画面主体用, 但不再叠贴锐喵, 纯场景才贴/融入,
+  主体判定见 asset_subject / pv_assets/manifest.json 标注,
   换字幕只重合成不重生); 没有则现成素材降级 (动态漫背景+锐喵立绘),
   回复明说降级。纯本地无生图 provider 时走降级版, 不冒充生图素材。
 合成: PIL 逐帧 (Ken Burns 推拉/横移+交叉淡化+余烬粒子) -> ffmpeg 合音频。
+  构图以关键图大画面为主, 角色按段落半身/特写/剪影/不出现, 不贴整身小图。
   无对话层/说话人框, 只有歌词字幕三档: pv(大字排版)/karaoke(逐字变色)/plain(整句底栏)。
 """
 import json, math, os, random, re, subprocess, sys
@@ -26,14 +30,18 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
-W, H, FPS = 720, 1280, 24
+W, H, FPS = 720, 1280, 24  # 默认竖屏; render_pv 按 aspect 改
+ASPECTS = {"portrait": (720, 1280, "竖屏9:16"),
+           "landscape": (1280, 720, "横屏16:9")}
+_ASPECT_WORDS = [("landscape", r"横屏|横版|16\s*[:：/]\s*9|landscape"),
+                 ("portrait", r"竖屏|竖版|9\s*[:：/]\s*16|portrait")]
 
 # 素材过滤 (2026-12-26 主人定): 带虚线/参考线的三视图人设图不作素材,
 # 只用透明立绘差分/定妆图。文件名命中 turnaround/sheet/三视图/人设图等
 # 直接排除; 从三视图抠出的立绘带横穿身体的透明缝 (参考线位置整行透明),
 # 内容检测一并排除, 免得换个名字又混进来。
 _DASHED_NAME = re.compile(
-    r"turnaround|reference[-_ ]?sheet|character[-_ ]?sheet|"
+    r"ruimiao[_-](?:front|side|back)\b|turnaround|reference[-_ ]?sheet|character[-_ ]?sheet|"
     r"model[-_ ]?sheet|sprite[-_ ]?sheet|三视图|人设图|设定图|虚线|dashed",
     re.I)
 _dashed_cache = {}
@@ -82,7 +90,7 @@ _SUB_WORDS = [
 
 
 def parse_pv_arg(arg):
-    """认 PV 入口: 返回 (歌名或'', 字幕档, 角色名) 或 None。
+    """认 PV 入口: 返回 (歌名或'', 字幕档, 角色名, 画幅) 或 None。
     形如 PV / PV 歌名 / PV 卡拉OK / PV 歌名 普通字幕 角色 芙宁娜 / 歌名 PV。
     角色默认锐喵。"""
     a = (arg or "").strip()
@@ -95,6 +103,13 @@ def parse_pv_arg(arg):
     if rm:
         role = rm.group(1).strip(" ，,、")
         rest = (rest[:rm.start()] + " " + rest[rm.end():]).strip(" ，,、")
+    aspect = "portrait"
+    for name, pat in _ASPECT_WORDS:
+        mm = re.search(pat, rest, re.I)
+        if mm:
+            aspect = name
+            rest = (rest[:mm.start()] + " " + rest[mm.end():]).strip(" ，,、")
+            break
     mode = "pv"
     for name, pat in _SUB_WORDS:
         mm = re.search(pat, rest, re.I)
@@ -102,14 +117,14 @@ def parse_pv_arg(arg):
             mode = name
             rest = (rest[:mm.start()] + " " + rest[mm.end():]).strip(" ，,、")
             break
-    return rest, mode, role
+    return rest, mode, role, aspect
 
 
 def strip_pv_flag(arg):
     """点唱带 PV: 返回 (去掉 PV 的参数, 字幕档或 None)。"""
     got = parse_pv_arg(arg)
     if not got:
-        return arg, None, "锐喵"
+        return arg, None, "锐喵", "portrait"
     return got
 
 
@@ -209,6 +224,39 @@ def audio_duration(path, fallback=30.0):
         return float(r.stdout.strip())
     except Exception:
         return fallback
+
+
+def asset_subject(path):
+    """关键图主体判定: character(自带角色主体)/scene(纯场景)/ruimiao(锐喵已融入)。
+    顺序: pv_assets/manifest.json 标注 > 文件名提示 (_scene/_char/_ruimiao)
+    > 本地背景 bg_* 为纯场景 > key* 生图默认按带角色主体处理 (宁可不贴,
+    不双角色叠贴)。带角色的关键图不弃用, 按需求当画面主体, 只是不贴锐喵;
+    纯场景才按段落贴/融入锐喵; 锐喵已融入画面的也不再贴。"""
+    if not path:
+        return "scene"
+    base = os.path.basename(str(path))
+    man = os.path.join(os.path.dirname(str(path)), "manifest.json")
+    if os.path.isfile(man):
+        try:
+            table = json.load(open(man, encoding="utf-8"))
+            v = table.get(base) or {}
+            subj = v.get("subject") if isinstance(v, dict) else v
+            if subj in ("character", "scene", "ruimiao"):
+                return subj
+        except Exception:
+            pass
+    low = base.lower()
+    if re.search(r"[_-]scene\b|纯场景|无角色", low):
+        return "scene"
+    if re.search(r"[_-]ruimiao\b", low):
+        return "ruimiao"
+    if re.search(r"[_-](?:char|character)\b", low):
+        return "character"
+    if low.startswith("bg_"):
+        return "scene"
+    if re.match(r"key\d+", low):
+        return "character"
+    return "scene"
 
 
 def collect_assets(archive_dir):
@@ -450,9 +498,52 @@ def _gradient_img(top, bottom):
 
 
 
-def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
+# 构图 (2026-12-26 主人定): PV 以关键图大画面为主, 不默认整身小图贴前景。
+# 角色按歌词段落选呈现: 副歌/燃向=半身, 抒情内省=特写,
+# 夜/孤/影=剪影, 其余段落多不出现, 让关键图自己说话。
+def composition_for(line, idx):
+    """返回 none|half|closeup|silhouette。line=None 为歌名卡。"""
+    if line is None:
+        return "none"
+    text = line.get("text") or ""
+    if line.get("chorus") or re.search(r"燃|为王|战|绝不|破穹|镇守", text):
+        return "half"
+    if re.search(r"夜|孤|影|灰|残|长夜", text):
+        return "silhouette"
+    if re.search(r"心|梦|念|泪|笑|想|爱", text):
+        return "closeup"
+    return ("none", "half", "none", "closeup")[idx % 4]
+
+
+def _sprite_variant(im, kind, aspect):
+    """整身差分裁成半身/特写/剪影大图; 不返回整身小图。"""
+    from PIL import Image
+    bbox = im.getchannel("A").getbbox() or (0, 0, im.width, im.height)
+    x0, y0, x1, y1 = bbox
+    frac = {"half": 0.60, "silhouette": 0.60, "closeup": 0.36}[kind]
+    crop = im.crop((x0, y0, x1, y0 + int((y1 - y0) * frac)))
+    if kind == "silhouette":
+        alpha = crop.getchannel("A").point(lambda a: int(a * 0.82))
+        crop = Image.new("RGBA", crop.size, (12, 16, 34, 0))
+        crop.putalpha(alpha)
+    target_h = int(H * (0.92 if aspect == "landscape" else
+                        (0.58 if kind == "closeup" else 0.66)))
+    scale = target_h / max(1, crop.height)
+    # 宽度封顶, 免得特写糊满屏; 超宽按宽缩
+    max_w = int(W * (0.46 if aspect == "landscape" else 0.82))
+    if crop.width * scale > max_w:
+        scale = max_w / crop.width
+    return crop.resize((max(1, int(crop.width * scale)),
+                        max(1, int(crop.height * scale))), Image.LANCZOS)
+
+
+def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵",
+              aspect="portrait"):
     """合成 PV mp4; 返回 (out_path, notes, assets_used)。notes 含降级明说。"""
     from PIL import Image, ImageDraw
+    global W, H
+    aspect = aspect if aspect in ASPECTS else "portrait"
+    W, H = ASPECTS[aspect][0], ASPECTS[aspect][1]
     lines = timeline(archive_dir, meta)
     audio = audio_path(archive_dir, meta)
     if not audio:
@@ -460,7 +551,7 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
     dur = audio_duration(audio, float(meta.get("duration") or 30))
     assets, degraded = collect_assets(archive_dir)
     role_info = resolve_role(role, archive_dir)
-    notes = [role_info["note"]]
+    notes = [role_info["note"], f"画幅{ASPECTS[aspect][2]}，素材复用只重合成"]
     if role_info["kind"] == "gallery":
         assets = role_info["images"]  # 换角色: 图库/生图参考当分镜图
         degraded = False
@@ -473,20 +564,36 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
                      + (f"（意象匹配：{'、'.join(matched)}）" if matched else ""))
     # 纯本地兜底: 素材池色板永远有图, 不因缺图失败
     # 每行分镜: 素材轮换, 副歌行优先靠后的高潮图 (key3 起)
-    imgs = []
+    imgs = []  # (图, 主体) 主体=character/scene/ruimiao
     for p in assets:
         im = Image.open(p).convert("RGB")
-        imgs.append(_cover(im, int(W * 1.25), int(H * 1.25)))
+        imgs.append((_cover(im, int(W * 1.25), int(H * 1.25)),
+                     asset_subject(p)))
     for top, bottom in pool_palettes:
-        imgs.append(_gradient_img(top, bottom))
+        imgs.append((_gradient_img(top, bottom), "scene"))
     if not imgs:
-        imgs = [_gradient_img((16, 24, 56), (110, 80, 140))]
+        imgs = [(_gradient_img((16, 24, 56), (110, 80, 140)), "scene")]
+    _subj = [x[1] for x in imgs]
+    if "character" in _subj:
+        notes.append("关键图自带角色主体, 不叠贴锐喵")
+    if "scene" in _subj and role_info["kind"] == "sprites":
+        notes.append("纯场景段落按需求融入锐喵半身/特写/剪影")
     sprites = []
     if role_info["kind"] == "sprites":
         for sp in role_info["sprites"]:
-            im = Image.open(sp).convert("RGBA")
-            im.thumbnail((int(W * 0.58), int(H * 0.50)), Image.LANCZOS)
-            sprites.append(im)
+            sprites.append(Image.open(sp).convert("RGBA"))
+    _variant_cache = {}
+
+    def variant(si, line, chorus):
+        kind = composition_for(line, si)
+        if kind == "none" or not sprites:
+            return None
+        src = sprites[(1 + si) % len(sprites)] if chorus \
+            else sprites[si % len(sprites)]
+        key = (id(src), kind, aspect)
+        if key not in _variant_cache:
+            _variant_cache[key] = _sprite_variant(src, kind, aspect)
+        return _variant_cache[key]
     avatar = None
     if role_info["kind"] == "avatar":
         from PIL import ImageDraw as _ID
@@ -499,7 +606,8 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
     title = meta.get("title") or "无题"
     if not out_path:
         stem = re.sub(r'[\\/:*?"<>|《》\x00-\x1f]', " ", title).strip()[:80]
-        out_path = os.path.join(archive_dir, f"《{stem}》（PV）.mp4")
+        out_path = os.path.join(archive_dir, f"《{stem}》（PV横屏）.mp4"
+                                if aspect == "landscape" else f"《{stem}》（PV）.mp4")
     rng = random.Random(20261226)
     points = [(rng.random(), rng.random(), rng.uniform(0.015, 0.05),
                rng.uniform(0.8, 2.0)) for _ in range(120)]
@@ -538,23 +646,23 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
             t = f / FPS
             si = next((i for i, s in enumerate(segs) if s[0] <= t < s[1]),
                       len(segs) - 1)
-            s0, s1, ln, im, chorus = segs[si]
+            s0, s1, ln, (im, subj), chorus = segs[si]
             t01 = min(1.0, max(0.0, (t - s0) / max(0.1, s1 - s0)))
             frame = _ken_burns(im, t01, chorus, si)
             # 与下一镜交叉淡化
             if si + 1 < len(segs) and t > s1 - fade:
                 ns = segs[si + 1]
-                nf = _ken_burns(ns[3], 0.0, ns[4], si + 1)
+                nf = _ken_burns(ns[3][0], 0.0, ns[4], si + 1)
                 frame = Image.blend(frame, nf, (t - (s1 - fade)) / fade)
             frame = frame.convert("RGBA")
-            if sprites:
-                # 差分: 副歌用靠前的燃版, 主歌轮换; 右下前景, 轻微浮动
-                sp = sprites[(1 + si) % len(sprites)] if chorus \
-                    else sprites[si % len(sprites)]
-                bob = int(6 * math.sin(t * 2.2))
+            # 关键图带角色主体/锐喵已融入: 不叠贴; 纯场景才融入
+            sp = variant(si, ln, chorus) if subj == "scene" else None
+            if sp is not None:
+                # 半身/特写/剪影贴右下, 下沿出画, 不是整身小图
+                bob = int(4 * math.sin(t * 2.2))
                 frame.alpha_composite(
-                    sp, (W - sp.width - int(W * 0.02),
-                         H - sp.height - int(H * 0.13) + bob))
+                    sp, (W - sp.width - int(W * 0.01),
+                         H - sp.height + int(H * 0.04) + bob))
             if avatar is not None:
                 frame.alpha_composite(avatar, (W - 256, int(H * 0.62)))
             if chorus:  # 高潮暖色辉光
@@ -581,7 +689,7 @@ _IMAGERY = ["夜幕", "旌旗", "星火", "长夜", "山河", "乾坤", "穹苍"
             "雪", "雨", "风", "梦", "光", "王", "战", "城", "心"]
 
 
-def post_copy(meta, role="锐喵"):
+def post_copy(meta, role="锐喵", aspect="portrait"):
     """投稿文案: 抖音/B站标题/简介/标签, 歌名+歌词意象生成,
     含音源署名 (绮萱+DiffSinger+AI合成), 可复制项单独成行。"""
     title = meta.get("title") or "无题"
@@ -623,20 +731,26 @@ def post_copy(meta, role="锐喵"):
     bili_desc = (f"现编歌词+本地音源演唱+动态漫镜头合成的PV，无对话框纯歌词字幕。\n"
                  f"歌名：《{title}》\n{credit}。\n"
                  f"角色：{role}。歌词意象：{'、'.join(imagery) if imagery else '见歌词'}。")
-    return ("📝 投稿文案（可直接复制）\n"
-            "【抖音】\n标题：\n" + dy_title + "\n简介：\n" + dy_desc +
-            "\n标签：\n" + " ".join("#" + t for t in tags) +
-            "\n【B站】\n标题：\n" + bili_title + "\n简介：\n" + bili_desc +
+    dy = ("【抖音·竖屏】\n标题：\n" + dy_title + "\n简介：\n" + dy_desc +
+          "\n标签：\n" + " ".join("#" + t for t in tags))
+    bili = ("【B站·横屏】\n标题：\n" + bili_title + "\n简介：\n" + bili_desc +
             "\n标签：\n" + ",".join(tags))
+    # 竖屏抖音优先, 横屏B站优先; 另一平台文案仍附上可投
+    body = (bili + "\n" + dy) if aspect == "landscape" else (dy + "\n" + bili)
+    return ("📝 投稿文案（" + ASPECTS.get(aspect, ASPECTS["portrait"])[2] +
+            "，可直接复制）\n" + body)
 
 
 
 def selftest():
-    assert parse_pv_arg("PV") == ("", "pv", "锐喵")
-    assert parse_pv_arg("PV 夜幕 卡拉OK") == ("夜幕", "karaoke", "锐喵")
-    assert parse_pv_arg("PV 角色 芙宁娜") == ("", "pv", "芙宁娜")
-    assert parse_pv_arg("PV 夜幕 普通字幕 角色 飛龍") == ("夜幕", "plain", "飛龍")
-    assert parse_pv_arg("PV 普通字幕") == ("", "plain", "锐喵")
+    assert parse_pv_arg("PV") == ("", "pv", "锐喵", "portrait")
+    assert parse_pv_arg("PV 横屏") == ("", "pv", "锐喵", "landscape")
+    assert parse_pv_arg("PV 16:9 卡拉OK") == ("", "karaoke", "锐喵", "landscape")
+    assert parse_pv_arg("PV 竖屏") == ("", "pv", "锐喵", "portrait")
+    assert parse_pv_arg("PV 夜幕 卡拉OK") == ("夜幕", "karaoke", "锐喵", "portrait")
+    assert parse_pv_arg("PV 角色 芙宁娜") == ("", "pv", "芙宁娜", "portrait")
+    assert parse_pv_arg("PV 夜幕 普通字幕 角色 飛龍") == ("夜幕", "plain", "飛龍", "portrait")
+    assert parse_pv_arg("PV 普通字幕") == ("", "plain", "锐喵", "portrait")
     assert parse_pv_arg("古风 江南") is None
     d, meta = find_archive("夜幕压城风卷旌旗 孤身立")
     assert d, "样片存档不存在"
@@ -644,18 +758,28 @@ def selftest():
     assert len(lines) >= 8 and any(l["chorus"] for l in lines), lines
     assets, degraded = collect_assets(d)
     assert not any(is_dashed_sheet(p) for p in assets), assets
-    _front = os.path.join(ASSET_DIR, "ruimiao_front.png")
-    if os.path.isfile(_front):
-        assert is_dashed_sheet(_front), "三视图抠图应被过滤"
+    for _n in ("ruimiao_front.png", "ruimiao_side.png", "ruimiao_back.png"):
+        assert is_dashed_sheet("x/" + _n), "三视图抠图应被硬禁用"
+        assert not os.path.isfile(os.path.join(ASSET_DIR, _n)), \
+            "三视图抠图已移出素材目录"
     _expr = os.path.join(ASSET_DIR, "expr_happy.png")
     if os.path.isfile(_expr):
         assert not is_dashed_sheet(_expr), "干净差分不该误杀"
     assert is_dashed_sheet("x/ruimiao-turnaround.png")
     assert is_dashed_sheet("x/角色三视图.png")
     assert not is_dashed_sheet("x/expr_happy.png")
+    assert composition_for(None, 0) == "none"
+    assert composition_for({"text": "燃尽此身化吾为王", "chorus": True}, 0) == "half"
+    assert composition_for({"text": "孤身立在天地之极", "chorus": False}, 1) == "silhouette"
+    assert composition_for({"text": "心里有梦", "chorus": False}, 2) == "closeup"
+    assert composition_for({"text": "山河倒转", "chorus": False}, 0) == "none"
+    assert asset_subject("x/key1.webp") == "character"
+    assert asset_subject("x/key1_scene.webp") == "scene"
+    assert asset_subject("x/bg_street.jpg") == "scene"
     pc = post_copy(meta)
     assert "绮萱" in pc and "DiffSinger" in pc and "AI合成" in pc
-    assert "【抖音】" in pc and "【B站】" in pc
+    assert "【抖音·竖屏】" in pc and "【B站·横屏】" in pc
+    assert post_copy(meta, aspect="landscape").index("【B站") < post_copy(meta, aspect="landscape").index("【抖音")
     print(pc)
     for r in ("锐喵", "芙宁娜", "不存在的角色xyz"):
         print("role", r, resolve_role(r, d)["kind"], resolve_role(r, d)["note"])
@@ -672,11 +796,12 @@ if __name__ == "__main__":
         title = sys.argv[2]
         mode = sys.argv[3] if len(sys.argv) > 3 else "pv"
         role = sys.argv[4] if len(sys.argv) > 4 else "锐喵"
+        aspect = sys.argv[5] if len(sys.argv) > 5 else "portrait"
         d, meta = find_archive(title)
         if not d:
             print("找不到存档:", title); sys.exit(1)
-        out, notes, n = render_pv(d, meta, mode, role=role)
+        out, notes, n = render_pv(d, meta, mode, role=role, aspect=aspect)
         print(out, f"assets={n}", "; ".join(notes))
-        print(post_copy(meta, role))
+        print(post_copy(meta, role, aspect))
     else:
         print(__doc__)
