@@ -56,7 +56,7 @@ TEXTS = {
                   "· 回主题，比如「怼人」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
-                  "· 发 MIDI/mp3/VOCALOID工程（vsqx/vpr/ustx）文件 @我唱歌：直接读文件唱，工程文件认准人声轨音符歌词，MIDI自动挑主旋律轨，没歌词先用「啦」哼唱，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
+                  "· 发 MIDI/mp3/VOCALOID工程（vsqx/vpr/ustx）文件 @我唱歌：直接读文件唱，工程文件认准人声轨音符歌词，MIDI自动挑主旋律轨（文件名/轨道名带 mainline 的优先认作主旋律，没 vsqx 也行），没歌词先用「啦」哼唱，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
@@ -83,7 +83,7 @@ TEXTS = {
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
-                  "· 發 MIDI/mp3/工程檔案(.ustx/.vsqx/.vpr) @我唱歌：直接讀檔案唱，自動挑主旋律軌，沒歌詞先用「啦」哼唱\n"
+                  "· 發 MIDI/mp3/工程檔案(.ustx/.vsqx/.vpr) @我唱歌：直接讀檔案唱，自動挑主旋律軌（檔名/軌道名帶 mainline 優先認作主旋律），沒歌詞先用「啦」哼唱\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
@@ -109,6 +109,7 @@ TEXTS = {
                   "· テーマを送ってね、例「誕生日」\n"
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
+                  "· MIDI/mp3/VOCALOIDプロジェクト（vsqx/vpr/ustx）を送って@で歌ってと言えば、そのまま読んで歌うよ（ファイル名/トラック名に mainline があれば主旋律として優先）\n"
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
                   "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
@@ -134,6 +135,7 @@ TEXTS = {
                   "· A theme, e.g. \"birthday\"\n"
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
+                  "· Send a MIDI/mp3/VOCALOID project (vsqx/vpr/ustx) file and @ me to sing — I read the vocal track notes/lyrics directly (a mainline file/track is taken as the main melody first)\n"
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
                   "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
@@ -1852,7 +1854,21 @@ def parse_midi(path):
         i = end
     return {"tracks": tracks, "bpm": round(60000000 / tempo) if tempo else 120}
 
-def pick_melody_track(tracks):
+_MAINLINE_RE = re.compile(r"main[\s_-]?line|主旋律线", re.I)
+
+def _is_mainline_name(name):
+    """mainline=主旋律轨/主旋律文件(2026-12-26 Yumeyo《明月天涯》有
+    mainline 没 vsqx): 文件名或轨道名带 mainline 优先认作主旋律。"""
+    return bool(_MAINLINE_RE.search(name or ""))
+
+def pick_melody_track(tracks, filename=""):
+    # 文件名带 mainline: 整份就是主旋律, 只有一轨有音符时直接认它
+    # (音符再少也不跟伴奏轨抢); 多轨时仍按轨道名/评分挑, 见下。
+    if _is_mainline_name(filename):
+        cand = [(i, tr) for i, tr in enumerate(tracks)
+                if any(n["ch"] != 9 for n in tr["notes"])]
+        if len(cand) == 1:
+            return cand[0]
     best, best_score = None, -1
     for idx, tr in enumerate(tracks):
         notes = [n for n in tr["notes"] if n["ch"] != 9]
@@ -1864,7 +1880,9 @@ def pick_melody_track(tracks):
         mono = 1 - overlap / max(len(notes) - 1, 1)
         avg = sum(pitches) / len(pitches)
         score = mono * 40 + min(len(notes), 200) / 10 + (20 - abs(avg - 67)) + (15 if tr["lyrics"] else 0)
-        if re.search(r"melody|vocal|lead|主旋律|旋律|人声", tr["name"] or "", re.I):
+        if _is_mainline_name(tr["name"]):
+            score += 60  # mainline 轨就是主旋律, 压过一般旋律名
+        elif re.search(r"melody|vocal|lead|主旋律|旋律|人声", tr["name"] or "", re.I):
             score += 30
         if score > best_score:
             best, best_score = (idx, tr), score
@@ -2033,25 +2051,28 @@ def parse_vocal_project(path, name):
     raise ValueError("不支持的工程格式")
 
 def notes_from_project(raw, lyric_chars=None):
-    """工程音符 -> sing notes: '-'延音合并, 间隙休止, 拼音歌词转同音字发音。"""
+    """工程音符 -> sing notes: '-'延音保留独立音符(转音音高不能并掉,
+    2026-12-26《此情》延长丢了的教训), 间隙休止, 拼音转同音字。"""
     merged = []
     for start, dur, pitch, lyric in raw:
         lyric = (lyric or "啦").strip()
-        if lyric in ("-", "ー", "―") and merged:
-            s0, d0, p0, l0 = merged[-1]
-            merged[-1] = (s0, max(d0, start + dur - s0), p0, l0)
-        elif lyric in ("i", "u", "v") and merged and merged[-1][3].isalpha():
-            s0, d0, p0, l0 = merged[-1]
-            merged[-1] = (s0, max(d0, start + dur - s0), p0, l0)
-        else:
-            merged.append((start, dur, pitch, lyric))
-    use_chars = lyric_chars if lyric_chars and len(lyric_chars) == len(merged) else None
-    notes, prev_end, display = [], None, []
-    for k, (start, dur, pitch, lyric) in enumerate(merged):
+        if lyric in ("ー", "―"):
+            lyric = "-"
+        if lyric in ("i", "u", "v") and merged and merged[-1][3].isalpha() and merged[-1][3] != "-":
+            lyric = "-"  # 元音延长同样保留音高
+        merged.append((start, dur, pitch, lyric))
+    n_syll = sum(1 for m in merged if m[3] != "-")
+    use_chars = lyric_chars if lyric_chars and len(lyric_chars) == n_syll else None
+    notes, prev_end, display, k = [], None, [], 0
+    for start, dur, pitch, lyric in merged:
         if prev_end is not None and start - prev_end >= 0.2:
             notes.append(["R", _pitch_name(pitch), _frac(min(start - prev_end, 4))])
+        if lyric == "-":
+            notes.append(["+", _pitch_name(max(48, min(84, pitch))), _frac(min(dur, 8))])  # +为OpenUtau延音
+            prev_end = start + dur
+            continue
         if use_chars:
-            tok = use_chars[k]
+            tok = use_chars[k]; k += 1
         elif len(lyric) == 1 and "\u4e00" <= lyric <= "\u9fa5":
             tok = lyric
         elif re.fullmatch(r"[A-Za-z']+", lyric):
@@ -2061,7 +2082,7 @@ def notes_from_project(raw, lyric_chars=None):
         display.append(tok)
         notes.append([tok, _pitch_name(max(48, min(84, pitch))), _frac(min(dur, 8))])
         prev_end = start + dur
-    return notes, "".join(display), len(merged)
+    return notes, "".join(display), n_syll
 
 
 def _align_note(lyric_chars, n_notes):
@@ -2082,6 +2103,7 @@ def cmd_sing_file(ctx, arg):
     if not path or not os.path.exists(path):
         return {"ok": True, "text": "文件没存下来（下载超时了），再发一次文件 @我唱歌，我直接读文件唱，不追问。"}
     stem = re.sub(r"\.(mid|midi|mp3|wav|m4a|ustx|vsqx|vpr)$", "", name, flags=re.I)
+    stem = re.sub(r"[\s_-]*main[\s_-]?line$", "", stem, flags=re.I) or stem  # 歌名不带 mainline 后缀
     title = (ctx.get("title") or stem or "文件点唱")[:29]
     arg = (arg or "").strip()
     ctx = dict(ctx, file_sing=True)  # 文件直读不追问+默认带伴奏
@@ -2101,7 +2123,7 @@ def cmd_sing_file(ctx, arg):
             info += "，歌词用工程里的。" if has_lyr else "，工程没歌词先用「啦」哼唱。"
         elif re.search(r"\.(mid|midi)$", name, re.I):
             mid = parse_midi(path)
-            got = pick_melody_track(mid["tracks"])
+            got = pick_melody_track(mid["tracks"], name)
             if not got:
                 return {"ok": True, "text": f"《{name}》里没找到能唱的旋律轨（轨道太空或全是鼓），换个 MIDI 试试？"}
             idx, tr = got
@@ -2112,7 +2134,12 @@ def cmd_sing_file(ctx, arg):
                 lyric_chars = [c for _, t in tr["lyrics"] for c in t if "\u4e00" <= c <= "\u9fa5"]
             notes = notes_from_melody(tr["notes"], mid["bpm"], lyric_chars)
             ctx = dict(ctx, bpm=mid["bpm"], title=title)
-            info = f"收到 {name}，共{len(mid['tracks'])}轨（{track_list}），挑了第{idx+1}轨主旋律照着唱"
+            if _is_mainline_name(name):
+                info = f"收到 {name}，认出是 mainline 主旋律文件，共{len(mid['tracks'])}轨（{track_list}），读第{idx+1}轨主旋律照着唱（没 vsqx 也行）"
+            elif _is_mainline_name(tr["name"]):
+                info = f"收到 {name}，共{len(mid['tracks'])}轨（{track_list}），认准第{idx+1}轨「{tr['name']}」是 mainline 主旋律照着唱"
+            else:
+                info = f"收到 {name}，共{len(mid['tracks'])}轨（{track_list}），挑了第{idx+1}轨主旋律照着唱"
             info += _align_note(lyric_chars, len([n for n in notes if n[0] != "R"]))
             info += "，带 MIDI 里的歌词。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？告诉我下次带词唱。"
         else:
@@ -2141,6 +2168,16 @@ def sing_file_rules_selftest():
     src = open(__file__, encoding="utf-8").read()
     assert 'ctx.get("file_sing")' in src and "默认带伴奏唱" in src
     assert "mp3粗扒" in src and "直接读文件唱" in src
+    # mainline 识别: 轨道名压过一般旋律名; 文件名 mainline 单轨直认
+    def _tr(nm, n=8, pitch=67):
+        return {"name": nm, "lyrics": [],
+                "notes": [{"start": i * 0.5, "dur": 0.5, "pitch": pitch, "ch": 0}
+                          for i in range(n)]}
+    assert pick_melody_track([_tr("melody"), _tr("mainline")])[0] == 1
+    assert pick_melody_track([_tr("Main_Line")])[0] == 0
+    assert pick_melody_track([_tr("", n=2)], "明月天涯_mainline.mid")[0] == 0
+    assert _is_mainline_name("song-mainline.mid") and not _is_mainline_name("song.mid")
+    assert "mainline" in TEXTS["zh"]["usage"]
     print("sing file rules selftest ok")
 
 def main():

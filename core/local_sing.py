@@ -707,7 +707,7 @@ def write_midi(notes, path, bpm=BPM):
     pending = 0  # 休止累积的 delta
     for lyric, pitch, dur in notes:
         ticks = int(round(dur_beats(dur) * 480))
-        if lyric in ("R", "-"):
+        if lyric in ("R", "-", "+"):
             pending += ticks
             continue
         m = name2midi.get(pitch, 64)
@@ -847,7 +847,7 @@ def export_mapped(notes, bpm, adir, src_lang, dst_lang, voice=None,
         except Exception:
             pass  # USTX 生成失败不拖垮主渲染, MIDI 已可用
     cov, hit, total = phoneme_map.coverage(
-        "".join(n[0] for n in notes if n[0] not in ("R", "-")),
+        "".join(n[0] for n in notes if n[0] not in ("R", "-", "+")),
         src_lang, dst_lang)
     out["coverage"] = round(cov, 3)
     return out
@@ -866,7 +866,7 @@ def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
     for n in notes:
         cur.append(n)
         cur_dur += dur_beats(n[2]) * 60.0 / bpm
-        if n[0] in ("R", "-") and cur_dur >= 30:
+        if n[0] in ("R", "SP") and cur_dur >= 30:  # 不在延音-处切段
             chunks.append(cur); cur, cur_dur = [], 0.0
     if cur:
         chunks.append(cur)
