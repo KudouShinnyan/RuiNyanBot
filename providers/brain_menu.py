@@ -436,7 +436,7 @@ def help_sections():
             ("DeepSeek（大肥鱼）· 过滤 completion 复制 cURL", "已验证"),
             ("存 paste.deepseek.txt", ""),
             ("Kimi · 控制台 copy token 对存 paste.kimi.txt", "已验证"),
-            ("或过滤 chat 复制 Chat 请求 cURL", ""),
+            ("控制台命令发 /大脑帮助 Kimi 看文字版", "文字版"),
             ("千问 · 过滤 completions 存 paste.qwen.txt", "实验不可用"),
             ("元宝 · QIMEI 签名绑指纹，不用折腾", "实验不可用"),
         ]),
@@ -461,7 +461,8 @@ def render_help():
         lines.append(f"— {title}")
         for left, badge in rows:
             lines.append("· " + left + (f"（{badge}）" if badge else ""))
-    lines.append("智谱链接和可复制值：/大脑帮助 智谱")
+    lines.append("智谱链接和可复制值：/大脑帮助 智谱；"
+                 "Kimi 控制台命令：/大脑帮助 Kimi")
     return "\n".join(lines)
 
 
@@ -480,6 +481,27 @@ def render_help_zhipu():
         "（需 config 打开 upload_enabled）。",
         "4. 发 /大脑 智谱 切换；多份 API 菜单并列、按需切。",
         "config.json 只存状态不装 key，key 只在 api.zhipu.txt。",
+    ])
+
+
+def render_help_kimi():
+    """Kimi 专属文字版：控制台命令可复制，含粘贴限制解除。"""
+    return "\n".join([
+        "【大脑帮助 · Kimi】控制台取 token 对",
+        "1. 浏览器登录 Kimi 网页版，按 F12 切到「控制台」。",
+        "2. 第一次往控制台粘贴，Chrome 会拦粘贴限制：先手动输入"
+        "下面这句（手打、不能粘）回车，解除粘贴限制：",
+        "allow pasting",
+        "3. 再粘下面这一行回车，剪贴板里就是 token 对 JSON：",
+        "copy(JSON.stringify({access_token:localStorage.getItem("
+        "'access_token'),refresh_token:localStorage.getItem("
+        "'refresh_token')}))",
+        "4. 把剪贴板内容存 providers/paste.kimi.txt（覆盖保存，"
+        "不是追加）；或私信 /上传Cookie kimi 后发 txt 自动命名"
+        "（需 config 打开 upload_enabled）。",
+        "5. 发 /大脑 kimi 切换。access 约 15 分钟过期会自动用 "
+        "refresh 续命；刷新也失败就重走一遍上面步骤。",
+        "token 对含凭证，只存本地、不发群不进仓。",
     ])
 
 
@@ -841,6 +863,8 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
         if arg.replace(" ", "").lower() in ("智谱", "zhipu", "api",
                                             "智谱api"):
             return {"ok": True, "text": render_help_zhipu()}
+        if arg.replace(" ", "").lower() in ("kimi", "月之暗面"):
+            return {"ok": True, "text": render_help_kimi()}
         return {"ok": True, "text": render_help(), "help_image": True}
     if cmd in ("大脑", "brain"):
         if not arg:
@@ -1167,6 +1191,11 @@ def _selftest():
     r = handle_command("大脑帮助", "智谱", {"group_kind": "group"},
                        td, cfg_path)
     assert "open.bigmodel.cn/console" in r["text"]
+    r = handle_command("大脑帮助", "Kimi", {"group_kind": "group"},
+                       td, cfg_path)
+    assert "allow pasting" in r["text"]
+    assert "copy(JSON.stringify" in r["text"]
+    assert "paste.kimi.txt" in r["text"]
     r = handle_command("大脑帮助", "", {"group_kind": "group"},
                        td, cfg_path)
     assert r.get("help_image") and "智谱" in r["text"]

@@ -464,7 +464,7 @@ def render_menu(ctx):
         "zh-tw": ("銳喵菜單", "記不住指令沒關係，@我問就行",
                   "看某類詳情：/遊戲　搜指令：/菜單 搜 <關鍵字>"),
     }.get(lang, ("锐喵菜单", "记不住指令没关系，@我问就行",
-                 "看某类详情：/游戏　搜指令：/菜单 搜 <关键词>"))
+                 "看某类详情：/游戏　搜指令：/菜单 搜 <关键词>　复制指令：/菜单 文字"))
     digest = hashlib.sha256(json.dumps(
         ["fontlang1", kind, ctx.get("platform"), lang, is_designated(ctx),
          [(s[0], s[2]) for s in sections]],
@@ -608,6 +608,13 @@ def render_menu_page(ctx, text):
               "en": "Main menu: /menu   Search: /menu search <keyword>",
               "zh-tw": "回主菜單：/菜單　搜指令：/菜單 搜 <關鍵字>"}.get(
                   lang, "回主菜单：/菜单　搜指令：/菜单 搜 <关键词>")
+    # 图片菜单复制规则(2026-12-26): 含链接/控制台命令/需复制指令
+    # 示例的页, 底部提示对应文字子命令; 无复制需求不加。
+    if "http" in text or "allow pasting" in text or "copy(" in text:
+        _hint = "复制链接/命令：原指令加「文字」（如 /订阅 文字）"
+        if title.startswith(("订阅", "訂閱", "購読")):
+            _hint = "复制链接/命令：/订阅 文字"
+        footer = footer + "　" + _hint
     W, pad = 1080, 44
     inner_x, inner_w = pad + 28, W - 2 * pad - 56
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
@@ -898,7 +905,7 @@ def render_brain(ctx, kind="menu"):
                 status = "官方 API"
             rows.append((f"{n}. {item['label']}", status,
                          item["key"] == cur))
-        footer = "回复编号切换 · 删 编号 删凭证 · /大脑帮助"
+        footer = "回复编号切换 · 删 编号 删凭证 · /大脑 文字看文本版"
     auto = bm.auto_config(cfg)
     order = " > ".join(bm._key_label(k, cfg, pdir) for k in auto["order"])
     auto_line = (f"自动切换：{'开' if auto['enabled'] else '关'}"
@@ -1036,7 +1043,7 @@ def render_brain_help(ctx):
                        font=_font(25, True), fill=color, anchor="mm")
             y += row_h
         y += 14
-    footer = "智谱链接和可复制值：/大脑帮助 智谱"
+    footer = "文字版复制：/大脑帮助 智谱 · /大脑帮助 Kimi"
     _rounded(d, (pad, card_bottom + 24, W - pad, card_bottom + 108), 24,
              fill=(15, 23, 42))
     d.text((W / 2, card_bottom + 66), footer, font=_font(28),

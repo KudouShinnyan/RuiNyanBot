@@ -196,6 +196,15 @@ def run(script, sub, ctx, arg, timeout=30):
     except Exception as e:
         return {"ok": False, "error": f"功能暂时没响应（{type(e).__name__}），稍后再试。"}
 
+def _strip_text_suffix(arg):
+    """图片菜单复制规则: 参数尾「文字/文本/text」强制文字版
+    (/菜单 文字、/订阅 文字、/菜单 游戏 文字)。返回 (arg, 是否文字)。"""
+    parts = (arg or "").strip().split()
+    if parts and parts[-1].lower() in ("文字", "文本", "text"):
+        return " ".join(parts[:-1]), True
+    return arg, False
+
+
 def menu_image_result(ctx, arg, text):
     """显示模式=图片时把菜单页渲染成图(2026-12-24覆盖子菜单)。
 
@@ -204,6 +213,8 @@ def menu_image_result(ctx, arg, text):
     不带额外文字(附文拉宽气泡); 渲染不了回 None 退回文本。
     """
     try:
+        if ctx.get("force_text"):
+            return None
         import image_mode as _im
         if _im.load_config().get("menu") != "image":
             return None
@@ -235,6 +246,8 @@ def page_image_result(ctx, result):
             return result
         # 短确认/报错一律文本(2026-12-24): 图片只留成页内容,
         # 一两行短句转图标题还会写成「菜单」, 直接文本。
+        if ctx.get("force_text"):
+            return result
         _txt = str(result["text"]).strip()
         if len(_txt) < 120 and _txt.count("\n") < 3:
             return result
@@ -3023,6 +3036,9 @@ def main():
                 pass  # 渲染不了退回文本
         emit(native)
     if cmd == "菜单":
+        arg, _force_text = _strip_text_suffix(arg)
+        if _force_text:
+            ctx["force_text"] = True
         if ctx.get("balance") is None:
             bal = run_args("economy.py", ["balance", "--name", ctx.get("name", "群友"),
                                           "--uid", ctx.get("uid", "")])
@@ -3426,6 +3442,10 @@ def main():
     if cmd in FAMILIES:
         emit(family_dispatch(cmd, ctx, arg))
     if cmd in ROUTES:
+        if cmd in ("订阅", "B站订阅", "GitHub订阅"):
+            arg, _force_text = _strip_text_suffix(arg)
+            if _force_text:
+                ctx["force_text"] = True
         script, sub, prefix = ROUTES[cmd]
         _r = run(script, sub, ctx, (prefix + arg).strip() if prefix else arg)
         # 订阅图片覆盖(2026-12-24锐锐定): 图片模式只管成页内容,

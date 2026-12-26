@@ -18,6 +18,7 @@ handle_command = _impl.handle_command
 handle_attachment = _impl.handle_attachment
 render_help = _impl.render_help
 render_help_zhipu = _impl.render_help_zhipu
+render_help_kimi = _impl.render_help_kimi
 help_sections = _impl.help_sections
 ensure_state_config = _impl.ensure_state_config
 render_menu = _impl.render_menu
