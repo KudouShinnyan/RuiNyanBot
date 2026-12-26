@@ -67,6 +67,7 @@ TEXTS = {
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
                   "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI，要音頻檔案發 /唱歌 音頻（帶伴奏的會問你要乾聲/伴奏/混音）\n"
+                  "· 做 PV：/唱歌 PV [歌名] [PV字幕/卡拉OK/普通字幕/無字幕] [橫屏/豎屏] [角色 名]，預設豎屏、不帶歌名做最近一首，角色預設銳喵\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
                   "直接 @我喊唱歌也行，那我就隨意發揮啦"),
         "denied": "Suno 完整編曲版暫時只給指定的人點哦，本地音源版所有人都能點，直接 /唱歌 主題 就行。",
@@ -93,6 +94,7 @@ TEXTS = {
                   "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
                   "プロジェクトは /歌う 工程、MIDIは /歌う MIDI、音声ファイルは /歌う 音声ファイル（伴奏付きはボーカル/伴奏/ミックスを聞くよ）\n"
+                  "· PV作成：/歌う PV [曲名] [字幕形式] [横/縦] [キャラ 名]、既定は縦・直近の曲・キャラは銳喵\n"
                   "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
                   "そのまま@して頼んでもOK、そのときは自由に歌うよ"),
         "denied": "Suno版は指定の人だけだよ。ローカル音源版はみんなリクエストできるから /歌う テーマ でどうぞ。",
@@ -119,6 +121,7 @@ TEXTS = {
                   "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
                   "Project file: /sing project, MIDI: /sing midi, audio file: /sing audio (with accompaniment I will ask vocal/instrumental/mix)\n"
+                  "· PV: /sing PV [title] [subtitle style] [landscape/portrait] [character name]; default portrait, latest song, character RuiNyan\n"
                   "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
                   "Or just @ me and ask — then I'll improvise freely"),
         "denied": "The Suno full-arrangement version is for designated people only; the local voicebank version is open to everyone — just /sing <theme>.",
@@ -3183,6 +3186,9 @@ def sing_file_rules_selftest():
     assert "没歌词配原歌词" in TEXTS["zh"]["usage"]
     assert "没歌词先用" not in TEXTS["zh"]["usage"]
     assert "找不到再粗扒" in format_list_text("zh")
+    # /音乐菜单唱歌行精简, 细则只在/唱歌追问 (2026-12-27)
+    assert "细则发 /唱歌" not in TEXTS["zh"]["usage"]
+    assert "/唱歌 PV" in TEXTS["zh"]["usage"] and "/唱歌 格式" in TEXTS["zh"]["usage"]
     _id = identify_song_from_audio("林俊杰 - 江南.mp3")
     assert _id["title"] == "江南" and _id["artist"] == "林俊杰", _id
     assert identify_song_from_audio("江南.mp3")["title"] == "江南"
