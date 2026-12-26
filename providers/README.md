@@ -321,7 +321,7 @@ API 也多份管理：`api.<name>.txt`（如 `api.zhipu.txt`、
 `api.deepseek.txt`，备用 `api.zhipu.2.txt` 显示「官方 API · 智谱2」），
 每份含 api_key/base_url/model 三项（key=value 或 JSON，校验格式），
 扫描与 cookie 站并列进菜单切换，切换写回 config；状态只显示模型名
-与 key 有无打码不露 key；`/上传API zhipu` 传 txt 自动命名，
+与 key 有无打码不露 key；`/上传API zhipu` 传 txt 或直接发三项文本自动命名，
 删除二次确认。`.gitignore` 挡 `api*.txt`。
 
 cURL一站一份：`paste.<site>.txt`（如 `paste.doubao.txt`），备用份
@@ -348,8 +348,9 @@ base_url/model 可复制值，`/大脑帮助 Kimi` 出控制台命令（含手�
 切换），渲染失败自动退文本。
 
 凭证管理（主人私信）：`/上传Cookie <平台>` 没带平台追问，之后发任意
-名 txt，校验站点一致自动命名 `paste.<site>[.N].txt`、旧份备份，
-不一致拒收。**上传默认关**：cURL 含 cookie，经私信传文件凭证会过
+名 txt，或直接把 cURL/fetch/请求头/token 对文本发过来（API 同理
+直接发三项文本），校验站点一致自动命名 `paste.<site>[.N].txt`、旧份备份，
+不一致拒收。**上传默认关**：cURL 含 cookie，经私信传文件/文本凭证会过
 聊天服务器，确认风险后在 config 把 `upload_enabled` 打开才可用，
 仅主人私信。`/删除凭证` 白名单列文件选编号二次确认，删正在用的
 自动切回智能体。`/凭证状态` 看每份更新时间与认出哪家，`/测大脑`

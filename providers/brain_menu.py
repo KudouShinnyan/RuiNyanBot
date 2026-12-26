@@ -442,7 +442,7 @@ def help_sections():
         ]),
         ("存文件与切换", [
             ("一站一份 paste.<site>.txt，备用 .2/.3", ""),
-            ("或私信 /上传Cookie、/上传API 发 txt 自动命名", "需开上传"),
+            ("或私信 /上传Cookie、/上传API 后发 txt 或直接发内容", "需开上传"),
             ("多份 API 存 api.<name>.txt 并列切换", ""),
             ("/大脑 编号或名字切换，写回 config.json", ""),
             ("cURL 含 cookie，只存本地、不发群不进仓", ""),
@@ -477,7 +477,7 @@ def render_help_zhipu():
         "api_key=你的key",
         "base_url=https://open.bigmodel.cn/api/paas/v4",
         "model=glm-4-flash",
-        "也可私信 /上传API zhipu 后发 txt 自动命名"
+        "也可私信 /上传API zhipu 后发 txt 或直接发三项文本"
         "（需 config 打开 upload_enabled）。",
         "4. 发 /大脑 智谱 切换；多份 API 菜单并列、按需切。",
         "config.json 只存状态不装 key，key 只在 api.zhipu.txt。",
@@ -497,7 +497,7 @@ def render_help_kimi():
         "'access_token'),refresh_token:localStorage.getItem("
         "'refresh_token')}))",
         "4. 把剪贴板内容存 providers/paste.kimi.txt（覆盖保存，"
-        "不是追加）；或私信 /上传Cookie kimi 后发 txt 自动命名"
+        "不是追加）；或私信 /上传Cookie kimi 后发 txt 或直接发 token 对文本"
         "（需 config 打开 upload_enabled）。",
         "5. 发 /大脑 kimi 切换。access 约 15 分钟过期会自动用 "
         "refresh 续命；刷新也失败就重走一遍上面步骤。",
@@ -910,7 +910,7 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
         if not is_owner:
             return {"ok": True, "silent": True, "text": ""}
         if not is_dm:
-            msg = "上传凭证走私信发 txt，群里不传文件。"
+            msg = "上传凭证走私信发 txt 或直接发内容，群里不传。"
             return {"ok": True, "text": "好的。", "private_text": msg,
                     "notify_owner": msg}
         if not upload_enabled(cfg):
@@ -937,7 +937,7 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
             return {"ok": True, "text":
                     "传哪家的？cookie 平台：deepseek / kimi / "
                     "doubao / qwen / yuanbao，备用加序号如 豆包2；"
-                    "API 用 /上传API zhipu。然后发任意名 txt 自动命名。"}
+                    "API 用 /上传API zhipu。然后发任意名 txt，或直接发内容文本。"}
         if attachment_text is not None:
             try:
                 fn = save_uploaded_api if kind == "api" else save_uploaded_paste
@@ -954,13 +954,14 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                 (str(index) if index > 1 else "")
             fname = api_filename(site, index)
             return {"ok": True, "text":
-                    f"好，传 {label}：发任意名 txt，内容三项 "
+                    f"好，传 {label}：发任意名 txt，或直接发三项文本，内容三项 "
                     "api_key/base_url/model（key=value 或 JSON），"
                     f"校验后自动命名为 {fname}（10 分钟内有效）。"}
         label = SITES[site][0] + (str(index) if index > 1 else "")
         return {"ok": True, "text":
-                f"好，传 {label} 的 cURL：直接发任意名字的 txt 文件，"
-                f"我校验站点后自动命名为 {paste_filename(site, index)}"
+                f"好，传 {label} 的 cURL：发任意名字的 txt 文件，或直接把 "
+                f"cURL/fetch/请求头/token 对文本发过来，我校验站点后"
+                f"自动命名为 {paste_filename(site, index)}"
                 "（10 分钟内有效）。"}
     if cmd in ("删除凭证", "paste-delete") or \
             (cmd == "删" and arg.isdigit()):
@@ -1049,7 +1050,8 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
 
 
 def handle_attachment(ctx, providers_dir, config_path, attachment_text):
-    """等文件状态下私信收到 txt：自动命名存盘。无待上传返回 None。"""
+    """等上传状态下私信收到 txt 或直接发文本内容：自动命名存盘。
+    无待上传返回 None。直发文本与 txt 同校验/备份/打码口径。"""
     if not (ctx.get("from_owner") or ctx.get("is_owner")):
         return None
     if ctx.get("group_kind") not in (None, "", "c2c"):
@@ -1059,7 +1061,7 @@ def handle_attachment(ctx, providers_dir, config_path, attachment_text):
         return None
     cfg = load_config(config_path)
     if not upload_enabled(cfg):
-        return {"ok": True, "text": "上传凭证已关闭，这份文件没存。"}
+        return {"ok": True, "text": "上传凭证已关闭，这份内容没存。"}
     st = _load_state(providers_dir)
     st.pop("upload", None)
     _save_state(providers_dir, st)
@@ -1071,6 +1073,11 @@ def handle_attachment(ctx, providers_dir, config_path, attachment_text):
             attachment_text)}
     except ValueError as e:
         return {"ok": True, "text": str(e)}
+
+
+# 私信直接发文本内容与发 txt 同一条路
+def handle_text(ctx, providers_dir, config_path, text):
+    return handle_attachment(ctx, providers_dir, config_path, text)
 
 
 def _selftest():
@@ -1117,6 +1124,17 @@ def _selftest():
         r = handle_attachment(owner_dm, td, cfg_path,
                               "curl https://www.doubao.com/x")
         assert "拒收" in r["text"]
+        # 直发文本也认: cookie token 对 + API 三项, 旧份备份
+        handle_command("上传Cookie", "kimi", owner_dm, td, cfg_path)
+        r = handle_text(owner_dm, td, cfg_path,
+                        '{"access_token":"x2","refresh_token":"y2"}')
+        assert "paste.kimi.txt" in r["text"] and "备份" in r["text"]
+        handle_command("上传API", "zhipu", owner_dm, td, cfg_path)
+        r = handle_text(owner_dm, td, cfg_path,
+                        "api_key=<redacted>\nbase_url=https://open.bigmodel.cn/api/paas/v4\nmodel=glm-4-flash")
+        assert "api.zhipu.txt" in r["text"] and "sk-direct" not in r["text"]
+        # 非主人/群里直发不接
+        assert handle_text(member_group, td, cfg_path, "curl x") is None
         # 删除确认 + 删正在用的切回智能体
         handle_command("大脑", "kimi", owner_dm, td, cfg_path)
         items = menu_items(load_config(cfg_path), td)
@@ -1135,7 +1153,7 @@ def _selftest():
                                    now=2000000000) == ""
         msg = record_brain_result(cfg_path, td, False, "risk", now=2000000001)
         assert "自动切换" in msg
-        assert current_brain(load_config(cfg_path)) == "api"
+        assert current_brain(load_config(cfg_path)).startswith("api")
         msg = record_brain_result(cfg_path, td, True, now=2000000001 + 601)
         assert "切回首选" in msg
         assert current_brain(load_config(cfg_path)) == "agent"

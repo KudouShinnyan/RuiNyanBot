@@ -2735,7 +2735,7 @@ def main():
     if a.cmd.strip().lstrip("/") in ("群迁移","群遷移","グループ移行","groupmigrate","group-migrate"):
         import migration as _mig
         emit({"ok": True, "text": _mig.handle(ctx, a.arg)})
-    if a.cmd.strip().lstrip("/") in ("大脑","大脑帮助","自动切换","上传Cookie","上传API","删除凭证","凭证状态","测大脑","__brain_attachment"):
+    if a.cmd.strip().lstrip("/") in ("大脑","大脑帮助","自动切换","上传Cookie","上传API","删除凭证","凭证状态","测大脑","__brain_attachment","__brain_text"):
         # 大脑切换/凭证管理(2026-12-26): 菜单只主人私信, 群里指令
         # 生效不显示菜单结果私信确认, 别人发安静吞掉(认账号)。
         import brain_menu as _bm
@@ -2763,6 +2763,10 @@ def main():
                 _att_text = None
         if a.cmd.strip() == "__brain_attachment":
             _r = _bm.handle_attachment(ctx, _pdir, _cfgp, _att_text or "")
+            emit(_r or {"ok": True, "unknown": True})
+        if a.cmd.strip() == "__brain_text":
+            _r = _bm.handle_text(ctx, _pdir, _cfgp,
+                                 ctx.get("brain_text") or "")
             emit(_r or {"ok": True, "unknown": True})
         def _probe():
             import subprocess as _sp

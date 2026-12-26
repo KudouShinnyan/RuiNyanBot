@@ -16,6 +16,7 @@ _impl = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_impl)
 handle_command = _impl.handle_command
 handle_attachment = _impl.handle_attachment
+handle_text = _impl.handle_text
 render_help = _impl.render_help
 render_help_zhipu = _impl.render_help_zhipu
 render_help_kimi = _impl.render_help_kimi
