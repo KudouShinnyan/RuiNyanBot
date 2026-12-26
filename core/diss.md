@@ -8,7 +8,7 @@
 
 ## 配置
 
-复制模板为 `data/diss_config.json` 改占位符。真实配置含目标
+复制模板为 `core/data/diss_config.json`（`core/diss.py` 默认读这里，也可用 `DISS_CONFIG_PATH` 指定别处）改占位符。真实配置含目标
 账号哈希，已被 `.gitignore` 挡住，不要提交进仓库；公开仓只放
 example 占位版。
 

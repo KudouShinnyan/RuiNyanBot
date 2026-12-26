@@ -31,6 +31,9 @@ data/*_cache.json
 data/codes_state.json
 data/codes_routing.json
 data/diss_config.json
+core/data/diss_config.json
+core/data/chatlog.jsonl
+core/data/feilong_watch.json
 data/eat_state.json
 data/generation_settings.json
 data/generation_usage.json
