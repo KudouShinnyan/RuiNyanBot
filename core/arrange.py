@@ -1009,8 +1009,10 @@ def send_midi(ctx, lang):
     text = _midi_t.get(lang, _midi_t["zh"]).format(
         t=meta.get("title"), s=style_label(meta.get("style"), lang),
         b=meta.get("bpm"))
+    path = sing.export_named(path, meta.get("title") or "")
     if os.environ.get("ARRANGE_NO_SPAWN"):
-        return {"ok": True, "text": text, "archive_file": path}
+        return {"ok": True, "text": text, "archive_file": path,
+                "archive_file_name": os.path.basename(path)}
     group_kind = ctx.get("group_kind") or "group"
     if platform == "qq":
         if group_kind == "c2c":

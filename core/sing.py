@@ -412,13 +412,53 @@ def _actual_voice_credit(meta):
         return voice.get("name") or meta.get("voice_name") or "", voice.get("credit") or ""
     return meta.get("voice_name") or "", meta.get("credit") or ""
 
-def _send_file_to_ctx(ctx, path, text, title=""):
+def _safe_file_stem(title, suffix=""):
+    """歌名 -> 安全文件名主干: 《歌名》（后缀）。清理跨平台非法字符。"""
+    t = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', " ", str(title or "")).strip()
+    t = re.sub(r"\s+", " ", t).strip(" .")
+    t = t.strip("《》").strip(" .") or "小调"
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', " ", str(suffix or "")).strip()
+    stem = f"《{t[:80]}》" + (f"（{s}）" if s else "")
+    return stem
+
+def export_named(path, title, suffix=""):
+    """索取文件按歌名导出副本(硬链接优先, 失败复制), 返回新路径。
+    存档原名 song.ustx 等不变; 发送名适配歌名, 如《夜幕压城风卷旌旗 孤身立》.ustx。
+    QQ/TG/DC 都按 basename 发, 一处改全平台生效。失败回原路径不挡发送。"""
+    try:
+        if not title or not path or not os.path.exists(path):
+            return path
+        ext = os.path.splitext(path)[1].lower() or ".bin"
+        name = _safe_file_stem(title, suffix) + ext
+        if os.path.basename(path) == name:
+            return path
+        key = hashlib.sha256(os.path.abspath(path).encode()).hexdigest()[:16]
+        out_dir = os.path.join(DATA, "sing_export", key)
+        os.makedirs(out_dir, exist_ok=True)
+        out = os.path.join(out_dir, name)
+        if os.path.abspath(out) == os.path.abspath(path):
+            return path
+        try:
+            if os.path.exists(out):
+                os.remove(out)
+            os.link(path, out)
+        except OSError:
+            import shutil
+            shutil.copyfile(path, out)
+        os.chmod(out, 0o600)
+        return out
+    except Exception:
+        return path
+
+def _send_file_to_ctx(ctx, path, text, title="", suffix=""):
     """存档文件投递(QQ 文件/TG·DC 队列), 工程/MIDI/音频共用。"""
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
     group_kind = ctx.get("group_kind") or "group"
+    path = export_named(path, title, suffix)
     if os.environ.get("SING_NO_SPAWN"):
-        return {"ok": True, "text": text, "archive_file": path}
+        return {"ok": True, "text": text, "archive_file": path,
+                "archive_file_name": os.path.basename(path)}
     if platform == "qq":
         if group_kind == "c2c":
             if not ctx.get("is_owner"):
@@ -525,7 +565,7 @@ def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False):
         text = (f"🎵《{title}》{A[form]}音频，{voice['credit']}。"
                 f"{A['fallback_done'].format(voice=voice['name'])}")
         if cached:
-            return _send_file_to_ctx(ctx, cached, note + warn + text, title)
+            return _send_file_to_ctx(ctx, cached, note + warn + text, title, A[form])
         if os.environ.get("SING_NO_SPAWN"):
             return {"ok": True,
                     "text": note + warn + A["fallback"].format(voice=voice["name"]),
@@ -568,7 +608,7 @@ def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False):
     _vname, _credit = _actual_voice_credit(meta)
     text = (f"🎵《{title}》{A[form]}音频" if form == "accompaniment"
             else f"🎵《{title}》{A[form]}音频，{_credit}")
-    return _send_file_to_ctx(ctx, path, note + text, title)
+    return _send_file_to_ctx(ctx, path, note + text, title, A[form])
 
 def audio_fallback_worker(req_path):
     """后台: CHiAKi 重渲后发音频文件(回退提示在索取时已发)。"""
@@ -603,7 +643,7 @@ def audio_fallback_worker(req_path):
     voice = local_sing.VOICES[voice_key]
     text = (f"🎵《{meta.get('title')}》{A[form]}音频好了，"
             f"{voice['credit']}。{A['fallback_done'].format(voice=voice['name'])}")
-    _send_file_to_ctx(ctx, path, text, meta.get("title") or "")
+    _send_file_to_ctx(ctx, path, text, meta.get("title") or "", A[form])
 
 def parse_arg(arg, strip_style=True):
     """返回 (lyrics_or_None, theme, style, gender)。
@@ -1213,7 +1253,7 @@ def send_archive(ctx, kind, lang, target_lang=None):
     else:
         _vname, _credit = _actual_voice_credit(meta)
         text = f"🎼《{meta.get('title')}》的{lang_label}{label}，音源 {_vname}。{_credit}"
-    r = _send_file_to_ctx(ctx, path, text, meta.get("title") or "")
+    r = _send_file_to_ctx(ctx, path, text, meta.get("title") or "", lang_label)
     if os.environ.get("SING_NO_SPAWN"):
         r["target_lang"] = target_lang
     return r
