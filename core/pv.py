@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """唱歌 PV (2026-12-26): 唱歌存档 + 动态漫镜头语言, 无 Galgame 对话框。
 
-入口 (sing.py 转发): /唱歌 PV [歌名] [PV字幕|卡拉OK|普通字幕] [横屏|竖屏] [角色 <名>] (默认竖屏9:16, 横屏16:9; 素材复用只重合成)
+入口 (sing.py 转发): /唱歌 PV [歌名] [PV字幕|卡拉OK|普通字幕|无字幕] [横屏|竖屏] [角色 <名>] (默认竖屏9:16, 横屏16:9; 素材复用只重合成)
   角色默认锐喵立绘差分; 换角色查图库/头像库存/存档生图参考, 无库存明说降级回锐喵。
   无歌名=最近一首存档; 字幕默认 PV字幕。
 点唱带 PV: /唱歌 带伴奏 PV 主题 -> 唱完音频先发, PV 补发 (sing.py job 标记)。
@@ -81,8 +81,10 @@ def clean_assets(paths):
     return [p for p in paths if p and not is_dashed_sheet(p)]
 
 
-SUB_MODES = {"pv": "PV字幕", "karaoke": "卡拉OK字幕", "plain": "普通字幕"}
+SUB_MODES = {"pv": "PV字幕", "karaoke": "卡拉OK字幕",
+             "plain": "普通字幕", "none": "无字幕"}  # 默认 PV字幕
 _SUB_WORDS = [
+    ("none", r"无字幕|沒字幕|没字幕|关闭字幕|關閉字幕|no\s*subtitles?"),
     ("karaoke", r"卡拉\s*(?:OK|ＯＫ|ok)|karaoke|逐字"),
     ("plain", r"普通字幕|普通|plain|整句"),
     ("pv", r"PV字幕|pv字幕|大字"),
@@ -331,6 +333,8 @@ def _text_center(draw, text, y, font, fill, stroke=3):
 
 
 def _draw_subtitle(frame, line, t, mode, title):
+    if mode == "none":  # 无字幕档: 全程无文字, 含歌名卡
+        return
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(frame, "RGBA")
     if line is None:  # 前奏/尾奏: 歌名卡
@@ -747,6 +751,8 @@ def selftest():
     assert parse_pv_arg("PV 横屏") == ("", "pv", "锐喵", "landscape")
     assert parse_pv_arg("PV 16:9 卡拉OK") == ("", "karaoke", "锐喵", "landscape")
     assert parse_pv_arg("PV 竖屏") == ("", "pv", "锐喵", "portrait")
+    assert parse_pv_arg("PV 无字幕 横屏") == ("", "none", "锐喵", "landscape")
+    assert SUB_MODES["pv"] == "PV字幕"  # 默认档
     assert parse_pv_arg("PV 夜幕 卡拉OK") == ("夜幕", "karaoke", "锐喵", "portrait")
     assert parse_pv_arg("PV 角色 芙宁娜") == ("", "pv", "芙宁娜", "portrait")
     assert parse_pv_arg("PV 夜幕 普通字幕 角色 飛龍") == ("夜幕", "plain", "飛龍", "portrait")
