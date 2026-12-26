@@ -337,6 +337,12 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 自动切回智能体。`/整串状态` 看每份更新时间与认出哪家，`/测大脑`
 当前站一条 probe 限频。
 
+自动切换（按需开，默认关）：主人私信 `/自动切换 开` 后，当前大脑
+限流/过期/连续失败达阈值自动切兜底顺序下一家（默认智能体 > 智谱
+API > DeepSeek > Kimi > 豆包 > 纯本地，`/自动切换 顺序 ...` 可调），
+冷却结束自动切回首选；失败计数+最小驻留防抖，切换私信通知主人、
+群里不刷屏，手动切换优先于自动。开关与顺序写回 config。
+
 取整串：豆包 F12 过滤 `completion` 复制 cURL；DeepSeek 同样过滤
 `completion`；Kimi 控制台 copy token 对；千问过滤 `completions`
 （实验不可用）；元宝实验不可用。智谱 API：open.bigmodel.cn 控制台

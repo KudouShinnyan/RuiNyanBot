@@ -174,7 +174,8 @@ def render_menu(cfg, providers_dir):
     lines += ["回复编号切换；/大脑 <名> 直达（如 /大脑 deepseek、/大脑 豆包2）",
               "回复「删 编号」删除对应整串（二次确认）",
               "/上传整串 <平台> 传新整串，/整串状态 看文件，/测大脑 测当前站",
-              "/大脑帮助 看取整串和智谱 API 怎么填"]
+              "/大脑帮助 看取整串和智谱 API 怎么填",
+              render_auto(cfg, providers_dir)]
     return "\n".join(lines)
 
 
@@ -370,6 +371,130 @@ def parse_platform(arg):
     return (site if site in SITES else ""), index
 
 
+
+# ---- 自动切换（按需开启，默认关）----
+DEFAULT_AUTO_ORDER = ["agent", "api", "cookie:deepseek", "cookie:kimi",
+                      "cookie:doubao", "local"]
+AUTO_FAIL_KINDS = {"risk", "rate_limited", "expired", "auth", "bad_response"}
+
+
+def auto_config(cfg):
+    a = dict(cfg.get("auto_switch") or {})
+    return {"enabled": bool(a.get("enabled")),
+            "order": a.get("order") or list(DEFAULT_AUTO_ORDER),
+            "preferred": a.get("preferred") or "agent",
+            "fail_threshold": int(a.get("fail_threshold") or 2),
+            "min_dwell_seconds": int(a.get("min_dwell_seconds") or 300),
+            "cooldown_seconds": int(a.get("cooldown_seconds") or 600)}
+
+
+def _key_label(key, cfg, providers_dir):
+    for it in menu_items(cfg, providers_dir):
+        if it["key"] == key:
+            return it["label"]
+    if key.startswith("cookie:"):
+        site = key.split(":")[1]
+        return "cookie · " + SITES.get(site, (site,))[0]
+    return {"agent": "智能体", "api": "官方 API · 智谱",
+            "local": "纯本地"}.get(key, key)
+
+
+def render_auto(cfg, providers_dir):
+    a = auto_config(cfg)
+    order = " > ".join(_key_label(k, cfg, providers_dir) for k in a["order"])
+    return ("自动切换：" + ("开" if a["enabled"] else "关")
+            + f"（/自动切换 开|关）\n兜底顺序：{order}"
+            + f"\n首选：{_key_label(a['preferred'], cfg, providers_dir)}，"
+            f"连续失败 {a['fail_threshold']} 次切下一家，"
+            f"最小驻留 {a['min_dwell_seconds']} 秒，"
+            f"冷却 {a['cooldown_seconds']} 秒后切回首选。\n"
+            "改顺序：/自动切换 顺序 智能体,智谱,大肥鱼,Kimi,豆包,纯本地")
+
+
+def set_auto_switch(config_path, providers_dir, arg):
+    cfg = load_config(config_path)
+    a = auto_config(cfg)
+    arg = str(arg or "").strip()
+    if arg in ("开", "on", "打开"):
+        a["enabled"] = True
+        a["preferred"] = current_brain(cfg)
+        cfg["auto_switch"] = a
+        _save_config(config_path, cfg)
+        st = _load_state(providers_dir)
+        st.pop("manual_override", None)
+        _save_state(providers_dir, st)
+        return "自动切换已开，首选记为当前大脑。\n" + render_auto(cfg, providers_dir)
+    if arg in ("关", "off", "关闭"):
+        a["enabled"] = False
+        cfg["auto_switch"] = a
+        _save_config(config_path, cfg)
+        return "自动切换已关，手动切换为准。"
+    if arg.startswith("顺序"):
+        names = [x.strip() for x in re.split(r"[,，>、\s]+", arg[2:].strip()) if x.strip()]
+        order = []
+        for name in names:
+            key = ALIASES.get(name) or name.lower()
+            if key in SITES:
+                key = f"cookie:{key}"
+            if key in DEFAULT_AUTO_ORDER and key not in order:
+                order.append(key)
+        if len(order) < 2:
+            raise ValueError("顺序至少认出两家，如 /自动切换 顺序 智能体,智谱,大肥鱼,Kimi,豆包,纯本地")
+        a["order"] = order
+        cfg["auto_switch"] = a
+        _save_config(config_path, cfg)
+        return "兜底顺序已更新。\n" + render_auto(cfg, providers_dir)
+    return render_auto(cfg, providers_dir)
+
+
+def record_brain_result(config_path, providers_dir, ok, kind="",
+                        now=None):
+    """大脑调用结果记账：连续失败达阈值且驻留够久自动切下一家；
+    成功清计数；冷却结束切回首选。手动切换优先（manual_override
+    期间不自动切）。返回切换通知文本或空串（调用方私信主人）。"""
+    now = time.time() if now is None else now
+    cfg = load_config(config_path)
+    a = auto_config(cfg)
+    if not a["enabled"]:
+        return ""
+    st = _load_state(providers_dir)
+    cur = current_brain(cfg)
+    if ok:
+        st["fail_count"] = 0
+        _save_state(providers_dir, st)
+        if cur != a["preferred"] and now >= st.get("cooldown_until", 0) \
+                and not st.get("manual_override"):
+            switch_brain(config_path, providers_dir, a["preferred"])
+            return (f"冷却结束，已自动切回首选："
+                    f"{_key_label(a['preferred'], cfg, providers_dir)}")
+        return ""
+    if kind and kind not in AUTO_FAIL_KINDS:
+        return ""
+    st["fail_count"] = st.get("fail_count", 0) + 1
+    dwell_ok = now - st.get("last_switch_ts", 0) >= a["min_dwell_seconds"]
+    if st["fail_count"] < a["fail_threshold"] or not dwell_ok \
+            or st.get("manual_override"):
+        _save_state(providers_dir, st)
+        return ""
+    order = a["order"]
+    idx = order.index(cur) if cur in order else -1
+    nxt = order[idx + 1] if 0 <= idx < len(order) - 1 else None
+    if not nxt:
+        _save_state(providers_dir, st)
+        return ""
+    try:
+        switch_brain(config_path, providers_dir, nxt)
+    except Exception:
+        _save_state(providers_dir, st)
+        return ""
+    st.update({"fail_count": 0, "last_switch_ts": now,
+               "cooldown_until": now + a["cooldown_seconds"]})
+    _save_state(providers_dir, st)
+    return (f"{_key_label(cur, cfg, providers_dir)} 连续失败，"
+            f"已自动切换到 {_key_label(nxt, cfg, providers_dir)}"
+            f"（冷却 {a['cooldown_seconds']} 秒后切回首选）")
+
+
 def handle_command(cmd, arg, ctx, providers_dir, config_path,
                    attachment_text=None, probe_fn=None):
     """统一指令入口。ctx: is_owner/from_owner, group_kind(c2c/group)。
@@ -393,12 +518,26 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
             return {"ok": True, "silent": True, "text": ""}
         try:
             msg = switch_brain(config_path, providers_dir, arg)
+            _st = _load_state(providers_dir)
+            _st["manual_override"] = True
+            _st["last_switch_ts"] = time.time()
+            _save_state(providers_dir, _st)
         except Exception as e:
             msg = f"没切换：{e}"
         if is_dm:
             return {"ok": True, "text": msg}
         return {"ok": True, "text": "好的。", "private_text": msg,
                 "notify_owner": msg}
+    if cmd in ("自动切换", "brain-auto"):
+        if not is_owner:
+            return {"ok": True, "silent": True, "text": ""}
+        try:
+            msg = set_auto_switch(config_path, providers_dir, arg)
+        except Exception as e:
+            msg = f"没改：{e}"
+        return {"ok": True, "text": msg if is_dm else "好的。",
+                **({} if is_dm else {"private_text": msg,
+                                     "notify_owner": msg})}
     if cmd in ("整串状态", "paste-status"):
         if not is_owner:
             return {"ok": True, "silent": True, "text": ""}
@@ -599,6 +738,16 @@ def _selftest():
         # 防串站与优先级
         assert check_paste_site("paste.deepseek.txt",
                                 "https://www.doubao.com/x")
+        # 自动切换：开后连续失败切下一家，冷却后成功切回首选
+        set_auto_switch(cfg_path, td, "开")
+        assert record_brain_result(cfg_path, td, False, "risk",
+                                   now=2000000000) == ""
+        msg = record_brain_result(cfg_path, td, False, "risk", now=2000000001)
+        assert "自动切换" in msg
+        assert current_brain(load_config(cfg_path)) == "api"
+        msg = record_brain_result(cfg_path, td, True, now=2000000001 + 601)
+        assert "切回首选" in msg
+        assert current_brain(load_config(cfg_path)) == "agent"
         path, why = resolve_paste_path(td, "doubao")
         assert path.endswith("paste.doubao.txt")
     print("brain_menu selftest OK：扫描映射/切换写config/上传命名校验/"
