@@ -174,7 +174,13 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 
 ### 带文件唱歌（2026-12-26 翻车总结落规则）
 
-- 带 MIDI/mp3/VOCALOID 工程（vsqx/vpr/ustx）文件喊唱歌：**直接读
+- 支持格式额外列表子页：主菜单只留一行入口，`/唱歌 格式`
+  回完整列表（MIDI、vsqx/vpr/vprx、ust/ustx、Synthesizer V
+  svp/s5p、CeVIO ccs/ccst、DiffSinger ds、MusicXML/NEUTRINO
+  musicxml/mxl/xml、ACE acep 试读、mp3 粗扒）；VoiSona
+  tssln/旧 vsq/DeepVocal dv 二进制直读不了，列表里明说导出
+  MIDI/MusicXML。
+- 带工程/MIDI/mp3 文件喊唱歌：**直接读
   文件唱、不回通用追问**（先发文件再喊也行；明显要唱不用 @ 也接，
   调度层 task 触发）。文件先下载存档再处理，别只剩裸「唱歌」二字。
 - MIDI 列轨道挑主旋律轨（非鼓/单音性/音域/歌词 meta），回复说明

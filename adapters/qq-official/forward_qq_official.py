@@ -128,7 +128,7 @@ def is_async_command(text):
 # 自述「我来找一个」/@别人做事不接。完整版桥另有 45 秒 ambient
 # 冷却攒批与「刚聊过唱歌才接单独文件」的上下文判定，这里是精简版。
 _MUSIC_FILE_RE = re.compile(
-    r"\.(mid|midi|mp3|wav|flac|m4a|ogg|opus|aac|ustx|ust|vsqx|vpr|svp)$", re.I)
+    r"\.(mid|midi|mp3|wav|flac|m4a|ogg|opus|aac|ustx|ust|vsqx|vpr|vprx|svp|s5p|ccs|ccst|ds|musicxml|mxl|acep)$", re.I)
 
 
 def task_trigger(text, attachments=None):

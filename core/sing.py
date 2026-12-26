@@ -56,7 +56,7 @@ TEXTS = {
                   "· 回主题，比如「怼人」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
-                  "· 发 MIDI/mp3/VOCALOID工程（vsqx/vpr/ustx）文件 @我唱歌：直接读文件唱，工程文件认准人声轨音符歌词，MIDI自动挑主旋律轨（文件名/轨道名带 mainline 的优先认作主旋律，没 vsqx 也行），没歌词先用「啦」哼唱，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
+                  "· 发 工程/MIDI/mp3 文件 @我唱歌：直接读文件唱（发 /唱歌 格式 看支持格式列表），认准人声轨/主旋律轨（mainline 优先），没歌词先用「啦」哼唱，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
@@ -83,7 +83,7 @@ TEXTS = {
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
-                  "· 發 MIDI/mp3/工程檔案(.ustx/.vsqx/.vpr) @我唱歌：直接讀檔案唱，自動挑主旋律軌（檔名/軌道名帶 mainline 優先認作主旋律），沒歌詞先用「啦」哼唱\n"
+                  "· 發 工程/MIDI/mp3 檔案 @我唱歌：直接讀檔案唱（發 /唱歌 格式 看支援格式清單），自動挑主旋律軌（mainline 優先），沒歌詞先用「啦」哼唱\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
@@ -109,7 +109,7 @@ TEXTS = {
                   "· テーマを送ってね、例「誕生日」\n"
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
-                  "· MIDI/mp3/VOCALOIDプロジェクト（vsqx/vpr/ustx）を送って@で歌ってと言えば、そのまま読んで歌うよ（ファイル名/トラック名に mainline があれば主旋律として優先）\n"
+                  "· MIDI/mp3/プロジェクト/MIDI/mp3を送って@で歌ってと言えば、そのまま読んで歌うよ（/歌う 形式 で対応フォーマット一覧、mainline は主旋律として優先）\n"
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
                   "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
@@ -135,7 +135,7 @@ TEXTS = {
                   "· A theme, e.g. \"birthday\"\n"
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
-                  "· Send a MIDI/mp3/VOCALOID project (vsqx/vpr/ustx) file and @ me to sing — I read the vocal track notes/lyrics directly (a mainline file/track is taken as the main melody first)\n"
+                  "· Send a project/MIDI/mp3 file and @ me to sing — I read it directly (/sing formats for the supported list, a mainline file/track is taken as the main melody first)\n"
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
                   "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
@@ -798,6 +798,44 @@ def _designated(ctx):
     import generation_gate as gg
     return gg.is_designated(ctx.get("uid"), ctx)
 
+
+# ---------------- 支持格式列表子页 (2026-12-26 锐锐: 菜单弄个额外的列表) ----------------
+# /唱歌 格式 回这张额外列表, 主菜单只留一行入口不挤。能认的都列,
+# 认不了的二进制工程明说导出 MIDI/MusicXML, 不冒充能读。
+SUPPORTED_FORMATS = [
+    ("MIDI", ".mid/.midi", "自动挑主旋律轨, mainline 优先, 带歌词 meta 照词唱"),
+    ("VOCALOID 工程", ".vsqx/.vpr/.vprx", "认人声轨音符+歌词, -延音保留转音音高"),
+    ("UTAU/OpenUtau 工程", ".ust/.ustx", "认音符+歌词, R 休止跳过"),
+    ("Synthesizer V 工程", ".svp/.s5p", "认主轨音符+歌词 (blick 换算)"),
+    ("CeVIO 工程", ".ccs/.ccst", "认 SingerSong 轨音符+歌词 (佐藤莎莎啦这类)"),
+    ("DiffSinger", ".ds", "认 note_seq/note_dur+歌词, slur 当延音"),
+    ("MusicXML/NEUTRINO 谱", ".musicxml/.mxl/.xml", "挑音符歌词最多的一轨, NEUTRINO 的谱就是这个"),
+    ("ACE Studio 工程", ".acep", "试读 zip/zstd 容器里的音符+歌词, 读不了明说"),
+    ("音频粗扒", ".mp3/.wav/.m4a", "只扒音高走向, 节奏装饰音靠补, 不冒充原曲"),
+]
+UNSUPPORTED_FORMATS = "VoiSona .tssln/.tssprj、旧 VOCALOID .vsq、DeepVocal .dv 是二进制工程, 现在直读不了——在原软件导出 MIDI 或 MusicXML 发我就能唱。"
+
+def is_format_list_arg(arg):
+    a = (arg or "").strip()
+    return bool(re.fullmatch(
+        r"(?:格式|支持格式|格式列表|支持的格式|文件格式|工程格式|格式清單|格式清单|"
+        r"対応形式|対応フォーマット|フォーマット一覧|形式一覧|"
+        r"formats?|supported formats?|format list)"
+        r"(?:吧|呀|啊|呢|please)?[。！!？?~～]*", a, re.I))
+
+def format_list_text(lang):
+    lang = lang if lang in ("zh", "zh-tw", "ja", "en") else "zh"
+    heads = {"zh": "🎤 唱歌支持格式列表（发文件 @我唱歌直接读, 默认带伴奏）",
+             "zh-tw": "🎤 唱歌支援格式清單（發檔案 @我唱歌直接讀, 預設帶伴奏）",
+             "ja": "🎤 歌唱対応フォーマット一覧（ファイルを送って@で歌ってと言えば直接読むよ）",
+             "en": "🎤 Supported singing file formats (send a file and @ me to sing)"}
+    tails = {"zh": "先发文件再 @我唱歌也行, 明显要我唱不用 @ 也接。音符歌词对不齐会明说怎么对。\n" + UNSUPPORTED_FORMATS,
+             "zh-tw": "先發檔案再 @我唱歌也行。\n" + UNSUPPORTED_FORMATS,
+             "ja": "先にファイルを送って後から頼んでもOK。\n" + UNSUPPORTED_FORMATS,
+             "en": "Send the file first and ask later also works.\n" + UNSUPPORTED_FORMATS}
+    lines = [f"· {n} {e} — {d}" for n, e, d in SUPPORTED_FORMATS]
+    return heads[lang] + "\n" + "\n".join(lines) + "\n" + tails[lang]
+
 # ---------------- 换音源列表 ----------------
 # 参数恰好是换音源类词才回列表+进追问(prompt_cmd=唱歌, 各桥存10分钟,
 # 直接回音源名/「音源名 主题」/「音源名 带伴奏 主题」接着唱, 不加斜杠
@@ -878,6 +916,17 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
+    # 支持格式列表子页: /唱歌 格式 回额外列表, 不入队不吃冷却
+    if not notes and is_format_list_arg(arg):
+        _fmt_lang = lang
+        if re.search(r"清單|支援", arg):
+            _fmt_lang = "zh-tw"
+        elif re.search(r"[\u3040-\u30ff]", arg):
+            _fmt_lang = "ja"
+        elif re.search(r"format", arg, re.I):
+            _fmt_lang = "en"
+        return {"ok": True, "text": format_list_text(_fmt_lang),
+                "prompt_cmd": "唱歌"}
     # 换音源列表: 参数恰好是换音源类词回列表+追问, 不入队不吃冷却
     if not notes and is_voice_list_arg(arg):
         _list_lang = lang
@@ -1971,8 +2020,277 @@ def _pinyin_char(py):
     except Exception:
         return "啦"
 
+
+def _note_name_to_midi(name):
+    m = re.fullmatch(r"([A-Ga-g])([#b]?)(-?\d+)", (name or "").strip())
+    if not m:
+        return None
+    base = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[m.group(1).upper()]
+    acc = {"#": 1, "b": -1, "": 0}[m.group(2)]
+    return (int(m.group(3)) + 1) * 12 + base + acc
+
+def _parse_svp(path):
+    data = json.loads(open(path, encoding="utf-8", errors="ignore").read())
+    bpm = 120
+    for t in ((data.get("time") or {}).get("tempo") or []):
+        bpm = round(t.get("bpm") or 120); break
+    BLICK = 705600000  # 1 四分音符
+    tracks = []
+    for tr in data.get("tracks") or []:
+        notes = []
+        groups = [tr.get("mainGroup") or {}]
+        for ref in tr.get("groups") or []:
+            groups.append(ref.get("group") or {})
+        for g in groups:
+            off = g.get("onset") or 0
+            for n in g.get("notes") or []:
+                notes.append(((off + (n.get("onset") or 0)) / BLICK,
+                              (n.get("duration") or BLICK) / BLICK,
+                              int(n.get("pitch") or 60),
+                              str(n.get("lyrics") or "啦").strip() or "啦"))
+        if notes:
+            voice = ((tr.get("mainRef") or {}).get("database") or {}).get("name") or ""
+            tracks.append((tr.get("name") or "人声轨", sorted(notes), voice))
+    if not tracks:  # library 里找
+        for g in data.get("library") or []:
+            notes = [((n.get("onset") or 0) / BLICK, (n.get("duration") or BLICK) / BLICK,
+                      int(n.get("pitch") or 60), str(n.get("lyrics") or "啦").strip() or "啦")
+                     for n in g.get("notes") or []]
+            if notes:
+                tracks.append((g.get("name") or "人声轨", sorted(notes), ""))
+    if not tracks:
+        raise ValueError("Synthesizer V 工程里没找到音符")
+    label, notes, voice = max(tracks, key=lambda x: len(x[1]))
+    return bpm, label, notes, voice
+
+def _parse_ccs(path):
+    # CeVIO .ccs/.ccst XML: Unit Category=SingerSong > Song > Score > Note
+    # Clock/Duration 以 960/四分音符计, PitchStep 0=C, PitchOctave 4=C4。
+    import xml.etree.ElementTree as ET
+    root = ET.parse(path).getroot()
+    def tag(e): return e.tag.split("}")[-1]
+    bpm, tracks = 120, []
+    for unit in root.iter():
+        if tag(unit) != "Unit" or unit.get("Category") not in (None, "SingerSong"):
+            continue
+        notes, voice = [], unit.get("CastId") or ""
+        for e in unit.iter():
+            if tag(e) == "Sound" and e.get("Tempo"):
+                bpm = round(float(e.get("Tempo")))
+            elif tag(e) == "Note" and e.get("Clock") is not None:
+                step = int(e.get("PitchStep") or 0)
+                octave = int(e.get("PitchOctave") or 4)
+                lyric = (e.get("Lyric") or "啦").strip() or "啦"
+                if lyric == "ー":
+                    lyric = "-"
+                notes.append((int(e.get("Clock")) / 960,
+                              int(e.get("Duration") or 960) / 960,
+                              (octave + 1) * 12 + step, lyric))
+        if notes:
+            tracks.append((unit.get("Name") or "CeVIO人声轨", sorted(notes), voice))
+    if not tracks:
+        raise ValueError("CeVIO 工程里没找到 SingerSong 音符(纯 Talk 轨唱不了)")
+    label, notes, voice = max(tracks, key=lambda x: len(x[1]))
+    return bpm, label, notes, voice
+
+def _parse_ds(path):
+    # DiffSinger .ds JSON: 段列表, note_seq 音名/rest, note_dur 秒,
+    # text 歌词, note_slur=1 为延音。秒换拍按 120 BPM 基准(时值比例不变)。
+    data = json.loads(open(path, encoding="utf-8", errors="ignore").read())
+    segs = data if isinstance(data, list) else [data]
+    bpm, notes = 120, []
+    for seg in segs:
+        names = str(seg.get("note_seq") or "").split()
+        durs = [float(x) for x in str(seg.get("note_dur") or "").split()]
+        slurs = str(seg.get("note_slur") or "").split()
+        text = [c for c in str(seg.get("text") or "") if not c.isspace()]
+        t = float(seg.get("offset") or 0) * bpm / 60
+        k = 0
+        for i, nm in enumerate(names):
+            dur_s = durs[i] if i < len(durs) else 0.5
+            dur = dur_s * bpm / 60
+            if nm.lower() == "rest":
+                t += dur; continue
+            pitch = _note_name_to_midi(nm.split("/")[0])
+            if pitch is None:
+                t += dur; continue
+            if i < len(slurs) and slurs[i] == "1" and notes:
+                lyric = "-"
+            else:
+                lyric = text[k] if k < len(text) else "啦"; k += 1
+            notes.append((t, dur, pitch, lyric)); t += dur
+    if not notes:
+        raise ValueError("DiffSinger .ds 里没找到 note_seq 音符")
+    return bpm, "DiffSinger轨", sorted(notes), ""
+
+def _parse_musicxml(path, name):
+    # MusicXML (.musicxml/.xml/.mxl): NEUTRINO 谱同款。第一 part 第一 voice,
+    # divisions 换算拍, lyric/text 歌词, tie 续音当延音。
+    import xml.etree.ElementTree as ET
+    if name.lower().endswith(".mxl"):
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            cand = [n for n in z.namelist()
+                    if n.lower().endswith((".musicxml", ".xml"))
+                    and "container" not in n.lower()]
+            if not cand:
+                raise ValueError("mxl 里没找到乐谱 XML")
+            root = ET.fromstring(z.read(cand[0]))
+    else:
+        root = ET.parse(path).getroot()
+    def tag(e): return e.tag.split("}")[-1]
+    def find(e, t):
+        for c in e:
+            if tag(c) == t:
+                return c
+        return None
+    def text(e, t, default=None):
+        c = find(e, t) if e is not None else None
+        return c.text.strip() if c is not None and c.text else default
+    bpm, notes = 120, []
+    parts = [e for e in root.iter() if tag(e) == "part"]
+    if not parts:
+        raise ValueError("MusicXML 里没找到 part")
+    # 挑音符+歌词最多的一轨当主旋律
+    best = None
+    for part in parts:
+        divisions, pos, pnotes = 1, 0.0, []
+        for e in part.iter():
+            if tag(e) == "divisions":
+                divisions = int(e.text or 1)
+            elif tag(e) == "sound" and e.get("tempo"):
+                bpm = round(float(e.get("tempo")))
+            elif tag(e) == "backup":
+                pos -= int(text(e, "duration", "0")) / divisions
+            elif tag(e) == "forward":
+                pos += int(text(e, "duration", "0")) / divisions
+            elif tag(e) == "note":
+                dur = int(text(e, "duration", "0") or 0) / divisions
+                if find(e, "chord") is not None:
+                    continue  # 和弦叠音只留第一音
+                if find(e, "rest") is not None or find(e, "grace") is not None:
+                    pos += dur; continue
+                pitch_el = find(e, "pitch")
+                if pitch_el is None:
+                    pos += dur; continue
+                step = text(pitch_el, "step", "C")
+                alter = int(float(text(pitch_el, "alter", "0") or 0))
+                octave = int(text(pitch_el, "octave", "4"))
+                pitch = (octave + 1) * 12 + {"C":0,"D":2,"E":4,"F":5,"G":7,"A":9,"B":11}[step] + alter
+                lyric = "啦"
+                for ly in e:
+                    if tag(ly) == "lyric":
+                        lyric = text(ly, "text", lyric) or lyric
+                tied = any(tag(t) == "tie" and t.get("type") == "stop"
+                           for t in e.iter())
+                pnotes.append((pos, max(dur, 0.125), pitch, "-" if tied else lyric))
+                pos += dur
+        score = len(pnotes) + sum(1 for n in pnotes if n[3] != "啦")
+        if pnotes and (best is None or score > best[0]):
+            best = (score, pnotes)
+    if not best:
+        raise ValueError("MusicXML 里没找到音符")
+    return bpm, "乐谱主旋律轨", sorted(best[1]), ""
+
+def _parse_ust(path):
+    # UTAU .ust 文本: [#NNNN] Length(480/拍) Lyric NoteNum, Tempo= 速度
+    raw = open(path, "rb").read()
+    for enc in ("utf-8", "shift_jis", "gbk"):
+        try:
+            text = raw.decode(enc); break
+        except Exception:
+            text = raw.decode("utf-8", "ignore")
+    bpm, notes, pos, cur = 120, [], 0.0, None
+    def flush():
+        nonlocal pos
+        if cur and cur.get("lyric") not in (None, "R", "r"):
+            notes.append((pos, cur["length"] / 480, cur["pitch"], cur["lyric"]))
+        if cur:
+            pos += cur["length"] / 480
+    for line in text.splitlines():
+        line = line.strip()
+        if re.fullmatch(r"\[#\d+\]", line):
+            flush(); cur = {"length": 480, "lyric": "啦", "pitch": 60}; continue
+        if line.startswith("[#"):
+            flush(); cur = None; continue
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        if k == "Tempo" and v:
+            try: bpm = round(float(v))
+            except Exception: pass
+        elif cur is not None and k == "Length":
+            cur["length"] = int(float(v or 480))
+        elif cur is not None and k == "Lyric":
+            cur["lyric"] = v.strip() or "啦"
+        elif cur is not None and k == "NoteNum":
+            cur["pitch"] = int(v or 60)
+    flush()
+    if not notes:
+        raise ValueError("UST 里没找到音符")
+    return bpm, "UTAU人声轨", sorted(notes), ""
+
+def _parse_acep(path):
+    # ACE Studio .acep: zip 容器或外层 JSON content=zstd+base64。
+    # 递归找音符数组(pitch+start), 读不了如实报错不装。
+    import base64, zipfile
+    docs = []
+    raw = open(path, "rb").read()
+    if raw[:2] == b"PK":
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                try:
+                    docs.append(json.loads(z.read(n).decode("utf-8", "ignore")))
+                except Exception:
+                    pass
+    else:
+        outer = json.loads(raw.decode("utf-8", "ignore"))
+        content = outer.get("content") if isinstance(outer, dict) else None
+        if isinstance(content, str):
+            blob = base64.b64decode(content)
+            try:
+                import zstandard
+                blob = zstandard.ZstdDecompressor().decompress(blob, max_output_size=64 << 20)
+            except ImportError:
+                r = subprocess.run(["zstd", "-d", "-c"], input=blob,
+                                   capture_output=True, timeout=30)
+                if r.returncode != 0:
+                    raise ValueError("ACE 工程是 zstd 容器, 这边没 zstd 解不了, 导出 MIDI 发我")
+                blob = r.stdout
+            docs.append(json.loads(blob.decode("utf-8", "ignore")))
+        else:
+            docs.append(outer)
+    bpm, best = 120, []
+    def walk(o):
+        nonlocal bpm, best
+        if isinstance(o, dict):
+            if isinstance(o.get("bpm"), (int, float)):
+                bpm = round(o["bpm"])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            cand = [x for x in o if isinstance(x, dict)
+                    and ("pitch" in x or "note" in x)
+                    and ("start" in x or "pos" in x or "onset" in x)]
+            if len(cand) >= 4 and len(cand) > len(best):
+                best = cand
+            for v in o:
+                walk(v)
+    for d in docs:
+        walk(d)
+    if not best:
+        raise ValueError("ACE 工程里没找到音符数组, 导出 MIDI 发我")
+    notes = []
+    for n in best:
+        start = n.get("start", n.get("pos", n.get("onset", 0))) or 0
+        dur = n.get("dur", n.get("duration", n.get("length", 480))) or 480
+        notes.append((start / 480, dur / 480, int(n.get("pitch", n.get("note", 60))),
+                      str(n.get("lyric") or n.get("text") or "啦").strip() or "啦"))
+    return bpm, "ACE人声轨", sorted(notes), ""
+
 def parse_vocal_project(path, name):
-    """vsqx/vpr/ustx -> (bpm, track_label, [(start_beat,dur_beat,pitch,lyric)], voice_name)"""
+    """工程文件 -> (bpm, track_label, [(start_beat,dur_beat,pitch,lyric)], voice_name)
+    认 vsqx/vpr/vprx/ustx/ust/svp/s5p/ccs/ccst/ds/musicxml/mxl/xml/acep。"""
     ext = os.path.splitext(name)[1].lower()
     if ext == ".vsqx":
         import xml.etree.ElementTree as ET
@@ -1999,7 +2317,7 @@ def parse_vocal_project(path, name):
             raise ValueError("工程里没找到人声轨音符")
         label, notes = max(tracks, key=lambda x: len(x[1]))
         return bpm, label, notes, voice
-    if ext == ".vpr":
+    if ext in (".vpr", ".vprx"):
         import zipfile
         with zipfile.ZipFile(path) as z:
             names = [n for n in z.namelist() if n.endswith("sequence.json")]
@@ -2048,6 +2366,18 @@ def parse_vocal_project(path, name):
         if not notes:
             raise ValueError("工程里没找到人声轨音符")
         return bpm, "人声轨", [tuple(n) for n in sorted(notes)], ""
+    if ext in (".svp", ".s5p"):
+        return _parse_svp(path)
+    if ext in (".ccs", ".ccst"):
+        return _parse_ccs(path)
+    if ext == ".ds":
+        return _parse_ds(path)
+    if ext in (".musicxml", ".mxl", ".xml"):
+        return _parse_musicxml(path, name)
+    if ext == ".ust":
+        return _parse_ust(path)
+    if ext == ".acep":
+        return _parse_acep(path)
     raise ValueError("不支持的工程格式")
 
 def notes_from_project(raw, lyric_chars=None):
@@ -2186,6 +2516,65 @@ def sing_file_rules_selftest():
     assert vg2 == 0 and ag2 == 0, (vg2, ag2)  # 本就平衡不动
     lsrc = open(local_sing.__file__, encoding="utf-8").read()
     assert "sidechaincompress" in lsrc and "mix_vocal_accompaniment" in lsrc
+    # 支持格式列表子页 + 新格式解析(合成样本, 非真机文件)
+    assert is_format_list_arg("格式") and is_format_list_arg("formats")
+    assert not is_format_list_arg("格式之歌")
+    _fl = format_list_text("zh")
+    for _kw in (".ccs", ".svp", ".ds", ".musicxml", "NEUTRINO", ".ust", ".acep", "/唱歌 格式"):
+        assert _kw in _fl or _kw in TEXTS["zh"]["usage"], _kw
+    import tempfile, zipfile as _zf
+    _td = tempfile.mkdtemp()
+    def _w(nm, content, mode="w"):
+        fp = os.path.join(_td, nm)
+        with open(fp, mode, encoding=None if "b" in mode else "utf-8") as f:
+            f.write(content)
+        return fp
+    _svp = _w("t.svp", json.dumps({"time": {"tempo": [{"bpm": 90}]}, "tracks": [
+        {"name": "main", "mainGroup": {"notes": [
+            {"onset": 0, "duration": 705600000, "pitch": 60, "lyrics": "你"},
+            {"onset": 705600000, "duration": 705600000, "pitch": 62, "lyrics": "好"}]},
+         "mainRef": {"database": {"name": "TestVoice"}}}]}))
+    _b, _l, _n, _v = parse_vocal_project(_svp, "t.svp")
+    assert _b == 90 and len(_n) == 2 and _n[1][2] == 62 and _v == "TestVoice", (_b, _n)
+    _ccs = _w("t.ccs", '<Scenario><Sequence><Scene><Units>'
+              '<Unit Category="SingerSong" Name="Sasara"><Song>'
+              '<Tempo><Sound Tempo="100"/></Tempo><Score>'
+              '<Note Clock="0" Duration="960" PitchStep="0" PitchOctave="4" Lyric="さ"/>'
+              '<Note Clock="960" Duration="960" PitchStep="2" PitchOctave="4" Lyric="ー"/>'
+              '</Score></Song></Unit></Units></Scene></Sequence></Scenario>')
+    _b, _l, _n, _v = parse_vocal_project(_ccs, "t.ccs")
+    assert _b == 100 and _n[0][2] == 60 and _n[1][3] == "-", (_b, _n)
+    _ds = _w("t.ds", json.dumps([{"offset": 0, "text": "你好",
+             "note_seq": "C4 D4 rest", "note_dur": "0.5 0.5 0.5",
+             "note_slur": "0 1 0"}]))
+    _b, _l, _n, _v = parse_vocal_project(_ds, "t.ds")
+    assert len(_n) == 2 and _n[1][3] == "-", _n
+    _mx = ('<?xml version="1.0"?><score-partwise><part><measure>'
+           '<attributes><divisions>2</divisions></attributes>'
+           '<direction><sound tempo="80"/></direction>'
+           '<note><pitch><step>C</step><octave>4</octave></pitch>'
+           '<duration>2</duration><lyric><text>你</text></lyric></note>'
+           '<note><pitch><step>D</step><octave>4</octave></pitch>'
+           '<duration>2</duration><tie type="stop"/>'
+           '<lyric><text>好</text></lyric></note>'
+           '</measure></part></score-partwise>')
+    _b, _l, _n, _v = parse_vocal_project(_w("t.musicxml", _mx), "t.musicxml")
+    assert _b == 80 and len(_n) == 2 and _n[1][3] == "-", (_b, _n)
+    _mxl = os.path.join(_td, "t.mxl")
+    with _zf.ZipFile(_mxl, "w") as _z:
+        _z.writestr("score.musicxml", _mx)
+    assert len(parse_vocal_project(_mxl, "t.mxl")[2]) == 2
+    _ust = _w("t.ust", "[#SETTING]\nTempo=120\n[#0000]\nLength=480\nLyric=あ\nNoteNum=60\n"
+              "[#0001]\nLength=480\nLyric=R\nNoteNum=60\n[#TRACKEND]\n")
+    _b, _l, _n, _v = parse_vocal_project(_ust, "t.ust")
+    assert len(_n) == 1 and _n[0][3] == "あ", _n
+    _acep = os.path.join(_td, "t.acep")
+    with _zf.ZipFile(_acep, "w") as _z:
+        _z.writestr("project.json", json.dumps({"bpm": 110, "tracks": [{"notes": [
+            {"start": i * 480, "dur": 480, "pitch": 60 + i, "lyric": "啦"}
+            for i in range(4)]}]}))
+    _b, _l, _n, _v = parse_vocal_project(_acep, "t.acep")
+    assert _b == 110 and len(_n) == 4, (_b, _n)
     print("sing file rules selftest ok")
 
 def main():
