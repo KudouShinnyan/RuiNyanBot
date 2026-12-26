@@ -56,7 +56,7 @@ TEXTS = {
                   "· 回主题，比如「怼人」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
-                  "· 发 MIDI/mp3 文件 @我唱歌：直接读文件唱，自动挑主旋律轨，没歌词先用「啦」哼唱（先发文件再 @我唱歌也行）\n"
+                  "· 发 MIDI/mp3/VOCALOID工程（vsqx/vpr/ustx）文件 @我唱歌：直接读文件唱，工程文件认准人声轨音符歌词，MIDI自动挑主旋律轨，没歌词先用「啦」哼唱（先发文件再 @我唱歌也行）\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
@@ -83,7 +83,7 @@ TEXTS = {
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
-                  "· 發 MIDI/mp3 檔案 @我唱歌：直接讀檔案唱，自動挑主旋律軌，沒歌詞先用「啦」哼唱\n"
+                  "· 發 MIDI/mp3/工程檔案(.ustx/.vsqx/.vpr) @我唱歌：直接讀檔案唱，自動挑主旋律軌，沒歌詞先用「啦」哼唱\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
@@ -1897,7 +1897,7 @@ def notes_from_melody(mel, bpm, lyric_chars=None):
     for k, n in enumerate(picked):
         if prev_end is not None and n["start"] - prev_end >= 0.25:
             notes.append(["R", _pitch_name(n["pitch"] + shift), _frac(min(n["start"] - prev_end, 2))])
-        tok = lyric_chars[k] if lyric_chars and k < len(lyric_chars) else "啦"
+        tok = n.get("lyric") or (lyric_chars[k] if lyric_chars and k < len(lyric_chars) else "啦")
         notes.append([tok, _pitch_name(max(48, min(84, n["pitch"] + shift))), _frac(min(n["dur"], 4))])
         prev_end = n["start"] + n["dur"]
     return notes
@@ -1940,12 +1940,136 @@ def notes_from_mp3(path):
             "pitch": int(s[0]), "ch": 0} for s in segs]
     return mel, bpm
 
+def _pinyin_char(py):
+    """拼音音节 -> 同音字(发音用); 展示歌词另行处理。"""
+    try:
+        import phoneme_map as _pm
+        _pm._load()
+        rev = {}
+        for ch, pys in (_pm._CHAR_PINYIN or {}).items():
+            for x in (pys if isinstance(pys, list) else [pys]):
+                rev.setdefault(str(x).lower(), ch)
+        return rev.get(py.lower(), "啦")
+    except Exception:
+        return "啦"
+
+def parse_vocal_project(path, name):
+    """vsqx/vpr/ustx -> (bpm, track_label, [(start_beat,dur_beat,pitch,lyric)], voice_name)"""
+    ext = os.path.splitext(name)[1].lower()
+    if ext == ".vsqx":
+        import xml.etree.ElementTree as ET
+        root = ET.parse(path).getroot()
+        ns = {"v": "http://www.yamaha.co.jp/vocaloid/schema/vsq4/"}
+        def tx(el, tag):
+            return el.findtext(f"v:{tag}", namespaces=ns) if el is not None else None
+        res = int(tx(root.find(".//v:masterTrack", ns), "resolution") or 480)
+        tempos = root.findall(".//v:masterTrack/v:tempo", ns)
+        bpm = round(int(tx(tempos[0], "v")) / 100) if tempos else 120
+        voice = tx(root.find(".//v:vVoice", ns), "name") or ""
+        tracks = []
+        for tr in root.findall("v:vsTrack", ns):
+            notes = []
+            for part in tr.findall("v:vsPart", ns):
+                base = int(tx(part, "t") or 0)
+                for n in part.findall("v:note", ns):
+                    notes.append(((base + int(tx(n, "t") or 0)) / res,
+                                  int(tx(n, "dur") or res) / res,
+                                  int(tx(n, "n") or 60), (tx(n, "y") or "啦").strip()))
+            if notes:
+                tracks.append((tx(tr, "name") or f"轨{tx(tr,'tNo')}", sorted(notes)))
+        if not tracks:
+            raise ValueError("工程里没找到人声轨音符")
+        label, notes = max(tracks, key=lambda x: len(x[1]))
+        return bpm, label, notes, voice
+    if ext == ".vpr":
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            names = [n for n in z.namelist() if n.endswith("sequence.json")]
+            if not names:
+                raise ValueError("vpr 里没找到 sequence.json")
+            seq = json.loads(z.read(names[0]).decode("utf-8", "ignore"))
+        bpm = 120
+        for t in (seq.get("masterTrack", {}).get("tempo", {}).get("events") or []):
+            bpm = round(t.get("value", 12000) / 100); break
+        tracks = []
+        for tr in seq.get("tracks") or []:
+            notes = []
+            for part in tr.get("parts") or []:
+                base = part.get("pos", 0)
+                for n in part.get("notes") or []:
+                    notes.append(((base + n.get("pos", 0)) / 480, n.get("duration", 480) / 480,
+                                  n.get("number", 60), str(n.get("lyric") or "啦").strip()))
+            if notes:
+                tracks.append((tr.get("name") or "人声轨", sorted(notes)))
+        if not tracks:
+            raise ValueError("工程里没找到人声轨音符")
+        label, notes = max(tracks, key=lambda x: len(x[1]))
+        return bpm, label, notes, ""
+    if ext == ".ustx":
+        text = open(path, encoding="utf-8", errors="ignore").read()
+        m = re.search(r"^bpm:\s*([0-9.]+)", text, re.M)
+        bpm = round(float(m.group(1))) if m else 120
+        notes, cur = [], None
+        in_notes = False
+        for line in text.splitlines():
+            if re.match(r"\s*notes:\s*$", line):
+                in_notes = True; continue
+            if in_notes:
+                mm = re.search(r"position:\s*(-?\d+)", line)
+                if mm:
+                    if cur: notes.append(cur)
+                    cur = [int(mm.group(1)) / 480, 1.0, 60, "啦"]; continue
+                if cur is not None:
+                    for key, idx, conv in (("duration", 1, lambda x: int(x) / 480),
+                                           ("tone", 2, int)):
+                        mm = re.search(rf"{key}:\s*(-?\d+)", line)
+                        if mm: cur[idx] = conv(mm.group(1))
+                    mm = re.search(r"lyric:\s*(.+)$", line)
+                    if mm: cur[3] = mm.group(1).strip().strip("'\"")
+        if cur: notes.append(cur)
+        if not notes:
+            raise ValueError("工程里没找到人声轨音符")
+        return bpm, "人声轨", [tuple(n) for n in sorted(notes)], ""
+    raise ValueError("不支持的工程格式")
+
+def notes_from_project(raw, lyric_chars=None):
+    """工程音符 -> sing notes: '-'延音合并, 间隙休止, 拼音歌词转同音字发音。"""
+    merged = []
+    for start, dur, pitch, lyric in raw:
+        lyric = (lyric or "啦").strip()
+        if lyric in ("-", "ー", "―") and merged:
+            s0, d0, p0, l0 = merged[-1]
+            merged[-1] = (s0, max(d0, start + dur - s0), p0, l0)
+        elif lyric in ("i", "u", "v") and merged and merged[-1][3].isalpha():
+            s0, d0, p0, l0 = merged[-1]
+            merged[-1] = (s0, max(d0, start + dur - s0), p0, l0)
+        else:
+            merged.append((start, dur, pitch, lyric))
+    use_chars = lyric_chars if lyric_chars and len(lyric_chars) == len(merged) else None
+    notes, prev_end, display = [], None, []
+    for k, (start, dur, pitch, lyric) in enumerate(merged):
+        if prev_end is not None and start - prev_end >= 0.2:
+            notes.append(["R", _pitch_name(pitch), _frac(min(start - prev_end, 4))])
+        if use_chars:
+            tok = use_chars[k]
+        elif len(lyric) == 1 and "\u4e00" <= lyric <= "\u9fa5":
+            tok = lyric
+        elif re.fullmatch(r"[A-Za-z']+", lyric):
+            tok = _pinyin_char(lyric.lower())
+        else:
+            tok = lyric[0]
+        display.append(tok)
+        notes.append([tok, _pitch_name(max(48, min(84, pitch))), _frac(min(dur, 8))])
+        prev_end = start + dur
+    return notes, "".join(display), len(merged)
+
+
 def cmd_sing_file(ctx, arg):
     path = ctx.get("media_path") or ""
     name = ctx.get("media_name") or os.path.basename(path)
     if not path or not os.path.exists(path):
         return {"ok": True, "text": "文件没存下来（下载超时了），再发一次文件 @我唱歌，我直接读文件唱，不追问。"}
-    stem = re.sub(r"\.(mid|midi|mp3|wav|m4a)$", "", name, flags=re.I)
+    stem = re.sub(r"\.(mid|midi|mp3|wav|m4a|ustx|vsqx|vpr)$", "", name, flags=re.I)
     title = (ctx.get("title") or stem or "文件点唱")[:29]
     arg = (arg or "").strip()
     lyric_chars = None
@@ -1953,8 +2077,16 @@ def cmd_sing_file(ctx, arg):
     if m:
         lyric_chars = [c for c in m.group(1) if "\u4e00" <= c <= "\u9fa5"]
     info = ""
+    display_lyrics = None
     try:
-        if re.search(r"\.(mid|midi)$", name, re.I):
+        if re.search(r"\.(ustx|vsqx|vpr)$", name, re.I):
+            mel, bpm, desc = parse_project(path, name)
+            notes = notes_from_melody(mel, bpm, lyric_chars)
+            ctx = dict(ctx, bpm=bpm, title=title)
+            has_lyr = any(n.get("lyric") for n in mel)
+            info = f"收到工程文件 {name}，{desc}，照着音符唱"
+            info += "，歌词用工程里的。" if has_lyr else "，工程没歌词先用「啦」哼唱。"
+        elif re.search(r"\.(mid|midi)$", name, re.I):
             mid = parse_midi(path)
             got = pick_melody_track(mid["tracks"])
             if not got:
@@ -1978,7 +2110,7 @@ def cmd_sing_file(ctx, arg):
     except Exception as e:
         return {"ok": True, "text": f"这个文件没读成（{e}），换个 MIDI/mp3 再发我试试。"}
     lyrics = "".join(n[0] for n in notes if n[0] != "R")
-    r = cmd_sing(ctx, f"歌词:{lyrics}", notes=notes, display_lyrics=lyrics)
+    r = cmd_sing(ctx, f"歌词:{display_lyrics or lyrics}", notes=notes, display_lyrics=display_lyrics or lyrics)
     if r.get("text"):
         r["text"] = info + "\n" + r["text"]
     return r
