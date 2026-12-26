@@ -61,7 +61,8 @@ key / cookie 只存本地私有配置，不进仓（见
 | `prompts/push-copy-spec.md` | 推送文案润色（兑换码等）：模型只润色、码逐字保留，本地校验不过回退模板；称呼按游戏、前瞻分条 |
 | `prompts/diss-judge-spec.md` | 怼人判断 `[[action:diss target=… form=…]]` / 不怼：真骂阴阳才怼，名单与冷却本地管 |
 | `prompts/ambient-judge-spec.md` | 无 @ 判断 `[[judge:ambient verdict=… confidence=…]]`：只回回/不回+理由，本地更严阈值拍板 |
-| `config.example.json` | 按能力分档的配置模板，复制为本地 `config.json` 改占位符 |
+| `config.example.json` | 状态化配置模板（只装 brain/auto_switch/fallback_order/upload_enabled/display，不装凭证），复制为本地 `config.json` |
+| `api.example.txt` | 官方 API 文件模板，复制为 `api.<name>.txt` 填三项（key 只存本地） |
 
 ## 费用、限流与风险（如实说清）
 
@@ -83,10 +84,13 @@ key / cookie 只存本地私有配置，不进仓（见
 |---|---|---|
 | 智谱 BigModel（glm-4-flash） | 已验证通过，免费推荐 | OpenAI 兼容，`base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`；key 在控制台（open.bigmodel.cn/console）右上角菜单→API Key→标准 API Key 生成，只存本地。真测回复与唱歌动作块都正常；免费模型偏弱、能用，正式用可换同平台更强模型或别家 |
 
-填法：`capabilities.chat` 填 `api_key`/`base_url`/`model` 三项 +
-`enabled` 改 `true`，`provider`/`site` 保持模板默认不用改，
-不用 paste.txt；`python providers/cookie_web.py --probe "你好"`
-启动行报「官方 API 档」就是走对了。
+填法：三项存 `providers/api.zhipu.txt`（模板 `api.example.txt`，
+备用 `api.zhipu.2.txt`），`config.json` 只存状态、`brain` 设
+`api:zhipu`（或 `/大脑 智谱` 切换写回）。旧 config 的
+`capabilities.chat` api_key 三项会被自动迁移成 `api.zhipu.txt`
+并从 config 移除。`python providers/cookie_web.py --probe "你好"`
+启动行报「官方 API 档」就是走对了。智谱链接与可复制值也可发
+`/大脑帮助 智谱` 看文字版。
 
 ## cookie 五站真测状态
 
@@ -331,10 +335,14 @@ API 也多份管理：`api.<name>.txt`（如 `api.zhipu.txt`、
 
 主人私信 `/大脑` 显示菜单（智能体 / 官方 API 智谱 / cookie 各站含
 备用 / 纯本地），回复编号或 `/大脑 deepseek`、`/大脑 豆包2` 切换，
-写回 `config.json` 的 brain_mode/site/paste_file，写失败不切换。
+写回状态化 `config.json` 的 `brain`（只装状态不装凭证），
+写失败不切换。`fallback_order` 扫描到新 paste/api 文件自动追加
+同类末尾、文件删了自动清理残留、已排顺序不动。
 群里指令生效但不显示菜单、结果私信确认，别人发安静吞掉（认账号
-不认昵称）；群里 `/大脑` 只回五站状态表，`/大脑帮助` 回取整串与
-智谱填法（无凭证，群里可显示）。大脑菜单与五站状态表跟随
+不认昵称）；群里 `/大脑` 只回五站状态表，`/大脑帮助` 出图片版总览
+（各站过滤词/存文件步骤/智谱概览，无凭证群里可显示），
+智谱单独文字子命令 `/大脑帮助 智谱` 出控制台链接与
+base_url/model 可复制值。大脑菜单、五站状态表与大脑帮助跟随
 `/显示模式 菜单 图片` 出图片版（只发图不附文字、当前项高亮、
 状态靠右、自动切换与兜底顺序入图，编号与文本版一致仍可回复
 切换），渲染失败自动退文本。

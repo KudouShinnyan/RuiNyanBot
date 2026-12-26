@@ -4822,6 +4822,16 @@ def load_chat_config(path):
         raise ProviderError(f"本地配置 {path} 读不了（{e}），"
                             "检查是不是合法 JSON。", kind="not_configured")
     cfg = ((data.get("capabilities") or {}).get("chat") or {})
+    if not cfg and data.get("brain"):
+        # 状态化 config（只装 brain/auto_switch/fallback_order/
+        # upload_enabled/display）：凭证现读 paste/api 文件合成 chat 段
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(path)))
+            import brain_menu as _bm_state
+            cfg = _bm_state.chat_config_from_state(
+                data, os.path.dirname(os.path.abspath(path)))
+        except Exception:
+            cfg = {}
     if isinstance(cfg, dict):
         # 字段位置诊断：paste/cookie 填错段是最常见坑，只报位置不报值。
         # 顶层 paste/cookie 多半就是想给 chat 的，直接救回；image 等

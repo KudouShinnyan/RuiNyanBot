@@ -976,6 +976,81 @@ def render_brain(ctx, kind="menu"):
     return out
 
 
+def render_brain_help(ctx):
+    """大脑帮助图片版总览(2026-12-26): 各站过滤词/存文件步骤/智谱
+    概览, 排版紧凑; 智谱链接与可复制值走 /大脑帮助 智谱 文字版。"""
+    from PIL import Image, ImageDraw
+    lang = _menu_lang(ctx)
+    _set_font_lang(lang)
+    bm = _brain_module()
+    sections = bm.help_sections()
+    badge_color = {"已验证": (22, 163, 74), "已真测通": (22, 163, 74),
+                   "实验不稳定": (217, 119, 6), "实验不可用": (220, 38, 38),
+                   "需开上传": (100, 116, 139), "文字版": (124, 58, 237)}
+    W, pad, row_h = 1080, 44, 54
+    body_h = sum(58 + len(rows) * row_h + 14 for _, rows in sections) + 24
+    H = 44 + 196 + 24 + body_h + 24 + 84 + 44
+    img = Image.new("RGB", (W, H), (38, 32, 84))
+    d = ImageDraw.Draw(img)
+    for y in range(H):
+        t = y / max(1, H)
+        d.line([(0, y), (W, y)], fill=(int(38 + 30 * t), int(32 + 10 * t),
+                                       int(84 + 40 * (1 - t))))
+    _rounded(d, (pad, 44, W - pad, 240), 36, fill=(255, 255, 255))
+    av = _avatar(140)
+    if av is not None:
+        mask = Image.new("L", (140, 140), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, 140, 140), radius=28,
+                                               fill=255)
+        img.paste(av, (pad + 28, 72), mask)
+    else:
+        _rounded(d, (pad + 28, 72, pad + 168, 212), 28, fill=(237, 233, 254))
+        d.text((pad + 98, 142), "锐", font=_font(64, True),
+               fill=(124, 58, 237), anchor="mm")
+    d.text((pad + 196, 82), "大脑帮助", font=_font(54, True),
+           fill=(30, 27, 75))
+    d.text((pad + 198, 156), "取整串和填 API · 图片显示", font=_font(30),
+           fill=(100, 116, 139))
+    card_top = 264
+    card_bottom = card_top + body_h
+    _rounded(d, (pad, card_top, W - pad, card_bottom), 28,
+             fill=(255, 255, 255))
+    d.rounded_rectangle((pad, card_top, pad + 14, card_bottom), radius=7,
+                        fill=(124, 58, 237))
+    y = card_top + 20
+    for title, rows in sections:
+        d.text((pad + 44, y), title, font=_font(32, True),
+               fill=(124, 58, 237))
+        y += 58
+        for left, badge in rows:
+            d.text((pad + 44, y + row_h / 2 - 4), left, font=_font(29),
+                   fill=(30, 27, 75), anchor="lm")
+            if badge:
+                color = badge_color.get(badge, (100, 116, 139))
+                tw = d.textlength(badge, font=_font(25, True)) + 34
+                x1 = W - pad - 44
+                _rounded(d, (x1 - tw, y + 4, x1, y + row_h - 12), 20,
+                         fill=tuple(min(255, c + 195) for c in color),
+                         outline=color, width=2)
+                d.text((x1 - tw / 2, y + row_h / 2 - 4), badge,
+                       font=_font(25, True), fill=color, anchor="mm")
+            y += row_h
+        y += 14
+    footer = "智谱链接和可复制值：/大脑帮助 智谱"
+    _rounded(d, (pad, card_bottom + 24, W - pad, card_bottom + 108), 24,
+             fill=(15, 23, 42))
+    d.text((W / 2, card_bottom + 66), footer, font=_font(28),
+           fill=(226, 232, 240), anchor="mm")
+    os.makedirs(OUT_DIR, exist_ok=True)
+    digest = hashlib.sha256(
+        ("help" + lang + json.dumps(sections, ensure_ascii=False)).encode()
+    ).hexdigest()[:12]
+    out = os.path.join(OUT_DIR, f"brain-help-{digest}.png")
+    img.save(out, "PNG")
+    return out
+
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("cmd", nargs="?", default="show")
@@ -992,8 +1067,9 @@ def main():
         emit({"ok": True, "mode": load_config()})
     if a.cmd == "render-brain":
         try:
-            path = render_brain(ctx, a.arg if a.arg in ("menu", "status")
-                                else "menu")
+            path = render_brain_help(ctx) if a.arg == "help" else \
+                render_brain(ctx, a.arg if a.arg in ("menu", "status")
+                             else "menu")
             emit({"ok": True, "image_path": path, "text": ""})
         except Exception as e:
             emit({"ok": True, "image_path": "", "text": "",

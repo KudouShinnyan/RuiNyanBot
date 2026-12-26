@@ -201,6 +201,8 @@ def _chat(cfg):
 
 def current_brain(cfg):
     """当前大脑：agent / api / cookie:<site>[:index] / local。"""
+    if cfg.get("brain"):
+        return str(cfg["brain"])
     mode = str(cfg.get("brain_mode") or _chat(cfg).get("brain_mode")
                or "").lower()
     if mode == "api":
@@ -227,6 +229,153 @@ def current_brain(cfg):
 def _paste_index(filename):
     m = _PASTE_RE.match(os.path.basename(filename or ""))
     return int(m.group(2) or 1) if m else 1
+
+
+# ---- config 状态化：只装状态不装凭证（2026-12-26）----
+# config.json 只存 brain/auto_switch/fallback_order/upload_enabled/
+# display；凭证拆到 paste.<site>.txt / api.<name>.txt。旧 config 的
+# api_key 三项自动迁移成 api.zhipu.txt，brain_mode/site/paste_file
+# 转成 brain key。fallback_order 扫描新文件自动追加同类末尾、
+# 文件删了清理残留、已排顺序不动。
+_CRED_KEYS = ("api_key", "base_url", "model", "cookie", "paste")
+
+
+def _scanned_keys(providers_dir):
+    keys = ["agent"]
+    apis = scan_apis(providers_dir)
+    if apis:
+        keys += [f"api:{a['name']}" + (f":{a['index']}" if a["index"] > 1
+                                       else "") for a in apis]
+    else:
+        keys.append("api")
+    keys += [f"cookie:{p['site']}" + (f":{p['index']}" if p["index"] > 1
+                                       else "")
+             for p in scan_pastes(providers_dir)]
+    keys.append("local")
+    return keys
+
+
+def _kind_of(key):
+    return key.split(":")[0] if ":" in key else key
+
+
+def sync_fallback_order(order, providers_dir):
+    """已排顺序不动；残留引用清理；新扫描项追加同类末尾。"""
+    scanned = _scanned_keys(providers_dir)
+    out = []
+    for key in order or []:
+        key = str(key)
+        if key == "api" and "api" not in scanned:
+            key = next((k for k in scanned if k.startswith("api:")), key)
+        if key in scanned and key not in out:
+            out.append(key)
+    for key in scanned:
+        if key in out:
+            continue
+        kind = _kind_of(key)
+        pos = max([i for i, k in enumerate(out)
+                   if _kind_of(k) == kind], default=-1)
+        if pos >= 0:
+            out.insert(pos + 1, key)
+        elif key == "local":
+            out.append(key)
+        else:
+            out.insert(len(out) - 1 if out and out[-1] == "local"
+                       else len(out), key)
+    return out
+
+
+def _migrate_api_file(providers_dir, chat):
+    """旧 config api_key 三项 -> api.zhipu.txt（已有不同内容用 .2/.3）。"""
+    trio = {k: str(chat.get(k) or "").strip()
+            for k in ("api_key", "base_url", "model")}
+    if not trio["api_key"] or trio["api_key"].startswith("YOUR"):
+        return ""
+    trio["base_url"] = trio["base_url"] or \
+        "https://open.bigmodel.cn/api/paas/v4"
+    trio["model"] = trio["model"] or "glm-4-flash"
+    body = "".join(f"{k}={trio[k]}\n"
+                   for k in ("api_key", "base_url", "model"))
+    os.makedirs(providers_dir, exist_ok=True)
+    for index in range(1, 10):
+        path = os.path.join(providers_dir, api_filename("zhipu", index))
+        if os.path.exists(path):
+            try:
+                with open(path, encoding="utf-8", errors="ignore") as f:
+                    if parse_api_text(f.read(100000)) == trio:
+                        return f"api:zhipu" + (f":{index}" if index > 1
+                                                else "")
+            except Exception:
+                pass
+            continue
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.chmod(path, 0o600)
+        return "api:zhipu" + (f":{index}" if index > 1 else "")
+    return "api"
+
+
+def ensure_state_config(config_path, providers_dir):
+    """读 config 并状态化：迁移凭证、同步 fallback_order，变了写回。
+    返回状态化 cfg。写失败抛错由调用方决定。"""
+    cfg = load_config(config_path)
+    chat = _chat(cfg)
+    brain = current_brain(cfg)
+    migrated = _migrate_api_file(providers_dir, chat)
+    if migrated and brain in ("api",) :
+        brain = migrated
+    auto = cfg.get("auto_switch")
+    auto_dict = dict(auto) if isinstance(auto, dict) else {
+        "enabled": bool(auto)}
+    order = sync_fallback_order(
+        cfg.get("fallback_order") or auto_dict.get("order")
+        or DEFAULT_AUTO_ORDER, providers_dir)
+    auto_dict["order"] = order
+    auto_dict.setdefault("preferred", brain)
+    state = {
+        "brain": brain,
+        "auto_switch": auto_dict,
+        "fallback_order": order,
+        "upload_enabled": bool(cfg.get("upload_enabled")
+                               or chat.get("upload_enabled")),
+        "display": cfg.get("display") or chat.get("display") or "text",
+    }
+    # 保留非凭证的 capabilities 其他段（image/video/voice），chat 段去掉
+    caps = {k: v for k, v in (cfg.get("capabilities") or {}).items()
+            if k != "chat"}
+    if caps:
+        state["capabilities"] = caps
+    if state != cfg:
+        os.makedirs(providers_dir, exist_ok=True)
+        _save_config(config_path, state)
+    return state
+
+
+def chat_config_from_state(cfg, providers_dir):
+    """状态化 config -> cookie_web 用的 chat dict（凭证现读文件）。"""
+    brain = current_brain(cfg)
+    if brain.startswith("api"):
+        parts = brain.split(":")
+        name = parts[1] if len(parts) > 1 else "zhipu"
+        index = int(parts[2]) if len(parts) > 2 else 1
+        fname = api_filename(name, index)
+        chat = {"provider": "openai_compat", "enabled": True,
+                "api_file": fname, "site": "doubao"}
+        try:
+            with open(os.path.join(providers_dir, fname),
+                      encoding="utf-8", errors="ignore") as f:
+                chat.update(parse_api_text(f.read(100000)))
+        except Exception:
+            pass
+        return chat
+    if brain.startswith("cookie:"):
+        parts = brain.split(":")
+        site = parts[1]
+        index = int(parts[2]) if len(parts) > 2 else 1
+        return {"provider": "cookie_web", "site": site, "enabled": True,
+                "paste_file": paste_filename(site, index)}
+    return {"provider": "cookie_web", "site": "doubao", "enabled": False}
+
 
 
 def menu_items(cfg, providers_dir):
@@ -262,7 +411,7 @@ def render_menu(cfg, providers_dir):
     lines += ["回复编号切换；/大脑 <名> 直达（如 /大脑 deepseek、/大脑 豆包2）",
               "回复「删 编号」删除对应整串（二次确认）",
               "/上传整串 <平台> 传新整串，/整串状态 看文件，/测大脑 测当前站",
-              "/大脑帮助 看取整串和智谱 API 怎么填",
+              "/大脑帮助 看取整串方法，/大脑帮助 智谱 看链接和可复制值",
               render_auto(cfg, providers_dir)]
     return "\n".join(lines)
 
@@ -276,27 +425,60 @@ def render_status_table():
     return "\n".join(lines)
 
 
+def help_sections():
+    """帮助图片版数据：(小节, [(左文, 右徽章), ...])，智谱只概览，
+    链接/可复制值走 /大脑帮助 智谱 文字子命令。"""
+    return [
+        ("取整串（cookie 档）", [
+            ("豆包 · F12 过滤 completion 复制 cURL", "实验不稳定"),
+            ("存 paste.doubao.txt 后立刻用，签名放久过期", ""),
+            ("DeepSeek（大肥鱼）· 过滤 completion 复制整串", "已验证"),
+            ("存 paste.deepseek.txt", ""),
+            ("Kimi · 控制台 copy token 对存 paste.kimi.txt", "已验证"),
+            ("或过滤 chat 复制 Chat 请求整串", ""),
+            ("千问 · 过滤 completions 存 paste.qwen.txt", "实验不可用"),
+            ("元宝 · QIMEI 签名绑指纹，不用折腾", "实验不可用"),
+        ]),
+        ("存文件与切换", [
+            ("一站一份 paste.<site>.txt，备用 .2/.3", ""),
+            ("或私信 /上传整串 <平台> 发 txt 自动命名", "需开上传"),
+            ("多份 API 存 api.<name>.txt 并列切换", ""),
+            ("/大脑 编号或名字切换，写回 config.json", ""),
+            ("整串含 cookie，只存本地、不发群不进仓", ""),
+        ]),
+        ("智谱 API（概览）", [
+            ("控制台建标准 API Key，填 api.zhipu.txt 三项", "已真测通"),
+            ("链接和可复制值发 /大脑帮助 智谱", "文字版"),
+        ]),
+    ]
+
+
 def render_help():
+    """帮助总览文本（图片版渲染失败/文本模式时的退路）。"""
+    lines = ["【大脑帮助】取整串和填 API"]
+    for title, rows in help_sections():
+        lines.append(f"— {title}")
+        for left, badge in rows:
+            lines.append("· " + left + (f"（{badge}）" if badge else ""))
+    lines.append("智谱链接和可复制值：/大脑帮助 智谱")
+    return "\n".join(lines)
+
+
+def render_help_zhipu():
+    """智谱专属文字版：链接与可复制值单独成行方便长按复制。"""
     return "\n".join([
-        "【大脑帮助】取整串和填 API",
-        "整串存 providers/paste.<site>.txt（一站一份，备用 paste.<site>.2.txt），",
-        "或私信 /上传整串 <平台> 后发 txt 自动命名（需先在 config 打开 upload_enabled）。",
-        "· 豆包：F12 网络页过滤 completion，发一句消息，右键复制为 cURL 整串，",
-        "  存 paste.doubao.txt 后立刻用（签名放久过期）；实验不稳定、单发曾通。",
-        "· DeepSeek：F12 网络页过滤 completion，复制发消息请求整串，存 paste.deepseek.txt。",
-        "· Kimi：控制台 copy token 对（access+refresh）存 paste.kimi.txt，",
-        "  或网络页过滤 chat 复制 Chat 请求整串。",
-        "· 千问：过滤 completions 复制整串存 paste.qwen.txt；实验不可用，WAF/captcha 拦。",
-        "· 元宝：实验不可用，QIMEI 签名绑指纹，不用折腾。",
-        "智谱 API：open.bigmodel.cn 控制台右上角菜单 → API Key → 标准 API Key，",
-        "在 providers/config.json 的 capabilities.chat 填三项：",
-        "  api_key（只填本地，绝不发聊天/不进仓）、",
-        "  base_url=https://open.bigmodel.cn/api/paas/v4、model=glm-4-flash，",
-        "enabled 打开后 /大脑 智谱 切换。多份 API 存 providers/api.<name>.txt",
-        "（如 api.zhipu.txt、api.deepseek.txt，备用 api.zhipu.2.txt），",
-        "内容三项 api_key/base_url/model（key=value 或 JSON），菜单与",
-        "cookie 站并列切换；/上传整串 api zhipu 传 txt 自动命名。",
-        "整串含 cookie，只存本地私有文件，不要发群里、不要提交仓库。",
+        "【大脑帮助 · 智谱】官方 API 填法",
+        "1. 打开控制台（右上角菜单 → API Key → 标准 API Key）：",
+        "https://open.bigmodel.cn/console",
+        "2. 新建后复制 API Key，只填本地、绝不发聊天/不进仓。",
+        "3. 存 providers/api.zhipu.txt（备用 api.zhipu.2.txt），内容三项：",
+        "api_key=你的key",
+        "base_url=https://open.bigmodel.cn/api/paas/v4",
+        "model=glm-4-flash",
+        "也可私信 /上传整串 api zhipu 后发 txt 自动命名"
+        "（需 config 打开 upload_enabled）。",
+        "4. 发 /大脑 智谱 切换；多份 API 菜单并列、按需切。",
+        "config.json 只存状态不装 key，key 只在 api.zhipu.txt。",
     ])
 
 
@@ -351,28 +533,12 @@ def switch_brain(config_path, providers_dir, choice):
                 f"{paste_filename(site)}，先 /上传整串 {site} "
                 "或本地放好文件再切换。")
         raise ValueError("没认出要切哪个大脑，发 /大脑 看编号列表。")
-    cfg.setdefault("capabilities", {}).setdefault("chat", {})
-    chat = cfg["capabilities"]["chat"]
-    if item["key"] == "agent":
-        cfg["brain_mode"] = chat["brain_mode"] = "agent"
-    elif item["key"] == "local":
-        cfg["brain_mode"] = chat["brain_mode"] = "local"
-        chat["enabled"] = False
-    elif item["key"] == "api" or item.get("api_name"):
-        cfg["brain_mode"] = chat["brain_mode"] = "api"
-        chat["enabled"] = True
-        if item.get("filename"):
-            with open(os.path.join(providers_dir, item["filename"]),
-                      encoding="utf-8", errors="ignore") as f:
-                parsed = parse_api_text(f.read(100000))
-            chat.update(parsed)
-            chat["api_file"] = item["filename"]
-    else:
-        cfg["brain_mode"] = chat["brain_mode"] = "semi_cookie"
-        chat["provider"] = "cookie_web"
-        chat["site"] = item["site"]
-        chat["paste_file"] = item["filename"]
-        chat["enabled"] = True
+    cfg = ensure_state_config(config_path, providers_dir)
+    cfg["brain"] = item["key"]
+    cfg["fallback_order"] = sync_fallback_order(
+        cfg.get("fallback_order"), providers_dir)
+    if isinstance(cfg.get("auto_switch"), dict):
+        cfg["auto_switch"]["order"] = cfg["fallback_order"]
     _save_config(config_path, cfg)  # 写失败抛错，上层报不切换
     return f"已切换大脑：{item['label']}（已写回 config.json）"
 
@@ -531,9 +697,11 @@ AUTO_FAIL_KINDS = {"risk", "rate_limited", "expired", "auth", "bad_response"}
 
 
 def auto_config(cfg):
-    a = dict(cfg.get("auto_switch") or {})
+    raw = cfg.get("auto_switch")
+    a = dict(raw) if isinstance(raw, dict) else {"enabled": bool(raw)}
     return {"enabled": bool(a.get("enabled")),
-            "order": a.get("order") or list(DEFAULT_AUTO_ORDER),
+            "order": cfg.get("fallback_order") or a.get("order")
+            or list(DEFAULT_AUTO_ORDER),
             "preferred": a.get("preferred") or "agent",
             "fail_threshold": int(a.get("fail_threshold") or 2),
             "min_dwell_seconds": int(a.get("min_dwell_seconds") or 300),
@@ -568,7 +736,7 @@ def render_auto(cfg, providers_dir):
 
 
 def set_auto_switch(config_path, providers_dir, arg):
-    cfg = load_config(config_path)
+    cfg = ensure_state_config(config_path, providers_dir)
     a = auto_config(cfg)
     arg = str(arg or "").strip()
     if arg in ("开", "on", "打开"):
@@ -598,6 +766,7 @@ def set_auto_switch(config_path, providers_dir, arg):
             raise ValueError("顺序至少认出两家，如 /自动切换 顺序 智能体,智谱,大肥鱼,Kimi,豆包,纯本地")
         a["order"] = order
         cfg["auto_switch"] = a
+        cfg["fallback_order"] = order
         _save_config(config_path, cfg)
         return "兜底顺序已更新。\n" + render_auto(cfg, providers_dir)
     return render_auto(cfg, providers_dir)
@@ -660,9 +829,18 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
     is_owner = bool(ctx.get("from_owner") or ctx.get("is_owner"))
     is_dm = ctx.get("group_kind") in (None, "", "c2c")
     cfg = load_config(config_path)
+    if is_owner and cmd in ("大脑", "自动切换", "整串状态", "上传整串",
+                            "删除整串", "删"):
+        try:
+            cfg = ensure_state_config(config_path, providers_dir)
+        except Exception:
+            pass
 
     if cmd in ("大脑帮助", "brain-help"):
-        return {"ok": True, "text": render_help()}
+        if arg.replace(" ", "").lower() in ("智谱", "zhipu", "api",
+                                            "智谱api"):
+            return {"ok": True, "text": render_help_zhipu()}
+        return {"ok": True, "text": render_help(), "help_image": True}
     if cmd in ("大脑", "brain"):
         if not arg:
             if not is_dm:
@@ -712,7 +890,7 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
             return {"ok": True, "text":
                     "上传整串默认关：整串含 cookie、经私信传文件凭证会过"
                     "聊天服务器。确认风险后在 config.json 的 "
-                    "capabilities.chat 里把 upload_enabled 打开再用。"}
+                    "config.json 里把 upload_enabled 打开再用。"}
         kind, site, index = parse_upload_target(arg)
         if not site:
             return {"ok": True, "text":
@@ -766,7 +944,8 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
             st.pop("delete", None)
             _save_state(providers_dir, st)
             msg = f"已删除 {name}。"
-            if _chat(cfg).get("paste_file") == name or \
+            if current_brain(cfg) == pend.get("key") or \
+                    _chat(cfg).get("paste_file") == name or \
                     _chat(cfg).get("api_file") == name:
                 switch_brain(config_path, providers_dir, "agent")
                 msg += "正在用的就是这份，已自动切回智能体。"
@@ -795,7 +974,8 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                     **({} if is_dm else {"private_text": text,
                                          "notify_owner": text})}
         st = _load_state(providers_dir)
-        st["delete"] = {"filename": target["filename"], "ts": time.time()}
+        st["delete"] = {"filename": target["filename"],
+                        "key": target["key"], "ts": time.time()}
         _save_state(providers_dir, st)
         msg = (f"确认删除 {target['filename']}（{target['label']}）？"
                "私信回「/删除整串 确认」真删，10 分钟内有效。")
@@ -869,7 +1049,7 @@ def _selftest():
         assert [p["label"] for p in pastes] == ["DeepSeek（大肥鱼）", "豆包", "豆包2"]
         menu = render_menu(load_config(cfg_path), td)
         assert "cookie · 豆包2" in menu and "【大脑切换】" in menu
-        assert "completion" in render_help() and "open.bigmodel.cn" in render_help()
+        assert "completion" in render_help() and "/大脑帮助 智谱" in render_help()
         owner_dm = {"from_owner": True, "group_kind": "c2c"}
         owner_group = {"from_owner": True, "group_kind": "group"}
         member_group = {"from_owner": False, "group_kind": "group"}
@@ -881,7 +1061,8 @@ def _selftest():
         # 主人切换写回 config
         r = handle_command("大脑", "豆包2", owner_dm, td, cfg_path)
         cfg = load_config(cfg_path)
-        assert _chat(cfg)["paste_file"] == "paste.doubao.2.txt"
+        assert cfg["brain"] == "cookie:doubao:2"
+        assert "capabilities" not in cfg or "chat" not in cfg["capabilities"]
         assert current_brain(cfg) == "cookie:doubao:2"
         # 群里主人切换：群里只回好的，详情私信
         r = handle_command("大脑", "deepseek", owner_group, td, cfg_path)
@@ -929,13 +1110,51 @@ def _selftest():
         assert "官方 API · 智谱2" in menu
         handle_command("大脑", "智谱2", owner_dm, td, cfg_path)
         cfg = load_config(cfg_path)
-        assert _chat(cfg)["api_file"] == "api.zhipu.2.txt"
-        assert _chat(cfg)["model"] == "m2"
+        assert cfg["brain"] == "api:zhipu:2"
+        assert "sk-2" not in json.dumps(cfg)
         assert current_brain(cfg) == "api:zhipu:2"
+        assert chat_config_from_state(cfg, td)["model"] == "m2"
         status = render_paste_status(td)
         assert "glm-4-flash" in status and "sk-test" not in status and "sk-2" not in status
         path, why = resolve_paste_path(td, "doubao")
         assert path.endswith("paste.doubao.txt")
+    # config 状态化迁移 + fallback 自动追加/清理 + 智谱文字帮助
+    with tempfile.TemporaryDirectory() as td2:
+        cfg2 = os.path.join(td2, "config.json")
+        with open(cfg2, "w", encoding="utf-8") as f:
+            json.dump({"brain_mode": "api", "capabilities": {"chat": {
+                "api_key": "sk-legacy", "base_url":
+                "https://open.bigmodel.cn/api/paas/v4",
+                "model": "glm-4-flash", "upload_enabled": True}}}, f)
+        st = ensure_state_config(cfg2, td2)
+        assert os.path.exists(os.path.join(td2, "api.zhipu.txt"))
+        assert st["brain"] == "api:zhipu" and st["upload_enabled"]
+        assert "sk-legacy" not in open(cfg2, encoding="utf-8").read()
+        assert set(st) <= {"brain", "auto_switch", "fallback_order",
+                           "upload_enabled", "display", "capabilities"}
+        # 新文件自动追加同类末尾，已排顺序不动
+        with open(os.path.join(td2, "paste.kimi.txt"), "w") as f:
+            f.write('{"access_token":"x","refresh_token":"y"}')
+        st = ensure_state_config(cfg2, td2)
+        assert "cookie:kimi" in st["fallback_order"]
+        assert st["fallback_order"].index("cookie:kimi") < \
+            st["fallback_order"].index("local")
+        order_before = list(st["fallback_order"])
+        os.remove(os.path.join(td2, "paste.kimi.txt"))
+        st = ensure_state_config(cfg2, td2)
+        assert "cookie:kimi" not in st["fallback_order"]
+        assert [k for k in order_before if k != "cookie:kimi"] == \
+            st["fallback_order"]
+    zh = render_help_zhipu()
+    assert "https://open.bigmodel.cn/console" in zh
+    assert "base_url=https://open.bigmodel.cn/api/paas/v4" in zh
+    assert "model=glm-4-flash" in zh
+    r = handle_command("大脑帮助", "智谱", {"group_kind": "group"},
+                       td, cfg_path)
+    assert "open.bigmodel.cn/console" in r["text"]
+    r = handle_command("大脑帮助", "", {"group_kind": "group"},
+                       td, cfg_path)
+    assert r.get("help_image") and "智谱" in r["text"]
     print("brain_menu selftest OK：扫描映射/切换写config/上传命名校验/"
           "删除确认/防串站/群里非主人吞掉")
     return 0
