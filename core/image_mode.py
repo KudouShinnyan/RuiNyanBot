@@ -611,7 +611,8 @@ def render_menu_page(ctx, text):
     # 图片菜单复制规则(2026-12-26): 含链接/控制台命令/需复制指令
     # 示例的页, 底部提示对应文字子命令; 无复制需求不加。
     if title.lstrip("/").startswith("怼人设置"):
-        footer = footer + "　复制指令：/怼人设置 文字"
+        _sub = title.split("·", 1)[1].strip() if "·" in title else ""
+        footer = footer + f"　复制指令：/怼人设置 {_sub + ' ' if _sub else ''}文字"
     elif "http" in text or "allow pasting" in text or "copy(" in text:
         _hint = "复制链接/命令：原指令加「文字」（如 /订阅 文字）"
         if title.startswith(("订阅", "訂閱", "購読")):

@@ -483,58 +483,117 @@ def resolve_nickname(name):
     return found
 
 
-def render_settings(cfg=None):
-    cfg = cfg or load()
+def _form_text(cfg):
     ratio = cfg.get("form_ratio") or {}
-    form = (f"文字{round(ratio.get('text',0)*100)}%/语音{round(ratio.get('voice',0)*100)}%"
+    return (f"文字{round(ratio.get('text',0)*100)}%/语音{round(ratio.get('voice',0)*100)}%"
             f"/唱歌{round(ratio.get('sing',0)*100)}%/生图{round(ratio.get('image',0)*100)}%")
+
+def _watch_cooldown(cfg, bound=None):
+    cd = 300
+    for t in cfg.get("targets") or []:
+        if bound is not None and t.get("nickname") not in bound:
+            continue
+        if (t.get("watch") or {}).get("cooldown_seconds"):
+            return t["watch"]["cooldown_seconds"]
+    return cd
+
+def render_settings(cfg=None, sub=""):
+    """怼人设置主菜单(疏排版, 2026-12-26): 主页只状态+池概览+子菜单入口,
+    详情拆 文案池/形式/冷却/命令 子菜单, 不再一页塞满。"""
+    cfg = cfg or load()
+    ensure_pools(cfg)
+    sub = (sub or "").strip()
+    # 文字版后缀在 dispatch 已剥; 直接调 CLI 时也认
+    for suf in (" 文字", " 文本", " text"):
+        if sub.endswith(suf):
+            sub = sub[:-len(suf)].strip()
+    targets = cfg.get("targets") or []
+    pools = cfg.get("pools") or []
+    if sub in ("文案池", "池", "pools"):
+        lines = ["/怼人设置 · 文案池", "━━━━━━━━",
+                 "按需增减，目标可绑多池、池可绑多人。", ""]
+        for pool in pools:
+            bound = pool.get("bound") or []
+            lines.append(f"【{pool.get('name')}池{'（内置）' if pool.get('builtin') else ''}】"
+                         f"{len(pool.get('templates') or [])}句 · 绑定{len(bound)}人")
+            lines.append(f"触发：{pool.get('trigger')}")
+            kw = pool.get("keywords") or []; tags = pool.get("semantic_tags") or []
+            lines.append(f"关键词{len(kw)}个 · 语义标签：{'、'.join(tags) or '无'}")
+            lines.append(f"/怼人文案池 查看 {pool.get('name')}　文案内容+绑定谁")
+            lines.append("")
+        lines += ["/怼人文案池　无参列表",
+                  "/怼人设置　回主菜单",
+                  "复制指令：/怼人设置 文案池 文字"]
+        return "\n".join(lines).rstrip()
+    if sub in ("形式", "form"):
+        return "\n".join([
+            "/怼人设置 · 形式", "━━━━━━━━", "",
+            f"通用池形式：{_form_text(cfg)}",
+            "作息/工作池：文字（watch 独立触发）", "",
+            "【改形式】",
+            "/怼人形式 70 15 5 10　文字/语音/唱歌/生图百分比",
+            "/怼人形式　看当前比例", "",
+            "/怼人设置　回主菜单",
+            "复制指令：/怼人设置 形式 文字"])
+    if sub in ("冷却", "cooldown"):
+        return "\n".join([
+            "/怼人设置 · 冷却", "━━━━━━━━", "",
+            f"通用冷却：{cfg.get('cooldown_seconds', 45)}秒",
+            f"watch 冷却：{_watch_cooldown(cfg)}秒（作息/工作独立）", "",
+            "【改冷却】",
+            "/怼人冷却 45　通用冷却秒数",
+            "/怼人冷却 作息 300　watch 冷却秒数",
+            "/怼人冷却　看当前冷却", "",
+            "/怼人设置　回主菜单",
+            "复制指令：/怼人设置 冷却 文字"])
+    if sub in ("命令", "固定命令", "commands"):
+        return "\n".join([
+            "/怼人设置 · 命令", "━━━━━━━━",
+            "固定命令是纯本地/半智能体兜底；智能体模式直接大白话说就行。", "",
+            "【目标与开关】",
+            "/怼人目标 添加 昵称",
+            "/怼人目标 删除 昵称",
+            "/怼人开关 开　/怼人开关 关　/怼人开关 群关 群标识", "",
+            "【文案池】",
+            "/怼人文案池　无参列表",
+            "/怼人文案池 查看 池名　文案内容+绑定谁",
+            "/怼人文案池 新建 池名　/怼人文案池 删除 池名　/怼人文案池 恢复 通用",
+            "/怼人文案池 绑定 池名 昵称　/怼人文案池 解绑 池名 昵称",
+            "/怼人文案 添加 池名 文案",
+            "变量 {昵称}{时段}{第几次}{关键词}{群名}",
+            "/怼人文案池 关键词 添加 池名 词",
+            "/怼人文案池 语义 添加 池名 标签",
+            "/怼人关键词 添加 词　/怼人关键词 添加 指代 词", "",
+            "【形式与冷却】",
+            "/怼人形式 70 15 5 10　文字/语音/唱歌/生图百分比",
+            "/怼人冷却 45　/怼人冷却 作息 300", "",
+            "/怼人设置　回主菜单",
+            "复制指令：/怼人设置 命令 文字"])
     lines = [
         "/怼人设置",
         "━━━━━━━━",
-        "智能体模式直接大白话说就行，如「以后某某骂你就怼回去」"
-        "「别怼某某了」「语音少一点」；下面固定命令是纯本地/半智能体兜底。",
-        f"状态：{'开着' if cfg.get('enabled') else '关着'}",
+        "智能体模式直接大白话说就行，如「以后某某骂你就怼回去」。",
+        f"状态：{'开着' if cfg.get('enabled') else '关着'} · 目标{len(targets)}人",
+        "",
+        "【文案池】",
     ]
-    ensure_pools(cfg)
-    targets = cfg.get("targets") or []
-    lines.append(f"目标：{len(targets)}人（认账号不认昵称，绑定关系在各池里看）")
-    lines.append("【文案池】按需增减，目标可绑多池、池可绑多人")
-    for pool in cfg.get("pools") or []:
-        bound = pool.get("bound") or []
-        lines.append(f"【{pool.get('name')}池{'（内置）' if pool.get('builtin') else ''}】"
-                     f"{len(pool.get('templates') or [])}句 · 绑定{len(bound)}人")
-        lines.append(f"触发：{pool.get('trigger')}")
-        kw = pool.get("keywords") or []; tags = pool.get("semantic_tags") or []
-        if kw or tags:
-            lines.append(f"关键词{len(kw)}个 · 语义标签：{'、'.join(tags) or '无'}")
-        # 冷却/形式按池性质: 作息/工作走 watch 独立冷却, 其余通用
-        if pool.get("name") in ("作息", "工作"):
-            cd = 300
-            for t in targets:
-                if t.get("nickname") in bound and (t.get("watch") or {}).get("cooldown_seconds"):
-                    cd = t["watch"]["cooldown_seconds"]; break
-            lines.append(f"冷却：{cd}秒（独立）· 形式：文字")
-        else:
-            lines.append(f"形式：{form}　冷却：{cfg.get('cooldown_seconds', 45)}秒")
+    for pool in pools:
+        lines.append(f"· {pool.get('name')}池{'（内置）' if pool.get('builtin') else ''}"
+                     f"　{len(pool.get('templates') or [])}句 · 绑定{len(pool.get('bound') or [])}人")
     lines += [
-        "━━━━━━━━",
-        "固定命令（私信发，群里不露）：",
-        "/怼人目标 添加 昵称",
-        "/怼人目标 删除 昵称",
-        "/怼人形式 70 15 5 10　文字/语音/唱歌/生图百分比",
-        "/怼人冷却 45　通用冷却秒数；/怼人冷却 作息 300 改 watch",
-        "/怼人文案池（无参列表）　/怼人文案池 查看 池名（文案内容+绑定谁）",
-        "/怼人文案池 新建 池名　/怼人文案池 删除 池名　/怼人文案池 恢复 通用",
-        "/怼人文案池 绑定 池名 昵称　/怼人文案池 解绑 池名 昵称",
-        "/怼人文案 添加 池名 文案（变量 {昵称}{时段}{第几次}{关键词}{群名}）",
-        "/怼人文案池 关键词 添加 池名 词　/怼人文案池 语义 添加 池名 标签",
-        "/怼人关键词 添加 词　/怼人关键词 添加 指代 词",
-        "/怼人开关 开　/怼人开关 关　/怼人开关 群关 群标识",
+        "",
+        "【子菜单】",
+        "/怼人设置 文案池　触发/关键词/绑定详情",
+        "/怼人设置 形式　文字/语音/唱歌/生图比例",
+        "/怼人设置 冷却　通用与 watch 冷却",
+        "/怼人设置 命令　固定命令列表",
+        "",
         "复制指令：/怼人设置 文字",
         "（设置只在私信，群里不露）",
     ]
+    if sub:
+        lines.insert(3, f"没有「{sub}」子菜单，看下面入口。")
     return "\n".join(lines)
-
 
 def _pool_view(cfg, pool, page=1):
     bound = pool.get("bound") or []
@@ -838,7 +897,7 @@ def main():
     a = p.parse_args()
     cfg = load()
     if a.action == "show":
-        emit({"ok": True, "text": render_settings(cfg),
+        emit({"ok": True, "text": render_settings(cfg, a.arg),
               "targets": [t.get("nickname") for t in cfg.get("targets") or []],
               "enabled": bool(cfg.get("enabled"))})
     if a.action == "exclusive":

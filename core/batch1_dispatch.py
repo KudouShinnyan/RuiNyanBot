@@ -3229,8 +3229,12 @@ def main():
             emit({"ok": True, "text": "这个在私聊里设置，群里不聊这个。"})
         if not (ctx.get("is_owner") or ctx.get("rule_break")):
             emit({"ok": True, "text": "这个暂时只给指定的人用哦。"})
+        if cmd == "怼人设置":
+            arg, _ft = _strip_text_suffix(arg)
+            if _ft:
+                ctx["force_text"] = True
         _ex = run("diss.py", "show" if cmd == "怼人设置" else "exclusive", ctx, arg)
-        emit(_ex if (cmd == "怼人设置" and arg) else page_image_result(ctx, _ex))
+        emit(page_image_result(ctx, _ex))
     if cmd == "夺舍":
         # 夺舍子菜单(2026-12-20): 只认主人本人 QQ 私聊, 鼻毛/普通人/
         # 群里不露不执行. 身份核 allow.json owner_openids, 不只信 ctx.
