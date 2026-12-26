@@ -128,7 +128,7 @@ def is_async_command(text):
 # 自述「我来找一个」/@别人做事不接。完整版桥另有 45 秒 ambient
 # 冷却攒批与「刚聊过唱歌才接单独文件」的上下文判定，这里是精简版。
 _MUSIC_FILE_RE = re.compile(
-    r"\.(mid|midi|mp3|wav|flac|m4a|ogg|opus|aac|ustx|ust|vsqx|svp)$", re.I)
+    r"\.(mid|midi|mp3|wav|flac|m4a|ogg|opus|aac|ustx|ust|vsqx|vpr|svp)$", re.I)
 
 
 def task_trigger(text, attachments=None):
@@ -142,7 +142,7 @@ def task_trigger(text, attachments=None):
                 for a in atts if isinstance(a, dict))
     if music:
         if re.search(r"(照着|唱|扒谱|扒一下|原曲|伴奏|工程|精准|识别|轨道"
-                     r"|试试|能唱|会唱|不会|没救|来一首|处理)", t):
+                     r"|mainline|主旋律|试试|能唱|会唱|不会|没救|来一首|处理)", t, re.I):
             return "task-sing-file"
         return None
     if not t or len(t) > 80 or re.match(r"我(来|去|要|想|自己)", t):
@@ -882,6 +882,7 @@ def selftest():
           and task_trigger("帮我找一首歌的MIDI") == "task-sing"
           and task_trigger("我来找一个") is None
           and task_trigger("这首歌真好听", [{"filename": "x.mp3"}]) is None
+          and task_trigger("有mainline", [{"filename": "song_mainline.mid"}]) == "task-sing-file"
           and task_trigger("今天天气不错") is None
           and should_forward("唱这个", cfg))
     check("异步指令名单（唱歌/说/编曲）",
