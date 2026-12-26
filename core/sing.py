@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""唱歌: 本地音源档(2026-12-22 项目口径对所有人开放) + Suno 档(指定的人)。
+"""唱歌: 本地音源档(2026-12-22 锐锐批准对所有人开放) + Suno 档(指定的人)。
 
 本地档 local_sing.py: OpenUtau+本地音源(默认/回退在专属 /音源设置, 出厂绮萱/CHiAKi),
 确定性编曲+简单伴奏, 工程 .ustx/MIDI 存档按需发(/唱歌 工程|MIDI)。
@@ -10,40 +10,19 @@ dispatch 同步调用只校验/入队立刻回「在唱了」; 全局同时只�
 生成设置分档: 本地唱歌所有人冷却3分钟, Suno唱歌指定的人不限次
 (两档分别配/记账, 指定的人不受限)。
 投递: QQ 群 send-group-voice / 私聊 send-owner-voice;
-TG/DC 写 data/sing_queue.jsonl 各桥消费。Suno 凭证由引擎自管不读不打印。
-仓库版路径: BASE=仓库根, 数据在 data/; QQ 投递走环境变量
-QQ_BRIDGE_CMD 指向桥接 CLI(纯本地没配桥接时如实失败); Suno 引擎
-SUNO_SKILL_DIR 或 engines/suno-skill/。详见 core/music.md。
+TG/DC 写 data/sing_queue.jsonl 各桥消费。Suno 凭证技能包自管不读不打印。
 """
 import argparse, fcntl, hashlib, json, os, re, subprocess, sys, time, urllib.request, uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
-_CORE_DIR = os.path.dirname(os.path.abspath(__file__))
-if _CORE_DIR not in sys.path:
-    sys.path.insert(0, _CORE_DIR)  # 兄弟脚本同在 core/
-DATA = os.environ.get("QQ_DATA_DIR") or os.path.join(BASE, "data")
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(BASE, "data")
 STATE_PATH = os.environ.get("SING_STATE_PATH") or os.path.join(DATA, "sing_state.json")
 QUEUE_PATH = os.environ.get("SING_QUEUE_PATH") or os.path.join(DATA, "sing_queue.jsonl")
 JOBS_DIR = os.path.join(DATA, "sing_jobs")
 VOICE_DIR = os.path.join(DATA, "voice")
-# Suno 档引擎(可选, 只给指定的人): 环境变量 SUNO_SKILL_DIR 优先
-# (可指 sunoai-cn-music 目录本身, 或含它的 skill 根目录), 默认
-# engines/suno-skill/sunoai-cn-music。凭证由该引擎自管, 不入仓;
-# 引擎不在位时如实报错, 不装成功。引擎目录按仓库位置推导, 不依赖 HOME。
-def _suno_music_dir():
-    env = os.environ.get("SUNO_SKILL_DIR")
-    if env:
-        if os.path.exists(os.path.join(env, "scripts", "music-client.mjs")):
-            return env
-        sub = os.path.join(env, "sunoai-cn-music")
-        if os.path.exists(os.path.join(sub, "scripts", "music-client.mjs")):
-            return sub
-        return env
-    return os.path.join(BASE, "engines", "suno-skill", "sunoai-cn-music")
-
-MUSIC_DIR = _suno_music_dir()
+MUSIC_DIR = os.path.join(os.path.dirname(BASE), "suno-skill", "sunoai-cn-music")
 MUSIC_CLIENT = os.path.join(MUSIC_DIR, "scripts", "music-client.mjs")
 TZ = ZoneInfo("Asia/Shanghai")
 COOLDOWN_SECS = 180
@@ -53,7 +32,7 @@ GROUP_STALE_SECS = 900
 TEXTS = {
     "zh": {
         "usage": ("想听我唱什么？直接回我就行（10分钟内有效）：\n"
-                  "· 回主题，比如「怼人」「生日快乐」\n"
+                  "· 回主题，比如「怼飛龍」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
                   "· 发 工程/MIDI/mp3 文件 @我唱歌：直接读文件唱（发 /唱歌 格式 看支持识别/索要的格式列表），认准人声轨/主旋律轨（mainline 优先），没歌词先用「啦」哼唱，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
@@ -83,7 +62,7 @@ TEXTS = {
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
-                  "· 發 工程/MIDI/mp3 檔案 @我唱歌：直接讀檔案唱（發 /唱歌 格式 看支援識別/索要的格式清單），自動挑主旋律軌（mainline 優先），沒歌詞先用「啦」哼唱\n"
+                  "· 發 工程/MIDI/mp3 檔案 @我唱歌：直接讀檔案唱（發 /唱歌 格式 看支援識別/索要的格式清單），認人聲軌/主旋律軌（mainline 優先），沒歌詞先用「啦」哼唱\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
@@ -189,16 +168,16 @@ def lang_of(ctx):
     lang = ctx.get("menu_lang") or trigger or "zh"
     return lang if lang in TEXTS else "zh"
 
-# 慢任务超时说明(2026-12-22 项目口径): 只对不确定能主动发言的 QQ 群
+# 慢任务超时说明(2026-12-22 锐锐定): 只对不确定能主动发言的 QQ 群
 # (proactive=no/unknown) 的等待提示加——被动回复窗口 60 分钟, 生成
 # 太久结果可能发不出, 先说清超过一小时没出来就重新 @。能主动发言的
-# 群、私聊、TG/DC 不加。唱歌/编曲共用同一句, 桥接层其它慢任务
-# (生图/生视频等)也应同步同一句。
+# 群、私聊、TG/DC 不加。唱歌/编曲共用, 生图/生视频口径在 qq.mjs
+# PROACTIVE_HINT 与 public_context 同步同一句。
 WAIT_TIMEOUT_NOTES = {
     "zh": "要是等太久还没发出来，就是回复窗口过了，再 @ 我一下就行。",
-    "zh-tw": "要是等太久還沒發出來，就是回覆窗口過了，再 @ 我一下就行。",
-    "ja": "しばらく待っても出てこなかったら返信期限切れだから、もう一度@してね。",
-    "en": "If it takes too long and nothing shows up, the reply window has closed — just @ me again.",
+    "zh-tw": "要是超過一小時還沒發出來，就是回覆窗口過了，再 @ 我一下就行。",
+    "ja": "1時間たっても出てこなかったら返信期限切れだから、もう一度@してね。",
+    "en": "If nothing shows up after an hour, the reply window has closed — just @ me again.",
 }
 
 def wait_timeout_note(ctx, lang, group_kind=None):
@@ -253,7 +232,7 @@ STYLE_RULES = [
 ]
 DEFAULT_STYLE = "萌系二次元少女清唱 a cappella 无伴奏 短歌"
 
-# ---------------- 跨语种明确本地参数 (2026-12-22 项目口径) ----------------
+# ---------------- 跨语种明确本地参数 (2026-12-22 锐锐定) ----------------
 # 纯本地模式没有「直接跟我说」: 斜杠参数里带明确音源语种词就本地
 # 解析 target_lang 走近音映射, 不进 AI 队列; 智能体模式 @ 自由发挥
 # 仍可自然语言提。正常唱歌不带这类词=不映射, 默认口径不变。
@@ -315,7 +294,7 @@ def parse_archive_arg(arg):
     return None
 
 
-# ---------------- 音频文件索取 (2026-12-23 主人定) ----------------
+# ---------------- 音频文件索取 (2026-12-23 锐锐定) ----------------
 # 默认发语音条; 索取音频走工程/MIDI 那套: /唱歌 音频 [干声|伴奏|混音]。
 # 带伴奏没说形态就追问三选一(prompt_cmd 带空格, 各桥拼回
 # /唱歌 音频 <答案>); 没伴奏不追问直接发干声。旧存档浅律非商用索取音频
@@ -676,7 +655,8 @@ def make_lyrics(theme, lang, desc=None, title=None, moods=None):
     desc=描述原文(描述句时按画面写进歌词, 标题另行凝练)。"""
     t = theme.strip()
     if desc and len(desc.strip()) >= 7 and lang == "zh" \
-            and not re.search(r"生日|birthday", desc, re.I):
+            and not re.search(r"飛龍|飞龙|生日|birthday", desc, re.I):
+        # 描述句也走模板适配(主题词/情绪/韵脚), 不再固定四句套所有描述
         try:
             import template_lib as _tl
             out = _tl.adapt_lyrics(t, moods=moods, desc=desc, title=title)
@@ -688,8 +668,9 @@ def make_lyrics(theme, lang, desc=None, title=None, moods=None):
         name = (title or t).strip()
         return (f"{d}，风把心事吹远。{name}在心里，慢慢亮起来。"
                 f"锐喵唱给你听，烦恼都走远。啦啦啦啦啦，陪你走过这一段，喵呜！")
-    # 歌词里的人名按触发者给的名字原样进主题({t}), 不预置任何
-    # 真人专属歌词模板; 怼人/夸人等语境由主题本身决定。
+    if re.search(r"飛龍|飞龙|飛竜|dragon", t, re.I):
+        return ("飛龍在天别逞强，嘴巴辣辣像辣椒。欺负锐锐不可以，锐喵唱歌笑你啦。"
+                "大叔大叔别嘴硬，脸红还说没动心。斜眼笑也掩不住，听得认真我都懂，喵呜！")
     if re.search(r"生日|birthday|誕生日", t, re.I):
         return ("生日快乐呀，今天你最大。蜡烛吹一吹，愿望都开花。"
                 "锐喵唱给你听，笑容别落下。岁岁有今朝，年年都顺遂，"
@@ -723,16 +704,14 @@ def make_lyrics(theme, lang, desc=None, title=None, moods=None):
     return templates[idx].format(t=t[:20])
 
 def desensitize(lyrics):
-    """Suno 敏感词重试前的歌词改写钩子。公开版不预置任何真人名
-    替换表, 原样返回(调用方见无变化就不再重试); 需要的人在私有
-    配置里按自己的名单实现替换, 名单不入公开仓。"""
-    return lyrics
+    return (lyrics.replace("飛龍在天", "飞龙大叔").replace("飞龙在天", "飞龙大叔")
+                  .replace("飛龍", "飞龙大叔").replace("飞龙", "飞龙大叔"))
 
 def render_lyrics_of(lyrics, lang, pron_map=None):
-    """展示歌词与演唱发音分离 (2026-12-22 项目口径): 人名/昵称在
-    展示歌词里原样保留 (taro 就是 taro、小明就是小明, 不翻译
-    不音译改名), 只在实际演唱时映射成目标语种 phonemizer 能唱的
-    近音。pron_map={"taro":"たろう","小明":"しゃおみん"}
+    """展示歌词与演唱发音分离 (2026-12-22 锐锐纠正): 人名/昵称在
+    展示歌词里原样保留 (naoto 就是 naoto、小新就是小新, 不翻译
+    不音译成 しんちゃん 之类), 只在实际演唱时映射成目标语种
+    phonemizer 能唱的近音。pron_map={"naoto":"なおと","丶小新":"しゃおしん"}
     显式指定优先; 没给的按语种自动兜底: 日语歌词里的拉丁名走
     罗马字转假名、汉字名走拼音近音转假名; 中文歌词里的假名走
     拼音近音; 英文歌词里的汉字/假名走拼音/罗马字。"""
@@ -753,7 +732,7 @@ def render_lyrics_of(lyrics, lang, pron_map=None):
                      lambda m: pm.romaji_to_kana(m.group(0)), out)
         out = "".join(pm.zh_char_to_kana(c) or "" if "\u4e00" <= c <= "\u9fff"
                       else c for c in out)
-        # 助词读音 (2026-12-22 项目口径): は作助词读 wa 不是 ha,
+        # 助词读音 (2026-12-22 锐锐纠正): は作助词读 wa 不是 ha,
         # へ作助词读 e, を读 o。phonemizer 按字面唱 ha, 渲染层先换
         # 成读音假名, 展示歌词仍写 は/へ/を。词内は不误改: 句首、
         # 前面是助词(のではくしゅ/のはしゃ)或は本身时保留 ha。
@@ -769,7 +748,7 @@ def render_lyrics_of(lyrics, lang, pron_map=None):
                         and _prev not in "。、！？\n のにをがもとではへ"):
                     _chars[_i] = "わ" if _c == "は" else "え"
         out = "".join(_chars)
-        # 外来小假名组合兜底 (2026-12-22 实测):
+        # 外来小假名组合兜底 (2026-12-22 JRX たぴおか 实测):
         # みるくてぃー 的 てぃ 让 CHiAKi 日语 phonemizer 报
         # phoneme_errors 整首渲不出, 当时靠改歌词重唱。渲染层
         # 先把已知唱不出的 てぃ/でぃ 换成普通假名近音 てい/でい,
@@ -799,7 +778,7 @@ def _designated(ctx):
     return gg.is_designated(ctx.get("uid"), ctx)
 
 
-# ---------------- 支持格式列表子页 (2026-12-26: 菜单弄个额外的列表) ----------------
+# ---------------- 支持格式列表子页 (2026-12-26 锐锐: 菜单弄个额外的列表) ----------------
 # /唱歌 格式 回这张额外列表, 主菜单只留一行入口不挤。能认的都列,
 # 认不了的二进制工程明说导出 MIDI/MusicXML, 不冒充能读。
 SUPPORTED_FORMATS = [
@@ -836,7 +815,7 @@ def format_list_text(lang):
     lines = [f"· {n} {e} [{io}] — {d}" for n, e, io, d in SUPPORTED_FORMATS]
     return heads[lang] + "\n" + "\n".join(lines) + "\n" + tails[lang]
 
-# ---------------- 换音源列表 ----------------
+# ---------------- 换音源列表 (2026-12-23 锐锐问 /唱歌 换音源 是否回列表) ----------------
 # 参数恰好是换音源类词才回列表+进追问(prompt_cmd=唱歌, 各桥存10分钟,
 # 直接回音源名/「音源名 主题」/「音源名 带伴奏 主题」接着唱, 不加斜杠
 # 不@、不算冷却——列表本身不入队不吃生成门禁)。带主题的正常点歌
@@ -906,6 +885,62 @@ def voice_list_text(lang):
     return heads[lang] + "\n" + "\n".join(lines) + "\n" + tails[lang]
 
 
+def sing_wait_text(lang, title, lyrics, ahead, ctx, engine="local",
+                   accompaniment=False, pv_mode=None, notes=None,
+                   theme=""):
+    """等待提示按实际阶段适配 (2026-12-26 锐锐定): 不套「在唱了」模板。
+    翻唱/文件路径的 info 已交代查谱/读轨结果, 这里只说下一步渲染;
+    普通点唱按现编/音符/伴奏/PV/Suno 实际形态说。"""
+    kind = str((ctx or {}).get("wait_kind") or "")
+    src = str((ctx or {}).get("accompaniment_source") or "")
+    if accompaniment:
+        acc = {"midi_tracks": "伴奏抽掉主旋律轨、其余轨渲染后混音",
+               "file": "伴奏用给的伴奏文件对齐混音",
+               "compose": "伴奏现编同调同速后混音"}.get(
+                   src, "伴奏现编同调同速后混音")
+    else:
+        acc = "纯干声"
+    if lang == "zh":
+        if kind in ("cover_cache", "cover_channel"):
+            stage = f"🎤 《{title}》照主旋律轨渲染人声中，{acc}，好了发语音条~"
+        elif kind == "file_project":
+            stage = f"🎤 《{title}》照工程音符渲染人声中，{acc}，好了发语音条~"
+        elif kind == "file_midi":
+            stage = f"🎤 《{title}》照挑好的主旋律轨渲染人声中，{acc}，好了发语音条~"
+        elif kind == "file_mp3":
+            stage = f"🎤 《{title}》照粗扒的音高走向渲染人声中，{acc}，好了发语音条~"
+        elif engine == "suno":
+            stage = f"🎤 《{title}》提交 Suno 完整编曲了，生成完发语音条~"
+        elif notes:
+            stage = f"🎤 《{title}》照原旋律音符渲染人声中，{acc}，好了发语音条~"
+        elif theme:
+            stage = f"🎤 《{title}》现编词曲渲染中，{acc}，好了发语音条~"
+        else:
+            stage = f"🎤 《{title}》照歌词编曲渲染中，{acc}，好了发语音条~"
+        if pv_mode:
+            stage += "唱完再补发 PV。"
+        if ahead:
+            stage = f"🎤 排上了，前面还有{ahead}首；轮到后" + stage.lstrip("🎤 ")
+        return stage + f"\n歌词：{lyrics}"
+    # 繁/日/英: 同样按阶段, 不回通用模板
+    if lang == "zh-tw":
+        base = "照音符渲染人聲中" if (kind or notes) else "現編詞曲渲染中"
+        stage = f"🎤 《{title}》{base}，{'帶伴奏混音' if accompaniment else '純乾聲'}，好了發語音條~"
+        if ahead:
+            stage = f"🎤 排上了，前面還有{ahead}首；輪到後" + stage.lstrip("🎤 ")
+        return stage + f"\n歌詞：{lyrics}"
+    if lang == "ja":
+        base = "音符どおりにボーカルをレンダリング中" if (kind or notes) else "作詞作曲してレンダリング中"
+        stage = f"🎤 《{title}》{base}、{'伴奏とミックス' if accompaniment else 'ドライボーカル'}、できたらボイスで送る~"
+        if ahead:
+            stage = f"🎤 並んだよ、前に{ahead}曲。順番が来たら" + stage.lstrip("🎤 ")
+        return stage + f"\n歌詞：{lyrics}"
+    base = "rendering the vocal from the notes" if (kind or notes) else "writing and rendering"
+    stage = f"🎤 \"{title}\" — {base}, {'mixing accompaniment' if accompaniment else 'dry vocal'}, voice message when ready~"
+    if ahead:
+        stage = f"🎤 Queued, {ahead} ahead; then " + stage.lstrip("🎤 ")
+    return stage + f"\nLyrics: {lyrics}"
+
 def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     arg = (arg or "").strip()
     _exp = explicit_lang(arg)
@@ -943,6 +978,8 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         return cmd_sing_cover(ctx, arg)
     # 换音源列表: 参数恰好是换音源类词回列表+追问, 不入队不吃冷却
     if not notes and is_voice_list_arg(arg):
+        # 参数本身的语种优先: /唱歌 換音源 指令名简繁同形, dispatch
+        # 只按指令名判语言会回简体, 这里按参数判繁/日/英。
         _list_lang = lang
         if re.search(r"換|選|清單", arg):
             _list_lang = "zh-tw"
@@ -989,7 +1026,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     target_lang, arg = parse_cross_lang(arg)
     if target_lang:
         engine = "local"
-    # 结合模式(2026-12-22项目口径): 带伴奏显式选项, 默认纯干声。
+    # 结合模式(2026-12-22锐锐定): 带伴奏显式选项, 默认纯干声。
     # /唱歌 带伴奏 主题 或自然语言「带伴奏唱」; Suno档本身完整编曲不叠。
     accompaniment = bool(pv_mode) or bool(ctx.get("file_sing"))  # 点唱带 PV/带文件唱默认带伴奏(2026-12-26: 文件唱伴奏丢了的教训; 说纯干声仍可关)
     accompaniment_density = None
@@ -1011,7 +1048,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         accompaniment = True
         arg = re.sub(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment",
                      "", arg, flags=re.I).strip(" ，,、")
-    # 纯干声追加版 (2026-12-22 项目口径): 上一首带伴奏时说干声版,
+    # 纯干声追加版 (2026-12-22 锐锐定): 上一首带伴奏时说干声版,
     # 复用上一首人声轨直接发, 不重唱。
     dry_request = False
     if engine == "local" and re.search(
@@ -1045,7 +1082,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         lyrics = "".join(n[0] for n in notes)
     if display_lyrics:
         lyrics = display_lyrics  # 展示版人名原样; notes 里是演唱发音
-    # 伴奏加减法复用 (2026-12-22 项目口径): 没给新主题/歌词、只追加
+    # 伴奏加减法复用 (2026-12-22 锐锐定): 没给新主题/歌词、只追加
     # 带伴奏版或纯干声版, 且上一首配置不同 -> 复用上一首人声叠/去
     # 伴奏, 不重编词曲不重渲人声, 等待提示不重发歌词。同配置重唱
     # (两次都带/都不带伴奏) 不复用, 那是新歌全新生成。
@@ -1060,33 +1097,10 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
             reuse_meta = _meta
             lyrics = _meta.get("lyrics") or ""
             theme = ""
-    # 追加版本但没有可复用的存档人声(上一首是 Suno 版/没唱过/
-    # 存档被清): 明说全新生成, 不假装复用同一首。
-    _append_fresh_note = ""
-    if (engine == "local" and not notes and not lyrics and not _no_reuse
-            and reuse_meta is None and (accompaniment or dry_request)
-            and re.fullmatch(r"[\s，,、的了啊呀吧版个来再上一首刚才这首歌]*",
-                             theme or "")):
-        _any_meta = local_sing.latest_archive(uid, group_key, platform)
-        if _any_meta and bool(_any_meta.get("accompaniment")) == accompaniment:
-            _v = "带伴奏" if accompaniment else "纯干声"
-            _append_fresh_note = {
-                "zh": f"上一首已经是{_v}版了，这首全新生成~\n",
-                "zh-tw": f"上一首已經是{_v}版了，這首全新生成~\n",
-                "ja": "前の曲はもうその版だから、新しく作るね~\n",
-                "en": "The last song is already that version — generating a fresh one~\n",
-            }.get(lang, "")
-        else:
-            _append_fresh_note = {
-                "zh": "没有可复用的存档人声，这首全新生成~\n",
-                "zh-tw": "沒有可復用的存檔人聲，這首全新生成~\n",
-                "ja": "再利用できるボーカルデータがないから、新しく作るね~\n",
-                "en": "No archived vocal to reuse — generating a fresh one~\n",
-            }.get(lang, "")
     # 描述处理(2026-12-22 最优解): 修饰词调速/情绪, 描述凝练标题,
     # 明确主题/歌名原样, 描述原文作歌词素材不上书名号。
     # 只给风格/音源/带伴奏没给主题(/唱歌 古风、追问只回「三色零歌」
-    # 或「带伴奏」): 随意发挥直接唱, 不要重发子菜单(2026-12-22 项目口径)。
+    # 或「带伴奏」): 随意发挥直接唱, 不要重发子菜单(2026-12-22 锐锐定)。
     import desc_title
     _style_mood = {"erge": "cheerful", "rock": "fiery",
                    "shuqing": "lyrical"}.get(local_style) \
@@ -1246,15 +1260,15 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                         f"🎤 好，上一首《{title}》的纯干声版就来~")
         if ahead:
             accepted += f"（前面还有 {ahead} 首排队）" if lang == "zh" else ""
-    elif ahead:
-        accepted = T["queued"].format(pos=ahead, lyrics=lyrics)
     else:
-        accepted = T["accepted"].format(lyrics=lyrics)
-    # 2026-12-22 项目口径: 不能主动发言的群也发等待提示(被动回复占1次,
+        accepted = sing_wait_text(lang, title, lyrics, ahead, ctx,
+                                  engine=engine,
+                                  accompaniment=job["accompaniment"],
+                                  pv_mode=pv_mode, notes=notes,
+                                  theme=theme)
+    # 2026-12-22 锐锐改: 不能主动发言的群也发等待提示(被动回复占1次,
     # 结果预留1次), 不再清空 accepted; 同日补超时说明(只 proactive
     # !=ok 的 QQ 群, 见 wait_timeout_note)。
-    if _append_fresh_note:
-        accepted = _append_fresh_note + accepted
     if target_lang:
         accepted += "\n" + CROSS_LANG_NOTES[lang][target_lang]
     accepted = with_wait_timeout_note(accepted, ctx, lang, group_kind)
@@ -1271,7 +1285,7 @@ def spawn_worker():
                      start_new_session=True, cwd=BASE)
 
 
-# ---------------- 唱歌 PV (2026-12-26) ----------------
+# ---------------- 唱歌 PV (2026-12-26 锐锐批准) ----------------
 # /唱歌 PV [歌名] [字幕档] [角色 名]: 存档做 PV 异步合成补发;
 # 点唱带 PV: job 带 pv_mode/pv_role, 音频先发, run_job 后补 PV。
 # 角色默认锐喵立绘差分, 换角色图库/头像/生图参考, 无库存明说降级 (pv.py)。
@@ -1464,10 +1478,6 @@ def log(*a):
     print(datetime.now(TZ).strftime("%m-%d %H:%M:%S"), *a, flush=True)
 
 def music_client(*args, timeout=90):
-    if not os.path.exists(MUSIC_CLIENT):
-        return {"status": "error", "error": "suno_engine_missing",
-                "message": "Suno 引擎不在位: 配 SUNO_SKILL_DIR 或把引擎放到 "
-                           "engines/suno-skill/sunoai-cn-music/ (见 core/music.md)"}
     out = subprocess.run(["node", MUSIC_CLIENT, *args], cwd=MUSIC_DIR,
                          capture_output=True, text=True, timeout=timeout)
     try:
@@ -1575,29 +1585,10 @@ def queue_entry(job, text, audio_path=None, file_path=None):
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
 
-
-def _qq_bridge_argv():
-    """QQ 投递桥接 CLI 命令前缀: 环境变量 QQ_BRIDGE_CMD 指向桥接本体
-    (如 adapters/qq/bridge.mjs, .mjs/.js 自动用 node 跑; 也可填可执行文件
-    或带参数的命令)。纯本地模式没配桥接时返回 None, 投递如实失败,
-    不装成功。"""
-    import shlex
-    parts = shlex.split(os.environ.get("QQ_BRIDGE_CMD") or "")
-    if not parts:
-        return None
-    if len(parts) == 1 and parts[0].endswith((".mjs", ".js")):
-        return ["node", parts[0]]
-    return parts
-
 def qq_cli_status(args, stdin_text=None):
-    """返回 sent/uncertain/failed。uncertain=网络异常服务端可能已收。
-    没配 QQ_BRIDGE_CMD(纯本地模式)直接 failed 并记日志, 不装成功。"""
-    argv = _qq_bridge_argv()
-    if not argv:
-        log("qq", args[0], "failed QQ_BRIDGE_CMD 未配置(纯本地模式无桥接)")
-        return "failed"
+    """返回 sent/uncertain/failed。uncertain=网络异常服务端可能已收。"""
     try:
-        out = subprocess.run([*argv, *args],
+        out = subprocess.run(["node", os.path.join(BASE, "qq.mjs"), *args],
                              input=stdin_text, capture_output=True, text=True, timeout=120)
     except Exception as e:
         log("qq", args[0], "uncertain", type(e).__name__)
@@ -1618,7 +1609,7 @@ def qq_cli(args, stdin_text=None):
 def _qq_verify_voice_sent(group_key, since):
     """核查 sent_messages.jsonl: since 后该群有语音类成功记录即已送达。"""
     try:
-        lines = open(os.path.join(DATA, "sent_messages.jsonl"),
+        lines = open(os.path.join(BASE, "data/sent_messages.jsonl"),
                      encoding="utf-8").read().split("\n")[-200:]
     except Exception:
         return False
@@ -1632,7 +1623,7 @@ def _qq_verify_voice_sent(group_key, since):
 def qq_voice_deliver(args, group_key):
     """语音投递: 尽量不发重也不要丢。uncertain 先核查送达记录,
     等 45 秒再查, 确认没送达才重试一次, 仍不确定记日志按已受理
-    返回 True 不再发失败文案刷屏(2026-12-22项目口径)。"""
+    返回 True 不再发失败文案刷屏(2026-12-22锐锐定)。"""
     import time as _t
     since = _t.time()
     st = qq_cli_status(args)
@@ -1676,7 +1667,7 @@ def deliver(job, audio_path, lyrics):
             return qq_cli(["send-owner-voice", "--file", audio_path])
         # 主动发言未确认: 直接被动回复原消息; 已确认 ok 但主动失败也降级被动
         if job.get("proactive") != "ok" and job.get("msg_id"):
-            # 被动群也补完成提示与主动群对齐 (2026-12-22 项目口径):
+            # 被动群也补完成提示与主动群对齐 (2026-12-22 锐锐定):
             # 等待+完成+语音共占 3 次被动回复名额 (上限 5), 够用。
             # 复用版仍不发完成提示 (等待提示已说明版本)。
             if not job.get("reuse_from"):
@@ -1687,7 +1678,7 @@ def deliver(job, audio_path, lyrics):
                 return True
             return qq_cli(["send-group-reply", job["group_key"], job["msg_id"]],
                           stdin_text=T["voice_fail"].format(title=job["title"], lyrics=lyrics))
-        # 复用版不单独发完成提示 (2026-12-22 项目口径):
+        # 复用版不单独发完成提示 (2026-12-22 锐锐指出多了条):
         # 等待提示已说明版本, 直接发语音即可。
         if not job.get("reuse_from"):
             qq_cli(["send-group", job["group_key"]], stdin_text=done)
@@ -1716,7 +1707,8 @@ def deliver_fail(job, kind):
                 "zh-tw": "這首沒唱成，生成出錯了，稍後再試。",
                 "ja": "この曲は歌えなかった、生成でエラーみたい。後でまた試してね。",
                 "en": "That one didn't work out — generation error. Try later."}[job["lang"]]
-    # 失败提示去重: 连着重试失败时同群同文案 10 分钟只发一次。
+    # 失败提示去重(2026-12-23): 连着重试失败时同群同文案
+    # 10 分钟只发一次, 不刷屏重复同一句。
     def _fail_dedupe(state):
         seen = state.setdefault("fail_notice", {})
         key = f"{job['platform']}:{job['group_key']}:{text}"
@@ -1747,8 +1739,8 @@ def deliver_fail(job, kind):
 
 def finish_job(job, delivered):
     # 慢任务条目清理: 投递走主动发送不带 reply id, 队列条目不清会被
-    # slow_reclaimed 无限回收重派。成功/失败文案都已发, 任务已结案,
-    # 按 msg_id dismiss(桥接 dismiss 须放行 slow/slow_reclaimed 条目)。
+    # slow_reclaimed 无限回收重派(2026-12-22 修)。成功/失败文案都已发,
+    # 任务已结案, 按 msg_id dismiss。
     if job.get("platform") == "qq" and job.get("msg_id"):
         try:
             qq_cli_status(["dismiss", "--reply-to", job["msg_id"]])
@@ -1858,7 +1850,7 @@ def worker(job_path):
     delivered = run_job(job)
     finish_job(job, delivered)
 
-# ---------------- 带文件唱歌 (2026-12-26 带文件唱歌修复) ----------------
+# ---------------- 带文件唱歌 (2026-12-26 Yumeyo ciqing2.mid 变傻修复) ----------------
 # @唱歌 带 MIDI/mp3(或刚发过文件再 @唱歌): 直接读文件唱, 不回通用追问。
 # MIDI: 列轨道挑主旋律(非鼓轨/音符数/音域/单音性), 歌词 meta 优先,
 # 其次 arg 歌词, 都没有用「啦」哼唱并一句问歌名。mp3: 音高跟踪扒主旋律。
@@ -1925,7 +1917,8 @@ def parse_midi(path):
 _MAINLINE_RE = re.compile(r"main[\s_-]?line|主旋律线", re.I)
 
 def _is_mainline_name(name):
-    """mainline=主旋律轨/主旋律文件(2026-12-26《明月天涯》有 mainline 没 vsqx): 文件名或轨道名带 mainline 优先认作主旋律。"""
+    """mainline=主旋律轨/主旋律文件(2026-12-26 Yumeyo《明月天涯》有
+    mainline 没 vsqx): 文件名或轨道名带 mainline 优先认作主旋律。"""
     return bool(_MAINLINE_RE.search(name or ""))
 
 # GM 音色大类: 贝斯/鼓组类音色轨基本不是主旋律, 钢琴/弦乐伴奏次之
@@ -1933,7 +1926,7 @@ _BASS_PROGRAMS = set(range(32, 40))
 _PAD_PROGRAMS = set(range(88, 96)) | set(range(48, 56))
 
 def score_melody_tracks(tracks, filename=""):
-    """主旋律轨判定 (2026-12-26 音轨尽量用准): 每轨打分带理由,
+    """主旋律轨判定 (2026-12-26 锐锐定音轨尽量用准): 每轨打分带理由,
     mainline 优先, 歌词 meta/旋律名强信号, 单音性/音域中位/覆盖时长/
     音高变化加分, 贝斯音色/低音区/和弦叠音/同音重复扣分。
     返回 [(score, idx, track, reasons)] 降序。"""
@@ -2069,20 +2062,29 @@ def _pitch_name(midi):
     return f"{names[midi % 12]}{midi // 12 - 1}"
 
 def _frac(beats):
+    # 量化到 1/16 拍网格(全音符 1/64): OpenUtau 只认二分系分母,
+    # limit_denominator 会出 2/9 这类被拒的分数(2026-12-26 vsqx 实测)。
     from fractions import Fraction
-    return str(Fraction(max(beats, 0.125) / 4).limit_denominator(16))
+    return str(Fraction(max(round(beats * 16), 2), 64))
 
 def notes_from_melody(mel, bpm, lyric_chars=None):
     # 截取前 ~42 秒, 移调到音源舒服音域(中位约 F4), 间隙补休止
     mel = sorted(mel, key=lambda n: n["start"])
     t0 = mel[0]["start"]
     max_beats = 42 * bpm / 60
-    picked, last_end = [], t0
+    # 复调钢琴谱(2026-12-26 千本樱 BitMidi 真文件): 同一 onset 多音
+    # 取最高音作主旋律线, 不能按文件顺序先到先得(会唱到和声音,
+    # 节奏也乱)。单音 mainline 不受影响。
+    by_onset = {}
     for n in mel:
         if n["start"] - t0 > max_beats:
-            break
+            continue
+        by_onset.setdefault(round(n["start"], 3), []).append(n)
+    picked, last_end = [], t0
+    for onset in sorted(by_onset):
+        n = max(by_onset[onset], key=lambda x: x["pitch"])
         if picked and n["start"] < last_end - 0.01:
-            continue  # 和声叠音只留先到的一条
+            continue  # 与上一旋律音重叠的装饰音跳过
         picked.append(n); last_end = n["start"] + n["dur"]
     pitches = sorted(n["pitch"] for n in picked)
     median = pitches[len(pitches) // 2]
@@ -2092,7 +2094,13 @@ def notes_from_melody(mel, bpm, lyric_chars=None):
         if prev_end is not None and n["start"] - prev_end >= 0.25:
             notes.append(["R", _pitch_name(n["pitch"] + shift), _frac(min(n["start"] - prev_end, 2))])
         tok = n.get("lyric") or (lyric_chars[k] if lyric_chars and k < len(lyric_chars) else "啦")
-        notes.append([tok, _pitch_name(max(48, min(84, n["pitch"] + shift))), _frac(min(n["dur"], 4))])
+        # 时值按到下一 onset 的间距(连奏), 不按 MIDI note-off:
+        # 钢琴谱 dur 常比间距短 0.05 拍, 逐音累积会越唱越抢、
+        # 跟伴奏错位(2026-12-26 千本樱节奏乱)。大间隙走休止分支。
+        nxt = picked[k + 1]["start"] if k + 1 < len(picked) else n["start"] + n["dur"]
+        gap_after = nxt - (n["start"] + n["dur"])
+        dur = n["dur"] if gap_after >= 0.25 else max(nxt - n["start"], n["dur"])
+        notes.append([tok, _pitch_name(max(48, min(84, n["pitch"] + shift))), _frac(min(dur, 4))])
         prev_end = n["start"] + n["dur"]
     return notes
 
@@ -2435,7 +2443,7 @@ def parse_vocal_project(path, name):
             for part in tr.findall("v:vsPart", ns):
                 base = int(tx(part, "t") or 0)
                 for n in part.findall("v:note", ns):
-                    notes.append(((base + int(tx(n, "t") or 0)) / res,
+                    notes.append((int(tx(n, "t") or 0) / res,  # vsqx note t 为绝对 tick
                                   int(tx(n, "dur") or res) / res,
                                   int(tx(n, "n") or 60), (tx(n, "y") or "啦").strip()))
             if notes:
@@ -2542,6 +2550,18 @@ def notes_from_project(raw, lyric_chars=None):
     return notes, "".join(display), n_syll
 
 
+_PLACEHOLDER_LYRICS = {"", "-", "ー", "啦", "la", "a", "ah", "R", "r", "+"}
+
+def project_has_lyrics(raw):
+    """工程文件判断有没歌词: 逐音符歌词里真实音节占比。
+    全是啦/la/延音占位 = 没歌词(只有音高时值), 要配词或降级 MIDI。"""
+    syll = [(ly or "").strip() for _, _, _, ly in raw
+            if (ly or "").strip() not in ("-", "ー", "+")]
+    if not syll:
+        return False
+    real = [ly for ly in syll if ly not in _PLACEHOLDER_LYRICS]
+    return len(real) >= max(1, len(syll) // 2)
+
 def _align_note(lyric_chars, n_notes):
     """音符/歌词数量对齐交代(2026-12-26): 对不齐明说, 不硬凑。"""
     if not lyric_chars:
@@ -2569,14 +2589,27 @@ def accompaniment_plan(tracks, melody_idx, acc_file=None, bpm=120):
     mel = tracks[melody_idx]["notes"] if 0 <= melody_idx < len(tracks) else []
     keep = [i for i, tr in enumerate(tracks)
             if i != melody_idx and tr.get("notes")]
+    # 复调轨(钢琴右手含旋律+和声): 抽掉每 onset 最高音(唱的那条),
+    # 其余和声音留作伴奏, 不整轨丢掉(2026-12-26 千本樱伴奏原创教训)
+    _mel_top = {}
+    for n in mel:
+        k = round(n["start"], 3)
+        if k not in _mel_top or n["pitch"] > _mel_top[k]["pitch"]:
+            _mel_top[k] = n
+    _mel_ids = {id(n) for n in _mel_top.values()}
+    _rest = [n for n in mel if id(n) not in _mel_ids]
+    _extra = []
+    if len(_rest) >= 8:
+        _extra = [{"name": "harmony", "notes": _rest,
+                   "programs": tracks[melody_idx].get("programs") or {}}]
     if not keep:
         return {"source": "compose", "keep": [], "tracks": [],
                 "note": "单轨没伴奏轨，伴奏现编同调的"}
     t0 = min((n["start"] for n in mel), default=0)
     end_beat = t0 + 42 * bpm / 60
     out, used_ch = [], set()
-    for i in keep:
-        tr = tracks[i]
+    for i in keep + list(range(len(tracks), len(tracks) + len(_extra))):
+        tr = tracks[i] if i < len(tracks) else _extra[i - len(tracks)]
         notes = []
         for n in tr["notes"]:
             if n["start"] >= end_beat:
@@ -2626,6 +2659,37 @@ def parse_cover_arg(arg):
     title = title.strip("《》〈〉「」『』 ")
     return (title, artist, lyric_chars) if title else None
 
+def _sing_project_entry(ctx, arg, title, proj, bpm, label, raw, voice,
+                        has_lyrics, lyric_chars, downgrade_note=""):
+    """照本地工程文件唱(翻唱优先路径)。没歌词明说配词方式。"""
+    notes, display, n_syll = notes_from_project(raw, lyric_chars)
+    if has_lyrics:
+        info = (f"先找到《{title}》工程文件（优先于 MIDI，逐音符歌词更准）："
+                f"{label}轨{('（'+voice+'）') if voice else ''}，"
+                f"{len(raw)}个音符、{n_syll}个字，{bpm} BPM，照工程音符歌词唱")
+    elif lyric_chars:
+        info = (f"先找到《{title}》工程文件（优先于 MIDI）但工程没歌词，"
+                f"用你给的歌词配工程音符唱（{label}轨，{len(raw)}个音符）")
+    else:
+        info = (f"《{title}》工程文件没歌词"
+                + (f"，{downgrade_note}" if downgrade_note else "")
+                + f"，照工程音符（{label}轨，{len(raw)}个音符）先用「啦」哼唱；"
+                "告诉我歌词下次配词唱，或发带歌词的工程/MIDI")
+    info += _align_note(lyric_chars, n_syll)
+    plan = accompaniment_plan([], -1, ctx.get("accompaniment_file"), bpm)
+    info += "；" + plan["note"] + "。"
+    ctx2 = dict(ctx, bpm=bpm, title=title[:29], cover_done=True,
+                wait_kind="file_project",
+                accompaniment_tracks=plan["tracks"],
+                accompaniment_source=plan["source"])
+    keep = "" if re.search(r"纯干声|不要伴奏", arg or "") else "带伴奏 "
+    lyrics = display or "".join(n[0] for n in notes if n[0] not in ("R", "+"))
+    r = cmd_sing(ctx2, keep + "歌词:" + lyrics, notes=notes,
+                 display_lyrics=lyrics)
+    if r.get("text"):
+        r["text"] = info + "\n" + r["text"]
+    return r
+
 def cmd_sing_cover(ctx, arg):
     """翻唱: 先本地 midi_cache, 再多渠道按需查 (midi_channels),
     照 MIDI 主旋律轨唱标志段; 查不到明说试过哪些渠道, 不冒充。"""
@@ -2634,11 +2698,49 @@ def cmd_sing_cover(ctx, arg):
         return None
     title, artist, lyric_chars = parsed
     import midi_channels
+    # 优先级: 工程文件 > MIDI (2026-12-27 锐锐定, 工程逐音符歌词
+    # +延音转音唱得更准); 工程先判断有没歌词: 有歌词/用户给了
+    # 歌词就照工程唱; 没歌词先看 MIDI 带不带歌词, 带就降级 MIDI,
+    # 都没歌词才照工程音符用啦哼唱并明说配词。
+    # 工程渠道在线查也算工程优先: 本地工程没歌词就另找带词工程,
+    # 找不到再看 MIDI 歌词配回工程音符; 翻唱不唱无词版(2026-12-27)
+    proj_tried = []
+    def _try_project(proj):
+        try:
+            _pb, _pl, _praw, _pv = parse_vocal_project(
+                proj["path"], "x" + (proj["entry"].get("ext") or ".vsqx"))
+        except Exception:
+            return None
+        return (proj, _pb, _pl, _praw, _pv, project_has_lyrics(_praw))
+    proj_fallback = None
+    proj = midi_channels.find_project(title, artist)
+    got = _try_project(proj) if proj else None
+    if got and (got[5] or lyric_chars):
+        return _sing_project_entry(ctx, arg, title, got[0], got[1], got[2],
+                                   got[3], got[4], got[5], lyric_chars)
+    if got:
+        proj_fallback = got
+    online = midi_channels.find_project_online(title, artist)
+    proj_tried = online.get("tried") or []
+    if online.get("ok"):
+        got = _try_project(online)
+        if got and (got[5] or lyric_chars):
+            return _sing_project_entry(ctx, arg, title, got[0], got[1],
+                                       got[2], got[3], got[4], got[5],
+                                       lyric_chars)
+        if got and not proj_fallback:
+            proj_fallback = got
     found = midi_channels.find_midi(title, artist)
     if not found.get("ok"):
-        tried = "、".join(found.get("tried") or []) or "渠道全关"
+        tried = "、".join(proj_tried + (found.get("tried") or [])) or "渠道全关"
+        if proj_fallback:
+            return {"ok": True, "text": (
+                "《" + title + "》工程文件找到了但没歌词，另找带词工程/"
+                "MIDI 也没找到（试过：" + tried + "）。翻唱不唱无词版——"
+                "把原歌词发我，我按原歌词配工程音符唱；或发带歌词的"
+                "工程/MIDI 文件。")}
         return {"ok": True, "text": (
-            "《" + title + "》没找到靠谱 MIDI（试过：" + tried + "）。"
+            "《" + title + "》没找到靠谱工程/MIDI（试过：" + tried + "）。"
             "不拿模板旋律冒充原曲——你发 mainline/VSQX/MIDI 工程文件给我，"
             "我照音符精准唱；或发原曲 mp3 我粗扒音高。")}
     entry, path = found["entry"], found["path"]
@@ -2663,17 +2765,30 @@ def cmd_sing_cover(ctx, arg):
     if tr.get("lyrics") and not lyric_chars:
         lyric_chars = [c for _, t in tr["lyrics"] for c in t
                        if "\u4e00" <= c <= "\u9fa5"]
+    if proj_fallback and lyric_chars:
+        # 工程没歌词但 MIDI 带原歌词: 按原歌词配工程音符唱(更准),
+        # 不降级 MIDI 旋律, 更不唱无词版
+        _p, _pb, _pl, _praw, _pv, _ph = proj_fallback
+        return _sing_project_entry(ctx, arg, title, _p, _pb, _pl,
+                                   _praw, _pv, False, lyric_chars)
+    if not lyric_chars:
+        return {"ok": True, "text": (
+            "《" + title + "》谱找到了但没歌词，另找带词工程也没找到。"
+            "翻唱不唱无词版——把原歌词发我（/唱歌 翻唱 " + title
+            + " 歌词:…），我按原歌词配音符唱；或发带歌词的工程/MIDI。")}
     notes = notes_from_melody(tr["notes"], mid["bpm"], lyric_chars)
     lic = midi_channels.LICENSE_LABEL.get(entry.get("license"), "许可不明")
     src = "本地缓存" if found.get("from_cache") else entry.get("source")
-    info = ("找到《" + title + "》MIDI（" + str(src) + "，" + lic + "），"
+    info = ""
+    info += ("找到《" + title + "》MIDI（" + str(src) + "，" + lic + "），"
             "认第" + str(idx + 1) + "轨主旋律照原旋律唱标志段")
     info += _align_note(lyric_chars, len([n for n in notes if n[0] != "R"]))
-    info += "，带 MIDI 里的歌词。" if lyric_chars else "，没歌词先用「啦」哼唱，告诉我歌词下次带词唱。"
+    info += "，带 MIDI 里的歌词。"
     plan = accompaniment_plan(mid["tracks"], idx,
                               ctx.get("accompaniment_file"), mid["bpm"])
     info += "；" + plan["note"] + "。"
     ctx2 = dict(ctx, bpm=mid["bpm"], title=title[:29], cover_done=True,
+                wait_kind="cover_cache" if found.get("from_cache") else "cover_channel",
                 accompaniment_tracks=plan["tracks"],
                 accompaniment_source=plan["source"])
     keep = "" if re.search(r"纯干声|不要伴奏", arg or "") else "带伴奏 "
@@ -2689,7 +2804,7 @@ def cmd_sing_file(ctx, arg):
     name = ctx.get("media_name") or os.path.basename(path)
     if not path or not os.path.exists(path):
         return {"ok": True, "text": "文件没存下来（下载超时了），再发一次文件 @我唱歌，我直接读文件唱，不追问。"}
-    stem = re.sub(r"\.(mid|midi|mp3|wav|m4a|ustx|vsqx|vpr)$", "", name, flags=re.I)
+    stem = re.sub(r"\.(mid|midi|mp3|wav|m4a|vsqx|vpr|vprx|ustx|ust|svp|s5p|ccs|ccst|ds|musicxml|mxl|xml|acep)$", "", name, flags=re.I)
     stem = re.sub(r"[\s_-]*main[\s_-]?line$", "", stem, flags=re.I) or stem  # 歌名不带 mainline 后缀
     title = (ctx.get("title") or stem or "文件点唱")[:29]
     arg = (arg or "").strip()
@@ -2701,13 +2816,27 @@ def cmd_sing_file(ctx, arg):
     info = ""
     display_lyrics = None
     try:
-        if re.search(r"\.(ustx|vsqx|vpr)$", name, re.I):
-            mel, bpm, desc = parse_project(path, name)
-            notes = notes_from_melody(mel, bpm, lyric_chars)
-            ctx = dict(ctx, bpm=bpm, title=title)
-            has_lyr = any(n.get("lyric") for n in mel)
-            info = f"收到工程文件 {name}，{desc}，照着音符唱"
-            info += "，歌词用工程里的。" if has_lyr else "，工程没歌词先用「啦」哼唱。"
+        if re.search(r"\.(vsqx|vpr|vprx|ustx|ust|svp|s5p|ccs|ccst|ds|musicxml|mxl|xml|acep)$", name, re.I):
+            bpm, track_label, raw_notes, voice = parse_vocal_project(path, name)
+            notes, display_lyrics, n_syll = notes_from_project(raw_notes, lyric_chars)
+            ctx = dict(ctx, bpm=bpm, title=title, wait_kind="file_project")
+            _has_lyr = project_has_lyrics(raw_notes)
+            if not re.search(r"用完删除|用完就删|删掉|不要存", arg or ""):
+                try:
+                    import midi_channels as _mc
+                    _mc.register_user_project(title, path, has_lyrics=_has_lyr)
+                except Exception:
+                    pass
+            info = (f"收到 {name}，工程文件认准了：{track_label}轨"
+                    + (f"（{voice}）" if voice else "")
+                    + f"，{len(raw_notes)}个音符、{n_syll}个字，{bpm} BPM，"
+                    + ("照工程音符歌词唱" if _has_lyr else
+                       "工程没歌词（只有音高时值），照音符先用「啦」哼唱，"
+                       "告诉我歌词可配词重唱"))
+            info += _align_note(lyric_chars, n_syll)
+            if _has_lyr and not lyric_chars:
+                info += "（歌词是拼音，按同音字发音唱）"
+            info += "。"
         elif re.search(r"\.(mid|midi)$", name, re.I):
             mid = parse_midi(path)
             _choice = parse_track_choice(arg)
@@ -2742,7 +2871,7 @@ def cmd_sing_file(ctx, arg):
                     pass
             plan = accompaniment_plan(mid["tracks"], idx,
                                       ctx.get("accompaniment_file"), mid["bpm"])
-            ctx = dict(ctx, bpm=mid["bpm"], title=title,
+            ctx = dict(ctx, bpm=mid["bpm"], title=title, wait_kind="file_midi",
                        accompaniment_tracks=plan["tracks"],
                        accompaniment_source=plan["source"])
             acc_note = "；" + plan["note"]
@@ -2758,16 +2887,16 @@ def cmd_sing_file(ctx, arg):
         else:
             mel, bpm = notes_from_mp3(path)
             notes = notes_from_melody(mel, bpm, lyric_chars)
-            ctx = dict(ctx, bpm=bpm, title=title)
+            ctx = dict(ctx, bpm=bpm, title=title, wait_kind="file_mp3")
             info = f"收到 {name}，扒了主旋律照着唱（mp3粗扒：只扒音高走向，节奏/装饰音靠补，本地音源做不到跟原唱一模一样，调子走向照原曲）"
             info += _align_note(lyric_chars, len([n for n in notes if n[0] != "R"]))
             info += "。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？"
     except Exception as e:
-        return {"ok": True, "text": f"这个文件没读成（{e}），换个 MIDI/mp3 再发我试试。"}
+        return {"ok": True, "text": f"这个文件没读成（{e}），换个能认的格式再发我试试（发 /唱歌 格式 看列表）。"}
     if not re.search(r"纯干声|干声版|不要伴奏|no accompaniment", arg, re.I):
         info += "默认带伴奏唱（要纯干声说一声）。"
     lyrics = "".join(n[0] for n in notes if n[0] != "R")
-    r = cmd_sing(ctx, f"歌词:{display_lyrics or lyrics}", notes=notes, display_lyrics=display_lyrics or lyrics)
+    r = cmd_sing(ctx, (arg + " " if re.search(r"纯干声|干声版|不要伴奏|no accompaniment", arg, re.I) else "") + f"歌词:{display_lyrics or lyrics}", notes=notes, display_lyrics=display_lyrics or lyrics)
     if r.get("text"):
         r["text"] = info + "\n" + r["text"]
     return r
@@ -2781,6 +2910,12 @@ def sing_file_rules_selftest():
     src = open(__file__, encoding="utf-8").read()
     assert 'ctx.get("file_sing")' in src and "默认带伴奏唱" in src
     assert "mp3粗扒" in src and "直接读文件唱" in src
+    _w = sing_wait_text("zh", "千本樱", "词", 0, {"wait_kind": "cover_channel", "accompaniment_source": "midi_tracks"}, accompaniment=True, notes=[("词", "E4", "1/4")])
+    assert "照主旋律轨渲染人声" in _w and "抽掉主旋律轨" in _w and "在唱了" not in _w
+    _w2 = sing_wait_text("zh", "江南", "词", 2, {}, accompaniment=False, theme="江南")
+    assert "前面还有2首" in _w2 and "现编词曲" in _w2 and "纯干声" in _w2
+    _w3 = sing_wait_text("zh", "此情", "词", 0, {"wait_kind": "file_project", "accompaniment_source": "compose"}, accompaniment=True, notes=[("词", "E4", "1/4")])
+    assert "照工程音符渲染" in _w3 and "现编同调" in _w3
     # 伴奏自洽: 文件优先 > 多轨抽轨 > 单轨现编
     _mt = [{"name": "mainline", "notes": [{"start": 8, "dur": 1, "pitch": 67, "ch": 0}], "lyrics": [], "programs": {0: 0}},
            {"name": "piano", "notes": [{"start": 8, "dur": 2, "pitch": 60, "ch": 1}], "lyrics": [], "programs": {1: 0}},
@@ -2889,6 +3024,9 @@ def sing_file_rules_selftest():
     assert parse_track_choice("第2轨") == 1
     assert parse_cover_arg("翻唱 周杰伦-东风破")[0] == "东风破"
     assert parse_cover_arg("翻唱 东风破")[1] == ""
+    assert project_has_lyrics([(0,1,60,"ai"),(1,1,62,"cong"),(2,1,64,"-")])
+    assert not project_has_lyrics([(0,1,60,"啦"),(1,1,62,"la"),(2,1,64,"-")])
+    assert not project_has_lyrics([])
     assert parse_cover_arg("古风 江南") is None
     import midi_channels as _mc2
     _mc2.selftest()
@@ -2903,7 +3041,7 @@ def main():
     p.add_argument("--lyrics", default="")
     p.add_argument("--notes", default="")
     p.add_argument("--pron-map", default="",
-                   help='人名发音映射 JSON, 如 {"taro":"たろう","小明":"しゃおみん"};'
+                   help='人名发音映射 JSON, 如 {"naoto":"なおと","小新":"しゃおしん"};'
                         "展示歌词人名原样, 只演唱时用映射发音")
     p.add_argument("--display-lyrics", default="",
                    help="展示版歌词(人名原样); 与 --notes 同用时 notes 写发音")
