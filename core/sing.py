@@ -35,7 +35,7 @@ TEXTS = {
                   "· 回主题，比如「怼飛龍」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
-                  "· 发 工程/MIDI/mp3 文件 @我唱歌：直接读文件唱（发 /唱歌 格式 看支持识别/索要的格式列表），认准人声轨/主旋律轨（mainline 优先），没歌词先用「啦」哼唱，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
+                  "· 发 工程/MIDI 文件 @我唱歌直接读文件唱，认准人声轨/主旋律轨（mainline 优先）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；翻唱没歌词配原歌词、不唱无词版，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
@@ -62,7 +62,7 @@ TEXTS = {
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
-                  "· 發 工程/MIDI/mp3 檔案 @我唱歌：直接讀檔案唱（發 /唱歌 格式 看支援識別/索要的格式清單），認人聲軌/主旋律軌（mainline 優先），沒歌詞先用「啦」哼唱\n"
+                  "· 發 工程/MIDI 檔案 @我唱歌直接讀檔案唱，認人聲軌/主旋律軌（mainline 優先）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；翻唱沒歌詞配原歌詞、不唱無詞版\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
@@ -88,7 +88,7 @@ TEXTS = {
                   "· テーマを送ってね、例「誕生日」\n"
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
-                  "· MIDI/mp3/プロジェクト/MIDI/mp3を送って@で歌ってと言えば、そのまま読んで歌うよ（/歌う 形式 で対応・依頼フォーマット一覧、mainline は主旋律として優先）\n"
+                  "· プロジェクト/MIDIを送って@で歌ってと言えばそのまま読んで歌うよ；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、mainline は主旋律として優先）\n"
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
                   "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
@@ -114,7 +114,7 @@ TEXTS = {
                   "· A theme, e.g. \"birthday\"\n"
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
-                  "· Send a project/MIDI/mp3 file and @ me to sing — I read it directly (/sing formats for the list of formats I can read / will ask for, a mainline file/track is taken as the main melody first)\n"
+                  "· Send a project/MIDI file and @ me to sing — I read it directly; send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for, a mainline file/track is taken as the main melody first)\n"
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
                   "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
@@ -790,7 +790,7 @@ SUPPORTED_FORMATS = [
     ("DiffSinger", ".ds", "只读", "认 note_seq/note_dur+歌词, slur 当延音"),
     ("MusicXML/NEUTRINO 谱", ".musicxml/.mxl/.xml", "只读", "挑音符歌词最多的一轨, NEUTRINO 的谱就是这个"),
     ("ACE Studio 工程", ".acep", "只读", "试读 zip/zstd 容器里的音符+歌词, 读不了明说"),
-    ("音频", ".mp3/.wav/.m4a", "可输出", "只扒音高走向, 节奏装饰音靠补, 不冒充原曲"),
+    ("音频", ".mp3/.wav/.m4a", "可输出", "先认歌名找工程/MIDI 照谱唱, 找不到再粗扒音高走向 (节奏装饰音靠补, 不冒充原曲)"),
 ]
 UNSUPPORTED_FORMATS = "VoiSona .tssln/.tssprj、旧 VOCALOID .vsq、DeepVocal .dv 是二进制工程, 现在直读不了——在原软件导出 MIDI 或 MusicXML 发我就能唱。"
 
@@ -808,7 +808,7 @@ def format_list_text(lang):
              "zh-tw": "🎤 唱歌格式清單（以下是我支援識別、也會按需求向你索要的格式；發檔案 @我唱歌直接讀, 預設帶伴奏）",
              "ja": "🎤 歌唱フォーマット一覧（以下は対応していて、必要なとき依頼する形式だよ；ファイルを送って@で歌ってと言えば直接読むよ）",
              "en": "🎤 Singing file formats (these are the formats I can read and will ask for when needed; send a file and @ me to sing)"}
-    tails = {"zh": "识别和索要共用这一份列表：我需要文件时会按需求从里面指定一种（比如只要 vsqx 带歌词、或 mainline 带伴奏），你照着发就行。先发文件再 @我唱歌也行, 明显要我唱不用 @ 也接。音符歌词对不齐会明说怎么对。标[只读]的我能读不能返原格式, 索要工程给 MIDI/.ustx/音频替代。\n" + UNSUPPORTED_FORMATS,
+    tails = {"zh": "识别和索要共用这一份列表：我需要文件时会按需求从里面指定一种（比如只要 vsqx 带歌词、或 mainline 带伴奏），你照着发就行。先发文件再 @我唱歌也行, 明显要我唱不用 @ 也接。发 mp3 先认歌名找工程/MIDI 照谱唱, 找不到再粗扒。音符歌词对不齐会明说怎么对。标[只读]的我能读不能返原格式, 索要工程给 MIDI/.ustx/音频替代。\n" + UNSUPPORTED_FORMATS,
              "zh-tw": "識別和索要共用這一份清單：我需要檔案時會按需求從裡面指定一種，你照著發就行。先發檔案再 @我唱歌也行。\n" + UNSUPPORTED_FORMATS,
              "ja": "対応形式と依頼形式はこの一覧で共通だよ。必要なときはこの中から指定するね。先にファイルを送って後から頼んでもOK。\n" + UNSUPPORTED_FORMATS,
              "en": "Reading and requesting share this one list: when I need a file I will name one format from it. Send the file first and ask later also works.\n" + UNSUPPORTED_FORMATS}
@@ -1853,7 +1853,9 @@ def worker(job_path):
 # ---------------- 带文件唱歌 (2026-12-26 Yumeyo ciqing2.mid 变傻修复) ----------------
 # @唱歌 带 MIDI/mp3(或刚发过文件再 @唱歌): 直接读文件唱, 不回通用追问。
 # MIDI: 列轨道挑主旋律(非鼓轨/音符数/音域/单音性), 歌词 meta 优先,
-# 其次 arg 歌词, 都没有用「啦」哼唱并一句问歌名。mp3: 音高跟踪扒主旋律。
+# 其次 arg 歌词, 都没有用「啦」哼唱并一句问歌名。mp3 优先级降低
+# (2026-12-27 锐锐定): 先认歌名(文件名/ID3/话里歌名)找工程/MIDI
+# 照谱唱, 找不到带歌词的谱再降级音高跟踪粗扒; 明说直接扒才跳过找谱。
 
 def _vlq(buf, i):
     v = 0
@@ -2065,7 +2067,8 @@ def _frac(beats):
     # 量化到 1/16 拍网格(全音符 1/64): OpenUtau 只认二分系分母,
     # limit_denominator 会出 2/9 这类被拒的分数(2026-12-26 vsqx 实测)。
     from fractions import Fraction
-    return str(Fraction(max(round(beats * 16), 2), 64))
+    f = Fraction(max(round(beats * 16), 2), 64)
+    return f"{f.numerator}/{f.denominator}"  # 整拍不能写"1",OpenUtau只认分数(2026-12-27 Os-宇宙人翻车)
 
 def notes_from_melody(mel, bpm, lyric_chars=None):
     # 截取前 ~42 秒, 移调到音源舒服音域(中位约 F4), 间隙补休止
@@ -2654,7 +2657,8 @@ def parse_cover_arg(arg):
     rest = re.sub(r"带伴奏|纯干声|不要伴奏", "", rest).strip(" ，,、")
     title, artist = rest, ""
     sm = re.match(r"(.+?)\s*[-—–]\s*(.+)$", rest)
-    if sm and len(sm.group(1)) <= 12:
+    # 歌名本身带连字符(Os-宇宙人)不拆歌手: 左边纯拉丁短串视为歌名一部分
+    if sm and len(sm.group(1)) <= 12 and not re.fullmatch(r"[A-Za-z]{1,4}", sm.group(1).strip()):
         artist, title = sm.group(1).strip(), sm.group(2).strip()
     title = title.strip("《》〈〉「」『』 ")
     return (title, artist, lyric_chars) if title else None
@@ -2690,9 +2694,11 @@ def _sing_project_entry(ctx, arg, title, proj, bpm, label, raw, voice,
         r["text"] = info + "\n" + r["text"]
     return r
 
-def cmd_sing_cover(ctx, arg):
+def cmd_sing_cover(ctx, arg, mp3_fallback=False):
     """翻唱: 先本地 midi_cache, 再多渠道按需查 (midi_channels),
-    照 MIDI 主旋律轨唱标志段; 查不到明说试过哪些渠道, 不冒充。"""
+    照 MIDI 主旋律轨唱标志段; 查不到明说试过哪些渠道, 不冒充。
+    mp3_fallback=True(发 mp3 优先找谱): 没找到带歌词的谱返回 None,
+    调用方降级 mp3 粗扒, 不把「请发歌词」当结果发出去。"""
     parsed = parse_cover_arg(arg)
     if not parsed:
         return None
@@ -2732,6 +2738,8 @@ def cmd_sing_cover(ctx, arg):
             proj_fallback = got
     found = midi_channels.find_midi(title, artist)
     if not found.get("ok"):
+        if mp3_fallback:
+            return None
         tried = "、".join(proj_tried + (found.get("tried") or [])) or "渠道全关"
         if proj_fallback:
             return {"ok": True, "text": (
@@ -2747,6 +2755,8 @@ def cmd_sing_cover(ctx, arg):
     try:
         mid = parse_midi(path)
     except Exception as e:
+        if mp3_fallback:
+            return None
         return {"ok": True, "text": "《" + title + "》的 MIDI 缓存读坏了（" + str(e) + "），换个文件发我吧。"}
     choice = parse_track_choice(arg)
     if choice is not None and 0 <= choice < len(mid["tracks"]):
@@ -2760,6 +2770,8 @@ def cmd_sing_cover(ctx, arg):
                 + track_choice_list(amb) + "。回「第N轨」我就照那轨唱。")}
         got = pick_melody_track(mid["tracks"], os.path.basename(path))
         if not got:
+            if mp3_fallback:
+                return None
             return {"ok": True, "text": "《" + title + "》的 MIDI 里没找到能唱的旋律轨。"}
         idx, tr = got
     if tr.get("lyrics") and not lyric_chars:
@@ -2772,6 +2784,8 @@ def cmd_sing_cover(ctx, arg):
         return _sing_project_entry(ctx, arg, title, _p, _pb, _pl,
                                    _praw, _pv, False, lyric_chars)
     if not lyric_chars:
+        if mp3_fallback:
+            return None
         return {"ok": True, "text": (
             "《" + title + "》谱找到了但没歌词，另找带词工程也没找到。"
             "翻唱不唱无词版——把原歌词发我（/唱歌 翻唱 " + title
@@ -2798,6 +2812,103 @@ def cmd_sing_cover(ctx, arg):
     if r.get("text"):
         r["text"] = info + "\n" + r["text"]
     return r
+
+# ---------------- mp3 先认歌名找工程/MIDI (2026-12-27 锐锐定) ----------------
+# 发 mp3 不再直接粗扒: 先从话里歌名/ID3 标签/文件名认出歌名,
+# 走翻唱找谱 (工程 > MIDI) 照谱唱更准; 认不出或没找到带歌词的谱
+# 才降级 mp3 粗扒。明说「直接扒/别找谱」才跳过找谱照音频扒。
+_AUDIO_GENERIC = {
+    "audio", "voice", "recording", "record", "music", "song", "mp3",
+    "download", "untitled", "unknown", "file", "media", "sound",
+    "录音", "音频", "音乐", "歌曲", "未命名", "文件", "新录音",
+    "语音", "原曲", "伴奏", "纯音乐", "文件点唱", "voice message",
+}
+_AUDIO_TAG_RE = re.compile(
+    r"official|mv|hq|sq|无损|高音质|320k|flac|歌词版|完整版|原版|"
+    r"伴奏|instrumental|off\s*vocal|karaoke|カラオケ|纯音乐|原唱|"
+    r"lyrics?|audio|music\s*video", re.I)
+
+def _clean_song_candidate(raw):
+    """清洗候选歌名字符串: 去括号标签/曲号/音质词, 通用名/哈希名拒认。"""
+    t = re.sub(r"\.(mp3|wav|m4a|flac|ogg|aac)$", "", (raw or "").strip(),
+               flags=re.I)
+    t = t.replace("_", " ")
+    # 括号段里是标签词就整段去掉, 是歌名一部分的保留
+    def _bracket(m):
+        return "" if _AUDIO_TAG_RE.search(m.group(1)) else m.group(1)
+    t = re.sub(r"[\[【(（]([^\]】)）]*)[\]】)）]", _bracket, t)
+    t = re.sub(r"^\s*\d{1,3}\s*[._\-、]\s*", "", t)  # 曲号
+    t = re.sub(r"[\s\-—–]*(?:伴奏版|伴奏|纯音乐|原唱版|原唱|"
+               r"instrumental|off\s*vocal|karaoke)\s*$", "", t, flags=re.I)
+    t = re.sub(r"\s+", " ", t).strip(" \t-—–·.,，。《》〈〉「」『』")
+    if len(t) < 2 or t.lower() in _AUDIO_GENERIC:
+        return ""
+    if re.fullmatch(r"[\d\s._\-]+", t):
+        return ""
+    # 下载哈希名 (长串字母数字无空格) 不是歌名
+    if re.fullmatch(r"[A-Za-z0-9_\-]{16,}", t) and re.search(r"\d", t):
+        return ""
+    return t
+
+def _split_artist_title(t):
+    """歌手-歌名拆分, 口径同 parse_cover_arg: 左边纯拉丁短串
+    (Os-宇宙人) 是歌名一部分不拆。"""
+    sm = re.match(r"(.+?)\s*[-—–]\s*(.+)$", t)
+    if sm and len(sm.group(1)) <= 12 and \
+            not re.fullmatch(r"[A-Za-z]{1,4}", sm.group(1).strip()):
+        return sm.group(2).strip(), sm.group(1).strip()
+    return t, ""
+
+def _audio_id3(path):
+    """ffprobe 读 ID3 title/artist, 读不到回空, 不阻塞主流程。"""
+    if not path or not os.path.exists(path):
+        return "", ""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "quiet", "-print_format", "json",
+             "-show_entries", "format_tags=title,artist", path],
+            capture_output=True, text=True, timeout=5)
+        tags = (json.loads(out.stdout or "{}").get("format") or {}) \
+            .get("tags") or {}
+        tags = {str(k).lower(): str(v) for k, v in tags.items()}
+        return tags.get("title", ""), tags.get("artist", "")
+    except Exception:
+        return "", ""
+
+def identify_song_from_audio(name, arg="", ctx_title="", path=""):
+    """从 mp3 认歌名: 话里《歌名》/「这首是X」 > ID3 > ctx 标题 >
+    文件名。认不出回 None (降级粗扒并问歌名)。伴奏文件标
+    is_accompaniment, 找谱唱时可拿它当伴奏文件用。"""
+    is_acc = bool(re.search(
+        r"伴奏|instrumental|off\s*vocal|karaoke|カラオケ",
+        (name or "") + " " + (arg or ""), re.I))
+    cands = []
+    m = re.search(r"《([^》]{2,40})》", arg or "")
+    if m:
+        cands.append((m.group(1), "", "话里歌名"))
+    m = re.search(r"(?:这首(?:歌)?(?:是|叫)|歌名(?:是|叫)?[:：]?)\s*"
+                  r"([^\s，。,、]{2,30})", arg or "")
+    if m:
+        cands.append((m.group(1), "", "话里歌名"))
+    id3_title, id3_artist = _audio_id3(path)
+    if id3_title:
+        cands.append((id3_title, id3_artist, "ID3标签"))
+    if ctx_title:
+        cands.append((str(ctx_title), "", "标题"))
+    cands.append((name or "", "", "文件名"))
+    for raw, artist, source in cands:
+        t = _clean_song_candidate(raw)
+        if not t:
+            continue
+        title, split_artist = _split_artist_title(t)
+        title = _clean_song_candidate(title)
+        if not title:
+            continue
+        return {"title": title,
+                "artist": _clean_song_candidate(artist) or split_artist,
+                "source": source, "is_accompaniment": is_acc}
+    return None
+
 
 def cmd_sing_file(ctx, arg):
     path = ctx.get("media_path") or ""
@@ -2885,12 +2996,50 @@ def cmd_sing_file(ctx, arg):
             info += "，带 MIDI 里的歌词。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？告诉我下次带词唱。"
             info += acc_note + "。"
         else:
+            # mp3 优先级降低 (2026-12-27): 先认歌名找工程/MIDI 照谱
+            # 唱, 找不到带歌词的谱再降级粗扒; 明说直接扒才跳过找谱
+            _direct = bool(re.search(
+                r"直接扒|就扒|照这个音频扒|照着这个扒|别找谱|不要找谱|"
+                r"不用找谱|别找工程|不要找工程", arg or ""))
+            _ident = None if _direct else identify_song_from_audio(
+                name, arg, ctx.get("title") or "", path)
+            _fallback = ""
+            if _ident:
+                _cover_arg = "翻唱 " + (
+                    _ident["artist"] + "-" if _ident["artist"] else ""
+                ) + _ident["title"]
+                if lyric_chars:
+                    _cover_arg += " 歌词:" + "".join(lyric_chars)
+                if re.search(r"纯干声|不要伴奏", arg or ""):
+                    _cover_arg += " 纯干声"
+                _ctx_cover = dict(ctx, title=_ident["title"])
+                if _ident["is_accompaniment"] and \
+                        not ctx.get("accompaniment_file"):
+                    _ctx_cover["accompaniment_file"] = path
+                _r = cmd_sing_cover(_ctx_cover, _cover_arg,
+                                    mp3_fallback=True)
+                if _r:
+                    if _r.get("text"):
+                        _r["text"] = (
+                            f"收到 {name}，先认出是《{_ident['title']}》"
+                            f"（{_ident['source']}），优先找工程/MIDI "
+                            "照谱唱，比直接粗扒 mp3 准。\n" + _r["text"])
+                    return _r
+                _fallback = (
+                    f"收到 {name}，认出是《{_ident['title']}》先找了"
+                    "工程/MIDI，没找到带歌词的谱，降级 mp3粗扒：")
+                title = _ident["title"][:29]
+            elif _direct:
+                _fallback = f"收到 {name}，按你说的直接照音频扒，mp3粗扒："
+            else:
+                _fallback = (f"收到 {name}，文件名认不出歌名，没法先找"
+                             "工程/MIDI，降级 mp3粗扒：")
             mel, bpm = notes_from_mp3(path)
             notes = notes_from_melody(mel, bpm, lyric_chars)
             ctx = dict(ctx, bpm=bpm, title=title, wait_kind="file_mp3")
-            info = f"收到 {name}，扒了主旋律照着唱（mp3粗扒：只扒音高走向，节奏/装饰音靠补，本地音源做不到跟原唱一模一样，调子走向照原曲）"
+            info = _fallback + "只扒音高走向，节奏/装饰音靠补，本地音源做不到跟原唱一模一样，调子走向照原曲"
             info += _align_note(lyric_chars, len([n for n in notes if n[0] != "R"]))
-            info += "。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？"
+            info += "。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？告诉我歌名下次先找工程/MIDI 照谱唱。"
     except Exception as e:
         return {"ok": True, "text": f"这个文件没读成（{e}），换个能认的格式再发我试试（发 /唱歌 格式 看列表）。"}
     if not re.search(r"纯干声|干声版|不要伴奏|no accompaniment", arg, re.I):
@@ -3028,6 +3177,59 @@ def sing_file_rules_selftest():
     assert not project_has_lyrics([(0,1,60,"啦"),(1,1,62,"la"),(2,1,64,"-")])
     assert not project_has_lyrics([])
     assert parse_cover_arg("古风 江南") is None
+    # mp3 先认歌名找工程/MIDI, 找不到再粗扒 (2026-12-27)
+    assert "先认歌名找工程/MIDI" in TEXTS["zh"]["usage"]
+    # 菜单/usage 口径对齐: 没歌词配原词不哼唱, 不留旧说法
+    assert "没歌词配原歌词" in TEXTS["zh"]["usage"]
+    assert "没歌词先用" not in TEXTS["zh"]["usage"]
+    assert "找不到再粗扒" in format_list_text("zh")
+    _id = identify_song_from_audio("林俊杰 - 江南.mp3")
+    assert _id["title"] == "江南" and _id["artist"] == "林俊杰", _id
+    assert identify_song_from_audio("江南.mp3")["title"] == "江南"
+    assert identify_song_from_audio("Os-宇宙人.mp3")["title"] == "Os-宇宙人"
+    assert identify_song_from_audio("01. 千本樱 [HQ].mp3")["title"] == "千本樱"
+    assert identify_song_from_audio("audio.mp3") is None
+    assert identify_song_from_audio("123456.mp3") is None
+    assert identify_song_from_audio(
+        "6v9cJYRlDsIjHFRwe0CIHEKTEZVh6Pp0CbJjRxhw-0.mp3") is None
+    _id2 = identify_song_from_audio("江南 伴奏.mp3")
+    assert _id2["title"] == "江南" and _id2["is_accompaniment"], _id2
+    assert identify_song_from_audio(
+        "x.mp3", "这首是东风破 照着唱")["title"] == "东风破"
+    # 找谱没找到带歌词的谱: mp3_fallback 回 None 让调用方粗扒,
+    # 不把「请发歌词」发出去; 普通翻唱仍回明说文本
+    import midi_channels as _mc3
+    _orig = (_mc3.find_project, _mc3.find_project_online, _mc3.find_midi)
+    _mc3.find_project = lambda *a, **k: None
+    _mc3.find_project_online = lambda *a, **k: {"ok": False, "tried": ["工程渠道"]}
+    _mc3.find_midi = lambda *a, **k: {"ok": False, "tried": ["MIDI渠道"]}
+    try:
+        assert cmd_sing_cover({}, "翻唱 不存在的歌xyz",
+                              mp3_fallback=True) is None
+        _r = cmd_sing_cover({}, "翻唱 不存在的歌xyz")
+        assert _r and "没找到靠谱工程/MIDI" in _r["text"], _r
+        # 文件入口接线: mp3 认出歌名但没谱 -> 降级粗扒文案
+        _fake = os.path.join(_td, "江南.mp3")
+        open(_fake, "wb").write(b"fake")
+        _g = globals()
+        _orig_mp3, _orig_cmd = _g["notes_from_mp3"], _g["cmd_sing"]
+        _g["notes_from_mp3"] = lambda p: (
+            [{"start": i * 0.5, "dur": 0.5, "pitch": 64 + i % 3, "ch": 0}
+             for i in range(8)], 90)
+        _g["cmd_sing"] = lambda c, a, **k: {"ok": True, "text": "唱好了"}
+        try:
+            _r = cmd_sing_file({"media_path": _fake,
+                                "media_name": "江南.mp3"}, "唱歌")
+            assert "先找了工程/MIDI" in _r["text"] \
+                and "降级 mp3粗扒" in _r["text"], _r
+            _r = cmd_sing_file({"media_path": _fake,
+                                "media_name": "江南.mp3"}, "直接扒这个唱")
+            assert "按你说的直接照音频扒" in _r["text"], _r
+        finally:
+            _g["notes_from_mp3"], _g["cmd_sing"] = _orig_mp3, _orig_cmd
+    finally:
+        (_mc3.find_project, _mc3.find_project_online,
+         _mc3.find_midi) = _orig
     import midi_channels as _mc2
     _mc2.selftest()
     print("sing file rules selftest ok")
