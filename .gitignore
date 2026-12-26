@@ -67,6 +67,8 @@ engines/
 vendor/
 *.onnx
 *.sf2
+*.nki
+soundfonts/
 *.ustx
 
 # 媒体二进制默认不进仓；成品素材例外（熊坑图/Excel、图库示例图）

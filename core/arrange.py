@@ -3,7 +3,7 @@
 
 /编曲 [伴奏清淡|伴奏丰富] [风格] [主音色] 主题: 6 套风格模板(中国风/抒情/摇滚/电子/
 爵士/8bit), 各自和弦进行/节奏型/音轨配置(主旋律/和弦/贝斯/鼓/琶音),
-主音色可选钢琴/弦乐/吉他/合成器, 伴奏密度清淡(减薄突出旋律, 显式写才用)/丰富(满编, 默认), 按主题情绪自动选风格, 种子=主题+风格
+主音色可选古筝/钢琴/弦乐/吉他/合成器(中国风默认古筝: MIDI写GM107日本筝编号兼容传站, 本地渲染换真古筝采样, 缺采样回退GM), 伴奏密度清淡(减薄突出旋律, 显式写才用)/丰富(满编, 默认), 按主题情绪自动选风格, 种子=主题+风格
 哈希可复现。时长一段完整约30-60秒。所有人可用, 每人冷却3分钟
 (指定的人不受限), 独立单渲队列(等待满3首婉拒)不堵唱歌。
 产出语音条 + MIDI 存档 data/arrange_archive/<job>/ (0600),
@@ -40,7 +40,7 @@ TEXTS = {
         "usage": ("想编什么风格的？直接回我就行（10分钟内有效）：\n"
                   "· 回主题或情绪，比如「雨夜」「怼人战歌」「生日」\n"
                   "· 可带风格：中国风/抒情/摇滚/电子/爵士/8bit，比如「电子 夜店」\n"
-                  "· 可选主音色：钢琴/弦乐/吉他/合成器，不写我按风格配\n"
+                  "· 可选主音色：古筝/钢琴/弦乐/吉他/合成器，不写中国风默认古筝、其他按风格配\n"
                   "· 伴奏密度可选：伴奏清淡（旋律突出）/伴奏丰富（满编），比如「伴奏清淡 8bit 雨夜」；点名原曲和现编都默认丰富，清淡需显式写\n"
                   "编完发语音条，想要 MIDI 工程发 /编曲 MIDI\n"
                   "直接 @我喊编曲也行，那我就随意发挥啦"),
@@ -57,7 +57,7 @@ TEXTS = {
         "usage": ("想編什麼風格的？直接回我就行（10分鐘內有效）：\n"
                   "· 回主題或情緒，比如「雨夜」「生日」\n"
                   "· 可帶風格：中國風/抒情/搖滾/電子/爵士/8bit，比如「電子 夜店」\n"
-                  "· 可選主音色：鋼琴/弦樂/吉他/合成器，不寫我按風格配\n"
+                  "· 可選主音色：古箏/鋼琴/弦樂/吉他/合成器，不寫中國風預設古箏、其他按風格配\n"
                   "· 伴奏密度可選：伴奏清淡（旋律突出）/伴奏豐富（滿編），比如「伴奏清淡 8bit 雨夜」；點名原曲和現編都預設豐富，清淡需顯式寫\n"
                   "編完發語音條，想要 MIDI 工程發 /編曲 MIDI\n"
                   "直接 @我喊編曲也行，那我就隨意發揮啦"),
@@ -74,7 +74,7 @@ TEXTS = {
         "usage": ("どんな曲を作ってほしい？そのまま返信してね（10分以内有効）：\n"
                   "· テーマや気分を送ってね、例「雨の夜」「誕生日」\n"
                   "· スタイル指定可：中国風/バラード/ロック/エレクトロ/ジャズ/8bit、例「エレクトロ クラブ」\n"
-                  "· 主音色も選べるよ：ピアノ/ストリングス/ギター/シンセ、書かなければスタイルに合わせて選ぶね\n"
+                  "· 主音色も選べるよ：古箏/ピアノ/ストリングス/ギター/シンセ、書かなければ中国風は古箏、他はスタイルに合わせるね\n"
                   "· 伴奏の濃さも選べるよ：伴奏清淡（メロディ重視）/伴奏丰富（フル編成）、例「伴奏清淡 8bit 雨の夜」\n"
                   "できたらボイスで送るよ、MIDIがほしいときは /編曲 MIDI\n"
                   "そのまま@して頼んでもOK、そのときは自由に作るよ"),
@@ -91,7 +91,7 @@ TEXTS = {
         "usage": ("What style should I compose? Just reply (valid for 10 min):\n"
                   "· A theme or mood, e.g. \"rainy night\", \"birthday\"\n"
                   "· Optional style: chinese/ballad/rock/electronic/jazz/8bit, e.g. \"electronic club\"\n"
-                  "· Optional lead: piano/strings/guitar/synth — omit and I'll match the style\n"
+                  "· Optional lead: guzheng/piano/strings/guitar/synth — omit and Chinese style defaults to guzheng, others match the style\n"
                   "· Optional density: light accompaniment (melody forward) / rich accompaniment (full band), e.g. \"light accompaniment 8bit rainy night\"\n"
                   "I'll send a voice message when done; for the MIDI file send /arrange midi\n"
                   "Or just @ me and ask — then I'll improvise freely"),
@@ -137,7 +137,7 @@ STYLES = {
     "guofeng": {"name": "中国风", "bpm": 84, "root": 62,
                 "scale": [0, 2, 4, 7, 9, 12, 14, 16],
                 "prog": [(50, [0, 3, 7]), (46, [0, 4, 7]), (53, [0, 4, 7]), (48, [0, 4, 7])],
-                "lead": 75, "chord": 107, "bass": 32, "arp": 108, "drums": "soft",
+                "lead": 107, "chord": 46, "bass": 32, "arp": 108, "drums": "soft",
                 "rhythm": [[1, 1, 2], [0.5, 0.5, 1, 2], [2, 1, 1], [1, 0.5, 0.5, 2]]},
     "ballad": {"name": "抒情", "bpm": 72, "root": 60,
                "scale": [0, 2, 4, 5, 7, 9, 11, 12],
@@ -202,8 +202,8 @@ STYLE_PROGS = {
 }
 # 配器池: lead/chord/bass/arp 的 GM program 候选(种子抽组合)
 STYLE_PROGRAMS = {
-    "guofeng": {"lead": [75, 73, 74], "chord": [107, 46, 48],
-                "bass": [32, 43], "arp": [108, 107, 46]},
+    "guofeng": {"lead": [107], "chord": [46, 48],
+                "bass": [32, 43], "arp": [108, 46]},
     "ballad": {"lead": [0, 48, 73], "chord": [48, 0, 89],
                "bass": [32, 33], "arp": [0, 46, 8]},
     "rock": {"lead": [30, 29, 27], "chord": [29, 30, 18],
@@ -228,6 +228,7 @@ STYLE_ALIASES = [
     (r"欢快儿歌|歡快兒歌|儿歌|兒歌|童谣|童謠|8bit|8-bit|chiptune|芯片|晶片|像素|ピクセル", "chiptune"),
 ]
 LEAD_ALIASES = [
+    (r"古筝|古箏|guzheng|中国筝|中國箏", (107, "古筝")),
     (r"钢琴|鋼琴|piano|ピアノ", (0, "钢琴")),
     (r"弦乐|弦樂|strings|ストリングス|小提琴", (48, "弦乐")),
     (r"吉他|guitar|ギター", (27, "吉他")),
@@ -705,6 +706,77 @@ def render_midi_wav(midi_path, wav_path):
         raise RuntimeError(f"fluidsynth 渲染失败 {(r.stderr or r.stdout)[-160:]}")
     return sf
 
+def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None):
+    """渲染 tracks -> wav, 返回 (soundfont名, lead_render档位)。
+
+    guzheng_track 指定轨名时该轨走真古筝采样 (guzheng.py)、其余轨
+    FluidSynth, 混音后输出; MIDI 本体仍写 GM program 107 兼容传站。
+    采样/依赖缺失或渲染失败自动回退全 GM 渲染, 不中断, 档位记
+    "gm-koto-fallback" 并打 stderr 日志。"""
+    adir = os.path.dirname(os.path.abspath(wav_path))
+    if guzheng_track:
+        try:
+            if BASE not in sys.path:
+                sys.path.insert(0, BASE)
+            try:
+                import guzheng as _gz
+            except ImportError:
+                _core = os.path.join(BASE, "core")
+                if _core not in sys.path:
+                    sys.path.insert(0, _core)
+                import guzheng as _gz
+            if not _gz.available(ENGINE_DIR):
+                raise RuntimeError("古筝采样/依赖缺失")
+            lead = next(t for t in tracks if t.get("name") == guzheng_track)
+            acc_tracks = [t for t in tracks if t.get("name") != guzheng_track]
+            if total_sec is None:
+                last = max((s + d for t in tracks for s, d, p, v in t["notes"]),
+                           default=0)
+                total_sec = last * 60.0 / bpm + 1.5
+            acc_midi = os.path.join(adir, ".acc_tmp.mid")
+            acc_wav = os.path.join(adir, ".acc_tmp.wav")
+            gz_wav = os.path.join(adir, ".guzheng_tmp.wav")
+            try:
+                write_midi(acc_tracks, bpm, acc_midi, title="accompaniment")
+                sf = render_midi_wav(acc_midi, acc_wav)
+                _gz.render_notes_wav(lead["notes"], bpm, total_sec, gz_wav,
+                                     ENGINE_DIR, gain=0.85)
+                r = subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-i", acc_wav, "-i", gz_wav,
+                     "-filter_complex",
+                     "[1:a]aecho=0.8:0.7:60:0.22[gz];"
+                     "[0:a][gz]amix=inputs=2:normalize=0[out]",
+                     "-map", "[out]", "-ar", "44100", wav_path],
+                    capture_output=True, text=True, timeout=300)
+                if r.returncode != 0 or not os.path.exists(wav_path):
+                    raise RuntimeError(f"古筝混音失败 {(r.stderr or '')[-160:]}")
+            finally:
+                for p in (acc_midi, acc_wav, gz_wav):
+                    if os.path.exists(p):
+                        os.remove(p)
+            print(f"[arrange] lead_render=guzheng-sample track={guzheng_track}",
+                  file=sys.stderr)
+            return sf, "guzheng-sample"
+        except Exception as e:
+            print(f"[arrange] lead_render=gm-koto-fallback ({e})",
+                  file=sys.stderr)
+            tmp_midi = os.path.join(adir, ".full_tmp.mid")
+            try:
+                write_midi(tracks, bpm, tmp_midi, title="arrange")
+                sf = render_midi_wav(tmp_midi, wav_path)
+            finally:
+                if os.path.exists(tmp_midi):
+                    os.remove(tmp_midi)
+            return sf, "gm-koto-fallback"
+    tmp_midi = os.path.join(adir, ".full_tmp.mid")
+    try:
+        write_midi(tracks, bpm, tmp_midi, title="arrange")
+        sf = render_midi_wav(tmp_midi, wav_path)
+    finally:
+        if os.path.exists(tmp_midi):
+            os.remove(tmp_midi)
+    return sf, "gm"
+
 def write_midi(tracks, bpm, path, title=""):
     vendor = os.path.join(ENGINE_DIR, "vendor")
     if os.path.isdir(vendor) and vendor not in sys.path:
@@ -831,7 +903,14 @@ def render(job):
     midi_path = os.path.join(adir, "song.mid")
     write_midi(tracks, bpm, midi_path, title=job["title"])
     wav_path = os.path.join(adir, "song.wav")
-    sf = render_midi_wav(midi_path, wav_path)
+    duration = bars * 4 * 60 / bpm
+    # 中国风默认/显式古筝主音色走真古筝采样; 显式其他主音色不强换
+    _lead = job.get("lead_program")
+    _gz_track = "melody" if (_lead == 107 or
+                             (style_key == "guofeng" and _lead is None)) else None
+    sf, lead_render = render_tracks_wav(tracks, bpm, wav_path,
+                                        guzheng_track=_gz_track,
+                                        total_sec=duration + 1.5)
     mp3_path = os.path.join(adir, "song.mp3")
     r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", wav_path,
                         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=2.5dB,alimiter=limit=0.95",
@@ -840,7 +919,6 @@ def render(job):
     if r.returncode != 0 or not os.path.exists(mp3_path):
         raise RuntimeError(f"ffmpeg 转码失败 {(r.stderr or '')[-160:]}")
     os.remove(wav_path)
-    duration = bars * 4 * 60 / bpm
     meta = {"id": job["id"], "title": job["title"], "theme": job["theme"],
             "desc": job.get("desc") or "", "moods": job.get("moods") or [],
             "bpm_delta": job.get("bpm_delta") or 0,
@@ -849,7 +927,8 @@ def render(job):
             "lead_name": job.get("lead_name") or "默认", "bpm": bpm, "bars": bars,
             "duration": round(duration, 1), "uid": job["uid"],
             "platform": job["platform"], "group_key": job["group_key"],
-            "soundfont": os.path.basename(sf), "at": time.time(),
+            "soundfont": os.path.basename(sf), "lead_render": lead_render,
+            "at": time.time(),
             "files": {"midi": midi_path, "mp3": mp3_path}}
     with open(os.path.join(adir, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False)

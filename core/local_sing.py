@@ -1009,7 +1009,10 @@ def _make_accompaniment(job, adir, notes, bpm, style_key, dur):
         _arr.write_midi(tracks2, bpm, acc_midi,
                         title=f"{job.get('title') or ''} 伴奏")
         os.chmod(acc_midi, 0o600)
-        _arr.render_midi_wav(acc_midi, acc)
+        # 中国风伴奏琶音轨走真古筝采样 (缺采样回退 GM, 见 arrange)
+        _gz = "arp" if style_key in ("guofeng", "gufeng") else None
+        _arr.render_tracks_wav(tracks2, bpm, acc, guzheng_track=_gz,
+                               total_sec=(total_beats + 4) * 60.0 / bpm + 1.5)
         return acc, acc_midi, bar_ms, "compose"
     except Exception:
         synth_accompaniment(dur + 4 * 60 / bpm + 0.4, acc, bpm=bpm,

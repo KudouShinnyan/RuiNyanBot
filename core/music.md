@@ -11,6 +11,7 @@
 | `pv.py` | 唱歌 PV：存档歌词时间轴+动态漫镜头合成（无对话框），字幕三档、角色差分/图库/头像降级 |
 | `local_sing.py` | 本地渲染：OpenUtau + 音源，6 套旋律风格、伴奏混音、存档、复用上一首人声 |
 | `arrange.py` | /编曲：FluidSynth + SoundFont 现编纯音乐，6 套风格、可选主音色、MIDI 存档 |
+| `guzheng.py` | 真古筝采样渲染：中国风主旋律本地换采样（MIDI 仍写 GM 107），缺采样回退 GM |
 | `desc_title.py` | 描述处理：摘修饰词调速度/情绪、标题凝练（共享模块） |
 | `phoneme_map.py` | 跨语种近音映射：中↔日↔英逐音节映射、多音字词典、带歌词工程导出 |
 | `sfx.py` | /音效 梗音效/8bit/警报/恐怖 + /环境音 雨声/海浪/篝火/深夜电台，纯标准库合成无素材 |
@@ -37,6 +38,7 @@ engines/
     singers/ayaka/          # 三色彩歌（可选）
   music-arrange/            # ARRANGE_ENGINE_DIR
     soundfonts/FluidR3_GM.sf2
+    soundfonts/guzheng-osaka-sunset/*.nki  # 古筝采样(可选, 缺失回退GM)
     vendor/mido/            # pip install --target engines/music-arrange/vendor mido
   suno-skill/sunoai-cn-music/   # SUNO_SKILL_DIR（可选，Suno 档）
     scripts/music-client.mjs
@@ -52,6 +54,7 @@ data/
 | `SINGING_ENGINE_DIR` | 唱歌引擎/音源目录 | `engines/singing-prototype/` |
 | `ARRANGE_ENGINE_DIR` | 编曲引擎目录 | `engines/music-arrange/` |
 | `ARRANGE_SOUNDFONT` | 指定 SoundFont 文件 | 引擎 `soundfonts/` 下第一个 .sf2/.sf3，再退系统路径 |
+| `GUZHENG_NKI` | 指定古筝采样 .nki 文件 | 引擎 `soundfonts/guzheng-osaka-sunset/` 下第一个 .nki |
 | `SUNO_SKILL_DIR` | Suno 引擎（指 `sunoai-cn-music/` 本身或含它的根目录） | `engines/suno-skill/sunoai-cn-music/` |
 | `QQ_BRIDGE_CMD` | QQ 投递桥接 CLI（如 `adapters/qq/bridge.mjs`，.mjs/.js 自动用 node 跑；也可填可执行文件或带参数命令） | 未配 = 纯本地无桥接，QQ 投递如实失败记日志，不装成功 |
 | `TTS_CMD` / `TTS_VOICE` | 朗读 TTS 命令 / 声线 ID（私有配置填，不入仓） | `tts` / 空（服务默认声线；注意有些服务 default 是男声，别默认串男声） |
@@ -118,6 +121,20 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   授权 **MIT**（Frank Wen），可自由使用/复制/分发含商用渲染音频，
   副本保留版权声明。`mido`（写 MIDI）：
   `pip install --target engines/music-arrange/vendor mido`。
+- **Osaka-Sunset 古筝采样（中国风编曲默认主音色，可选）**：
+  来源页 https://www.osaka-sunset.de/html/guzheng.html ，
+  下载包 `guzheng_by_Osaka-Sunset.zip`（约 25 MB，内含 Kontakt
+  monolith `.nki`），解到引擎
+  `soundfonts/guzheng-osaka-sunset/`（或 `GUZHENG_NKI` 指过去）。
+  作者自录 21 弦逐弦采样、4 力度层。授权：可用于私人或商业
+  目的，**不得出售乐器或采样本身、不得打包进音色库出售**，
+  所以采样不入仓、只写获取方式。GM 音色表没有古筝，MIDI 里
+  主旋律仍写 program 107（日本筝编号）保证传 MidiShow 等站
+  兼容，只有本地渲染的音频换真古筝采样（`core/guzheng.py`，
+  3 力度层、非五声音阶最近弦移调、摇指同音止音）；采样或
+  numpy/scipy 缺失自动回退 GM 日本筝渲染不中断，存档
+  meta.json 的 `lead_render` 记实际档位
+  （guzheng-sample/gm/gm-koto-fallback）。
 - **pilk（QQ 语音条 silk 编码）**：在仓库根执行
   `pip install --target vendor pilk`。`voice_silk.py` 启动自检：
   pilk/ffmpeg 缺失时输出 JSON 如实报错并指明装法，
@@ -338,8 +355,12 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 ### /编曲
 
 - FluidSynth + MIDI 现编纯音乐，6 套风格（中国风/抒情/摇滚/
-  电子/爵士/8bit），可选主音色（钢琴/弦乐/吉他/合成器），
+  电子/爵士/8bit），可选主音色（古筝/钢琴/弦乐/吉他/合成器），
   按主题情绪自动选风格，种子=主题+风格哈希可复现，约 30–60 秒。
+  中国风不写主音色默认古筝：MIDI 写 GM 107、本地渲染走真古筝
+  采样（见上 Osaka-Sunset 条，缺采样回退 GM）；显式指定其他
+  主音色不强换。唱歌带中国风伴奏时伴奏琶音轨同样走古筝采样，
+  唱歌默认无伴奏口径不变。
 - 冷却 3 分钟、独立单渲队列（等待满 3 首婉拒）不堵唱歌，
   指定的人不受限；无参子菜单+追问、只回风格/音色没主题也
   随意发挥；`/编曲 MIDI` 按需发最近一首存档。
