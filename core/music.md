@@ -37,7 +37,8 @@ engines/
     singers/reika/          # 三色零歌（可选）
     singers/ayaka/          # 三色彩歌（可选）
   music-arrange/            # ARRANGE_ENGINE_DIR
-    soundfonts/FluidR3_GM.sf2
+    soundfonts/generaluser-gs/GeneralUser-GS.sf2  # 默认GM库
+    soundfonts/FluidR3_GM.sf2           # 回退GM库
     soundfonts/guzheng-osaka-sunset/*.nki  # 古筝采样(可选, 缺失回退GM)
     vendor/mido/            # pip install --target engines/music-arrange/vendor mido
   suno-skill/sunoai-cn-music/   # SUNO_SKILL_DIR（可选，Suno 档）
@@ -53,7 +54,7 @@ data/
 |---|---|---|
 | `SINGING_ENGINE_DIR` | 唱歌引擎/音源目录 | `engines/singing-prototype/` |
 | `ARRANGE_ENGINE_DIR` | 编曲引擎目录 | `engines/music-arrange/` |
-| `ARRANGE_SOUNDFONT` | 指定 SoundFont 文件 | 引擎 `soundfonts/` 下第一个 .sf2/.sf3，再退系统路径 |
+| `ARRANGE_SOUNDFONT` | 指定 SoundFont 文件 | 默认 GeneralUser GS，缺失/损坏回退 FluidR3，再退 `soundfonts/` 其他库与系统路径 |
 | `GUZHENG_NKI` | 指定古筝采样 .nki 文件 | 引擎 `soundfonts/guzheng-osaka-sunset/` 下第一个 .nki |
 | `SUNO_SKILL_DIR` | Suno 引擎（指 `sunoai-cn-music/` 本身或含它的根目录） | `engines/suno-skill/sunoai-cn-music/` |
 | `QQ_BRIDGE_CMD` | QQ 投递桥接 CLI（如 `adapters/qq/bridge.mjs`，.mjs/.js 自动用 node 跑；也可填可执行文件或带参数命令） | 未配 = 纯本地无桥接，QQ 投递如实失败记日志，不装成功 |
@@ -114,7 +115,17 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   自动标）；音源文件不可无联系再分发/贩售；商业活动相关用途须
   事前联系作者；禁止改音源做新角色、政治/宗教/诽谤用途。
   三色家只有中文 phonemizer，日英歌词请用绮萱或 CHiAKi。
-- **Fluid R3 GM SoundFont（编曲音色库）**：Debian/Ubuntu
+- **GeneralUser GS（默认 GM 音色库，2026-12-27 换默认）**：
+  作者 S. Christian Collins，官网
+  https://www.schristiancollins.com/generaluser ，下
+  `GeneralUser-GS.sf2`（v2.0.3 约 32 MB）放引擎
+  `soundfonts/generaluser-gs/`。授权 GeneralUser GS License
+  v2.0：做音乐私用/商用无限制，可用于软件项目、可改库；
+  **注意作者明说部分采样来自网上免费音色库、不能 100% 确定
+  全部来源**（确认无商业采样包来源），打包进商用软件需自行
+  权衡。编曲与唱歌伴奏渲染默认用它，缺失/损坏自动回退
+  FluidR3 不中断，存档 meta 记实际 `soundfont` 名。采样不入仓。
+- **Fluid R3 GM SoundFont（回退音色库）**：Debian/Ubuntu
   `apt install fluidsynth fluid-soundfont-gm` 后把
   `/usr/share/sounds/sf2/FluidR3_GM.sf2` 复制到引擎
   `soundfonts/`（或直接用系统路径/`ARRANGE_SOUNDFONT` 指过去）。
@@ -217,11 +228,21 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   只唱对齐部分不硬塞，等待提示写清对齐方式。
 - **带文件唱默认带伴奏**（说纯干声才关）；普通点唱仍默认干声、
   显式带伴奏。别把伴奏丢了。
-- **伴奏来源自洽优先级**：群友给了伴奏文件先用文件；多轨 MIDI
-  抽掉主旋律轨、其余轨（含鼓）FluidSynth 渲染成伴奏（同调同速
-  对齐，不用找伴奏 mp3——不一定找得到）；单轨 mainline/工程
-  没伴奏轨才现编同调伴奏。任一档失败自动降下一档，等待提示
-  说明伴奏怎么来的。翻唱同理默认带伴奏（说纯干声才关）。
+- **伴奏来源自洽优先级**：群友给了伴奏音频文件先用文件
+  （明确给的照用不判定）；多轨 MIDI 先做**伴奏质量判定**
+  （`accompaniment_quality`，全本地计算纯本地同样能判）：伴奏
+  轨/通道数、贝斯根音是否跟和声动（单一音占比）、伴奏密度
+  与音域、持续音机械轮换、主旋律复制/叠加轨，多项毛病叠加
+  （strikes>=3）判不合格。合格才抽掉主旋律轨、其余轨（含鼓）
+  渲染复用原伴奏（同调同速对齐，不用找伴奏 mp3——不一定
+  找得到）；不合格不硬用，改现编同调伴奏并一句话说明
+  （如「原 MIDI 伴奏质量不行（贝斯几乎只弹一个音…），伴奏
+  改现编」）。用户明确说「就要原伴奏/原伴奏别换」则尊重
+  复用并明说质量问题。单轨 mainline/工程没伴奏轨现编。
+  TYPE 0 一轨多通道先按通道拆轨再挑主旋律/判定/抽轨。
+  任一档失败自动降下一档，等待提示说明伴奏怎么来的
+  （复用原 MIDI 抽轨/现编/给的文件）。翻唱同理默认带伴奏
+  （说纯干声才关）。
 - **混音按实际情况优化**（伴奏覆盖人声教训）：先量人声/伴奏门控
   响度，人声保持自然响度只微调（增益封顶 +3dB，不硬拉防失真），
   伴奏基准只压到人声下方约 2dB 保留存在感，人声段 sidechain

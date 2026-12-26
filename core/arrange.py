@@ -689,9 +689,11 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
     ], style_key, bars
 
 def render_midi_wav(midi_path, wav_path):
-    """FluidSynth 渲染 MIDI -> wav。音色库/引擎缺失抛 RuntimeError。"""
-    sf = find_soundfont()
-    if not sf:
+    """FluidSynth 渲染 MIDI -> wav。默认 GeneralUser GS, 缺失/损坏
+    自动回退 FluidR3 等候选库不中断; 实际用的库打 stderr 日志并
+    返回路径 (meta 记 soundfont 名)。全候选失败才抛 RuntimeError。"""
+    candidates = find_soundfonts()
+    if not candidates:
         raise RuntimeError("音色库没找到")
     # 优先引擎目录持久版 bin/fluidsynth(wrapper+解压的 deb 库):
     # apt 装在 /usr 的随 VM/容器更换消失, 曾致 /编曲 间歇
@@ -700,11 +702,22 @@ def render_midi_wav(midi_path, wav_path):
     fluid = persist if os.path.exists(persist) else shutil.which("fluidsynth")
     if not fluid:
         raise RuntimeError("fluidsynth 没装")
-    r = subprocess.run([fluid, "-ni", "-F", wav_path, "-r", "44100", "-g", "0.9",
-                        sf, midi_path], capture_output=True, text=True, timeout=300)
-    if r.returncode != 0 or not os.path.exists(wav_path):
-        raise RuntimeError(f"fluidsynth 渲染失败 {(r.stderr or r.stdout)[-160:]}")
-    return sf
+    last_err = ""
+    for sf in candidates:
+        r = subprocess.run([fluid, "-ni", "-F", wav_path, "-r", "44100",
+                            "-g", "0.9", sf, midi_path],
+                           capture_output=True, text=True, timeout=300)
+        if r.returncode == 0 and os.path.exists(wav_path) \
+                and os.path.getsize(wav_path) > 1024:
+            print(f"[arrange] soundfont={os.path.basename(sf)}",
+                  file=sys.stderr)
+            return sf
+        last_err = (r.stderr or r.stdout or "")[-160:]
+        print(f"[arrange] soundfont 渲染失败回退下一候选 "
+              f"{os.path.basename(sf)}: {last_err}", file=sys.stderr)
+        if os.path.exists(wav_path):
+            os.remove(wav_path)
+    raise RuntimeError(f"fluidsynth 渲染失败 {last_err}")
 
 def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None):
     """渲染 tracks -> wav, 返回 (soundfont名, lead_render档位)。
@@ -815,20 +828,50 @@ def write_midi(tracks, bpm, path, title=""):
     mid.save(path)
     return path
 
-def find_soundfont():
-    env = os.environ.get("ARRANGE_SOUNDFONT")
-    if env and os.path.exists(env):
-        return env
+def find_soundfonts():
+    """GM 音色库候选序 (2026-12-27 锐锐定): ARRANGE_SOUNDFONT 指定
+    > GeneralUser GS (默认, 32MB, 做音乐私用商用无限制, 部分采样
+    来源作者明说不能100%确定, 见 core/music.md)
+    > FluidR3_GM (回退) > soundfonts/ 下其他 .sf2/.sf3 > 系统库。
+    采样文件不入仓, 缺失自动回退不中断。"""
+    out, seen = [], set()
+    def _add(p):
+        # 损坏库校验: fluidsynth 对坏 sf2 也可能 exit 0 出静音 wav,
+        # 先认 RIFF/sfbk 头, 坏文件不进候选直接回退下一库
+        if p and os.path.exists(p) and os.path.getsize(p) > 4096:
+            try:
+                with open(p, "rb") as _f:
+                    _head = _f.read(12)
+                if _head[:4] != b"RIFF" or _head[8:12] != b"sfbk":
+                    print(f"[arrange] soundfont 头校验失败跳过 {p}",
+                          file=sys.stderr)
+                    return
+            except OSError:
+                return
+            rp = os.path.realpath(p)
+            if rp not in seen:
+                seen.add(rp); out.append(p)
+    _add(os.environ.get("ARRANGE_SOUNDFONT"))
     sf_dir = os.path.join(ENGINE_DIR, "soundfonts")
+    gu_dir = os.path.join(sf_dir, "generaluser-gs")
+    _add(os.path.join(gu_dir, "GeneralUser-GS.sf2"))
+    if os.path.isdir(gu_dir):
+        for name in sorted(os.listdir(gu_dir)):
+            if name.lower().endswith((".sf2", ".sf3")):
+                _add(os.path.join(gu_dir, name))
+    _add(os.path.join(sf_dir, "FluidR3_GM.sf2"))
     if os.path.isdir(sf_dir):
         for name in sorted(os.listdir(sf_dir)):
             if name.lower().endswith((".sf2", ".sf3")):
-                return os.path.join(sf_dir, name)
+                _add(os.path.join(sf_dir, name))
     for cand in ("/usr/share/sounds/sf2/FluidR3_GM.sf2",
                  "/usr/share/sounds/sf2/default-GM.sf2"):
-        if os.path.exists(cand):
-            return cand
-    return None
+        _add(cand)
+    return out
+
+def find_soundfont():
+    cands = find_soundfonts()
+    return cands[0] if cands else None
 
 def _render_source_midi(job):
     """已有曲子照 MIDI 谱渲染; explicit_style 才换配器风格, 音符/节奏不动。"""

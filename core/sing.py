@@ -35,7 +35,7 @@ TEXTS = {
                   "· 回主题，比如「怼飛龍」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
-                  "· 发 工程/MIDI 文件 @我唱歌直接读文件唱，认准人声轨/主旋律轨（mainline 优先）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；翻唱没歌词配原歌词、不唱无词版，默认带伴奏、音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
+                  "· 发 工程/MIDI 文件 @我唱歌直接读文件唱，认准人声轨/主旋律轨（mainline 优先）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；翻唱没歌词配原歌词、不唱无词版，默认带伴奏（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
@@ -63,7 +63,7 @@ TEXTS = {
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
-                  "· 發 工程/MIDI 檔案 @我唱歌直接讀檔案唱，認人聲軌/主旋律軌（mainline 優先）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；翻唱沒歌詞配原歌詞、不唱無詞版\n"
+                  "· 發 工程/MIDI 檔案 @我唱歌直接讀檔案唱，認人聲軌/主旋律軌（mainline 優先）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；翻唱沒歌詞配原歌詞、不唱無詞版，預設帶伴奏（原MIDI伴奏品質不行改現編、會明說）\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
@@ -90,7 +90,7 @@ TEXTS = {
                   "· テーマを送ってね、例「誕生日」\n"
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
-                  "· プロジェクト/MIDIを送って@で歌ってと言えばそのまま読んで歌うよ；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、mainline は主旋律として優先）\n"
+                  "· プロジェクト/MIDIを送って@で歌ってと言えばそのまま読んで歌うよ；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、mainline は主旋律として優先、元のMIDI伴奏の質が悪ければ作り直してその旨伝えるよ）\n"
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
                   "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
@@ -117,7 +117,7 @@ TEXTS = {
                   "· A theme, e.g. \"birthday\"\n"
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
-                  "· Send a project/MIDI file and @ me to sing — I read it directly; send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for, a mainline file/track is taken as the main melody first)\n"
+                  "· Send a project/MIDI file and @ me to sing — I read it directly; send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for, a mainline file/track is taken as the main melody first; poor original MIDI accompaniment is recomposed instead, and I will say so)\n"
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
                   "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
@@ -898,6 +898,13 @@ def sing_wait_text(lang, title, lyrics, ahead, ctx, engine="local",
     kind = str((ctx or {}).get("wait_kind") or "")
     src = str((ctx or {}).get("accompaniment_source") or "")
     acc = "带伴奏" if accompaniment else "纯干声"
+    if accompaniment and src == "midi_tracks":
+        acc = "带伴奏（复用原 MIDI 伴奏抽轨）"
+    elif accompaniment and src == "compose" and kind in (
+            "cover_cache", "cover_channel", "file_midi", "file_project"):
+        acc = "带伴奏（现编伴奏）"
+    elif accompaniment and src == "file":
+        acc = "带伴奏（用给的伴奏文件）"
     if lang == "zh":
         if kind in ("cover_cache", "cover_channel"):
             stage = f"🎤 《{title}》照谱唱，{acc}，好了发语音条~"
@@ -1915,7 +1922,43 @@ def parse_midi(path):
         tracks.append({"name": name, "notes": sorted(notes, key=lambda n: n["start"]),
                        "lyrics": lyrics, "programs": programs})
         i = end
-    return {"tracks": tracks, "bpm": round(60000000 / tempo) if tempo else 120}
+    return {"tracks": _split_tracks_by_channel(tracks),
+            "bpm": round(60000000 / tempo) if tempo else 120}
+
+def _split_tracks_by_channel(tracks):
+    """TYPE 0 (及一轨多通道) 按通道拆轨 (2026-12-27 江南全曲版
+    TYPE0 十五通道挤一轨, 不拆就挑不出主旋律、伴奏也抽不了)。
+    单通道轨原样; 歌词 meta 无通道信息, 拆轨时挂到最像人声的
+    通道轨 (单音性/音区/音符数), 不每轨都挂。"""
+    out = []
+    for tr in tracks:
+        chs = sorted({n["ch"] for n in tr["notes"]})
+        if len(chs) <= 1:
+            out.append(tr); continue
+        subs = []
+        for ch in chs:
+            subs.append({
+                "name": (tr["name"] + f" ch{ch + 1}").strip()
+                        if tr["name"] else "",
+                "notes": [n for n in tr["notes"] if n["ch"] == ch],
+                "lyrics": [],
+                "programs": {ch: (tr.get("programs") or {}).get(ch, 0)}})
+        if tr.get("lyrics"):
+            def _vocalish(t):
+                ns = sorted(t["notes"], key=lambda n: n["start"])
+                if len(ns) < 8 or ns[0]["ch"] == 9:
+                    return -1
+                med = sorted(n["pitch"] for n in ns)[len(ns) // 2]
+                overlap = sum(1 for a, b in zip(ns, ns[1:])
+                              if b["start"] < a["start"] + a["dur"] - 0.01)
+                mono = 1 - overlap / max(len(ns) - 1, 1)
+                return mono * 50 + min(len(ns), 200) / 10 \
+                    - abs(med - 67)
+            best = max(subs, key=_vocalish)
+            if _vocalish(best) > 0:
+                best["lyrics"] = tr["lyrics"]
+        out.extend(subs)
+    return out
 
 _MAINLINE_RE = re.compile(r"main[\s_-]?line|主旋律线", re.I)
 
@@ -1979,6 +2022,16 @@ def score_melody_tracks(tracks, filename=""):
         score += min(uniq, 0.5) * 16
         if uniq < 0.06:
             score -= 15; reasons.append("同音重复像节奏轨")
+        # TYPE0 拆轨后防误认 (2026-12-27 江南): 单音钢琴轨 421 音
+        # 全是同一个音、尺八点缀轨 46 音太稀, 都不该压过萨克斯主旋律
+        _dom = max(pitches.count(p) for p in set(pitches)) / len(pitches)
+        if _dom >= 0.6:
+            score -= 30; reasons.append("同音占绝大多数像单音轨")
+        elif _dom >= 0.45:
+            score -= 15; reasons.append("同音占比太高")
+        if spans[idx] >= 64 and len(notes) / spans[idx] < 0.15 \
+                and len(notes) < 80:
+            score -= 15; reasons.append("音太稀像点缀轨")
         progs = set((tr.get("programs") or {}).values())
         if progs & _BASS_PROGRAMS:
             score -= 30; reasons.append("贝斯音色")
@@ -2753,18 +2806,91 @@ def _align_note(lyric_chars, n_notes):
     return (f"歌词{len(lyric_chars)}字比音符{n_notes}个多，只唱前{n_notes}字对齐音符，"
             "多的字没硬塞。")
 
-def accompaniment_plan(tracks, melody_idx, acc_file=None, bpm=120):
-    """伴奏来源自洽优先级 (2026-12-26 锐锐定):
-    1) 群友给了伴奏文件 -> 用文件 (最贴原曲);
-    2) 多轨 MIDI -> 抽掉主旋律轨, 其余轨 (含鼓) 渲染成伴奏,
-       同调同速天然对齐, 不用找伴奏 mp3 (不一定找得到);
+def accompaniment_quality(tracks, melody_idx):
+    """MIDI 伴奏质量判定 (2026-12-27 锐锐定: MIDI 本身伴奏不太行
+    就不直接用, 如皓神元宝版贝斯几乎只弹一个音、持续音机械
+    轮换; 江南全曲版通道齐全跟和声走就复用)。全本地计算,
+    纯本地模式同样能判。返回 dict(ok, strikes, reasons, metrics)。
+    多项毛病叠加才判不合格 (strikes>=3), 单项稀疏不误杀
+    简单但正常的伴奏 (如一把吉他分解)。"""
+    mel = tracks[melody_idx]["notes"] if 0 <= melody_idx < len(tracks) else []
+    span = max((n["start"] + n["dur"] for n in mel), default=0) or 1
+    acc = [tr for i, tr in enumerate(tracks)
+           if i != melody_idx and tr.get("notes")]
+    nondrum = [tr for tr in acc
+               if {n["ch"] for n in tr["notes"]} != {9}]
+    notes = [n for tr in nondrum for n in tr["notes"]]
+    metrics = {"acc_tracks": len(acc), "nondrum_tracks": len(nondrum),
+               "acc_notes": len(notes),
+               "density_per_beat": round(len(notes) / span, 2)}
+    if not notes:
+        return {"ok": False, "strikes": 99, "reasons": ["没有伴奏轨"],
+                "metrics": metrics}
+    pitches = [n["pitch"] for n in notes]
+    metrics["pitch_width"] = max(pitches) - min(pitches)
+    from collections import Counter
+    metrics["top_pitch_share"] = round(
+        Counter(pitches).most_common(1)[0][1] / len(pitches), 2)
+    mel_set = {(round(n["start"], 2), n["pitch"]) for n in mel}
+    dup = sum(1 for n in notes
+              if (round(n["start"], 2), n["pitch"]) in mel_set)
+    metrics["melody_dup_share"] = round(dup / len(notes), 3)
+    strikes, reasons = 0, []
+    # 贝斯根音跟不跟和声动: 单一音占比高+音级少 = 钉死一个音
+    for tr in nondrum:
+        prog = next(iter((tr.get("programs") or {}).values()), 0)
+        is_bass = prog in _BASS_PROGRAMS or re.search(
+            r"bass|贝斯", tr.get("name") or "", re.I)
+        ps = [n["pitch"] for n in tr["notes"]]
+        if is_bass and len(ps) >= 8:
+            top_share = Counter(ps).most_common(1)[0][1] / len(ps)
+            metrics["bass_top_share"] = round(top_share, 2)
+            metrics["bass_pitch_classes"] = len({p % 12 for p in ps})
+            if top_share >= 0.7 and metrics["bass_pitch_classes"] <= 3:
+                strikes += 2; reasons.append("贝斯几乎只弹一个音")
+        is_pad = prog in _PAD_PROGRAMS and prog >= 88 or re.search(
+            r"sustained|pad|持续音|铺底", tr.get("name") or "", re.I)
+        if is_pad and len(ps) >= 16 and len(set(ps)) <= 4:
+            strikes += 1; reasons.append("持续音机械轮换")
+        if re.search(r"doubling|octave|叠加|倍增", tr.get("name") or "",
+                     re.I):
+            strikes += 1; reasons.append("伴奏里混着主旋律叠加轨")
+    if metrics["density_per_beat"] < 1.5:
+        strikes += 1; reasons.append("伴奏太稀")
+    # 音域宽度剔除叠加轨再看 (叠加轨音域宽会掩盖伴奏本身窄)
+    core = [n["pitch"] for tr in nondrum
+            if not re.search(r"doubling|octave|叠加|倍增",
+                             tr.get("name") or "", re.I)
+            for n in tr["notes"]]
+    if core:
+        metrics["core_pitch_width"] = max(core) - min(core)
+        if metrics["core_pitch_width"] <= 18 and len(nondrum) >= 2:
+            strikes += 1; reasons.append("伴奏音域挤成一团")
+    if metrics["melody_dup_share"] >= 0.35:
+        strikes += 2; reasons.append("伴奏大半是主旋律复制")
+    if len(nondrum) <= 1 and metrics["density_per_beat"] < 2:
+        strikes += 1; reasons.append("只有一轨薄伴奏")
+    return {"ok": strikes < 3, "strikes": strikes,
+            "reasons": reasons, "metrics": metrics}
+
+_FORCE_MIDI_ACC_RE = re.compile(
+    r"就要原(伴奏|MIDI伴奏)|用原(MIDI)?伴奏|原伴奏别换|别换伴奏|"
+    r"就要MIDI(里的)?伴奏|use (the )?original accompaniment", re.I)
+
+def accompaniment_plan(tracks, melody_idx, acc_file=None, bpm=120,
+                       force_midi=False):
+    """伴奏来源自洽优先级 (2026-12-26 锐锐定, 12-27 加质量判定):
+    1) 群友给了伴奏音频文件 -> 用文件 (明确给的照用不判定);
+    2) 多轨 MIDI 伴奏质量合格 -> 抽掉主旋律轨复用其余轨;
+       质量不行 (贝斯钉死/持续音机械/太稀等) -> 不硬用, 现编;
+       用户明确说就要原 MIDI 伴奏 -> 尊重并明说质量问题;
     3) 单轨 mainline/工程文件没伴奏轨 -> 现编同调伴奏。
-    返回 dict(source, keep=[轨号], tracks=可序列化伴奏轨, note)。
-    伴奏轨时间窗与人声一致: 主旋律首音 t0 起 ~42 秒, 整体
-    平移 -t0+4拍 (1 小节前奏, 人声延迟一小节进)。"""
+    返回 dict(source, keep=[轨号], tracks=可序列化伴奏轨, note,
+    quality)。伴奏轨时间窗与人声一致: 主旋律首音 t0 起 ~42 秒,
+    整体平移 -t0+4拍 (1 小节前奏, 人声延迟一小节进)。"""
     if acc_file:
         return {"source": "file", "keep": [], "tracks": [],
-                "note": "伴奏用你给的伴奏文件"}
+                "note": "伴奏用你给的伴奏文件", "quality": None}
     mel = tracks[melody_idx]["notes"] if 0 <= melody_idx < len(tracks) else []
     keep = [i for i, tr in enumerate(tracks)
             if i != melody_idx and tr.get("notes")]
@@ -2783,7 +2909,13 @@ def accompaniment_plan(tracks, melody_idx, acc_file=None, bpm=120):
                    "programs": tracks[melody_idx].get("programs") or {}}]
     if not keep:
         return {"source": "compose", "keep": [], "tracks": [],
-                "note": "单轨没伴奏轨，伴奏现编同调的"}
+                "note": "单轨没伴奏轨，伴奏现编同调的", "quality": None}
+    quality = accompaniment_quality(tracks, melody_idx)
+    if not quality["ok"] and not force_midi:
+        why = "、".join(quality["reasons"][:3])
+        return {"source": "compose", "keep": [], "tracks": [],
+                "note": f"原 MIDI 伴奏质量不行（{why}），伴奏改现编同调的",
+                "quality": quality}
     t0 = min((n["start"] for n in mel), default=0)
     end_beat = t0 + 42 * bpm / 60
     out, used_ch = [], set()
@@ -2811,9 +2943,16 @@ def accompaniment_plan(tracks, melody_idx, acc_file=None, bpm=120):
                     "channel": ch, "program": int(prog), "notes": notes})
     if not out:
         return {"source": "compose", "keep": [], "tracks": [],
-                "note": "其余轨在唱段里没音，伴奏现编同调的"}
+                "note": "其余轨在唱段里没音，伴奏现编同调的",
+                "quality": quality}
+    if not quality["ok"]:  # force_midi: 尊重用户, 明说质量问题
+        why = "、".join(quality["reasons"][:3])
+        note = (f"按你说的用原 MIDI 伴奏抽轨渲染"
+                f"（质量提醒：{why}）")
+    else:
+        note = f"伴奏复用原 MIDI 其余{len(out)}轨抽轨渲染（同调同速对齐）"
     return {"source": "midi_tracks", "keep": keep, "tracks": out,
-            "note": f"伴奏抽掉主旋律轨、用其余{len(out)}轨渲染（同调同速对齐）"}
+            "note": note, "quality": quality}
 
 
 
@@ -3142,12 +3281,16 @@ def cmd_sing_cover(ctx, arg, mp3_fallback=False, refresh=False):
         info += "没找到带词工程，用本地 MIDI 配原歌词唱。"
     else:
         info += "找到《" + title + "》MIDI，照谱唱。"
-    plan = accompaniment_plan(mid["tracks"], idx,
-                              ctx.get("accompaniment_file"), mid["bpm"])
+    plan = accompaniment_plan(
+        mid["tracks"], idx, ctx.get("accompaniment_file"), mid["bpm"],
+        force_midi=bool(ctx.get("force_midi_accompaniment"))
+        or bool(_FORCE_MIDI_ACC_RE.search(arg or "")))
+    info += plan["note"] + "。"
     ctx2 = dict(ctx, bpm=mid["bpm"], title=title[:29], cover_done=True,
                 wait_kind="cover_cache" if found.get("from_cache") else "cover_channel",
                 accompaniment_tracks=plan["tracks"],
-                accompaniment_source=plan["source"])
+                accompaniment_source=plan["source"],
+                accompaniment_note=plan["note"])
     keep = "" if re.search(r"纯干声|不要伴奏", arg or "") else "带伴奏 "
     lyrics = "".join(n[0] for n in notes if n[0] != "R")
     r = cmd_sing(ctx2, keep + "歌词:" + lyrics, notes=notes,
@@ -3323,11 +3466,15 @@ def cmd_sing_file(ctx, arg):
                                            lyrics_aligned=bool(lyric_chars))
                 except Exception:
                     pass
-            plan = accompaniment_plan(mid["tracks"], idx,
-                                      ctx.get("accompaniment_file"), mid["bpm"])
+            plan = accompaniment_plan(
+                mid["tracks"], idx, ctx.get("accompaniment_file"),
+                mid["bpm"],
+                force_midi=bool(ctx.get("force_midi_accompaniment"))
+                or bool(_FORCE_MIDI_ACC_RE.search(arg or "")))
             ctx = dict(ctx, bpm=mid["bpm"], title=title, wait_kind="file_midi",
                        accompaniment_tracks=plan["tracks"],
-                       accompaniment_source=plan["source"])
+                       accompaniment_source=plan["source"],
+                       accompaniment_note=plan["note"])
             acc_note = "；" + plan["note"]
             if _is_mainline_name(name):
                 info = f"收到 {name}，认出是 mainline 主旋律文件，共{len(mid['tracks'])}轨（{track_list}），读第{idx+1}轨主旋律照着唱（没 vsqx 也行）"
@@ -3418,6 +3565,46 @@ def sing_file_rules_selftest():
     assert _p["tracks"][1]["channel"] == 9  # 鼓轨保留
     assert accompaniment_plan(_mt[:1], 0)["source"] == "compose"
     assert accompaniment_plan(_mt, 0, acc_file="x.mp3")["source"] == "file"
+    # 伴奏质量判定 (2026-12-27): 皓神型坏伴奏不复用改现编,
+    # 江南型齐全伴奏复用; 明确就要原伴奏尊重+明说
+    def _acc_tr(name, prog, pitches, ch=1, step=1.0):
+        return {"name": name, "lyrics": [], "programs": {ch: prog},
+                "notes": [{"start": i * step, "dur": step, "pitch": p,
+                           "ch": ch} for i, p in enumerate(pitches)]}
+    _mel = _acc_tr("melody", 107, [64 + (i % 8) for i in range(96)], ch=0)
+    _bad = [_mel,
+            _acc_tr("02 Accompaniment", 24, [52 + (i % 5) for i in range(48)], ch=1, step=2.0),
+            _acc_tr("03 Bass", 32, [50] * 31 + [45, 47, 48, 50, 50], ch=2, step=5.0),
+            _acc_tr("04 Sustained Air", 89, [52, 59, 57] * 15, ch=3, step=4.0),
+            _acc_tr("05 Octave Doubling", 107, [59 + (i % 7) for i in range(28)], ch=4, step=3.0)]
+    _q = accompaniment_quality(_bad, 0)
+    assert not _q["ok"] and _q["metrics"]["bass_top_share"] >= 0.7, _q
+    _pb = accompaniment_plan(_bad, 0, bpm=75)
+    assert _pb["source"] == "compose" and "质量不行" in _pb["note"], _pb
+    _pf = accompaniment_plan(_bad, 0, bpm=75, force_midi=True)
+    assert _pf["source"] == "midi_tracks" and "质量提醒" in _pf["note"]
+    _good = [_mel,
+             _acc_tr("bass", 33, [36 + (i % 12) for i in range(96)], ch=1),
+             _acc_tr("piano", 0, [48 + (i % 24) for i in range(192)], ch=2, step=0.5),
+             _acc_tr("strings", 48, [55 + (i % 10) for i in range(48)], ch=3, step=2.0),
+             {"name": "drums", "lyrics": [], "programs": {},
+              "notes": [{"start": i * 0.5, "dur": 0.1, "pitch": 36, "ch": 9}
+                        for i in range(192)]}]
+    _q2 = accompaniment_quality(_good, 0)
+    assert _q2["ok"], _q2
+    assert accompaniment_plan(_good, 0, bpm=120)["source"] == "midi_tracks"
+    assert _FORCE_MIDI_ACC_RE.search("就要原伴奏别换")
+    # TYPE0 一轨多通道拆轨: 主旋律/贝斯/鼓分开, 不整轨当一轨
+    _split = _split_tracks_by_channel([{
+        "name": "", "lyrics": [(0, "啦")], "programs": {0: 66, 1: 33},
+        "notes": ([{"start": i, "dur": 1, "pitch": 64 + i % 5, "ch": 0}
+                   for i in range(16)]
+                  + [{"start": i, "dur": 1, "pitch": 36 + i % 4, "ch": 1}
+                     for i in range(16)]
+                  + [{"start": i, "dur": 0.1, "pitch": 36, "ch": 9}
+                     for i in range(16)])}])
+    assert len(_split) == 3 and _split[0]["programs"] == {0: 66}
+    assert pick_melody_track(_split)[0] == 0
     # mainline 识别: 轨道名压过一般旋律名; 文件名 mainline 单轨直认
     def _tr(nm, n=8, pitch=67):
         return {"name": nm, "lyrics": [],
