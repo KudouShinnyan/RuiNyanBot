@@ -88,9 +88,9 @@
 
 ## 资产层
 
-- 角色定妆三视图（纯色背景）放 `data/reference/ruimiao-turnaround.png`
-  （或环境变量 `MANJU_TURNAROUND`），首次使用自动裁切 front/side/
-  back 并泛洪抠图成透明立绘，缓存在 `data/motion_comic_assets/`。
+- 角色素材只用透明立绘差分/定妆图（`data/motion_comic_assets/`
+  下 `expr_*.png` 等）；带虚线/参考线的三视图人设图不作素材，
+  也不从中抠图（参考线横穿身体），素材池按文件名与内容双重过滤。
   场景定妆图放 `data/reference/ruimiao-2d-manju.webp` 作开场背景。
 - 表情差分：`assets.characters.<id>.expressions.<emotion>.path`
   给了透明差分图路径就整层替换立绘；没给时用表情符号层（汗/怒筋/

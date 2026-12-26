@@ -27,6 +27,52 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
 W, H, FPS = 720, 1280, 24
+
+# 素材过滤 (2026-12-26 主人定): 带虚线/参考线的三视图人设图不作素材,
+# 只用透明立绘差分/定妆图。文件名命中 turnaround/sheet/三视图/人设图等
+# 直接排除; 从三视图抠出的立绘带横穿身体的透明缝 (参考线位置整行透明),
+# 内容检测一并排除, 免得换个名字又混进来。
+_DASHED_NAME = re.compile(
+    r"turnaround|reference[-_ ]?sheet|character[-_ ]?sheet|"
+    r"model[-_ ]?sheet|sprite[-_ ]?sheet|三视图|人设图|设定图|虚线|dashed",
+    re.I)
+_dashed_cache = {}
+
+
+def is_dashed_sheet(path):
+    """带虚线参考线的三视图人设图 (或从中抠出的立绘) 返回 True。"""
+    if not path:
+        return False
+    if _DASHED_NAME.search(os.path.basename(str(path))):
+        return True
+    if path in _dashed_cache:
+        return _dashed_cache[path]
+    bad = False
+    try:
+        from PIL import Image
+        im = Image.open(path)
+        if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+            a = im.convert("RGBA").getchannel("A")
+            w, h = a.size
+            if w > 40 and h > 120:
+                px = a.load()
+                cov = [sum(1 for x in range(w) if px[x, y] > 128) / w
+                       for y in range(h)]
+                slits = [y for y in range(5, h - 5)
+                         if cov[y] < 0.02 and cov[y - 3] > 0.3
+                         and cov[y + 3] > 0.3]
+                bad = len(slits) >= 2
+    except Exception:
+        bad = False
+    _dashed_cache[path] = bad
+    return bad
+
+
+def clean_assets(paths):
+    """素材池过滤: 排除虚线三视图人设图, 只留差分/定妆/场景图。"""
+    return [p for p in paths if p and not is_dashed_sheet(p)]
+
+
 SUB_MODES = {"pv": "PV字幕", "karaoke": "卡拉OK字幕", "plain": "普通字幕"}
 _SUB_WORDS = [
     ("karaoke", r"卡拉\s*(?:OK|ＯＫ|ok)|karaoke|逐字"),
@@ -173,12 +219,13 @@ def collect_assets(archive_dir):
     if os.path.isdir(d):
         keys = sorted(os.path.join(d, f) for f in os.listdir(d)
                       if re.match(r"key\d+\.(webp|png|jpe?g)$", f, re.I))
+    keys = clean_assets(keys)
     if keys:
         return keys, False
     bgs = [os.path.join(ASSET_DIR, f) for f in
            ("bg_riverside.jpg", "bg_street.jpg", "bg_classroom.jpg",
             "bg_bedroom.jpg")]
-    bgs = [p for p in bgs if os.path.isfile(p)]
+    bgs = clean_assets([p for p in bgs if os.path.isfile(p)])
     return bgs, True
 
 
@@ -281,8 +328,9 @@ def _draw_subtitle(frame, line, t, mode, title):
 
 
 _SPRITE_SETS = {
-    "锐喵": ["ruimiao_front.png", "expr_happy.png", "expr_proud.png",
-             "expr_thinking.png", "expr_surprised.png"],
+    # 只用透明差分; ruimiao_front 是三视图抠图带参考线, 不作素材
+    "锐喵": ["expr_happy.png", "expr_proud.png", "expr_thinking.png",
+             "expr_surprised.png", "expr_shy.png"],
     "飛龍在天": ["cp_feilong_happy.png", "cp_feilong_proud.png",
                  "cp_feilong_angry.png", "cp_feilong_thinking.png"],
     "调戏闺蜜": ["cp_tiaoxi_neutral.png", "cp_tiaoxi_happy.png",
@@ -299,15 +347,16 @@ def resolve_role(role, archive_dir):
     name = _ROLE_ALIASES.get((role or "锐喵").strip(), (role or "锐喵").strip())
     d = os.path.join(archive_dir, "pv_assets")
     if os.path.isdir(d):
-        refs = sorted(os.path.join(d, f) for f in os.listdir(d)
-                      if f.startswith(f"role_{name}") and
-                      re.search(r"\.(webp|png|jpe?g)$", f, re.I))
+        refs = clean_assets(sorted(
+            os.path.join(d, f) for f in os.listdir(d)
+            if f.startswith(f"role_{name}") and
+            re.search(r"\.(webp|png|jpe?g)$", f, re.I)))
         if refs:
             return {"kind": "gallery", "name": name, "images": refs,
                     "note": f"角色{name}用存档生图参考图"}
     if name in _SPRITE_SETS:
         sprites = [os.path.join(ASSET_DIR, f) for f in _SPRITE_SETS[name]]
-        sprites = [p for p in sprites if os.path.isfile(p)]
+        sprites = clean_assets([p for p in sprites if os.path.isfile(p)])
         if sprites:
             return {"kind": "sprites", "name": name, "sprites": sprites,
                     "note": f"角色{name}立绘差分"}
@@ -319,8 +368,9 @@ def resolve_role(role, archive_dir):
         for c in cands:
             cd = os.path.join(gal, c)
             if os.path.isdir(cd):
-                imgs = sorted(os.path.join(cd, f) for f in os.listdir(cd)
-                              if re.search(r"\.(webp|png|jpe?g)$", f, re.I))
+                imgs = clean_assets(sorted(
+                    os.path.join(cd, f) for f in os.listdir(cd)
+                    if re.search(r"\.(webp|png|jpe?g)$", f, re.I)))
                 if imgs:
                     return {"kind": "gallery", "name": name,
                             "images": imgs[:6],
@@ -336,13 +386,13 @@ def resolve_role(role, archive_dir):
             if name in names or any(name in n for n in names):
                 f = v.get("master") or v.get("file") or ""
                 p = f if os.path.isabs(f) else os.path.join(os.path.dirname(DATA), f)
-                if os.path.isfile(p):
+                if os.path.isfile(p) and not is_dashed_sheet(p):
                     return {"kind": "avatar", "name": name, "avatar": p,
                             "note": f"角色{name}只有头像库存，PV 里用头像徽章降级"
                                     "（不是立绘差分；发一张立绘/参考图可升级）"}
     sprites = [os.path.join(ASSET_DIR, f) for f in _SPRITE_SETS["锐喵"]]
     return {"kind": "sprites", "name": "锐喵",
-            "sprites": [p for p in sprites if os.path.isfile(p)],
+            "sprites": clean_assets([p for p in sprites if os.path.isfile(p)]),
             "note": f"角色{name}本地没库存（图库/头像都没有），降级回锐喵立绘"}
 
 
@@ -370,7 +420,8 @@ def local_asset_pool(meta, n=4):
             matched.append(m.group(0))
             if bg:
                 p = os.path.join(ASSET_DIR, bg)
-                if os.path.isfile(p) and p not in paths:
+                if os.path.isfile(p) and p not in paths \
+                        and not is_dashed_sheet(p):
                     paths.append(p)
             palettes.append(pal)
     # 兜底色板轮换补满分镜数
@@ -592,6 +643,16 @@ def selftest():
     lines = timeline(d, meta)
     assert len(lines) >= 8 and any(l["chorus"] for l in lines), lines
     assets, degraded = collect_assets(d)
+    assert not any(is_dashed_sheet(p) for p in assets), assets
+    _front = os.path.join(ASSET_DIR, "ruimiao_front.png")
+    if os.path.isfile(_front):
+        assert is_dashed_sheet(_front), "三视图抠图应被过滤"
+    _expr = os.path.join(ASSET_DIR, "expr_happy.png")
+    if os.path.isfile(_expr):
+        assert not is_dashed_sheet(_expr), "干净差分不该误杀"
+    assert is_dashed_sheet("x/ruimiao-turnaround.png")
+    assert is_dashed_sheet("x/角色三视图.png")
+    assert not is_dashed_sheet("x/expr_happy.png")
     pc = post_copy(meta)
     assert "绮萱" in pc and "DiffSinger" in pc and "AI合成" in pc
     assert "【抖音】" in pc and "【B站】" in pc

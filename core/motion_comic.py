@@ -75,7 +75,53 @@ SCENE_CANDIDATES = [
     os.path.join(DATA, "reference", "ruimiao-2d-manju.webp"),
     os.path.join(BASE, "data", "reference", "ruimiao-2d-manju.webp"),
 ]
-# 三视图裁切框 (相对坐标 x0,y0,x1,y1; 按 2048x1240 母版标定)
+
+# 素材过滤 (2026-12-26 主人定): 带虚线/参考线的三视图人设图不作素材,
+# 只用透明立绘差分/定妆图。文件名命中 turnaround/sheet/三视图/人设图等
+# 直接排除; 从三视图抠出的立绘带横穿身体的透明缝 (参考线位置整行透明),
+# 内容检测一并排除, 免得换个名字又混进来。
+_DASHED_NAME = re.compile(
+    r"turnaround|reference[-_ ]?sheet|character[-_ ]?sheet|"
+    r"model[-_ ]?sheet|sprite[-_ ]?sheet|三视图|人设图|设定图|虚线|dashed",
+    re.I)
+_dashed_cache = {}
+
+
+def is_dashed_sheet(path):
+    """带虚线参考线的三视图人设图 (或从中抠出的立绘) 返回 True。"""
+    if not path:
+        return False
+    if _DASHED_NAME.search(os.path.basename(str(path))):
+        return True
+    if path in _dashed_cache:
+        return _dashed_cache[path]
+    bad = False
+    try:
+        from PIL import Image
+        im = Image.open(path)
+        if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+            a = im.convert("RGBA").getchannel("A")
+            w, h = a.size
+            if w > 40 and h > 120:
+                px = a.load()
+                cov = [sum(1 for x in range(w) if px[x, y] > 128) / w
+                       for y in range(h)]
+                slits = [y for y in range(5, h - 5)
+                         if cov[y] < 0.02 and cov[y - 3] > 0.3
+                         and cov[y + 3] > 0.3]
+                bad = len(slits) >= 2
+    except Exception:
+        bad = False
+    _dashed_cache[path] = bad
+    return bad
+
+
+def clean_assets(paths):
+    """素材池过滤: 排除虚线三视图人设图, 只留差分/定妆/场景图。"""
+    return [p for p in paths if p and not is_dashed_sheet(p)]
+
+
+# 三视图裁切框 (保留兼容旧工程字段; 不再从三视图抠素材) (相对坐标 x0,y0,x1,y1; 按 2048x1240 母版标定)
 POSE_CROPS = {
     "front": (0.095, 0.095, 0.230, 0.885),
     "side": (0.425, 0.095, 0.545, 0.885),
@@ -341,7 +387,7 @@ def _library_character(char_id):
     exprs = {}
     for e in EMOTIONS:
         p = os.path.join(ASSET_DIR, f"cp_{char_id}_{e}.png")
-        if os.path.isfile(p):
+        if os.path.isfile(p) and not is_dashed_sheet(p):
             exprs[e] = {"path": p}
     if not exprs:
         return None
@@ -351,32 +397,22 @@ def _library_character(char_id):
 
 
 def ensure_assets():
-    """生成/复用透明立绘缓存。返回 {pose: path}; 无源图返回 {}。"""
+    """角色立绘素材: 只用透明差分/定妆图, 不从带虚线的三视图人设图
+    抠图 (参考线横穿身体)。front 取干净差分; side/back 无干净差分时
+    不给, 渲染自动落到表情差分。返回 {pose: path}。"""
     os.makedirs(ASSET_DIR, exist_ok=True)
-    paths = {p: os.path.join(ASSET_DIR, f"ruimiao_{p}.png")
-             for p in POSE_CROPS}
-    if all(os.path.isfile(p) and os.path.getsize(p) > 4096
-           for p in paths.values()):
-        return paths
-    src = next((p for p in TURNAROUND_CANDIDATES
-                if p and os.path.isfile(p)), None)
-    if not src:
-        return {}
-    from PIL import Image
-    sheet = Image.open(src).convert("RGB")
-    W, H = sheet.size
-    for pose, (x0, y0, x1, y1) in POSE_CROPS.items():
-        crop = sheet.crop((int(W * x0), int(H * y0),
-                           int(W * x1), int(H * y1)))
-        cut = _flood_cutout(crop)
-        cut.save(paths[pose])
-        os.chmod(paths[pose], 0o600)
-    return paths
+    for name in ("expr_happy.png", "expr_proud.png", "pose_walk.png",
+                 "expr_thinking.png"):
+        p = os.path.join(ASSET_DIR, name)
+        if os.path.isfile(p) and not is_dashed_sheet(p):
+            return {"front": p}
+    return {}
 
 
 def scene_path():
     return next((p for p in SCENE_CANDIDATES
-                 if p and os.path.isfile(p)), None)
+                 if p and os.path.isfile(p)
+                 and not is_dashed_sheet(p)), None)
 
 
 # 资产库 (motion_comic_assets_build.py 建库): 表情差分/场景背景/道具
@@ -394,7 +430,8 @@ def library_assets():
     """资产库里实际存在的素材路径; 缺哪样就少哪样, 渲染自动降级。"""
     def p(name):
         path = os.path.join(ASSET_DIR, name)
-        return path if os.path.isfile(path) else ""
+        return path if os.path.isfile(path) \
+            and not is_dashed_sheet(path) else ""
     return {
         "expressions": {e: p(f"expr_{e}.png") for e in LIB_EXPRESSIONS},
         "walk": p("pose_walk.png"),
@@ -1068,7 +1105,8 @@ def render_background(name, w, h, project):
             ).get(name, {}).get("path")
     if not path and name == "scene":
         path = scene_path()
-    if path and os.path.isfile(path):
+    if path and os.path.isfile(path) \
+            and not is_dashed_sheet(path):
         im = Image.open(path).convert("RGB")
         scale = max(w / im.width, h / im.height)
         im = im.resize((int(im.width * scale) + 1,
@@ -2108,6 +2146,19 @@ def render_project(project, work):
     assets = ensure_assets()
     char_assets = ((project.get("assets") or {}).get("characters")
                    or {})
+    # 旧工程内嵌的虚线三视图素材一律剔除, 落到干净差分/程序化背景
+    for _char in char_assets.values():
+        if isinstance(_char, dict):
+            for _sec in ("poses", "expressions"):
+                for _v in (_char.get(_sec) or {}).values():
+                    if isinstance(_v, dict) and is_dashed_sheet(
+                            _v.get("path")):
+                        _v["path"] = ""
+    for _sec in ("backgrounds", "props"):
+        for _v in ((project.get("assets") or {}).get(_sec)
+                   or {}).values():
+            if isinstance(_v, dict) and is_dashed_sheet(_v.get("path")):
+                _v["path"] = ""
     # 已有透明立绘组 (cp_<id>_<表情>.png) 优先于临时白底卡片,
     # 别把之前做好的无背景版退回纯白背景卡片
     for _cid, _char in list(char_assets.items()):
@@ -2222,7 +2273,8 @@ def render_project(project, work):
             pose = layer.get("pose") or "front"
             path = ((char.get("poses") or {}).get(pose) or {}).get("path") \
                 or assets.get(pose) or assets.get("front") or ""
-        if not path or not os.path.isfile(path):
+        if not path or not os.path.isfile(path) \
+                or is_dashed_sheet(path):
             return None, False, None, ""
         target_h = int(canvas_h * float(layer.get("scale") or 0.86))
         key = (path, target_h, bool(layer.get("flip")))
