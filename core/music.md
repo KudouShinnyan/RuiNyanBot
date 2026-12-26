@@ -37,8 +37,8 @@ engines/
     singers/reika/          # 三色零歌（可选）
     singers/ayaka/          # 三色彩歌（可选）
   music-arrange/            # ARRANGE_ENGINE_DIR
-    soundfonts/generaluser-gs/GeneralUser-GS.sf2  # 默认GM库
-    soundfonts/FluidR3_GM.sf2           # 回退GM库
+    soundfonts/generaluser-gs/GeneralUser-GS.sf2  # 纯GM默认库
+    soundfonts/FluidR3_GM.sf2           # 真古筝时其余轨优先/回退
     soundfonts/guzheng-osaka-sunset/*.nki  # 古筝采样(可选, 缺失回退GM)
     vendor/mido/            # pip install --target engines/music-arrange/vendor mido
   suno-skill/sunoai-cn-music/   # SUNO_SKILL_DIR（可选，Suno 档）
@@ -54,7 +54,7 @@ data/
 |---|---|---|
 | `SINGING_ENGINE_DIR` | 唱歌引擎/音源目录 | `engines/singing-prototype/` |
 | `ARRANGE_ENGINE_DIR` | 编曲引擎目录 | `engines/music-arrange/` |
-| `ARRANGE_SOUNDFONT` | 指定 SoundFont 文件 | 默认 GeneralUser GS，缺失/损坏回退 FluidR3，再退 `soundfonts/` 其他库与系统路径 |
+| `ARRANGE_SOUNDFONT` | 指定 SoundFont 文件 | 显式指定永远优先；未指定时纯 GM 默认 GeneralUser GS、走真古筝采样时其余轨优先 FluidR3，缺失/损坏互相回退，再退 `soundfonts/` 其他库与系统路径 |
 | `GUZHENG_NKI` | 指定古筝采样 .nki 文件 | 引擎 `soundfonts/guzheng-osaka-sunset/` 下第一个 .nki |
 | `SUNO_SKILL_DIR` | Suno 引擎（指 `sunoai-cn-music/` 本身或含它的根目录） | `engines/suno-skill/sunoai-cn-music/` |
 | `QQ_BRIDGE_CMD` | QQ 投递桥接 CLI（如 `adapters/qq/bridge.mjs`，.mjs/.js 自动用 node 跑；也可填可执行文件或带参数命令） | 未配 = 纯本地无桥接，QQ 投递如实失败记日志，不装成功 |
@@ -123,9 +123,10 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   v2.0：做音乐私用/商用无限制，可用于软件项目、可改库；
   **注意作者明说部分采样来自网上免费音色库、不能 100% 确定
   全部来源**（确认无商业采样包来源），打包进商用软件需自行
-  权衡。编曲与唱歌伴奏渲染默认用它，缺失/损坏自动回退
-  FluidR3 不中断，存档 meta 记实际 `soundfont` 名。采样不入仓。
-- **Fluid R3 GM SoundFont（回退音色库）**：Debian/Ubuntu
+  权衡。纯 GM 编曲/其他风格/唱歌抽轨与现编伴奏默认用它，
+  缺失/损坏自动回退 FluidR3 不中断，存档 meta 记实际
+  `soundfont` 名。采样不入仓。
+- **Fluid R3 GM SoundFont（真古筝搭档/回退音色库）**：Debian/Ubuntu
   `apt install fluidsynth fluid-soundfont-gm` 后把
   `/usr/share/sounds/sf2/FluidR3_GM.sf2` 复制到引擎
   `soundfonts/`（或直接用系统路径/`ARRANGE_SOUNDFONT` 指过去）。
@@ -146,6 +147,12 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   numpy/scipy 缺失自动回退 GM 日本筝渲染不中断，存档
   meta.json 的 `lead_render` 记实际档位
   （guzheng-sample/gm/gm-koto-fallback）。
+  **选库听感定版（2026-12-27 同曲四版对比）**：走真古筝采样
+  时其余 GM 轨优先 FluidR3——GeneralUser 伴奏满暖、与真古筝
+  抢位置有点违和，FluidR3 薄退后给古筝让位置、违和弱；
+  纯 GM 时 GeneralUser 全员统一不违和，仍为默认。
+  `ARRANGE_SOUNDFONT` 显式指定永远优先，不被此规则覆盖；
+  FluidR3 缺失时古筝路径回退 GeneralUser 照常渲。
 - **pilk（QQ 语音条 silk 编码）**：在仓库根执行
   `pip install --target vendor pilk`。`voice_silk.py` 启动自检：
   pilk/ffmpeg 缺失时输出 JSON 如实报错并指明装法，
@@ -381,7 +388,8 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   中国风不写主音色默认古筝：MIDI 写 GM 107、本地渲染走真古筝
   采样（见上 Osaka-Sunset 条，缺采样回退 GM）；显式指定其他
   主音色不强换。唱歌带中国风伴奏时伴奏琶音轨同样走古筝采样，
-  唱歌默认无伴奏口径不变。
+  唱歌默认无伴奏口径不变。真古筝时其余轨优先 FluidR3、
+  纯 GM 默认 GeneralUser（听感定版见上古筝条）。
 - 冷却 3 分钟、独立单渲队列（等待满 3 首婉拒）不堵唱歌，
   指定的人不受限；无参子菜单+追问、只回风格/音色没主题也
   随意发挥；`/编曲 MIDI` 按需发最近一首存档。

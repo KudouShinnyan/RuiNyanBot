@@ -688,11 +688,14 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
         {"channel": 9, "program": 0, "name": "drums", "notes": drums},
     ], style_key, bars
 
-def render_midi_wav(midi_path, wav_path):
+def render_midi_wav(midi_path, wav_path, prefer=None):
     """FluidSynth 渲染 MIDI -> wav。默认 GeneralUser GS, 缺失/损坏
-    自动回退 FluidR3 等候选库不中断; 实际用的库打 stderr 日志并
-    返回路径 (meta 记 soundfont 名)。全候选失败才抛 RuntimeError。"""
-    candidates = find_soundfonts()
+    自动回退 FluidR3 等候选库不中断; prefer="fluidr3" 时其余轨
+    优先 FluidR3 (真古筝采样路径听感定版, 见 find_soundfonts)。
+    ARRANGE_SOUNDFONT 显式指定永远优先, 不被 prefer 覆盖。
+    实际用的库打 stderr 日志并返回路径 (meta 记 soundfont 名)。
+    全候选失败才抛 RuntimeError。"""
+    candidates = find_soundfonts(prefer)
     if not candidates:
         raise RuntimeError("音色库没找到")
     # 优先引擎目录持久版 bin/fluidsynth(wrapper+解压的 deb 库):
@@ -751,7 +754,10 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None)
             gz_wav = os.path.join(adir, ".guzheng_tmp.wav")
             try:
                 write_midi(acc_tracks, bpm, acc_midi, title="accompaniment")
-                sf = render_midi_wav(acc_midi, acc_wav)
+                # 听感定版 (2026-12-27 四版对比): 真古筝搭 FluidR3,
+                # GeneralUser 伴奏满与真古筝抢位置有点违和, FluidR3
+                # 薄退后让位置; 缺失回退 GeneralUser。显式指定优先。
+                sf = render_midi_wav(acc_midi, acc_wav, prefer="fluidr3")
                 _gz.render_notes_wav(lead["notes"], bpm, total_sec, gz_wav,
                                      ENGINE_DIR, gain=0.85)
                 r = subprocess.run(
@@ -828,12 +834,16 @@ def write_midi(tracks, bpm, path, title=""):
     mid.save(path)
     return path
 
-def find_soundfonts():
-    """GM 音色库候选序 (2026-12-27 锐锐定): ARRANGE_SOUNDFONT 指定
-    > GeneralUser GS (默认, 32MB, 做音乐私用商用无限制, 部分采样
-    来源作者明说不能100%确定, 见 core/music.md)
-    > FluidR3_GM (回退) > soundfonts/ 下其他 .sf2/.sf3 > 系统库。
-    采样文件不入仓, 缺失自动回退不中断。"""
+def find_soundfonts(prefer=None):
+    """GM 音色库候选序 (2026-12-27 听感定版): ARRANGE_SOUNDFONT
+    显式指定永远第一, 不被 prefer 覆盖。prefer="fluidr3" (走真
+    古筝采样时其余轨): FluidR3 > GeneralUser GS > 其他;
+    默认/纯 GM: GeneralUser GS (32MB, 做音乐私用商用无限制,
+    部分采样来源作者明说不能100%确定, 见 core/music.md)
+    > FluidR3_GM > soundfonts/ 下其他 .sf2/.sf3 > 系统库。
+    理由: 四版同曲对比, GeneralUser 伴奏满暖与真古筝抢位置
+    有点违和, FluidR3 薄退后给古筝让位置违和弱; 纯 GM 时
+    GeneralUser 全员统一不违和。采样不入仓, 缺失回退不中断。"""
     out, seen = [], set()
     def _add(p):
         # 损坏库校验: fluidsynth 对坏 sf2 也可能 exit 0 出静音 wav,
@@ -851,26 +861,31 @@ def find_soundfonts():
             rp = os.path.realpath(p)
             if rp not in seen:
                 seen.add(rp); out.append(p)
-    _add(os.environ.get("ARRANGE_SOUNDFONT"))
     sf_dir = os.path.join(ENGINE_DIR, "soundfonts")
     gu_dir = os.path.join(sf_dir, "generaluser-gs")
-    _add(os.path.join(gu_dir, "GeneralUser-GS.sf2"))
-    if os.path.isdir(gu_dir):
-        for name in sorted(os.listdir(gu_dir)):
-            if name.lower().endswith((".sf2", ".sf3")):
-                _add(os.path.join(gu_dir, name))
-    _add(os.path.join(sf_dir, "FluidR3_GM.sf2"))
+    def _add_generaluser():
+        _add(os.path.join(gu_dir, "GeneralUser-GS.sf2"))
+        if os.path.isdir(gu_dir):
+            for name in sorted(os.listdir(gu_dir)):
+                if name.lower().endswith((".sf2", ".sf3")):
+                    _add(os.path.join(gu_dir, name))
+    def _add_fluidr3():
+        _add(os.path.join(sf_dir, "FluidR3_GM.sf2"))
+        _add("/usr/share/sounds/sf2/FluidR3_GM.sf2")
+    _add(os.environ.get("ARRANGE_SOUNDFONT"))
+    if prefer == "fluidr3":
+        _add_fluidr3(); _add_generaluser()
+    else:
+        _add_generaluser(); _add_fluidr3()
     if os.path.isdir(sf_dir):
         for name in sorted(os.listdir(sf_dir)):
             if name.lower().endswith((".sf2", ".sf3")):
                 _add(os.path.join(sf_dir, name))
-    for cand in ("/usr/share/sounds/sf2/FluidR3_GM.sf2",
-                 "/usr/share/sounds/sf2/default-GM.sf2"):
-        _add(cand)
+    _add("/usr/share/sounds/sf2/default-GM.sf2")
     return out
 
-def find_soundfont():
-    cands = find_soundfonts()
+def find_soundfont(prefer=None):
+    cands = find_soundfonts(prefer)
     return cands[0] if cands else None
 
 def _render_source_midi(job):

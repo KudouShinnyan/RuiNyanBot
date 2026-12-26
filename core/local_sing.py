@@ -972,7 +972,8 @@ def _make_accompaniment(job, adir, notes, bpm, style_key, dur):
     """伴奏自洽优先级: 伴奏文件 > 多轨MIDI抽轨(质量判定合格才
     复用, 见 sing.accompaniment_quality) > 现编 (2026-12-26/27)。
     返回 (acc_wav, acc_midi|None, vocal_delay_ms, source, soundfont名)。
-    GM 渲染默认 GeneralUser GS, 缺失回退 FluidR3 (arrange 候选序)。
+    GM 渲染默认 GeneralUser GS 缺失回退 FluidR3; 中国风伴奏
+    琶音走真古筝时其余轨优先 FluidR3 (听感定版, arrange 候选序)。
     混音平衡走 mix_vocal_accompaniment (量响度/温和ducking)。
     任一档失败自动降下一档, 不让整首没伴奏。"""
     acc = os.path.join(adir, "accompaniment.wav")
