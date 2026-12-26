@@ -2178,6 +2178,14 @@ def sing_file_rules_selftest():
     assert pick_melody_track([_tr("", n=2)], "明月天涯_mainline.mid")[0] == 0
     assert _is_mainline_name("song-mainline.mid") and not _is_mainline_name("song.mid")
     assert "mainline" in TEXTS["zh"]["usage"]
+    # 混音优化: 伴奏响过人声时必须压伴奏抬人声, 不能固定音量硬叠
+    import local_sing
+    vg, ag = local_sing.mix_gains(-23.9, -10.4)
+    assert vg > 0 and ag < -10, (vg, ag)
+    vg2, ag2 = local_sing.mix_gains(-17.0, -23.0)
+    assert vg2 == 0 and ag2 == 0, (vg2, ag2)
+    lsrc = open(local_sing.__file__, encoding="utf-8").read()
+    assert "sidechaincompress" in lsrc and "mix_vocal_accompaniment" in lsrc
     print("sing file rules selftest ok")
 
 def main():

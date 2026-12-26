@@ -896,6 +896,56 @@ def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
           "-c", "copy", vocal], timeout=120)
 
 
+
+# ---------------- 混音优化 (2026-12-26 伴奏覆盖人声教训) ----------------
+# 旧混音伴奏固定 volume=0.5 硬叠: 外部伴奏 mp3 平均 -10dB、人声
+# -24dB 时伴奏比人声响 13dB 直接盖住。现按实际情况优化:
+# 1) 先量人声/伴奏平均响度(volumedetect), 人声归一到约 -17dB
+#    (压缩兜峰值), 伴奏基准压到人声下方约 6dB;
+# 2) sidechain ducking: 人声段伴奏再自动压低, 间奏/前奏无人声时
+#    伴奏自动恢复基准音量, 不用人工切段;
+# 3) 最后整体 loudnorm + limiter 防爆音。量不到响度时退回保守增益。
+
+def _mean_volume_db(path):
+    try:
+        r = subprocess.run(["ffmpeg", "-i", path, "-af", "volumedetect",
+                            "-f", "null", "-"], capture_output=True,
+                           text=True, timeout=120)
+        m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", r.stderr)
+        return float(m.group(1)) if m else None
+    except Exception:
+        return None
+
+def mix_gains(vocal_mean, acc_mean):
+    """由平均响度算 (人声增益dB, 伴奏增益dB)。纯函数可自测。"""
+    if vocal_mean is None:
+        vocal_mean = -24.0
+    if acc_mean is None:
+        acc_mean = -16.0
+    vocal_gain = max(-3.0, min(12.0, -17.0 - vocal_mean))
+    vocal_level = vocal_mean + vocal_gain
+    acc_gain = max(-24.0, min(6.0, (vocal_level - 6.0) - acc_mean))
+    return round(vocal_gain, 1), round(acc_gain, 1)
+
+def mix_vocal_accompaniment(vocal, acc, out, delay_ms=0):
+    """人声+伴奏混音: 人声归一、伴奏基准压低、人声段 ducking、
+    间奏恢复。delay_ms 为人声延迟进(前奏)。"""
+    vg, ag = mix_gains(_mean_volume_db(vocal), _mean_volume_db(acc))
+    _run(["ffmpeg", "-y", "-i", vocal, "-i", acc, "-filter_complex",
+          f"[0:a]aresample=48000,adelay={int(delay_ms)}|{int(delay_ms)},"
+          "highpass=f=70,"
+          "acompressor=threshold=-20dB:ratio=3:attack=10:release=200,"
+          f"volume={vg}dB,asplit=2[v][sc];"
+          f"[1:a]aresample=48000,volume={ag}dB[acc];"
+          "[acc][sc]sidechaincompress=threshold=0.02:ratio=10:"
+          "attack=15:release=350:makeup=1[duck];"
+          "[v][duck]amix=inputs=2:duration=longest:"
+          "dropout_transition=0:normalize=0,"
+          "loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95[out]",
+          "-map", "[out]", "-codec:a", "libmp3lame", "-b:a", "192k", out],
+         timeout=300)
+    return vg, ag
+
 def render(job, notes=None):
     """渲染一首并存档, 返回 (mp3_path, meta)。job 含 id/title/lyrics/voice,
     可选 style(风格 key)/bpm/accompaniment(默认 False 纯干声)。"""
@@ -1032,13 +1082,7 @@ def render(job, notes=None):
             acc_midi = None
             synth_accompaniment(dur + 4 * 60 / bpm + 0.4, acc, bpm=bpm,
                                 style_key=style_key)
-        _run(["ffmpeg", "-y", "-i", trimmed, "-i", acc, "-filter_complex",
-              f"[0:a]adelay={bar_ms}|{bar_ms},volume=1.0[v];"
-              "[1:a]volume=0.5[a];"
-              "[v][a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,"
-              "loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95[out]",
-              "-map", "[out]", "-codec:a", "libmp3lame", "-b:a", "192k", mp3],
-             timeout=180)
+        mix_vocal_accompaniment(trimmed, acc, mp3, delay_ms=bar_ms)
         os.chmod(acc, 0o600)
         dur = dur + 4 * 60 / bpm
     else:  # 默认纯干声
@@ -1152,13 +1196,7 @@ def render_reuse(job, src_meta):
             acc_midi = None
             synth_accompaniment(dur + 4 * 60 / bpm + 0.4, acc, bpm=bpm,
                                 style_key=style_key)
-        _run(["ffmpeg", "-y", "-i", trimmed, "-i", acc, "-filter_complex",
-              f"[0:a]adelay={bar_ms}|{bar_ms},volume=1.0[v];"
-              "[1:a]volume=0.5[a];"
-              "[v][a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,"
-              "loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95[out]",
-              "-map", "[out]", "-codec:a", "libmp3lame", "-b:a", "192k", mp3],
-             timeout=180)
+        mix_vocal_accompaniment(trimmed, acc, mp3, delay_ms=bar_ms)
         os.chmod(acc, 0o600)
         dur = dur + 4 * 60 / bpm
     else:
@@ -1289,12 +1327,6 @@ def render_fallback_audio(meta, form):
     if not os.path.exists(acc):
         return vocal_mp3
     bar_ms = int(4 * 60 * 1000 / bpm)
-    _run(["ffmpeg", "-y", "-i", trimmed, "-i", acc, "-filter_complex",
-          f"[0:a]adelay={bar_ms}|{bar_ms},volume=1.0[v];"
-          "[1:a]volume=0.5[a];"
-          "[v][a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,"
-          "loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95[out]",
-          "-map", "[out]", "-codec:a", "libmp3lame", "-b:a", "192k", mix],
-         timeout=180)
+    mix_vocal_accompaniment(trimmed, acc, mp3, delay_ms=bar_ms)
     os.chmod(mix, 0o600)
     return mix
