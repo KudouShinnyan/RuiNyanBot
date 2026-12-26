@@ -54,6 +54,11 @@ SCHEDULE_WATCH = {
         r"(不是|以为|还以为).{0,6}白天.{0,4}睡",
         r"(作息|熬夜|通宵).{0,6}(群主|锐锐|他|你)",
         r"(群主|锐锐).{0,6}(作息|熬夜|通宵|白天睡)",
+        # 播报起床变体(2026-12-26): 指向群主/锐锐说又起床了/起床了/
+        # 醒了也算查房; 必须带群主/锐锐指向, 自述起床/聊别人不命中,
+        # 且触发本身只认配置目标账号哈希, 普通人说同样的话不入队。
+        r"(群主|锐锐).{0,4}(又起床了|起床了|起床啦|睡醒了|醒了|醒啦)",
+        r"(又起床了|起床了|醒了).{0,4}(群主|锐锐)",
         # 固定话术变体(2026-12-26): 指向群主/锐锐问做什么工作也算查房式
         # 盯人; 必须带群主/锐锐指向, 普通问职业/修空调梗讨论不命中,
         # 且触发本身只认配置目标账号哈希, 普通人说同样的话不入队。
@@ -74,6 +79,10 @@ SCHEDULE_WATCH = {
         "白天冒泡还要跟你报备？",
         "你熬不住就睡，别盯着别人作息找平衡",
         "你自己不也醒着呢，查房的先交代自己作息",
+        "群主起床还要跟你打卡？查房查上瘾了",
+        "又来播报群主起床，你是群里的闹钟精？",
+        "盯得这么紧，群主醒没醒比你自己睡没睡还重要？",
+        "起床了也犯法？作息警察管得真宽",
     ],
     # 工作类单独文案池(2026-12-26): 做什么工作不是查房, 不套查房文案
     "job_reply_templates": [
@@ -83,7 +92,7 @@ SCHEDULE_WATCH = {
         "问这么细，你是来应聘还是来相亲",
         "群主做什么工作关你什么事，工资又不分你",
     ],
-    "note": "只怼盯作息/催睡觉/阴阳白天出现/指向群主问做什么工作的固定话术, 不提具体旧事; 一句收, 冷却内不连怼",
+    "note": "只怼盯作息/催睡觉/阴阳白天出现/播报群主起床/指向群主问做什么工作的固定话术, 不提具体旧事; 一句收, 冷却内不连怼",
 }
 
 def match_schedule_watch(text, watch=None):
@@ -141,15 +150,16 @@ BUILTIN_POOLS = [
      "semantic_tags": ["骂锐喵", "阴阳锐喵", "骂主人", "把锐喵当没名字工具"],
      "fragments": {"open": ["哟，{昵称}，", "啧，"],
                    "close": ["下次换句新鲜的。", "记住了没？"]}},
-    {"id": "schedule", "name": "作息", "trigger": "盯作息/催睡觉/阴阳白天出现",
-     "keywords": ["还不睡", "不睡觉", "白天睡", "作息", "熬夜", "通宵"],
-     "patterns": SCHEDULE_WATCH["patterns"][:6],
-     "semantic_tags": ["盯作息", "催睡觉", "阴阳白天出现"],
+    {"id": "schedule", "name": "作息", "trigger": "盯作息/催睡觉/阴阳白天出现/播报群主起床",
+     "keywords": ["还不睡", "不睡觉", "白天睡", "作息", "熬夜", "通宵",
+                  "群主又起床", "群主起床了", "群主醒了", "锐锐起床了", "锐锐醒了"],
+     "patterns": SCHEDULE_WATCH["patterns"][:8],
+     "semantic_tags": ["盯作息", "催睡觉", "阴阳白天出现", "播报群主起床"],
      "fragments": {"open": ["又来了，{昵称}，", "查房的来了，"],
                    "close": ["作息警察也该下班了。", "你先睡你的。"]}},
     {"id": "job", "name": "工作", "trigger": "指向群主问做什么工作",
      "keywords": ["做什么工作", "干什么工作", "什么工作", "做什么的"],
-     "patterns": SCHEDULE_WATCH["patterns"][6:],
+     "patterns": SCHEDULE_WATCH["patterns"][8:],
      "semantic_tags": ["问群主工作", "查户口式打听"],
      "fragments": {"open": ["又查户口了，{昵称}，", "打听得挺细啊，"],
                    "close": ["工资又不分你。", "下次换个问题。"]}},
@@ -186,6 +196,10 @@ def _builtin_templates(pid):
             "这都{第几次}查房了，{昵称}你比闹钟还准时",
             "在{群名}盯作息，你是把群当考勤机了？",
             "群主的作息归群主管，你的作息归你自己管",
+            "群主起床还要跟{昵称}打卡？查房查上瘾了",
+            "又来播报群主起床，{昵称}你是群里的闹钟精？",
+            "盯得这么紧，群主醒没醒比你自己睡没睡还重要？",
+            "起床了也犯法？作息警察管得真宽",
         ]
     if pid == "job":
         return [
@@ -242,6 +256,34 @@ def ensure_pools(cfg):
                 extra = [x for x in cur if x not in old]
                 pool["templates"] = _builtin_templates(b["id"]) + extra
                 changed = True
+    # 一次性迁移(2026-12-26 播报群主起床): 旧配置池/watch 已有 patterns
+    # 不会被上面的空值补齐覆盖, 这里按标记补一次新触发与文案; 之后用户
+    # 删掉不复活。只补内置作息池与已有 watch, 不新建目标/绑定。
+    migrations = cfg.setdefault("diss_migrations", [])
+    if "schedule_wake_20261226" not in migrations:
+        sched = next((x for x in pools if x.get("id") == "schedule"), None)
+        builtin_sched = next(x for x in BUILTIN_POOLS if x["id"] == "schedule")
+        if sched is not None:
+            for k in ("keywords", "patterns", "semantic_tags"):
+                cur = sched.setdefault(k, [])
+                for v in builtin_sched[k]:
+                    if v not in cur:
+                        cur.append(v)
+            if sched.get("trigger") == "盯作息/催睡觉/阴阳白天出现":
+                sched["trigger"] = builtin_sched["trigger"]
+            cur_tpl = [template_text(x) for x in sched.get("templates") or []]
+            for tpl in _builtin_templates("schedule")[-4:]:
+                if tpl not in cur_tpl:
+                    sched.setdefault("templates", []).append(tpl)
+        for t in cfg.get("targets") or []:
+            w = t.get("watch")
+            if w:
+                cur = w.setdefault("patterns", [])
+                for pat in SCHEDULE_WATCH["patterns"][:8]:
+                    if pat not in cur:
+                        cur.append(pat)
+        migrations.append("schedule_wake_20261226")
+        changed = True
     if cfg.get("pool_version") != 2:
         cfg["pool_version"] = 2; changed = True
     return changed
@@ -1038,6 +1080,12 @@ def main():
                 assert t and validate_rendered(t), (name, t)
                 samples.append(t)
         assert match_pools(cfg2, "群主还不睡觉"), "schedule match"
+        assert any(m["pool_id"] == "schedule"
+                   for m in match_pools(cfg2, "群主又起床了")), "wake match"
+        assert any(m["pool_id"] == "schedule"
+                   for m in match_pools(cfg2, "群主醒了")), "woke match"
+        assert not match_pools(cfg2, "我起床了"), "self wake excluded"
+        assert match_schedule_watch("群主又起床了"), "watch wake match"
         assert match_pools(cfg2, "感兴趣群主是做什么工作的"), "job match"
         assert not match_pools(cfg2, "师傅你是做什么工作的"), "ac meme excluded"
         assert validate_template("{昵称}你好") is None
