@@ -347,6 +347,58 @@ def resolve_role(role, archive_dir):
 
 
 
+# 纯本地素材池: 意象关键词 -> 现成背景/程序化色板 (无生图时匹配, 不冒充生图)
+_LOCAL_POOL = [
+    (r"江湖|河|海|水|月|桥|桃花|樱", "bg_riverside.jpg", ((24, 42, 78), (238, 170, 190))),
+    (r"街|城|市|霓虹|雨夜|都市", "bg_street.jpg", ((18, 24, 52), (90, 120, 200))),
+    (r"教室|学校|青春|毕业|课", "bg_classroom.jpg", ((70, 90, 130), (250, 220, 170))),
+    (r"夜|梦|星|旌旗|战|王|穹|乾坤|灰", None, ((10, 16, 44), (120, 60, 90))),
+    (r"雪|冬|冰", None, ((40, 70, 120), (230, 240, 255))),
+    (r"春|花|桃|樱|暖", None, ((90, 60, 110), (255, 190, 200))),
+    (r"秋|枫|落叶|黄昏", None, ((60, 40, 70), (240, 160, 90))),
+]
+
+
+def local_asset_pool(meta, n=4):
+    """纯本地选素材: 歌名/歌词意象匹配现成背景, 不够程序化渐变补齐。
+    返回 (paths, palettes, matched_words)。"""
+    text = (meta.get("title") or "") + (meta.get("lyrics") or "")
+    paths, palettes, matched = [], [], []
+    for pat, bg, pal in _LOCAL_POOL:
+        m = re.search(pat, text)
+        if m:
+            matched.append(m.group(0))
+            if bg:
+                p = os.path.join(ASSET_DIR, bg)
+                if os.path.isfile(p) and p not in paths:
+                    paths.append(p)
+            palettes.append(pal)
+    # 兜底色板轮换补满分镜数
+    fallback = [((16, 24, 56), (110, 80, 140)), ((30, 50, 90), (200, 140, 120)),
+                ((24, 36, 72), (90, 160, 190)), ((44, 30, 70), (230, 170, 110))]
+    i = 0
+    while len(paths) + len(palettes) < n:
+        palettes.append(fallback[i % len(fallback)]); i += 1
+    return paths, palettes, matched
+
+
+def _gradient_img(top, bottom):
+    from PIL import Image
+    img = Image.new("RGB", (int(W * 1.25), int(H * 1.25)))
+    px = img.load()
+    h = img.height
+    for y in range(0, h, 4):
+        t = y / max(1, h - 1)
+        c = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+        for yy in range(y, min(h, y + 4)):
+            for x in range(0, img.width, 8):
+                for dx in range(8):
+                    if x + dx < img.width:
+                        px[x + dx, yy] = c
+    return img
+
+
+
 def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
     """合成 PV mp4; 返回 (out_path, notes, assets_used)。notes 含降级明说。"""
     from PIL import Image, ImageDraw
@@ -361,15 +413,23 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
     if role_info["kind"] == "gallery":
         assets = role_info["images"]  # 换角色: 图库/生图参考当分镜图
         degraded = False
+    pool_palettes = []
     if degraded:
-        notes.append("没有生图关键图，用现成素材（动态漫背景）降级合成")
-    if not assets:
-        raise FileNotFoundError("没有可用素材")
+        pool_paths, pool_palettes, matched = local_asset_pool(meta)
+        if pool_paths:
+            assets = pool_paths
+        notes.append("没有生图关键图，纯本地素材池降级合成"
+                     + (f"（意象匹配：{'、'.join(matched)}）" if matched else ""))
+    # 纯本地兜底: 素材池色板永远有图, 不因缺图失败
     # 每行分镜: 素材轮换, 副歌行优先靠后的高潮图 (key3 起)
     imgs = []
     for p in assets:
         im = Image.open(p).convert("RGB")
         imgs.append(_cover(im, int(W * 1.25), int(H * 1.25)))
+    for top, bottom in pool_palettes:
+        imgs.append(_gradient_img(top, bottom))
+    if not imgs:
+        imgs = [_gradient_img((16, 24, 56), (110, 80, 140))]
     sprites = []
     if role_info["kind"] == "sprites":
         for sp in role_info["sprites"]:
