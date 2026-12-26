@@ -56,6 +56,7 @@ TEXTS = {
                   "· 回主题，比如「怼人」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
+                  "· 发 MIDI/mp3 文件 @我唱歌：直接读文件唱，自动挑主旋律轨，没歌词先用「啦」哼唱（先发文件再 @我唱歌也行）\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
@@ -82,6 +83,7 @@ TEXTS = {
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
+                  "· 發 MIDI/mp3 檔案 @我唱歌：直接讀檔案唱，自動挑主旋律軌，沒歌詞先用「啦」哼唱\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
@@ -1098,7 +1100,9 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     # 本地档歌词不截断(长需求照唱); Suno 档 parse_arg 已截200
     # 标题用描述分析的凝练名/明确主题原名, 不再拼「小调」后缀;
     # 纯歌词从整首找副歌/钩子句当标题, 不拿首句截字凑怪名。
-    if reuse_meta is not None:
+    if ctx.get("title"):
+        title = str(ctx["title"])
+    elif reuse_meta is not None:
         title = reuse_meta.get("title") or "小调"
     elif info is not None:
         title = info["title"]
@@ -1786,6 +1790,200 @@ def worker(job_path):
     delivered = run_job(job)
     finish_job(job, delivered)
 
+# ---------------- 带文件唱歌 (2026-12-26 带文件唱歌修复) ----------------
+# @唱歌 带 MIDI/mp3(或刚发过文件再 @唱歌): 直接读文件唱, 不回通用追问。
+# MIDI: 列轨道挑主旋律(非鼓轨/音符数/音域/单音性), 歌词 meta 优先,
+# 其次 arg 歌词, 都没有用「啦」哼唱并一句问歌名。mp3: 音高跟踪扒主旋律。
+
+def _vlq(buf, i):
+    v = 0
+    while True:
+        b = buf[i]; i += 1
+        v = (v << 7) | (b & 0x7f)
+        if not b & 0x80:
+            return v, i
+
+def parse_midi(path):
+    buf = open(path, "rb").read()
+    if buf[:4] != b"MThd":
+        raise ValueError("不是 MIDI 文件")
+    hlen = int.from_bytes(buf[4:8], "big")
+    fmt, ntrk, div = int.from_bytes(buf[8:10], "big"), int.from_bytes(buf[10:12], "big"), int.from_bytes(buf[12:14], "big")
+    if div & 0x8000:
+        div = 480
+    i = 8 + hlen
+    tracks, tempo = [], 500000
+    for _ in range(ntrk):
+        if buf[i:i+4] != b"MTrk":
+            break
+        tlen = int.from_bytes(buf[i+4:i+8], "big")
+        end, j = i + 8 + tlen, i + 8
+        tick, status, name, notes, lyrics, active = 0, 0, "", [], [], {}
+        while j < end:
+            dt, j = _vlq(buf, j); tick += dt
+            if buf[j] & 0x80:
+                status = buf[j]; j += 1
+            if status == 0xFF:
+                mtype = buf[j]; j += 1
+                mlen, j = _vlq(buf, j)
+                data = buf[j:j+mlen]; j += mlen
+                if mtype == 0x03:
+                    name = data.decode("utf-8", "ignore") or data.decode("gbk", "ignore")
+                elif mtype == 0x05:
+                    lyrics.append((tick, data.decode("utf-8", "ignore")))
+                elif mtype == 0x51 and mlen == 3:
+                    tempo = int.from_bytes(data, "big")
+            elif status in (0xF0, 0xF7):
+                mlen, j = _vlq(buf, j); j += mlen
+            else:
+                hi, ch = status & 0xF0, status & 0x0F
+                nbytes = 1 if hi in (0xC0, 0xD0) else 2
+                d1 = buf[j]; d2 = buf[j+1] if nbytes == 2 else 0; j += nbytes
+                if hi == 0x90 and d2 > 0:
+                    active.setdefault((ch, d1), []).append(tick)
+                elif hi == 0x80 or (hi == 0x90 and d2 == 0):
+                    st = active.get((ch, d1), [])
+                    if st:
+                        s0 = st.pop(0)
+                        notes.append({"start": s0 / div, "dur": max((tick - s0) / div, 0.125),
+                                      "pitch": d1, "ch": ch})
+        tracks.append({"name": name, "notes": sorted(notes, key=lambda n: n["start"]),
+                       "lyrics": lyrics})
+        i = end
+    return {"tracks": tracks, "bpm": round(60000000 / tempo) if tempo else 120}
+
+def pick_melody_track(tracks):
+    best, best_score = None, -1
+    for idx, tr in enumerate(tracks):
+        notes = [n for n in tr["notes"] if n["ch"] != 9]
+        if len(notes) < 4:
+            continue
+        pitches = [n["pitch"] for n in notes]
+        # 单音性: 同时发声占比低更像主旋律; 音域中高; 音符数适中
+        overlap = sum(1 for a, b in zip(notes, notes[1:]) if b["start"] < a["start"] + a["dur"] - 0.01)
+        mono = 1 - overlap / max(len(notes) - 1, 1)
+        avg = sum(pitches) / len(pitches)
+        score = mono * 40 + min(len(notes), 200) / 10 + (20 - abs(avg - 67)) + (15 if tr["lyrics"] else 0)
+        if re.search(r"melody|vocal|lead|主旋律|旋律|人声", tr["name"] or "", re.I):
+            score += 30
+        if score > best_score:
+            best, best_score = (idx, tr), score
+    return best
+
+def _pitch_name(midi):
+    names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    return f"{names[midi % 12]}{midi // 12 - 1}"
+
+def _frac(beats):
+    from fractions import Fraction
+    return str(Fraction(max(beats, 0.125) / 4).limit_denominator(16))
+
+def notes_from_melody(mel, bpm, lyric_chars=None):
+    # 截取前 ~42 秒, 移调到音源舒服音域(中位约 F4), 间隙补休止
+    mel = sorted(mel, key=lambda n: n["start"])
+    t0 = mel[0]["start"]
+    max_beats = 42 * bpm / 60
+    picked, last_end = [], t0
+    for n in mel:
+        if n["start"] - t0 > max_beats:
+            break
+        if picked and n["start"] < last_end - 0.01:
+            continue  # 和声叠音只留先到的一条
+        picked.append(n); last_end = n["start"] + n["dur"]
+    pitches = sorted(n["pitch"] for n in picked)
+    median = pitches[len(pitches) // 2]
+    shift = round((65 - median) / 12) * 12
+    notes, prev_end = [], None
+    for k, n in enumerate(picked):
+        if prev_end is not None and n["start"] - prev_end >= 0.25:
+            notes.append(["R", _pitch_name(n["pitch"] + shift), _frac(min(n["start"] - prev_end, 2))])
+        tok = lyric_chars[k] if lyric_chars and k < len(lyric_chars) else "啦"
+        notes.append([tok, _pitch_name(max(48, min(84, n["pitch"] + shift))), _frac(min(n["dur"], 4))])
+        prev_end = n["start"] + n["dur"]
+    return notes
+
+def notes_from_mp3(path):
+    """mp3 音高跟踪扒主旋律(粗扒): ffmpeg 解码 + 自相关, 段合并成音符。"""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ac", "1",
+                          "-ar", "16000", "-f", "s16le", "-"],
+                         capture_output=True, timeout=60).stdout
+    x = np.frombuffer(raw, dtype=np.int16).astype(float) / 32768
+    sr, hop, win = 16000, 800, 1600  # 50ms 步进
+    frames = []
+    for s in range(0, min(len(x) - win, sr * 60), hop):
+        seg = x[s:s+win]
+        if np.sqrt((seg ** 2).mean()) < 0.02:
+            frames.append(None); continue
+        seg = seg - seg.mean()
+        corr = np.correlate(seg, seg, "full")[win-1:]
+        lo, hi = sr // 800, sr // 80
+        lag = lo + int(np.argmax(corr[lo:hi]))
+        if corr[lag] < 0.3 * corr[0]:
+            frames.append(None); continue
+        frames.append(round(69 + 12 * np.log2((sr / lag) / 440)))
+    # 合并连续同音(允许1帧抖动), 太短丢弃
+    segs, cur = [], None
+    for idx, p in enumerate(frames):
+        if cur and p is not None and abs(p - cur[0]) <= 0:
+            cur[2] = idx
+        else:
+            if cur and cur[2] - cur[1] >= 2:
+                segs.append(cur)
+            cur = [p, idx, idx] if p is not None else None
+    if cur and cur[2] - cur[1] >= 2:
+        segs.append(cur)
+    if len(segs) < 4:
+        raise ValueError("mp3 里没扒到清楚的主旋律")
+    bpm = 100
+    mel = [{"start": s[1] * 0.05 * bpm / 60, "dur": max((s[2] - s[1] + 1) * 0.05 * bpm / 60, 0.25),
+            "pitch": int(s[0]), "ch": 0} for s in segs]
+    return mel, bpm
+
+def cmd_sing_file(ctx, arg):
+    path = ctx.get("media_path") or ""
+    name = ctx.get("media_name") or os.path.basename(path)
+    if not path or not os.path.exists(path):
+        return {"ok": True, "text": "文件没存下来（下载超时了），再发一次文件 @我唱歌，我直接读文件唱，不追问。"}
+    stem = re.sub(r"\.(mid|midi|mp3|wav|m4a)$", "", name, flags=re.I)
+    title = (ctx.get("title") or stem or "文件点唱")[:29]
+    arg = (arg or "").strip()
+    lyric_chars = None
+    m = re.search(r"歌词[:：]\s*(.+)", arg, re.S)
+    if m:
+        lyric_chars = [c for c in m.group(1) if "\u4e00" <= c <= "\u9fa5"]
+    info = ""
+    try:
+        if re.search(r"\.(mid|midi)$", name, re.I):
+            mid = parse_midi(path)
+            got = pick_melody_track(mid["tracks"])
+            if not got:
+                return {"ok": True, "text": f"《{name}》里没找到能唱的旋律轨（轨道太空或全是鼓），换个 MIDI 试试？"}
+            idx, tr = got
+            track_list = "、".join(
+                f"{i+1}轨{('「'+t['name']+'」') if t['name'] else ''}{len(t['notes'])}音"
+                for i, t in enumerate(mid["tracks"]) if t["notes"])
+            if tr["lyrics"] and not lyric_chars:
+                lyric_chars = [c for _, t in tr["lyrics"] for c in t if "\u4e00" <= c <= "\u9fa5"]
+            notes = notes_from_melody(tr["notes"], mid["bpm"], lyric_chars)
+            ctx = dict(ctx, bpm=mid["bpm"], title=title)
+            info = f"收到 {name}，共{len(mid['tracks'])}轨（{track_list}），挑了第{idx+1}轨主旋律照着唱"
+            info += "，带 MIDI 里的歌词。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？告诉我下次带词唱。"
+        else:
+            mel, bpm = notes_from_mp3(path)
+            notes = notes_from_melody(mel, bpm, lyric_chars)
+            ctx = dict(ctx, bpm=bpm, title=title)
+            info = f"收到 {name}，扒了主旋律照着唱（粗扒，调子走向照原曲）"
+            info += "。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？"
+    except Exception as e:
+        return {"ok": True, "text": f"这个文件没读成（{e}），换个 MIDI/mp3 再发我试试。"}
+    lyrics = "".join(n[0] for n in notes if n[0] != "R")
+    r = cmd_sing(ctx, f"歌词:{lyrics}", notes=notes, display_lyrics=lyrics)
+    if r.get("text"):
+        r["text"] = info + "\n" + r["text"]
+    return r
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("sub")
@@ -1812,6 +2010,10 @@ def main():
         return
     if a.sub == "audio-fallback":
         audio_fallback_worker(a.job)
+        return
+    if a.sub == "file":
+        ctx = json.loads(a.ctx)
+        print(json.dumps(cmd_sing_file(ctx, a.arg), ensure_ascii=False))
         return
     if a.sub == "cmd":
         ctx = json.loads(a.ctx)

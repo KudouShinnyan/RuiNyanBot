@@ -3343,6 +3343,9 @@ def main():
         emit(_vs if arg else page_image_result(ctx, _vs))
     if cmd == "唱歌":
         emit(run("sing.py", "cmd", ctx, arg))
+    if cmd == "__sing_file":
+        # 带 MIDI/mp3 文件 @唱歌: 直接读文件唱(2026-12-26)
+        emit(run("sing.py", "file", ctx, arg, timeout=90))
     if cmd == "编曲":
         emit(run("arrange.py", "cmd", ctx, arg))
     if cmd == "音效":
