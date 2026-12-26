@@ -35,7 +35,7 @@ TEXTS = {
                   "· 回主题，比如「怼飛龍」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
-                  "· 发 工程/MIDI 文件 @我唱歌直接读文件唱，认准人声轨/主旋律轨（mainline 优先）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；翻唱没歌词配原歌词、不唱无词版，默认带伴奏（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
+                  "· 发 工程/MIDI 文件 @我唱歌直接读文件唱，工程文件优先（VOCALOID/UTAU/Synthesizer V/CeVIO 等带词工程最好），MIDI 挑主旋律轨（带 mainline 的轨优先认）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；翻唱没歌词配原歌词、不唱无词版，默认带伴奏（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
@@ -63,7 +63,7 @@ TEXTS = {
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
-                  "· 發 工程/MIDI 檔案 @我唱歌直接讀檔案唱，認人聲軌/主旋律軌（mainline 優先）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；翻唱沒歌詞配原歌詞、不唱無詞版，預設帶伴奏（原MIDI伴奏品質不行改現編、會明說）\n"
+                  "· 發 工程/MIDI 檔案 @我唱歌直接讀檔案唱，工程檔案優先（VOCALOID/UTAU/Synthesizer V/CeVIO 等帶詞工程最好），MIDI 挑主旋律軌（帶 mainline 的軌優先認）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；翻唱沒歌詞配原歌詞、不唱無詞版，預設帶伴奏（原MIDI伴奏品質不行改現編、會明說）\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
@@ -90,7 +90,7 @@ TEXTS = {
                   "· テーマを送ってね、例「誕生日」\n"
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
-                  "· プロジェクト/MIDIを送って@で歌ってと言えばそのまま読んで歌うよ；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、mainline は主旋律として優先、元のMIDI伴奏の質が悪ければ作り直してその旨伝えるよ）\n"
+                  "· プロジェクト/MIDIを送って@で歌ってと言えばそのまま読んで歌うよ。プロジェクト優先（VOCALOID/UTAU/Synthesizer V/CeVIOなど歌詞付きが一番正確）、MIDIは主旋律トラックを選ぶ（mainlineトラックを優先して認める）；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、元のMIDI伴奏の質が悪ければ作り直してその旨伝えるよ）\n"
                   "· スタイル指定可：中国風/童謡/バラード/ロック/古風/ポップ\n"
                   "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
@@ -117,7 +117,7 @@ TEXTS = {
                   "· A theme, e.g. \"birthday\"\n"
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
-                  "· Send a project/MIDI file and @ me to sing — I read it directly; send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for, a mainline file/track is taken as the main melody first; poor original MIDI accompaniment is recomposed instead, and I will say so)\n"
+                  "· Send a project/MIDI file and @ me to sing — I read it directly. Project files first (VOCALOID/UTAU/Synthesizer V/CeVIO etc. with per-note lyrics are best); for MIDI I pick the melody track (a mainline track is taken as the melody first). Send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for; poor original MIDI accompaniment is recomposed instead, and I will say so)\n"
                   "· Optional style: chinese/kids/ballad/rock/gufeng/pop\n"
                   "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
@@ -786,7 +786,7 @@ def _designated(ctx):
 # /唱歌 格式 回这张额外列表, 主菜单只留一行入口不挤。能认的都列,
 # 认不了的二进制工程明说导出 MIDI/MusicXML, 不冒充能读。
 SUPPORTED_FORMATS = [
-    ("MIDI", ".mid/.midi", "可输出", "自动挑主旋律轨, mainline 优先, 带歌词 meta 照词唱"),
+    ("MIDI", ".mid/.midi", "可输出", "自动挑主旋律轨（带 mainline 的轨优先认）, 带歌词 meta 照词唱"),
     ("VOCALOID 工程", ".vsqx/.vpr/.vprx", "只读", "认人声轨音符+歌词, -延音保留转音音高"),
     ("UTAU/OpenUtau 工程", ".ust/.ustx", "可输出(.ustx)", "认音符+歌词, R 休止跳过"),
     ("Synthesizer V 工程", ".svp/.s5p", "只读", "认主轨音符+歌词 (blick 换算)"),
@@ -3232,7 +3232,7 @@ def cmd_sing_cover(ctx, arg, mp3_fallback=False, refresh=False):
                 "工程/MIDI 文件。")}
         return {"ok": True, "text": _swapped_note + (
             "《" + title + "》没找到靠谱工程/MIDI（试过：" + tried + "）。"
-            "不拿模板旋律冒充原曲——你发 mainline/VSQX/MIDI 工程文件给我，"
+            "不拿模板旋律冒充原曲——你发带歌词的工程文件（VSQX 等）或 mainline/MIDI 给我，"
             "我照音符精准唱；或发原曲 mp3 我粗扒音高。")}
     entry, path = found["entry"], found["path"]
     try:
@@ -3614,7 +3614,7 @@ def sing_file_rules_selftest():
     assert pick_melody_track([_tr("Main_Line")])[0] == 0
     assert pick_melody_track([_tr("", n=2)], "明月天涯_mainline.mid")[0] == 0
     assert _is_mainline_name("song-mainline.mid") and not _is_mainline_name("song.mid")
-    assert "mainline" in TEXTS["zh"]["usage"]
+    assert "工程文件优先" in TEXTS["zh"]["usage"] and "带 mainline 的轨优先认" in TEXTS["zh"]["usage"]  # 工程>MIDI, mainline 只是 MIDI 挑轨信号
     # 混音优化: 压伴奏为主, 人声自然响度不硬拉(增益封顶+3)
     import local_sing
     vg, ag = local_sing.mix_gains(-23.5, -6.8)
