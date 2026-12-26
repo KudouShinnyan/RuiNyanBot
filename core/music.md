@@ -7,6 +7,7 @@
 | 文件 | 功能 |
 |---|---|
 | `sing.py` | /唱歌 入口：校验、冷却/队列、等待提示、投递、工程/MIDI 按需发、PV 入口转发；`ai` 子命令接现编歌词+音符 |
+| `midi_channels.py` | 翻唱找谱：本地 midi_cache 索引 + 多渠道按需查询轮询限频，版权档标记 |
 | `pv.py` | 唱歌 PV：存档歌词时间轴+动态漫镜头合成（无对话框），字幕三档、角色差分/图库/头像降级 |
 | `local_sing.py` | 本地渲染：OpenUtau + 音源，6 套旋律风格、伴奏混音、存档、复用上一首人声 |
 | `arrange.py` | /编曲：FluidSynth + SoundFont 现编纯音乐，6 套风格、可选主音色、MIDI 存档 |
@@ -175,11 +176,17 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 ### 带文件唱歌（2026-12-26 翻车总结落规则）
 
 - 支持格式额外列表子页：主菜单只留一行入口，`/唱歌 格式`
-  回完整列表（MIDI、vsqx/vpr/vprx、ust/ustx、Synthesizer V
+  回完整列表，识别和索要共用同一份——列表明说这是支持识别、
+  也会按需求向群友索要的格式（需要文件时从列表指定一种，
+  如只要 vsqx 带歌词或 mainline 带伴奏），不另设索要格式表。
+  列表含（MIDI、vsqx/vpr/vprx、ust/ustx、Synthesizer V
   svp/s5p、CeVIO ccs/ccst、DiffSinger ds、MusicXML/NEUTRINO
   musicxml/mxl/xml、ACE acep 试读、mp3 粗扒）；VoiSona
   tssln/旧 vsq/DeepVocal dv 二进制直读不了，列表里明说导出
-  MIDI/MusicXML。
+  MIDI/MusicXML。每项标 [可输出]/[只读]：可输出 MIDI、
+  .ustx、音频；VSQX/CeVIO/Synthesizer V/DiffSinger/
+  MusicXML/ACE 只读，索要工程给 MIDI/.ustx/音频替代，
+  不承诺返原格式。
 - 带工程/MIDI/mp3 文件喊唱歌：**直接读
   文件唱、不回通用追问**（先发文件再喊也行；明显要唱不用 @ 也接，
   调度层 task 触发）。文件先下载存档再处理，别只剩裸「唱歌」二字。
@@ -213,9 +220,24 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 - 找不到谱：凭记忆还原并**在等待提示里明说**；没真传 notes
   不许写「凭记忆还原」；实在还原不了，明说这是模板旋律整活版，
   不冒充原曲。找谱与措辞在调度/AI 层，脚本只认 notes 是否真传。
-- 渠道现状如实标注：MIDI/UST/简谱扒谱靠上层（智能体/人工）找谱
-  后传 notes，纯本地不自动找谱；凭记忆还原是智能体能力；
-  用户发 mp3 走粗扒音高（见带文件唱歌节），交代局限。
+- MIDI 渠道已接（2026-12-26）：`/唱歌 翻唱 歌名`（或照原曲唱/
+  歌手-歌名）先查本地 `data/midi_cache/` 索引（歌名/歌手/来源/
+  版权档/主旋律轨/歌词对齐状态），命中秒回；没有再多渠道按需
+  单首查询轮询（BitMidi/FreeMidi/MIDIWorld/VGMusic 流行·游戏档，
+  Mutopia 公有领域/CC 档），同渠道限频 20 秒、不批量爬、结果
+  链接须与歌名匹配才下载、校验 MThd 后存本地缓存下次秒回；
+  查不到负缓存 7 天并明说试过哪些渠道，请群友发
+  mainline/工程/mp3，不拿模板旋律冒充。版权档：公有领域/CC
+  可投稿，流行渠道无逐文件许可只个人群内翻唱学习、不上仓
+  不投稿变现，群友自发文件唱完登记索引（明确用完删除的不登记）。
+  缓存与索引只存本地不上仓（.gitignore 挡），渠道可经
+  `data/midi_channels.json` 关或改 search_url/限频。
+- 音轨判定加强：每轨打分带理由（mainline/歌词/旋律名强信号，
+  单音性/人声音区/覆盖时长加分，贝斯音色·低音区·和弦叠音·
+  同音重复扣分）；前两名接近且无决定性信号时列轨道候选问
+  「第N轨」，回数字照那轨唱，不硬猜。
+- 凭记忆还原是智能体能力；用户发 mp3 走粗扒音高
+  （见带文件唱歌节），交代局限。
 
 ### 追加版本复用上一首
 

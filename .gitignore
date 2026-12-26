@@ -82,3 +82,7 @@ vendor/
 
 __pycache__/
 *.pyc
+
+data/midi_cache/
+data/midi_channels.json
+data/sing_pending_file.json
