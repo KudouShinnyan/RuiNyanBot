@@ -35,7 +35,7 @@ ALIASES = {"豆包": "doubao", "大肥鱼": "deepseek", "深度求索": "deepsee
            "智谱": "api", "api": "api", "agent": "agent", "local": "local"}
 _PASTE_RE = re.compile(r"^paste\.([a-z]+)(?:\.(\d+))?\.txt$")
 _API_RE = re.compile(r"^api\.([a-z0-9_-]+)(?:\.(\d+))?\.txt$")
-API_NAMES = {"zhipu": "智谱", "deepseek": "DeepSeek", "kimi": "Kimi",
+API_NAMES = {"zhipu": "智谱", "deepseek": "DeepSeek（大肥鱼）", "kimi": "Kimi",
              "moonshot": "Moonshot", "qwen": "千问", "doubao": "豆包",
              "openai": "OpenAI", "yuanbao": "元宝"}
 _HOST_SITE = (("doubao.com", "doubao"), ("yuanbao.tencent.com", "yuanbao"),
