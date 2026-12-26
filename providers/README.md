@@ -313,6 +313,13 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
 ## 大脑切换与整串管理（专属菜单）
 
+API 也多份管理：`api.<name>.txt`（如 `api.zhipu.txt`、
+`api.deepseek.txt`，备用 `api.zhipu.2.txt` 显示「官方 API · 智谱2」），
+每份含 api_key/base_url/model 三项（key=value 或 JSON，校验格式），
+扫描与 cookie 站并列进菜单切换，切换写回 config；状态只显示模型名
+与 key 有无打码不露 key；`/上传整串 api zhipu` 传 txt 自动命名，
+删除二次确认。`.gitignore` 挡 `api*.txt`。
+
 整串一站一份：`paste.<site>.txt`（如 `paste.doubao.txt`），备用份
 `paste.<site>.2.txt` 菜单显示「cookie · 豆包2」，`.3` 豆包3；扫描自动
 生成菜单项。`session.<site>.local.json` / `state.<site>.local.json`

@@ -34,6 +34,10 @@ ALIASES = {"豆包": "doubao", "大肥鱼": "deepseek", "深度求索": "deepsee
            "元宝": "yuanbao", "智能体": "agent", "纯本地": "local",
            "智谱": "api", "api": "api", "agent": "agent", "local": "local"}
 _PASTE_RE = re.compile(r"^paste\.([a-z]+)(?:\.(\d+))?\.txt$")
+_API_RE = re.compile(r"^api\.([a-z0-9_-]+)(?:\.(\d+))?\.txt$")
+API_NAMES = {"zhipu": "智谱", "deepseek": "DeepSeek", "kimi": "Kimi",
+             "moonshot": "Moonshot", "qwen": "千问", "doubao": "豆包",
+             "openai": "OpenAI", "yuanbao": "元宝"}
 _HOST_SITE = (("doubao.com", "doubao"), ("yuanbao.tencent.com", "yuanbao"),
               ("kimi.com", "kimi"), ("moonshot.cn", "kimi"),
               ("deepseek.com", "deepseek"), ("qwen.ai", "qwen"),
@@ -77,6 +81,75 @@ def scan_pastes(providers_dir):
         out.append({"site": site, "index": index, "filename": name,
                     "label": label, "mtime": mtime})
     out.sort(key=lambda p: (SITE_ORDER.index(p["site"]), p["index"]))
+    return out
+
+
+def api_filename(name, index=1):
+    return f"api.{name}.txt" if index <= 1 else f"api.{name}.{index}.txt"
+
+
+def parse_api_text(text):
+    """api.<name>.txt 内容: JSON 或 key=value 三项 api_key/base_url/model。
+    返回 dict 或抛 ValueError; 不回显 key。"""
+    text = (text or "").strip()
+    data = {}
+    if text.startswith("{"):
+        try:
+            obj = json.loads(text)
+        except Exception:
+            raise ValueError("API 文件 JSON 解析不了，没存。")
+        if isinstance(obj, dict):
+            data = {k: str(obj.get(k) or "").strip()
+                    for k in ("api_key", "base_url", "model")}
+    else:
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip().lower()
+            if k in ("api_key", "base_url", "model"):
+                data[k] = v.strip().strip('"').strip("'")
+    missing = [k for k in ("api_key", "base_url", "model")
+               if not data.get(k)]
+    if missing:
+        raise ValueError("API 文件缺 " + "/".join(missing)
+                         + "，三项 api_key/base_url/model 都要有，没存。")
+    if not data["base_url"].startswith(("http://", "https://")):
+        raise ValueError("API 文件 base_url 不像网址，没存。")
+    return data
+
+
+def scan_apis(providers_dir):
+    """扫描 api.*.txt -> [{name,index,filename,label,model,has_key,mtime}]
+    状态只带模型名与 key 有无，绝不带 key 本身。"""
+    out = []
+    try:
+        names = os.listdir(providers_dir)
+    except OSError:
+        return out
+    for name in names:
+        m = _API_RE.match(name)
+        if not m:
+            continue
+        api_name, index = m.group(1), int(m.group(2) or 1)
+        label = API_NAMES.get(api_name, api_name) + (str(index) if index > 1 else "")
+        model, has_key = "", False
+        try:
+            with open(os.path.join(providers_dir, name),
+                      encoding="utf-8", errors="ignore") as f:
+                parsed = parse_api_text(f.read(100000))
+            model, has_key = parsed["model"], bool(parsed["api_key"])
+        except Exception:
+            pass
+        try:
+            mtime = os.path.getmtime(os.path.join(providers_dir, name))
+        except OSError:
+            mtime = 0
+        out.append({"name": api_name, "index": index, "filename": name,
+                    "label": label, "model": model, "has_key": has_key,
+                    "mtime": mtime})
+    out.sort(key=lambda a: (a["name"] != "zhipu", a["name"], a["index"]))
     return out
 
 
@@ -130,7 +203,13 @@ def current_brain(cfg):
     """当前大脑：agent / api / cookie:<site>[:index] / local。"""
     mode = str(cfg.get("brain_mode") or _chat(cfg).get("brain_mode")
                or "").lower()
-    if mode in ("agent", "local", "api"):
+    if mode == "api":
+        m = _API_RE.match(os.path.basename(_chat(cfg).get("api_file") or ""))
+        if m:
+            idx = int(m.group(2) or 1)
+            return f"api:{m.group(1)}" + (f":{idx}" if idx > 1 else "")
+        return "api"
+    if mode in ("agent", "local"):
         return mode
     if mode in ("semi_cookie", "cookie"):
         site = _chat(cfg).get("site") or "doubao"
@@ -151,8 +230,17 @@ def _paste_index(filename):
 
 
 def menu_items(cfg, providers_dir):
-    items = [{"key": "agent", "label": "智能体（默认）"},
-             {"key": "api", "label": "官方 API · 智谱"}]
+    items = [{"key": "agent", "label": "智能体（默认）"}]
+    apis = scan_apis(providers_dir)
+    if apis:
+        for a in apis:
+            items.append({"key": f"api:{a['name']}"
+                                 + (f":{a['index']}" if a["index"] > 1 else ""),
+                          "label": f"官方 API · {a['label']}",
+                          "api_name": a["name"], "index": a["index"],
+                          "filename": a["filename"]})
+    else:
+        items.append({"key": "api", "label": "官方 API · 智谱"})
     for p in scan_pastes(providers_dir):
         items.append({"key": f"cookie:{p['site']}"
                              + (f":{p['index']}" if p["index"] > 1 else ""),
@@ -204,7 +292,10 @@ def render_help():
         "在 providers/config.json 的 capabilities.chat 填三项：",
         "  api_key（只填本地，绝不发聊天/不进仓）、",
         "  base_url=https://open.bigmodel.cn/api/paas/v4、model=glm-4-flash，",
-        "enabled 打开后 /大脑 智谱 切换。",
+        "enabled 打开后 /大脑 智谱 切换。多份 API 存 providers/api.<name>.txt",
+        "（如 api.zhipu.txt、api.deepseek.txt，备用 api.zhipu.2.txt），",
+        "内容三项 api_key/base_url/model（key=value 或 JSON），菜单与",
+        "cookie 站并列切换；/上传整串 api zhipu 传 txt 自动命名。",
         "整串含 cookie，只存本地私有文件，不要发群里、不要提交仓库。",
     ])
 
@@ -234,8 +325,17 @@ def switch_brain(config_path, providers_dir, choice):
                                          if it["index"] > 1 else ""))
                 names.add(SITES[it["site"]][0]
                           + (str(it["index"]) if it["index"] > 1 else ""))
+            if it.get("api_name"):
+                names.add(it["api_name"] + (str(it["index"])
+                                            if it["index"] > 1 else ""))
+                names.add(API_NAMES.get(it["api_name"], it["api_name"])
+                          + (str(it["index"]) if it["index"] > 1 else ""))
+                names.add("api" + it["api_name"]
+                          + (str(it["index"]) if it["index"] > 1 else ""))
             if low in names or ALIASES.get(choice) == it["key"] or \
                     (it.get("site") and ALIASES.get(choice) == it["site"]
+                     and it["index"] == 1) or \
+                    (choice in ("智谱", "api") and it.get("api_name") == "zhipu"
                      and it["index"] == 1):
                 item = it
                 break
@@ -258,9 +358,15 @@ def switch_brain(config_path, providers_dir, choice):
     elif item["key"] == "local":
         cfg["brain_mode"] = chat["brain_mode"] = "local"
         chat["enabled"] = False
-    elif item["key"] == "api":
+    elif item["key"] == "api" or item.get("api_name"):
         cfg["brain_mode"] = chat["brain_mode"] = "api"
         chat["enabled"] = True
+        if item.get("filename"):
+            with open(os.path.join(providers_dir, item["filename"]),
+                      encoding="utf-8", errors="ignore") as f:
+                parsed = parse_api_text(f.read(100000))
+            chat.update(parsed)
+            chat["api_file"] = item["filename"]
     else:
         cfg["brain_mode"] = chat["brain_mode"] = "semi_cookie"
         chat["provider"] = "cookie_web"
@@ -308,12 +414,31 @@ def save_uploaded_paste(providers_dir, site, index, text):
             + "。发 /大脑 看编号切换。")
 
 
+def save_uploaded_api(providers_dir, name, index, text):
+    parsed = parse_api_text(text)  # 校验三项, 不回显 key
+    fname = api_filename(name, index)
+    path = os.path.join(providers_dir, fname)
+    os.makedirs(providers_dir, exist_ok=True)
+    backup = ""
+    if os.path.exists(path):
+        backup = f"{fname}.bak-{int(time.time())}"
+        os.replace(path, os.path.join(providers_dir, backup))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text if text.endswith("\n") else text + "\n")
+    os.chmod(path, 0o600)
+    label = API_NAMES.get(name, name) + (str(index) if index > 1 else "")
+    return (f"已存为 {fname}（官方 API · {label}，模型 {parsed['model']}，"
+            "key 已填打码不显示）"
+            + (f"，旧份备份为 {backup}" if backup else "")
+            + "。发 /大脑 看编号切换。")
+
+
 def render_paste_status(providers_dir):
     pastes = scan_pastes(providers_dir)
     lines = ["【整串状态】"]
-    if not pastes:
-        lines.append("还没有整串文件。/上传整串 <平台> 传，或本地放 "
-                     "providers/paste.<site>.txt。")
+    if not pastes and not scan_apis(providers_dir):
+        lines.append("还没有整串/API 文件。/上传整串 <平台> 传，或本地放 "
+                     "providers/paste.<site>.txt、api.<name>.txt。")
     for p in pastes:
         path = os.path.join(providers_dir, p["filename"])
         try:
@@ -326,6 +451,12 @@ def render_paste_status(providers_dir):
         lines.append(f"· {p['filename']}（cookie · {p['label']}）"
                      f"{when} 更新，认出："
                      f"{SITES[got][0] if got else '没认出'}")
+    for a in scan_apis(providers_dir):
+        when = time.strftime("%m-%d %H:%M", time.localtime(a["mtime"])) \
+            if a["mtime"] else "?"
+        lines.append(f"· {a['filename']}（官方 API · {a['label']}）"
+                     f"{when} 更新，模型 {a['model'] or '没认出'}，"
+                     f"key {'已填（打码）' if a['has_key'] else '未填'}")
     if os.path.exists(os.path.join(providers_dir, "paste.txt")):
         lines.append("· paste.txt（旧兜底，建议改名为 paste.<site>.txt）")
     return "\n".join(lines)
@@ -372,6 +503,27 @@ def parse_platform(arg):
 
 
 
+def parse_upload_target(arg):
+    """上传目标: 「deepseek」「豆包2」cookie; 「api zhipu」「智谱API」
+    「api.deepseek」「api zhipu 2」API。返回 (kind, name, index)。"""
+    arg = str(arg or "").strip()
+    low = arg.lower().replace(" ", "")
+    m = re.match(r"^api\.([a-z0-9_-]+)(?:\.(\d+))?$", low)
+    if m:
+        return "api", m.group(1), int(m.group(2) or 1)
+    m = re.match(r"^api[:：]?([a-z0-9_-]+?)(\d+)?$", low)
+    if m and m.group(1) in API_NAMES:
+        return "api", m.group(1), int(m.group(2) or 1)
+    for zh, name in (("智谱", "zhipu"), ("深度求索", "deepseek"),
+                     ("千问", "qwen"), ("豆包", "doubao")):
+        m = re.match(rf"^{zh}(?:api)?(\d+)?$", arg.replace(" ", ""), re.I)
+        if m and ("api" in low or arg.replace(" ", "").lower().endswith("api")
+                  or re.search(r"api\d*$", low)):
+            return "api", name, int(m.group(1) or 1)
+    site, index = parse_platform(arg)
+    return ("cookie", site, index) if site else ("", "", 1)
+
+
 # ---- 自动切换（按需开启，默认关）----
 DEFAULT_AUTO_ORDER = ["agent", "api", "cookie:deepseek", "cookie:kimi",
                       "cookie:doubao", "local"]
@@ -392,6 +544,10 @@ def _key_label(key, cfg, providers_dir):
     for it in menu_items(cfg, providers_dir):
         if it["key"] == key:
             return it["label"]
+    if key.startswith("api:"):
+        parts = key.split(":")
+        label = API_NAMES.get(parts[1], parts[1])
+        return "官方 API · " + label + (parts[2] if len(parts) > 2 else "")
     if key.startswith("cookie:"):
         site = key.split(":")[1]
         return "cookie · " + SITES.get(site, (site,))[0]
@@ -557,21 +713,31 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                     "上传整串默认关：整串含 cookie、经私信传文件凭证会过"
                     "聊天服务器。确认风险后在 config.json 的 "
                     "capabilities.chat 里把 upload_enabled 打开再用。"}
-        site, index = parse_platform(arg)
+        kind, site, index = parse_upload_target(arg)
         if not site:
             return {"ok": True, "text":
-                    "传哪家的整串？回平台名就行：deepseek / kimi / "
-                    "doubao / qwen / yuanbao，备用份加序号如 豆包2。"
-                    "然后发任意名字的 txt，我自动命名。"}
+                    "传哪家的？cookie 回平台名：deepseek / kimi / "
+                    "doubao / qwen / yuanbao，备用加序号如 豆包2；"
+                    "API 回「api zhipu」这类。然后发任意名 txt 自动命名。"}
         if attachment_text is not None:
             try:
-                return {"ok": True, "text": save_uploaded_paste(
+                fn = save_uploaded_api if kind == "api" else save_uploaded_paste
+                return {"ok": True, "text": fn(
                     providers_dir, site, index, attachment_text)}
             except ValueError as e:
                 return {"ok": True, "text": str(e)}
         st = _load_state(providers_dir)
-        st["upload"] = {"site": site, "index": index, "ts": time.time()}
+        st["upload"] = {"kind": kind, "site": site, "index": index,
+                        "ts": time.time()}
         _save_state(providers_dir, st)
+        if kind == "api":
+            label = "官方 API · " + API_NAMES.get(site, site) + \
+                (str(index) if index > 1 else "")
+            fname = api_filename(site, index)
+            return {"ok": True, "text":
+                    f"好，传 {label}：发任意名 txt，内容三项 "
+                    "api_key/base_url/model（key=value 或 JSON），"
+                    f"校验后自动命名为 {fname}（10 分钟内有效）。"}
         label = SITES[site][0] + (str(index) if index > 1 else "")
         return {"ok": True, "text":
                 f"好，传 {label} 的整串：直接发任意名字的 txt 文件，"
@@ -589,7 +755,7 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                 return {"ok": True, "text": "没有待确认的删除，先发 "
                         "/删除整串 选编号。"}
             name = os.path.basename(pend["filename"])
-            if not _PASTE_RE.match(name):
+            if not (_PASTE_RE.match(name) or _API_RE.match(name)):
                 return {"ok": True, "text": "这个文件不在可删白名单里。"}
             path = os.path.join(providers_dir, name)
             try:
@@ -600,7 +766,8 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
             st.pop("delete", None)
             _save_state(providers_dir, st)
             msg = f"已删除 {name}。"
-            if _chat(cfg).get("paste_file") == name:
+            if _chat(cfg).get("paste_file") == name or \
+                    _chat(cfg).get("api_file") == name:
                 switch_brain(config_path, providers_dir, "agent")
                 msg += "正在用的就是这份，已自动切回智能体。"
             return {"ok": True, "text": msg if is_dm else "好的。",
@@ -676,7 +843,9 @@ def handle_attachment(ctx, providers_dir, config_path, attachment_text):
     st.pop("upload", None)
     _save_state(providers_dir, st)
     try:
-        return {"ok": True, "text": save_uploaded_paste(
+        fn = save_uploaded_api if pend.get("kind") == "api" \
+            else save_uploaded_paste
+        return {"ok": True, "text": fn(
             providers_dir, pend["site"], pend.get("index", 1),
             attachment_text)}
     except ValueError as e:
@@ -748,6 +917,23 @@ def _selftest():
         msg = record_brain_result(cfg_path, td, True, now=2000000001 + 601)
         assert "切回首选" in msg
         assert current_brain(load_config(cfg_path)) == "agent"
+        # API 多份: 上传自动命名/菜单并列/切换写 config/状态打码
+        handle_command("上传整串", "api zhipu", owner_dm, td, cfg_path)
+        r = handle_attachment(owner_dm, td, cfg_path,
+                              "api_key=sk-test\nbase_url=https://open.bigmodel.cn/api/paas/v4\nmodel=glm-4-flash")
+        assert os.path.exists(os.path.join(td, "api.zhipu.txt"))
+        assert "sk-test" not in r["text"]
+        with open(os.path.join(td, "api.zhipu.2.txt"), "w") as f:
+            f.write('{"api_key":"sk-2","base_url":"https://x.example/v1","model":"m2"}')
+        menu = render_menu(load_config(cfg_path), td)
+        assert "官方 API · 智谱2" in menu
+        handle_command("大脑", "智谱2", owner_dm, td, cfg_path)
+        cfg = load_config(cfg_path)
+        assert _chat(cfg)["api_file"] == "api.zhipu.2.txt"
+        assert _chat(cfg)["model"] == "m2"
+        assert current_brain(cfg) == "api:zhipu:2"
+        status = render_paste_status(td)
+        assert "glm-4-flash" in status and "sk-test" not in status and "sk-2" not in status
         path, why = resolve_paste_path(td, "doubao")
         assert path.endswith("paste.doubao.txt")
     print("brain_menu selftest OK：扫描映射/切换写config/上传命名校验/"

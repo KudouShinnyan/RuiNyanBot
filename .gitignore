@@ -16,6 +16,8 @@ private/
 providers/config.json
 providers/paste*.txt
 providers/paste*.txt.bak-*
+providers/api*.txt
+providers/api*.txt.bak-*
 providers/prompt.txt
 providers/kimi_session.local.json
 providers/kimi_token.local.json

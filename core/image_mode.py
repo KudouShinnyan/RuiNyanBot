@@ -892,8 +892,10 @@ def render_brain(ctx, kind="menu"):
             status = ""
             if item.get("site"):
                 status = bm.SITES[item["site"]][1]
-            elif item["key"] == "api":
+            elif item["key"] == "api" or item.get("api_name") == "zhipu":
                 status = "已真测通"
+            elif item.get("api_name"):
+                status = "官方 API"
             rows.append((f"{n}. {item['label']}", status,
                          item["key"] == cur))
         footer = "回复编号切换 · 删 编号 删整串 · /大脑帮助"
