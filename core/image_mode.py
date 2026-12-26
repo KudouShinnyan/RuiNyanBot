@@ -883,7 +883,7 @@ def render_brain(ctx, kind="menu"):
             name, status, desc = bm.SITES[site]
             rows.append((f"{name} · {desc}", status, False))
         rows.append(("官方 API · 智谱 glm-4-flash", "已真测通", False))
-        footer = "切换大脑走主人私信 /大脑 · /大脑帮助 看取整串方法"
+        footer = "切换大脑走主人私信 /大脑 · /大脑帮助 看取 cookie方法"
     else:
         items = bm.menu_items(cfg, pdir)
         cur_label = next((i["label"] for i in items if i["key"] == cur), cur)
@@ -898,7 +898,7 @@ def render_brain(ctx, kind="menu"):
                 status = "官方 API"
             rows.append((f"{n}. {item['label']}", status,
                          item["key"] == cur))
-        footer = "回复编号切换 · 删 编号 删整串 · /大脑帮助"
+        footer = "回复编号切换 · 删 编号 删凭证 · /大脑帮助"
     auto = bm.auto_config(cfg)
     order = " > ".join(bm._key_label(k, cfg, pdir) for k in auto["order"])
     auto_line = (f"自动切换：{'开' if auto['enabled'] else '关'}"
@@ -1009,7 +1009,7 @@ def render_brain_help(ctx):
                fill=(124, 58, 237), anchor="mm")
     d.text((pad + 196, 82), "大脑帮助", font=_font(54, True),
            fill=(30, 27, 75))
-    d.text((pad + 198, 156), "取整串和填 API · 图片显示", font=_font(30),
+    d.text((pad + 198, 156), "取 cookie 和填 API · 图片显示", font=_font(30),
            fill=(100, 116, 139))
     card_top = 264
     card_bottom = card_top + body_h

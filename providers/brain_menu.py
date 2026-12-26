@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""大脑切换 + 整串管理（专属菜单逻辑，2026-12-26）。
+"""大脑切换 + 凭证管理（专属菜单逻辑，2026-12-26）。
 
 文件结构（providers/ 下，全部不进仓，.gitignore 挡）：
-  paste.<site>.txt        一站一份整串（豆包 paste.doubao.txt）
+  paste.<site>.txt        一站一份cURL（豆包 paste.doubao.txt）
   paste.<site>.2.txt      备用份，菜单显示「cookie · 豆包2」，.3 豆包3
   session.<site>.local.json / state.<site>.local.json
   paste.txt               旧兜底，读到会提示改名
@@ -11,9 +11,9 @@
 口径：
 - 菜单只在主人私信显示；群里指令生效不显示菜单、结果私信确认，
   别人发安静吞掉（认账号不认昵称，身份由调用方 ctx 给）。
-- 群里 /大脑 只回五站状态表，/大脑帮助 回取整串/API 帮助（无凭证）。
+- 群里 /大脑 只回五站状态表，/大脑帮助 回取 cookie/API 帮助（无凭证）。
 - 切换写回 config.json（模式/site/paste 文件名），写失败不切换。
-- 上传走私信 txt：整串含 cookie，凭证会经聊天服务器，默认关，
+- 上传走私信 txt：cURL 含 cookie，凭证会经聊天服务器，默认关，
   config 里 upload_enabled 打开才可用，仅主人私信。
 纯本地逻辑，不联网；probe 由调用方注入。
 """
@@ -23,7 +23,7 @@ import re
 import time
 
 SITES = {  # site -> (显示名, 状态, 说明)
-    "doubao": ("豆包", "实验不稳定", "新鲜整串单发曾通、多轮未解"),
+    "doubao": ("豆包", "实验不稳定", "新鲜 cURL单发曾通、多轮未解"),
     "deepseek": ("DeepSeek（大肥鱼）", "已验证通过", "大肥鱼也能当大脑了"),
     "kimi": ("Kimi", "已验证通过", "会话复用、refresh 自动续命"),
     "qwen": ("千问", "实验不可用", "WAF/captcha 拦死"),
@@ -47,7 +47,7 @@ MAX_PASTE_BYTES = 2 * 1024 * 1024
 
 
 def detect_site(text):
-    """从整串认站点（只认域名/token 形状，不回显内容）。"""
+    """从cURL认站点（只认域名/token 形状，不回显内容）。"""
     low = (text or "").lower()
     for host, site in _HOST_SITE:
         if host in low:
@@ -174,14 +174,14 @@ def resolve_paste_path(providers_dir, site, explicit="", selected=""):
 
 
 def check_paste_site(filename, text):
-    """防串站：文件名站点与整串认出的站点不一致报错。"""
+    """防串站：文件名站点与cURL 认出的站点不一致报错。"""
     m = _PASTE_RE.match(os.path.basename(filename or ""))
     if not m:
         return ""
     want, got = m.group(1), detect_site(text)
     if got and got != want:
         return (f"{os.path.basename(filename)} 里装的是 "
-                f"{SITES[got][0]} 的整串，不是 {SITES[want][0]} 的，"
+                f"{SITES[got][0]} 的 cURL，不是 {SITES[want][0]} 的，"
                 "已拒收防串站。")
     return ""
 
@@ -409,9 +409,10 @@ def render_menu(cfg, providers_dir):
         mark = " ←当前" if item["key"] == cur else ""
         lines.append(f"{n}. {item['label']}{mark}")
     lines += ["回复编号切换；/大脑 <名> 直达（如 /大脑 deepseek、/大脑 豆包2）",
-              "回复「删 编号」删除对应整串（二次确认）",
-              "/上传整串 <平台> 传新整串，/整串状态 看文件，/测大脑 测当前站",
-              "/大脑帮助 看取整串方法，/大脑帮助 智谱 看链接和可复制值",
+              "回复「删 编号」删除对应cURL（二次确认）",
+              "/上传Cookie <平台> 传 cookie，/上传API <平台> 传 API，"
+              "/凭证状态 看文件，/测大脑 测当前站",
+              "/大脑帮助 看取 cookie方法，/大脑帮助 智谱 看链接和可复制值",
               render_auto(cfg, providers_dir)]
     return "\n".join(lines)
 
@@ -429,22 +430,22 @@ def help_sections():
     """帮助图片版数据：(小节, [(左文, 右徽章), ...])，智谱只概览，
     链接/可复制值走 /大脑帮助 智谱 文字子命令。"""
     return [
-        ("取整串（cookie 档）", [
+        ("取 cookie（cookie 档）", [
             ("豆包 · F12 过滤 completion 复制 cURL", "实验不稳定"),
             ("存 paste.doubao.txt 后立刻用，签名放久过期", ""),
-            ("DeepSeek（大肥鱼）· 过滤 completion 复制整串", "已验证"),
+            ("DeepSeek（大肥鱼）· 过滤 completion 复制 cURL", "已验证"),
             ("存 paste.deepseek.txt", ""),
             ("Kimi · 控制台 copy token 对存 paste.kimi.txt", "已验证"),
-            ("或过滤 chat 复制 Chat 请求整串", ""),
+            ("或过滤 chat 复制 Chat 请求 cURL", ""),
             ("千问 · 过滤 completions 存 paste.qwen.txt", "实验不可用"),
             ("元宝 · QIMEI 签名绑指纹，不用折腾", "实验不可用"),
         ]),
         ("存文件与切换", [
             ("一站一份 paste.<site>.txt，备用 .2/.3", ""),
-            ("或私信 /上传整串 <平台> 发 txt 自动命名", "需开上传"),
+            ("或私信 /上传Cookie、/上传API 发 txt 自动命名", "需开上传"),
             ("多份 API 存 api.<name>.txt 并列切换", ""),
             ("/大脑 编号或名字切换，写回 config.json", ""),
-            ("整串含 cookie，只存本地、不发群不进仓", ""),
+            ("cURL 含 cookie，只存本地、不发群不进仓", ""),
         ]),
         ("智谱 API（概览）", [
             ("控制台建标准 API Key，填 api.zhipu.txt 三项", "已真测通"),
@@ -455,7 +456,7 @@ def help_sections():
 
 def render_help():
     """帮助总览文本（图片版渲染失败/文本模式时的退路）。"""
-    lines = ["【大脑帮助】取整串和填 API"]
+    lines = ["【大脑帮助】取 cookie 和填 API"]
     for title, rows in help_sections():
         lines.append(f"— {title}")
         for left, badge in rows:
@@ -475,7 +476,7 @@ def render_help_zhipu():
         "api_key=你的key",
         "base_url=https://open.bigmodel.cn/api/paas/v4",
         "model=glm-4-flash",
-        "也可私信 /上传整串 api zhipu 后发 txt 自动命名"
+        "也可私信 /上传API zhipu 后发 txt 自动命名"
         "（需 config 打开 upload_enabled）。",
         "4. 发 /大脑 智谱 切换；多份 API 菜单并列、按需切。",
         "config.json 只存状态不装 key，key 只在 api.zhipu.txt。",
@@ -524,13 +525,13 @@ def switch_brain(config_path, providers_dir, choice):
         if item is None and ALIASES.get(choice) in ("agent", "api", "local"):
             item = next(i for i in items if i["key"] == ALIASES[choice])
     if item is None:
-        # 站点名直达但没整串文件：明说先上传/放文件
+        # 站点名直达但没cookie 文件：明说先上传/放文件
         site = ALIASES.get(choice) or (choice.lower()
                                        if choice.lower() in SITES else "")
         if site in SITES:
             raise ValueError(
-                f"还没有 {SITES[site][0]} 的整串文件 "
-                f"{paste_filename(site)}，先 /上传整串 {site} "
+                f"还没有 {SITES[site][0]} 的cookie 文件 "
+                f"{paste_filename(site)}，先 /上传Cookie {site} "
                 "或本地放好文件再切换。")
         raise ValueError("没认出要切哪个大脑，发 /大脑 看编号列表。")
     cfg = ensure_state_config(config_path, providers_dir)
@@ -556,14 +557,14 @@ def save_uploaded_paste(providers_dir, site, index, text):
     if not raw.strip():
         raise ValueError("文件是空的，没存。")
     if len(raw) > MAX_PASTE_BYTES:
-        raise ValueError("文件太大了，不像整串，没存。")
+        raise ValueError("文件太大了，不像cURL，没存。")
     got = detect_site(text)
     if got and got != site:
-        raise ValueError(f"这份整串认出是 {SITES[got][0]} 的，"
+        raise ValueError(f"这份cURL 认出是 {SITES[got][0]} 的，"
                          f"跟你选的 {SITES[site][0]} 对不上，已拒收防串站。")
     if not got:
-        raise ValueError("这份文件没认出是哪家的整串，已拒收；"
-                         "确认复制的是发消息请求的 cURL 整串。")
+        raise ValueError("这份文件没认出是哪家的 cURL，已拒收；"
+                         "确认复制的是发消息请求的 cURL。")
     name = paste_filename(site, index)
     path = os.path.join(providers_dir, name)
     os.makedirs(providers_dir, exist_ok=True)
@@ -601,9 +602,9 @@ def save_uploaded_api(providers_dir, name, index, text):
 
 def render_paste_status(providers_dir):
     pastes = scan_pastes(providers_dir)
-    lines = ["【整串状态】"]
+    lines = ["【凭证状态】"]
     if not pastes and not scan_apis(providers_dir):
-        lines.append("还没有整串/API 文件。/上传整串 <平台> 传，或本地放 "
+        lines.append("还没有cURL/API 文件。/上传Cookie <平台> 传，或本地放 "
                      "providers/paste.<site>.txt、api.<name>.txt。")
     for p in pastes:
         path = os.path.join(providers_dir, p["filename"])
@@ -829,8 +830,8 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
     is_owner = bool(ctx.get("from_owner") or ctx.get("is_owner"))
     is_dm = ctx.get("group_kind") in (None, "", "c2c")
     cfg = load_config(config_path)
-    if is_owner and cmd in ("大脑", "自动切换", "整串状态", "上传整串",
-                            "删除整串", "删"):
+    if is_owner and cmd in ("大脑", "自动切换", "凭证状态", "上传Cookie", "上传API",
+                            "删除凭证", "删"):
         try:
             cfg = ensure_state_config(config_path, providers_dir)
         except Exception:
@@ -872,31 +873,45 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
         return {"ok": True, "text": msg if is_dm else "好的。",
                 **({} if is_dm else {"private_text": msg,
                                      "notify_owner": msg})}
-    if cmd in ("整串状态", "paste-status"):
+    if cmd in ("凭证状态", "paste-status"):
         if not is_owner:
             return {"ok": True, "silent": True, "text": ""}
         text = render_paste_status(providers_dir)
         return {"ok": True, "text": text if is_dm else "好的。",
                 **({} if is_dm else {"private_text": text,
                                      "notify_owner": text})}
-    if cmd in ("上传整串", "paste-upload"):
+    if cmd in ("上传Cookie", "上传API", "paste-upload", "api-upload"):
         if not is_owner:
             return {"ok": True, "silent": True, "text": ""}
         if not is_dm:
-            msg = "上传整串走私信发 txt，群里不传文件。"
+            msg = "上传凭证走私信发 txt，群里不传文件。"
             return {"ok": True, "text": "好的。", "private_text": msg,
                     "notify_owner": msg}
         if not upload_enabled(cfg):
             return {"ok": True, "text":
-                    "上传整串默认关：整串含 cookie、经私信传文件凭证会过"
+                    "上传凭证默认关：cURL 含 cookie、经私信传文件凭证会过"
                     "聊天服务器。确认风险后在 config.json 的 "
                     "config.json 里把 upload_enabled 打开再用。"}
         kind, site, index = parse_upload_target(arg)
+        if cmd == "上传API":
+            # /上传API zhipu / deepseek / 智谱 都认
+            m = __import__("re").match(r"^(.+?)(\d+)?$",
+                                       arg.replace(" ", ""))
+            nm = {"智谱": "zhipu", "深度求索": "deepseek"}.get(
+                m.group(1), m.group(1).lower()) if m else ""
+            if nm in API_NAMES:
+                kind, site = "api", nm
+                index = int(m.group(2) or 1) if m else 1
+            elif site:
+                kind = "api"
+        if cmd == "上传Cookie" and kind == "api":
+            return {"ok": True, "text":
+                    "API 凭证用 /上传API <平台>，cookie 用 /上传Cookie <平台>。"}
         if not site:
             return {"ok": True, "text":
-                    "传哪家的？cookie 回平台名：deepseek / kimi / "
+                    "传哪家的？cookie 平台：deepseek / kimi / "
                     "doubao / qwen / yuanbao，备用加序号如 豆包2；"
-                    "API 回「api zhipu」这类。然后发任意名 txt 自动命名。"}
+                    "API 用 /上传API zhipu。然后发任意名 txt 自动命名。"}
         if attachment_text is not None:
             try:
                 fn = save_uploaded_api if kind == "api" else save_uploaded_paste
@@ -918,10 +933,10 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                     f"校验后自动命名为 {fname}（10 分钟内有效）。"}
         label = SITES[site][0] + (str(index) if index > 1 else "")
         return {"ok": True, "text":
-                f"好，传 {label} 的整串：直接发任意名字的 txt 文件，"
+                f"好，传 {label} 的 cURL：直接发任意名字的 txt 文件，"
                 f"我校验站点后自动命名为 {paste_filename(site, index)}"
                 "（10 分钟内有效）。"}
-    if cmd in ("删除整串", "paste-delete") or \
+    if cmd in ("删除凭证", "paste-delete") or \
             (cmd == "删" and arg.isdigit()):
         if not is_owner:
             return {"ok": True, "silent": True, "text": ""}
@@ -931,7 +946,7 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
             pend = _pending(providers_dir, "delete")
             if not pend.get("filename"):
                 return {"ok": True, "text": "没有待确认的删除，先发 "
-                        "/删除整串 选编号。"}
+                        "/删除凭证 选编号。"}
             name = os.path.basename(pend["filename"])
             if not (_PASTE_RE.match(name) or _API_RE.match(name)):
                 return {"ok": True, "text": "这个文件不在可删白名单里。"}
@@ -963,12 +978,12 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
             target = next((i for i in items
                            if i["filename"] == os.path.basename(arg)), None)
         if target is None or not target.get("filename"):
-            lines = ["【删除整串】可删的整串文件："]
+            lines = ["【删除凭证】可删的cookie 文件："]
             all_items = menu_items(cfg, providers_dir)
             for n, it in enumerate(all_items, 1):
                 if it.get("filename"):
                     lines.append(f"{n}. {it['label']}（{it['filename']}）")
-            lines.append("发 /删除整串 编号 选，确认步骤走私信。")
+            lines.append("发 /删除凭证 编号 选，确认步骤走私信。")
             text = "\n".join(lines)
             return {"ok": True, "text": text if is_dm else "好的。",
                     **({} if is_dm else {"private_text": text,
@@ -978,7 +993,7 @@ def handle_command(cmd, arg, ctx, providers_dir, config_path,
                         "key": target["key"], "ts": time.time()}
         _save_state(providers_dir, st)
         msg = (f"确认删除 {target['filename']}（{target['label']}）？"
-               "私信回「/删除整串 确认」真删，10 分钟内有效。")
+               "私信回「/删除凭证 确认」真删，10 分钟内有效。")
         return {"ok": True, "text": msg if is_dm else "好的。",
                 **({} if is_dm else {"private_text": msg,
                                      "notify_owner": msg})}
@@ -1018,7 +1033,7 @@ def handle_attachment(ctx, providers_dir, config_path, attachment_text):
         return None
     cfg = load_config(config_path)
     if not upload_enabled(cfg):
-        return {"ok": True, "text": "上传整串已关闭，这份文件没存。"}
+        return {"ok": True, "text": "上传凭证已关闭，这份文件没存。"}
     st = _load_state(providers_dir)
     st.pop("upload", None)
     _save_state(providers_dir, st)
@@ -1068,11 +1083,11 @@ def _selftest():
         r = handle_command("大脑", "deepseek", owner_group, td, cfg_path)
         assert r["text"] == "好的。" and "DeepSeek" in r["private_text"]
         # 上传：等文件 -> 任意名 txt 自动命名；串站拒收
-        handle_command("上传整串", "kimi", owner_dm, td, cfg_path)
+        handle_command("上传Cookie", "kimi", owner_dm, td, cfg_path)
         r = handle_attachment(owner_dm, td, cfg_path,
                               '{"access_token":"x","refresh_token":"y"}')
         assert os.path.exists(os.path.join(td, "paste.kimi.txt"))
-        handle_command("上传整串", "deepseek", owner_dm, td, cfg_path)
+        handle_command("上传Cookie", "deepseek", owner_dm, td, cfg_path)
         r = handle_attachment(owner_dm, td, cfg_path,
                               "curl https://www.doubao.com/x")
         assert "拒收" in r["text"]
@@ -1081,8 +1096,8 @@ def _selftest():
         items = menu_items(load_config(cfg_path), td)
         n = next(i for i, it in enumerate(items, 1)
                  if it.get("filename") == "paste.kimi.txt")
-        handle_command("删除整串", str(n), owner_dm, td, cfg_path)
-        r = handle_command("删除整串", "确认", owner_dm, td, cfg_path)
+        handle_command("删除凭证", str(n), owner_dm, td, cfg_path)
+        r = handle_command("删除凭证", "确认", owner_dm, td, cfg_path)
         assert not os.path.exists(os.path.join(td, "paste.kimi.txt"))
         assert current_brain(load_config(cfg_path)) == "agent"
         # 防串站与优先级
@@ -1099,7 +1114,7 @@ def _selftest():
         assert "切回首选" in msg
         assert current_brain(load_config(cfg_path)) == "agent"
         # API 多份: 上传自动命名/菜单并列/切换写 config/状态打码
-        handle_command("上传整串", "api zhipu", owner_dm, td, cfg_path)
+        handle_command("上传API", "zhipu", owner_dm, td, cfg_path)
         r = handle_attachment(owner_dm, td, cfg_path,
                               "api_key=sk-test\nbase_url=https://open.bigmodel.cn/api/paas/v4\nmodel=glm-4-flash")
         assert os.path.exists(os.path.join(td, "api.zhipu.txt"))

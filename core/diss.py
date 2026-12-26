@@ -179,7 +179,7 @@ def render_exclusive(owner=False):
         "/怼人设置　怼人目标/关键词/开关（私信设置）",
     ]
     if owner:  # 夺舍只给主人本人, 鼻毛版不露 (2026-12-20)
-        lines.append("/大脑　大脑切换（智能体/API/cookie各站/纯本地）与整串管理，/大脑帮助 看取整串与智谱填法")
+        lines.append("/大脑　大脑切换（智能体/API/cookie各站/纯本地）与凭证管理，/大脑帮助 看取 cookie与智谱填法")
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
     lines.append("/群迁移　私信选目标群迁移旧群设置（导出/导入兜底）")
     lines.append("/待批准群　看待批准新群，/批准群 编号 /拒绝群 编号")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""大脑切换/整串管理指令逻辑入口（实现见 providers/brain_menu.py）。
+"""大脑切换/凭证管理指令逻辑入口（实现见 providers/brain_menu.py）。
 
-桥侧把 /大脑 /大脑帮助 /上传整串 /删除整串 /整串状态 /测大脑
+桥侧把 /大脑 /大脑帮助 /上传Cookie /删除凭证 /凭证状态 /测大脑
 转发到 handle_command，ctx 带 from_owner/group_kind 认账号不认昵称。
 同名模块用 importlib 按文件加载，避免 core/providers 循环导入。
 """

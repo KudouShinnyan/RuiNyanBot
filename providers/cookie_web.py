@@ -57,9 +57,9 @@ EXPIRED_MARKERS = ("请先登录", "登录已过期", "未登录", "login requir
 
 
 
-# ---- 整串粘贴解析：Cookie 头 / completion URL / curl 命令 ----
+# ---- cURL 粘贴解析：Cookie 头 / completion URL / curl 命令 ----
 # 使用者不用再逐个字段抄：浏览器开发者工具里对 completion 请求
-# 「复制为 cURL」整串贴进配置 paste 字段（或存 providers/paste.txt，
+# 「复制为 cURL」cURL贴进配置 paste 字段（或存 providers/paste.txt，
 # 或直接贴进 cookie 字段），这里自动拆 cookie / 签名 query / 签名头。
 # 只解析、不回显；解析结果只进内存配置，不落日志。
 _PASTE_QUERY_KEYS = ("msToken", "a_bogus", "device_id", "web_id")
@@ -68,7 +68,7 @@ _PASTE_HEADER_KEYS = {
     "origin": "Origin", "accept-language": "Accept-Language",
     # 元宝 QIMEI 签名全套（缺任一都可能回「服务繁忙」）：
     # X-Uskey/X-Bus-Params-Md5/X-Timestamp 是一组动态值，
-    # X-HY92/X-HY93/X-device-id 是设备指纹，整串里有就全带上。
+    # X-HY92/X-HY93/X-device-id 是设备指纹，cURL里有就全带上。
     "x-uskey": "X-Uskey", "x-bus-params-md5": "X-Bus-Params-Md5",
     "x-timestamp": "X-Timestamp",
     "x-hy92": "X-HY92", "x-hy93": "X-HY93",
@@ -90,7 +90,7 @@ _PASTE_HEADER_KEYS = {
     "last-event-id": "last-event-id",
     "agw-js-conv": "Agw-Js-Conv",
 }
-# 整串头泛保留时绝不带上的：逐跳头/长度由发送层自己算，
+# cURL头泛保留时绝不带上的：逐跳头/长度由发送层自己算，
 # accept-encoding 带上会让站点回 gzip/br、urllib 解不了；
 # cookie/authorization 单独拆、content-type 由各站适配器定
 # （元宝建会话 json、聊天 text/plain，贴的是哪个请求都不能串）。
@@ -100,7 +100,7 @@ _PASTE_HEADER_DROP = {
     "priority", "te", "upgrade-insecure-requests",
 }
 # 元宝 QIMEI 必备头（小写名），probe/诊断只报认到哪几个、不回显值
-# 真机 api/chat 整串里不一定有 x-hy92（有 x-hy93/x-device-id
+# 真机 api/chat cURL里不一定有 x-hy92（有 x-hy93/x-device-id
 # 就够指纹），必备只算动态三件套 + 设备指纹，hy92 有就带上。
 YUANBAO_QIMEI_HEADERS = ("x-uskey", "x-bus-params-md5", "x-timestamp",
                          "x-hy93", "x-device-id")
@@ -138,10 +138,10 @@ def _migrated_local_file(base, new_name, legacy_name):
 
 
 def _paste_from_url(url, out):
-    # 原请求 query 尽量整串保留（aid/fp/设备参数等都可能被站点校验，
+    # 原请求 query 尽量cURL保留（aid/fp/设备参数等都可能被站点校验，
     # 只挑签名四件套会和浏览器请求对不上）；只进内存配置不回显。
     parsed = urllib.parse.urlparse(url)
-    # 整串 URL 路径单独记下（只路径不带 query）：适配器写死的
+    # cURL URL 路径单独记下（只路径不带 query）：适配器写死的
     # endpoint 与浏览器实际路径对不上时（如 /samantha/chat/
     # completion vs /chat/completion）站点只回 invalid param，
     # probe 诊断要能看出复制的到底是哪个请求。
@@ -207,7 +207,7 @@ def _paste_from_header(line, out):
     if name in ("content-type", "accept") and value:
         # 原请求的 Content-Type/Accept 单独记下（不进 extra_headers
         # 免得建会话/聊天串）：元宝聊天真机是 text/plain 还是 json
-        # 以整串为准，别写死猜——猜错网关可能直接 HTTP 400 空响应
+        # 以cURL为准，别写死猜——猜错网关可能直接 HTTP 400 空响应
         out[name.replace("-", "_")] = value
         return
     if not value or len(value) > 4096 or (
@@ -232,7 +232,7 @@ def _paste_from_header(line, out):
     elif name in _PASTE_HEADER_KEYS:
         _set_extra_header(out, _PASTE_HEADER_KEYS[name], value)
     elif re.match(r"^(x-|bx-)[a-z0-9-]+$", name):
-        # 其余 x-* 签名/版本头整串泛保留：白名单漏一个就可能被
+        # 其余 x-* 签名/版本头cURL泛保留：白名单漏一个就可能被
         # 站点判「服务繁忙」，新版加头不用再改代码才认。
         # 头名必须清洗（raw_name 可能带 ^ 残留）且去重。
         _set_extra_header(out, raw_name, value)
@@ -246,7 +246,7 @@ def _is_placeholder(value):
 
 def _looks_like_cookie(value):
     """cookie 候选校验：name=value(; name=value)*，不带引号/括号/
-    空格分词。整串 fetch/PowerShell 误拆出的垃圾不算 cookie，
+    空格分词。cURL fetch/PowerShell 误拆出的垃圾不算 cookie，
     不能覆盖使用者单独填好的 cookie 字段。"""
     v = str(value or "").strip().strip("'\"").strip()
     if _is_placeholder(v) or any(c in v for c in '{}()"\'\n\r\t'):
@@ -270,17 +270,17 @@ def _clean_cookie(value):
 # 会话走，没有通用默认值：硬塞扩展 bot 会话不进历史
 # （ACK conversation_id 恒 0 临时会话），不带则回
 # 710020202 common invalid param（2026-12-25 真机两头都
-# 验过）。所以 bot_id 只能从整串请求体抽、或使用者在私有
-# 配置里填；抽不到就提示重新复制整串，不塞扩展 bot 假装。
+# 验过）。所以 bot_id 只能从cURL请求体抽、或使用者在私有
+# 配置里填；抽不到就提示重新复制 cURL，不塞扩展 bot 假装。
 # 常量只供识别旧配置/错复制的扩展 bot 请求。
 DOUBAO_EXTENSION_BOT_ID = "7338286299411103781"
 DOUBAO_DEFAULT_BOT_ID = DOUBAO_EXTENSION_BOT_ID
 
 
 def _paste_bot_id(text, out):
-    """从整串请求体里捞 bot_id（豆包 client_meta.bot_id）。
+    """从cURL请求体里捞 bot_id（豆包 client_meta.bot_id）。
 
-    只贴 URL/Cookie 时没有；复制为 cURL 的整串带 --data-raw，
+    只贴 URL/Cookie 时没有；复制为 cURL 的 cURL带 --data-raw，
     bot_id 为空时站点回 invalid param，所以必须带上。兼容
     JSON、bash 的 \\" 转义、cmd 的 ^" 转义（Chrome Copy as
     cURL (cmd) 就是这种，之前漏了 ^ 没认到）和 PowerShell
@@ -295,9 +295,9 @@ def _paste_bot_id(text, out):
             return
 
 def _paste_doubao_context(text, out):
-    """从整串捞豆包已有会话 conversation_id/last_section_id。
+    """从cURL捞豆包已有会话 conversation_id/last_section_id。
 
-    在网页已有会话里复制 completion 整串时，请求体
+    在网页已有会话里复制 completion cURL时，请求体
     client_meta 带真 conversation_id（非 0）与
     last_section_id，Referer 是 /chat/<id>。捞到就直接
     复用那个会话续聊，不新建。"""
@@ -315,7 +315,7 @@ def _paste_doubao_context(text, out):
 
 
 def _paste_agent_id(text, out):
-    """从整串里捞元宝 agentId：请求体 agentId、Referer 的
+    """从cURL里捞元宝 agentId：请求体 agentId、Referer 的
     /chat/<agentId>、或 X-Agentid 头（头在 _paste_from_header
     已处理）。贴的是 create/chat 请求时带的是使用者自己那个
     agent，不捞就会用适配器默认 agentId、和 cookie 账号对不上
@@ -333,20 +333,20 @@ def _paste_agent_id(text, out):
 
 
 def _paste_yuanbao_context(text, out):
-    """从整串捞元宝 conversationId 与 chatModelId。
+    """从cURL捞元宝 conversationId 与 chatModelId。
 
     复制的是 api/chat/<对话id> 请求时，签名是为那一发准备的：
     必须复用同一 conversationId 只发 chat 一发，不能先拿同一组
     签名去 conversation/create 建新会话再发 chat——签名被用两次/
     会话对不上，站点就回「抱歉，我无法回答这个问题」。
-    chatModelId 同理用整串里的（浏览器当前选的模型），别拿
+    chatModelId 同理用cURL里的（浏览器当前选的模型），别拿
     适配器默认 hunyuan_omnipotent 和 agent/会话模型设置打架。
     plugin 与 chatModelExtInfo 内层 modelId 也一并捞：真机
     plugin="Adaptive"、chatModelId=hunyuan_omnipotent、
     ext modelId=hunyuan_gpt_175B_0404，三者不是一回事。"""
     # cmd 真机转义有 ^" 与 ^\^"（chatModelExtInfo 内层）两种，
     # 先还原再捞；正则再放宽允许键/冒号/值之间残留 ^ \ "，
-    # 免得整串明明有 chatModelId 却报 model=默认
+    # 免得cURL明明有 chatModelId 却报 model=默认
     t = (text or "").replace('^\\^"', '"').replace('^"', '"') \
         .replace('\\"', '"')
     esc = r'[\\^"\'\s]*'
@@ -377,9 +377,9 @@ def _paste_yuanbao_context(text, out):
 
 
 def _paste_kimi_chat_id(text, out):
-    """从整串捞 Kimi chat_id（在已有会话里续聊时请求体带的）。
+    """从cURL捞 Kimi chat_id（在已有会话里续聊时请求体带的）。
 
-    复制的是续聊那一发的 Chat 请求时，整串里就有当前会话 id，
+    复制的是续聊那一发的 Chat 请求时，cURL里就有当前会话 id，
     捞到直接复用、不用再新建一个会话；复制的是新会话第一发
     时没有，靠响应 chat.id 落盘复用（见 KimiAdapter）。
     Connect 分帧二进制经 cmd 转义后 chat_id 字样仍在，正则
@@ -395,10 +395,10 @@ def _paste_kimi_chat_id(text, out):
 
 
 def _paste_kimi_scenario(text, out):
-    """从整串捞 Kimi scenario（Chat 请求体里的 SCENARIO_*）。
+    """从cURL捞 Kimi scenario（Chat 请求体里的 SCENARIO_*）。
 
     适配器默认 SCENARIO_K2D5 是旧逆向形状；站点换 scenario 时
-    整串里带的是浏览器当前值，捞到就用整串的，别拿默认值打架。
+    cURL里带的是浏览器当前值，捞到就用cURL的，别拿默认值打架。
     请求体是 Connect 分帧二进制、cmd 转义后 scenario 字样仍在，
     正则裸扫即可。不回显。"""
     if out.get("scenario"):
@@ -409,15 +409,15 @@ def _paste_kimi_scenario(text, out):
 
 
 def _paste_kimi_tokens(text, out):
-    """从整串/JSON 捞 Kimi access+refresh token 对。
+    """从cURL/JSON 捞 Kimi access+refresh token 对。
 
     access JWT 只活约 15 分钟，refresh JWT 在浏览器
-    localStorage 的 refresh_token 里（不在 Chat 请求整串里、
+    localStorage 的 refresh_token 里（不在 Chat 请求cURL里、
     也不在 cookie 里），401 时靠它换新 access。使用者在
     Kimi 页面控制台复制
     JSON.stringify({access_token:localStorage.getItem(
     'access_token'),refresh_token:localStorage.getItem(
-    'refresh_token')}) 的结果整串贴 paste.txt，或在配置里
+    'refresh_token')}) 的结果cURL贴 paste.txt，或在配置里
     单独填 refresh_token，都认；值只进本地私有配置、不回显。
     cookie 里若带 kimi-auth-refresh/refresh_token 也捞。"""
     t = (text or "").replace('^\\^"', '"').replace('^"', '"') \
@@ -439,7 +439,7 @@ def _paste_kimi_tokens(text, out):
 
 def _paste_scan_kv_headers(text, out):
     """fetch/PowerShell 形状里 "x-...": "..." / "x-..."="..."
-    的头逐个捞（整串只拆 cookie 会把 QIMEI 签名头全丢）。"""
+    的头逐个捞（cURL只拆 cookie 会把 QIMEI 签名头全丢）。"""
     for m in re.finditer(
             r"""(?i)["']((?:x-|bx-)[a-z0-9-]+|user-agent|referer|"""
             r"""origin|chat_version|authorization)["']"""
@@ -456,10 +456,10 @@ _PASTE_KNOWN_SIG_HEADERS = (
 
 
 def _paste_scan_curl_headers(text, out):
-    """不依赖 shlex 分词、直接正则扫整串里的 -H/--header 头。
+    """不依赖 shlex 分词、直接正则扫cURL里的 -H/--header 头。
 
     cmd cURL 里 sec-ch-ua 的 ^\\^" 转义、请求体里的单引号都会把
-    shlex 拆错位：前面几个头认到了、后面的 QIMEI 签名头整串丢，
+    shlex 拆错位：前面几个头认到了、后面的 QIMEI 签名头cURL丢，
     probe 就报「签名参数=无」。所以每次都全量扫一遍合并，
     不能只在 extra_headers 全空时才兜底。大小写、-H 后无空格、
     --header=、cmd ^" 包裹都认；最后再按已知签名头名裸扫一遍，
@@ -476,7 +476,7 @@ def _paste_scan_curl_headers(text, out):
             r")\s*[:=]\s*\\?\^?[\"']?([A-Za-z0-9%._\-+/=]{2,})", t):
         _paste_from_header(f"{m.group(1)}: {m.group(2)}", out)
     # Authorization 裸扫兜底：Kimi Chat 请求鉴权全靠 Bearer JWT，
-    # shlex/cmd 转义拆错位时头可能丢，整串里只要出现
+    # shlex/cmd 转义拆错位时头可能丢，cURL里只要出现
     # authorization: Bearer <token> 任何形状都要捞到（不回显值）。
     # 已有 auth_token 时不覆盖（前面正经头解析的更可信）。
     if not out.get("auth_token"):
@@ -569,7 +569,7 @@ def _shell_token(t, i):
 
 
 def _body_candidates(t):
-    """整串里所有像请求体的候选字符串：curl 数据参数、fetch body、
+    """cURL里所有像请求体的候选字符串：curl 数据参数、fetch body、
     PowerShell -Body、JSON.stringify({...})。"""
     cands = []
     for m in re.finditer(
@@ -637,7 +637,7 @@ def _body_variants(s):
 
 
 def _extract_doubao_ext(s):
-    """从整串/候选里捞豆包顶层 ext（内层转义 JSON 串或 dict）。
+    """从cURL/候选里捞豆包顶层 ext（内层转义 JSON 串或 dict）。
 
     真机 ACK=0 时模板只有 client_meta/messages/option、ext 缺失：
     旧捞法只试第一个 "ext" 匹配，前面有同名内层键/字符串里的
@@ -763,10 +763,10 @@ def _try_body_json(s):
 
 
 def _paste_body_template(text, out):
-    """捞整串请求体当模板（豆包/元宝用）。
+    """捞cURL请求体当模板（豆包/元宝用）。
 
     请求体字段形状靠猜对不上时站点只回 invalid param /「无法回答」；
-    整串里本来就有真机原样请求体，保存下来发时只换文本/会话 id，
+    cURL里本来就有真机原样请求体，保存下来发时只换文本/会话 id，
     其余字段逐字保留。认 curl --data-raw/--data/--data-binary/-d
     （bash 单引号、cmd ^ 转义、PowerShell 反引号、$'..'）、
     fetch body、-Body、JSON.stringify；解析不出退回构造形状。
@@ -800,7 +800,7 @@ def _paste_body_template(text, out):
     if best is not None:
         out["body_template"] = best
         return
-    # 兜底：全文平衡扫描（整串只有 body JSON 或格式没认到时）
+    # 兜底：全文平衡扫描（cURL只有 body JSON 或格式没认到时）
     obj = _try_body_json(t)
     if obj is not None:
         out["body_template"] = obj
@@ -808,7 +808,7 @@ def _paste_body_template(text, out):
 
 
 def parse_paste(text):
-    """把一整串粘贴拆成配置片段 dict（cookie/extra_query/
+    """把一cURL 粘贴拆成配置片段 dict（cookie/extra_query/
     extra_headers/auth_token/site，缺的就不给）。认形状：
     curl 命令（bash/cmd/PowerShell，-H 头、-b/--cookie）、
     PowerShell Invoke-WebRequest、fetch(...)、单个 URL、
@@ -902,7 +902,7 @@ def parse_paste(text):
         _paste_kimi_tokens(text, out)
         _paste_body_template(text, out)
         return out
-    # fetch 等没认到 cookie 的形状也捞 body 模板/URL，别整串丢掉
+    # fetch 等没认到 cookie 的形状也捞 body 模板/URL，别cURL丢掉
     _paste_scan_kv_headers(text, out)
     _paste_bot_id(text, out)
     _paste_doubao_context(text, out)
@@ -959,7 +959,7 @@ def _truthy(value):
 
 
 def normalize_chat_config(cfg):
-    """把 paste / paste.txt 内容 / 贴进 cookie 字段的整串拆开合并。
+    """把 paste / paste.txt 内容 / 贴进 cookie 字段的 cURL拆开合并。
 
     粘贴解析出的有效 cookie 才覆盖 cookie 字段（贴新串就是想换
     新值）；paste 只贴 URL 或拆不出 cookie 时保留单独填的 cookie，
@@ -986,17 +986,17 @@ def normalize_chat_config(cfg):
                         "（应是 name=value; name=value 形状）或还是占位符")
     paste_txt = str(cfg.pop("_paste_txt", "") or "")
     if paste_txt.strip() and not _is_placeholder(paste_txt):
-        # paste.txt 是最新复制的整串，放最后合并、覆盖 config 里
+        # paste.txt 是最新复制的 cURL，放最后合并、覆盖 config 里
         # 旧 paste 的 cookie/签名头（旧 paste 没留空时 paste.txt
-        # 以前会被整串忽略，换了新 cURL 也还是旧签名/没签名）
+        # 以前会被cURL忽略，换了新 cURL 也还是旧签名/没签名）
         if sources:
             diag.append("config 里 paste 和 paste.txt 都有，"
-                        "以 paste.txt 最新整串为准")
+                        "以 paste.txt 最新cURL为准")
         sources.append(paste_txt)
     paste_cookie = False
     # bot_id 来源（probe 启动行报）：配置里预填的算「配置」，
-    # 整串抽到的算「整串」且覆盖配置——旧配置里可能留着
-    # 扩展 bot 兜底值，挡住整串真值就会变临时会话。
+    # cURL抽到的算「cURL」且覆盖配置——旧配置里可能留着
+    # 扩展 bot 兜底值，挡住cURL真值就会变临时会话。
     bot_id_source = "配置" if cfg.get("bot_id") else ""
     for src in sources:
         got = parse_paste(src)
@@ -1009,10 +1009,10 @@ def normalize_chat_config(cfg):
             cfg["refresh_token"] = got["refresh_token"]
         if got.get("bot_id"):
             cfg["bot_id"] = got["bot_id"]
-            bot_id_source = "整串"
+            bot_id_source = "cURL"
         if got.get("agent_id") and not cfg.get("agent_id"):
             cfg["agent_id"] = got["agent_id"]
-        # 整串里的会话/模型以最新整串为准（paste.txt 放最后）：
+        # cURL里的会话/模型以最新cURL为准（paste.txt 放最后）：
         # 签名和 conversationId/chatModelId 是一套，不能拆开用
         if got.get("conversation_id"):
             cfg["conversation_id"] = got["conversation_id"]
@@ -1022,7 +1022,7 @@ def normalize_chat_config(cfg):
                 not _is_placeholder(cfg.get("api_key"))
                 and cfg.get("model")):
             # api_key 已填走官方 API 档时，config 里填的 model
-            # 不许被 paste.txt 旧整串的模型名覆盖
+            # 不许被 paste.txt 旧cURL的模型名覆盖
             cfg["model"] = got["model"]
         if got.get("plugin"):
             cfg["plugin"] = got["plugin"]
@@ -1031,7 +1031,7 @@ def normalize_chat_config(cfg):
         if got.get("scenario"):
             cfg["scenario"] = got["scenario"]
         if got.get("chat_id"):
-            # 整串是续聊请求时带当前会话 id，最新整串为准，
+            # cURL是续聊请求时带当前会话 id，最新cURL为准，
             # 直接复用那个会话、不再新建（只 Kimi 用得上）
             cfg["chat_id"] = got["chat_id"]
         for _k in ("body_template", "content_type", "accept",
@@ -1048,17 +1048,17 @@ def normalize_chat_config(cfg):
                 cfg[key] = (clean_extra_headers(merged)
                             if key == "extra_headers" else merged)
     if cfg.get("site") == "doubao":
-        # 主聊天也要 bot_id，不带回 710020202。整串里抽到的
-        # bot_id 原样保留（2026-12-25 真机：新建普通会话整串
+        # 主聊天也要 bot_id，不带回 710020202。cURL里抽到的
+        # bot_id 原样保留（2026-12-25 真机：新建普通会话cURL
         # 带的正是这个值，之前误判扩展 bot 剥掉导致缺失）；
         # 只有配置兜底默认值才剥。
-        if bot_id_source != "整串" and str(cfg.get("bot_id") or "") == DOUBAO_EXTENSION_BOT_ID:
+        if bot_id_source != "cURL" and str(cfg.get("bot_id") or "") == DOUBAO_EXTENSION_BOT_ID:
             cfg.pop("bot_id", None)
             bot_id_source = ""
             diag.append(
                 "bot_id 是图片扩展 bot（会话不进历史），已去掉；"
                 "去豆包网页主聊天随便发一条，F12 过滤 completion"
-                "「复制为 cURL」整串覆盖 paste.txt 再跑")
+                "「复制为 cURL」cURL覆盖 paste.txt 再跑")
         cfg["_bot_id_source"] = bot_id_source or "缺失"
         cfg["_bot_id_default"] = not cfg.get("bot_id")
         if not cfg.get("bot_id"):
@@ -1066,13 +1066,13 @@ def normalize_chat_config(cfg):
                 "豆包没认到 bot_id：主聊天也要带、没有通用默认"
                 "值，不带站点回 710020202 common invalid param；"
                 "去豆包网页主聊天随便发一条，F12 过滤 completion"
-                "「复制为 cURL」整串覆盖 paste.txt（只贴 cookie/"
+                "「复制为 cURL」cURL覆盖 paste.txt（只贴 cookie/"
                 "URL 拆不出 bot_id），或在私有配置里填 bot_id")
     if cfg.get("extra_headers"):
         cfg["extra_headers"] = clean_extra_headers(cfg["extra_headers"])
     if cfg.get("site") == "kimi":
         # Kimi 鉴权靠 Authorization Bearer JWT（= cookie 里
-        # kimi-auth 同一个值），只认到普通 cookie 不够：整串里
+        # kimi-auth 同一个值），只认到普通 cookie 不够：cURL里
         # 两个都没有就必 401 unauthenticated，发请求前先说清。
         _ck = str(cfg.get("cookie") or "")
         if cfg.get("auth_token") and not _ck:
@@ -1084,19 +1084,19 @@ def normalize_chat_config(cfg):
                 _kimi_token_file_for_cfg(cfg)).get("refresh_token"):
             diag.append(
                 "Kimi 没认到 refresh_token：access JWT 约 15 分钟"
-                "过期后只能重新复制整串；想自动续，在 Kimi 页面"
-                "控制台复制 token 对 JSON 整串贴 paste.txt"
+                "过期后只能重新复制 cURL；想自动续，在 Kimi 页面"
+                "控制台复制 token 对 JSON cURL贴 paste.txt"
                 "（README 有命令），或配置里填 refresh_token")
         if not cfg.get("auth_token") and "kimi-auth=" not in _ck:
             diag.append(
                 "Kimi 没认到 Authorization Bearer / cookie 里 "
                 "kimi-auth：只贴普通 cookie 会回 HTTP 401 "
                 "unauthenticated；F12 过滤 Chat 找 Chat 请求"
-                "「复制为 cURL」整串覆盖 paste.txt 再跑")
+                "「复制为 cURL」cURL覆盖 paste.txt 再跑")
     if cfg.get("site") == "yuanbao":
         diag.append(
             "元宝模板法对照待真测：旧路换 prompt 曾回 HTTP 400"
-            "（疑 QIMEI 签名绑定请求体）；这次整串 body 模板原样"
+            "（疑 QIMEI 签名绑定请求体）；这次cURL body 模板原样"
             "只换 prompt/displayPrompt，跑 --probe-yuanbao-diag "
             "三路对照（去签名头/带签名/原样重放）判读，别只跑"
             "普通 probe 就下结论")
@@ -1108,7 +1108,7 @@ def normalize_chat_config(cfg):
             diag.append(
                 "元宝 QIMEI 签名头没认全，缺 " + "/".join(missing)
                 + "：只贴 cookie 不够，要对元宝 create 或 chat 请求"
-                "「复制为 cURL」整串贴 paste.txt，签名头才会一起带上；"
+                "「复制为 cURL」cURL贴 paste.txt，签名头才会一起带上；"
                 "缺签名站点常回「服务繁忙，请稍后再试」")
         ts = next((v for k, v in (cfg.get("extra_headers") or {}).items()
                    if str(k).lower() == "x-timestamp"), "")
@@ -1121,10 +1121,10 @@ def normalize_chat_config(cfg):
             diag.append(
                 f"元宝签名时间戳已是约 {int(age // 60)} 分钟前的，"
                 "X-Uskey/X-Bus-Params-Md5/X-Timestamp 是一组动态值、"
-                "放久会过期：重新复制一整串覆盖 paste.txt 后立刻跑")
+                "放久会过期：重新复制一cURL覆盖 paste.txt 后立刻跑")
     if sources and not paste_cookie:
         diag.append("paste 填了但没拆出 cookie"
-                    "（可能只贴了 URL，或整串里没有 cookie 头）")
+                    "（可能只贴了 URL，或cURL里没有 cookie 头）")
     if not sources and not cfg.get("cookie") and not diag:
         diag.append("paste 和 cookie 都没填（或填在别的段/别的键名下）")
     cfg["enabled"] = _truthy(cfg.get("enabled"))
@@ -1530,7 +1530,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         self._clock = clock or time.time
         self._state_mem = {}
         self.extra_query = dict(extra_query or {})
-        self.bot_id = bot_id or ""  # 整串 bot_id 原样保留，剥离只在配置层
+        self.bot_id = bot_id or ""  # cURL bot_id 原样保留，剥离只在配置层
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
                               if v not in (None, "")}
@@ -1547,12 +1547,12 @@ class DoubaoAdapter(CookieSiteAdapter):
         self._force_new = False
         self._local_conversation_id = ""
         # 诊断/显式模式（单发不叠重试）：
-        # text_only=整串模板只换文本续聊已有会话
+        # text_only=cURL模板只换文本续聊已有会话
         # / uk_only=模板只换文本+只轮换 unique_key
         # / keep_all=模板保留全部原参数换文本+换 id
         # / ids_only=原文本只换 id / seed=去签名参数换文本
-        # / new=模板降级新建 / verbatim=整串原样重放。
-        # 空/template=正常路：整串模板 text_only 单发
+        # / new=模板降级新建 / verbatim=cURL原样重放。
+        # 空/template=正常路：cURL模板 text_only 单发
         # （只换末条文本，id/时间/签名参数全原样），是
         # 当前证据最强的模式（verbatim 原样通、text_only
         # 通 306 字）。legacy/fresh=显式实验模式：自构造
@@ -1564,7 +1564,7 @@ class DoubaoAdapter(CookieSiteAdapter):
         self._rotate_unique_key = False
         self.session_saved = False
         self._id_counter = 0
-        # 整串实际路径是 completion 就用它（站点换路径时写死
+        # cURL实际路径是 completion 就用它（站点换路径时写死
         # endpoint 会 invalid param）；不是 completion 的路径
         # （误复制别的请求）不采纳，仍用默认。
         ep = str(endpoint_path or "").strip()
@@ -1576,12 +1576,12 @@ class DoubaoAdapter(CookieSiteAdapter):
         # local_conversation_id=local_message_id=local_<ms>、
         # block_id/unique_key 新 UUID、create_time=now、
         # last_section=""、last_message_index=None、极简
-        # option 无 ext、query 固定集+整串四件套
+        # option 无 ext、query 固定集+cURL四件套
         # (msToken/a_bogus/device_id/web_id)、headers
         # 极简+UA/Referer。两次 HTTP200 抽到回复、后全
         # 通过（前文+完整动作块）才跳去测其他站。
-        # 12-25 后为会话复用/整串模板改成续聊已有会话：
-        # 模板全字段、种子/已存 section/index、整串 query/
+        # 12-25 后为会话复用/cURL模板改成续聊已有会话：
+        # 模板全字段、种子/已存 section/index、cURL query/
         # headers 全保留、text_only 同套 id——单发曾通
         # 306 字，但连发去重重放，换 id/轮换 unique_key
         # 又触发 710022002/710022004 限流（第三个号首发
@@ -1653,7 +1653,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                 f"限流）：还剩 {_fmt_wait(cooldown_until - now)}，"
                 "这条没真发。冷却期内别连发试错、别换号轮换，"
                 "急用先切 DeepSeek/Kimi 或官方 API 档兜底；"
-                "冷却后再新鲜复制整串只跑一条验证。",
+                "冷却后再新鲜复制 cURL只跑一条验证。",
                 kind="risk")
         last_send = float(state.get("last_send_at") or 0)
         if self.doubao_min_interval > 0 and last_send and \
@@ -1689,12 +1689,12 @@ class DoubaoAdapter(CookieSiteAdapter):
                 self.session_file).get(group_key, "") \
                 if self.session_file else ""
             # 同一会话时已存优先：已存的 section 是上次回复
-            # 带回的新值，整串种子里的 section 是复制那一刻的
+            # 带回的新值，cURL种子里的 section 是复制那一刻的
             # 旧值，每跑一次都退回旧 section 会时好时坏
             # （710020202）。不同会话时种子优先：使用者刚复制
             # 的新会话就是想复用的那个，别被旧已存劫持——
-            # 换账号测试时新号整串的 conversation 不同，
-            # 靠这条不串号。整串模板在但种子为空（新号复制
+            # 换账号测试时新号cURL的 conversation 不同，
+            # 靠这条不串号。cURL模板在但种子为空（新号复制
             # 的是新会话、没 conversation_id）时也不许用
             # 已存：已存是上一个账号/会话的 cid+section+
             # index，注入新号模板就是跨账号串号；模板形状
@@ -1744,7 +1744,7 @@ class DoubaoAdapter(CookieSiteAdapter):
             # 默认/显式模板：纯 text_only 单发。失败不自动
             # 换 id/去签名/新建重试——那些改动都会让
             # a_bogus/msToken 逐请求签名失效并触发风控码，
-            # 失败就停，提示新鲜整串或切兜底
+            # 失败就停，提示新鲜 cURL或切兜底
             attempts = [("keep_all", False, True, False)]
         else:
             attempts = [("keep_all", False, False, False),
@@ -1854,7 +1854,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                 "服务端去重重放（同一套 id 被判重放，回的是"
                 "缓存回复），这条不算成功。豆包多轮未适配"
                 "成功、单发可用：别连发重试，隔开间隔后"
-                "重新复制整串再单发，或切 DeepSeek/Kimi/"
+                "重新复制 cURL再单发，或切 DeepSeek/Kimi/"
                 "官方 API 档兜底；确需试 unique_key 轮换"
                 "只能显式开 doubao_mode=uk_only 或跑诊断"
                 "第二路，该路多发均曾限流、撞限流立刻停。",
@@ -1869,21 +1869,21 @@ class DoubaoAdapter(CookieSiteAdapter):
         if getattr(self, "sig_mode", "") == "legacy" or \
                 self.doubao_mode in ("legacy", "fresh"):
             # 2026-12-24 真机通过版（5de3762）原样行为：
-            # 自构造极简 body、每次新建会话，不用整串模板/
-            # 种子/已存 section/index。query 固定集+整串
+            # 自构造极简 body、每次新建会话，不用cURL模板/
+            # 种子/已存 section/index。query 固定集+cURL
             # 四件套，headers 极简+UA/Referer，bot_id 用
-            # 整串抽到的（配置层缺失时按现口径提示/兜底）。
+            # cURL抽到的（配置层缺失时按现口径提示/兜底）。
             q = {"aid": "497858", "device_platform": "web",
                  "language": "zh", "pc_version": "3.13.0",
                  "real_aid": "497858", "samantha_web": "1",
                  "version_code": "20800",
                  "use-olympus-account": "1"}
             # 2026-12-26 恢复版真机连跑两次 710020202：
-            # 只带四件套+写死固定集与当前整串对不上
+            # 只带四件套+写死固定集与当前cURL对不上
             # （aid/device_platform/fp/tea_uuid/web_tab_id/
-            # pc_version/version_code 等整串实际值被丢或
-            # 被旧写死值盖掉）。改为整串非单次 query 全带、
-            # 整串值覆盖写死默认，只排除单次参数
+            # pc_version/version_code 等cURL实际值被丢或
+            # 被旧写死值盖掉）。改为cURL非单次 query 全带、
+            # cURL值覆盖写死默认，只排除单次参数
             # x-flow-trace/last-event-id/sec-fetch-*。
             _single_q = {"x-flow-trace", "last-event-id"}
             q.update({k: str(v) for k, v in
@@ -1894,7 +1894,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                           "sec-fetch-")})
             url = self.endpoint + "?" + \
                 urllib.parse.urlencode(q)
-            # id 格式沿整串模板（UUID/local_数字/纯数字
+            # id 格式沿cURL模板（UUID/local_数字/纯数字
             # 各自位数），值每发新生成且互不相同：模板路
             # text_only 通306字的 id 就是这套格式，写死
             # local_<13位毫秒> 且 conv/msg 共用同一值与
@@ -1991,7 +1991,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                     "regen_instruction": "",
                 },
             }
-            # body 骨架对齐整串模板：顶层/client_meta/
+            # body 骨架对齐cURL模板：顶层/client_meta/
             # option/末条消息/block 里模板有而极简版没有
             # 的字段补进来（ext 清旧会话关联后保留），
             # 会话关联与 id/时间/need_create 仍按新建。
@@ -2040,7 +2040,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/131.0.0.0 Safari/537.36"),
             }
-            # headers 对齐整串非单次头（UA/Accept-Language/
+            # headers 对齐cURL非单次头（UA/Accept-Language/
             # sec-ch-ua/sec-fetch-*/Agw-Js-Conv 等），只排除
             # 单次 last-event-id/x-flow-trace 与逐跳头；
             # Referer 指新草稿、不许旧会话盖回来。
@@ -2116,7 +2116,7 @@ class DoubaoAdapter(CookieSiteAdapter):
             _cid = ""
         local_id = "local_" + str(int(time.time() * 1000))
         if self.body_template:
-            # 整串原始 body 当模板（猜的形状会回 710020202，
+            # cURL原始 body 当模板（猜的形状会回 710020202，
             # ext/option 等字段猜不全）。模板字段原样保留，
             # 只换文本、local_message_id 与时间/unique_key；
             # 已存真 id（≠模板 cid）填进去续聊；真新建才清种子。
@@ -2163,7 +2163,7 @@ class DoubaoAdapter(CookieSiteAdapter):
                 return "local_" + _digits_like(16)
             if _verbatim:
                 # 原样重放对照：body 一字不改（文本由诊断入口
-                # 传模板原文本），只判整串本身还活不活
+                # 传模板原文本），只判cURL本身还活不活
                 pass
             elif force_new:
                 # 新建形状对齐无模板路已验通的空 cid：旧实现
@@ -2381,7 +2381,7 @@ class DoubaoAdapter(CookieSiteAdapter):
             "Referer": "https://www.doubao.com/chat/"
                        + (_cid or local_id),
             "Agw-Js-Conv": "str",
-            # urllib 默认 UA 一眼假，站点可能回错误/空流；整串粘贴
+            # urllib 默认 UA 一眼假，站点可能回错误/空流；cURL 粘贴
             # 带了浏览器 UA 就用那个（extra_headers 覆盖），没带给
             # 一个普通浏览器 UA 兜底。
             "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -2744,13 +2744,13 @@ class DoubaoAdapter(CookieSiteAdapter):
                 raise ProviderError(
                     "豆包限流（710022002 访问频繁/710022004 "
                     "rate limited）：先停至少 10 分钟别再发、"
-                    "别重新复制整串，冷却后再只跑一条命令"
+                    "别重新复制 cURL，冷却后再只跑一条命令"
                     "验证。" + detail,
                     kind="risk")
             raise ProviderError(
                 "豆包响应抽不到回复：签名参数 a_bogus 可能绑定原请求体或已过期"
                 "（710020202 多半是这个）/bot_id 缺失或不对/接口已变/被限流；"
-                "重新复制主聊天 completion 整串覆盖 paste.txt 后立刻跑"
+                "重新复制主聊天 completion cURL覆盖 paste.txt 后立刻跑"
                 "（签名放久过期、换请求体也可能失效），或人工打开网页确认。"
                 + detail,
                 kind="bad_response")
@@ -2811,15 +2811,15 @@ class YuanbaoAdapter(CookieSiteAdapter):
     """腾讯元宝网页版适配器（模板法对照待真测，默认关）。
 
     旧结论（真机验证）：QIMEI 动态签名疑绑定原请求体
-    （X-Bus-Params-Md5 是请求参数摘要），整串复制 api/chat
+    （X-Bus-Params-Md5 是请求参数摘要），cURL复制 api/chat
     请求、签名齐全新鲜、复用 conversationId/chatModelId、
     请求体只换 prompt/displayPrompt，仍回 HTTP 400 空响应。
-    豆包模板法跑通后按同一套再试一轮：整串 body 模板原样
+    豆包模板法跑通后按同一套再试一轮：cURL body 模板原样
     （只换 prompt/displayPrompt，offset/conversationId 等
     一律不动）、紧凑序列化贴近浏览器原请求、模板模式不补造
     原请求没有的头；再加三路对照判读（yuanbao_mode）：
     unsigned=去 QIMEI 签名头换文本，signed=带签名换文本
-    （原路），verbatim=整串原样重放不换文本（仅对照，
+    （原路），verbatim=cURL原样重放不换文本（仅对照，
     原话会再发一遍）。哪条换文本路通了把 yuanbao_mode
     写进 config 固定；verbatim 通而 signed 不通=签名绑
     请求体、发不了新问题；都不通=签名过期/指纹对不上。
@@ -2833,18 +2833,18 @@ class YuanbaoAdapter(CookieSiteAdapter):
     hy_token=...），本类不提取、不回显、不落日志。元宝新版对
     /chat/ 与 conversation/create 强制 QIMEI 签名（X-Uskey /
     X-Bus-Params-Md5 / X-Timestamp / X-HY92 / X-HY93 /
-    X-device-id）：签名无法纯本地可靠生成，只能整串复制
+    X-device-id）：签名无法纯本地可靠生成，只能cURL复制
     create/chat 请求的 cURL 透传（paste 自动拆全套签名头 +
     agentId），且时间戳那组放久会过期、复制完立刻跑；缺签名
     站点回 SSE「服务繁忙，请稍后再试」，如实停下不绕过不重试。
-    agent_id 优先整串里捞到的、其次私有配置、最后默认常用值。
+    agent_id 优先cURL里捞到的、其次私有配置、最后默认常用值。
     临时测试后关 enabled 并删私有配置。
     """
     site = "yuanbao"
     endpoint = "https://yuanbao.tencent.com/api/chat"
     create_endpoint = ("https://yuanbao.tencent.com"
                        "/api/user/agent/conversation/create")
-    # chatModelId 是浏览器当前选的模型 id（整串里捞到优先）；
+    # chatModelId 是浏览器当前选的模型 id（cURL里捞到优先）；
     # model 字段固定 gpt_175B_0404、与 chatModelId 不是一回事。
     MODEL_MAP = {"hunyuan": "hunyuan_omnipotent",
                  "hunyuan_omnipotent": "hunyuan_omnipotent",
@@ -2863,7 +2863,7 @@ class YuanbaoAdapter(CookieSiteAdapter):
         super().__init__(*a, **kw)
         self.agent_id = agent_id or "naQivTmsDa"
         # 真机默认 agent 的 chatModelId 是 hunyuan_omnipotent，
-        # 整串捞到什么用什么，没捞到也别拿 deep_seek_v3 打架
+        # cURL捞到什么用什么，没捞到也别拿 deep_seek_v3 打架
         self.model = model or "hunyuan_omnipotent"
         self.plugin = plugin
         self.ext_model_id = ext_model_id or ""
@@ -2879,11 +2879,11 @@ class YuanbaoAdapter(CookieSiteAdapter):
         # 一次对照（之前能回复时带的是旧签名、站点未严格校验）。
         self.sig_mode = "strip"
         # 贴的是 create 请求时它的 application/json 不能带到聊天；
-        # 只有 api/chat 整串（带 conversation_id）的才算聊天值
+        # 只有 api/chat cURL（带 conversation_id）的才算聊天值
         self.content_type = (content_type or "") if conversation_id else ""
         self.accept = accept or ""
         if conversation_id:
-            # 整串复制的是 api/chat/<id>：复用该会话只发一发，
+            # cURL复制的是 api/chat/<id>：复用该会话只发一发，
             # 不先建会话把同一组签名用两次（见 _paste_yuanbao_context）
             self.sessions.get("default")["session_id"] = \
                 str(conversation_id)
@@ -2893,7 +2893,7 @@ class YuanbaoAdapter(CookieSiteAdapter):
                                   str(self.model))
 
     def _headers(self, chat=False):
-        # 整串透传的签名/版本头全带上（extra_headers），但逐跳头
+        # cURL透传的签名/版本头全带上（extra_headers），但逐跳头
         # 和 cookie/content-type 不许串：cookie 由框架单独设，
         # content-type 建会话 json、聊天 text/plain 分开定，
         # 贴的是 create 还是 chat 请求都不会把对方的带过来。
@@ -2915,10 +2915,10 @@ class YuanbaoAdapter(CookieSiteAdapter):
                 h[clean] = v
         if not any(k.lower() == "x-agentid" for k in h):
             h["X-Agentid"] = self.agent_id
-        # 整串里的 X-Agentid 原样保留（可能带 /后缀，别剥了再发）
+        # cURL里的 X-Agentid 原样保留（可能带 /后缀，别剥了再发）
         h["Origin"] = "https://yuanbao.tencent.com"
         if chat:
-            # Content-Type 以整串原请求为准（api/chat 真机值），
+            # Content-Type 以cURL原请求为准（api/chat 真机值），
             # 没捞到才用已知形状 text/plain；写死猜错可能 400
             h["Content-Type"] = self.content_type or \
                 "text/plain;charset=UTF-8"
@@ -2934,7 +2934,7 @@ class YuanbaoAdapter(CookieSiteAdapter):
                 # W3C traceparent 形状，别只发 32 位 hex
                 h["X-Traceparent"] = ("00-" + uuid.uuid4().hex + "-"
                                       + uuid.uuid4().hex[:16] + "-01")
-            # 整串里有 traceparent 就原样保留，不改格式重造
+            # cURL里有 traceparent 就原样保留，不改格式重造
         else:
             h["Content-Type"] = "application/json"
         return h
@@ -3001,7 +3001,7 @@ class YuanbaoAdapter(CookieSiteAdapter):
             # 豆包模板法：真机原样请求体只换 prompt/displayPrompt，
             # 其余字段逐字保留——offset/conversationId/chatModelId
             # 都不动（改任何一个都可能让 QIMEI 签名对不上）；
-            # verbatim 对照连文本都不换、整串原样重放。
+            # verbatim 对照连文本都不换、cURL原样重放。
             import copy
             payload = copy.deepcopy(self.body_template)
             if self.yuanbao_mode != "verbatim":
@@ -3070,16 +3070,16 @@ class YuanbaoAdapter(CookieSiteAdapter):
             detail = ("站点返回：" + errors[0] + "。") if errors else ""
             if errors and "无法回答" in errors[0]:
                 hint = ("签名已过建会话/聊天入口但被判请求不合规："
-                        "多半 conversationId/chatModelId 与整串签名"
+                        "多半 conversationId/chatModelId 与cURL签名"
                         "不是一套（复制 api/chat 请求却新建会话、或"
                         "模型对不上）、头名带 ^ 残留、或内容被过滤。"
-                        "重新过滤 api/chat 复制对话 id 那个请求整串"
+                        "重新过滤 api/chat 复制对话 id 那个请求cURL"
                         "覆盖 paste.txt 后立刻跑 --probe-yuanbao-diag "
                         "三路对照判读；已停下不重试。")
             else:
                 hint = ("「服务繁忙」多半是 QIMEI 签名头缺失/过期或"
                         "请求体不合规：重新对元宝 api/chat 请求"
-                        "「复制为 cURL」整串覆盖 paste.txt（要带 "
+                        "「复制为 cURL」cURL覆盖 paste.txt（要带 "
                         "X-Uskey/X-HY93/X-device-id），复制完立刻"
                         "跑 --probe-yuanbao-diag 三路对照；已停下"
                         "不重试，人工打开网页确认账号正常。")
@@ -3115,7 +3115,7 @@ class YuanbaoAdapter(CookieSiteAdapter):
             if not sid:
                 raise ProviderError(
                     "元宝建会话抽不到会话 id（多半 QIMEI 签名头"
-                    "缺失/过期，重新整串复制 create/chat 请求的 "
+                    "缺失/过期，重新cURL复制 create/chat 请求的 "
                     "cURL 覆盖 paste.txt 后立刻跑），已停下。"
                     + self.last_summary, kind="bad_response")
             self.sessions.get(group_key)["session_id"] = sid
@@ -3250,16 +3250,16 @@ class KimiAdapter(CookieSiteAdapter):
     为正文、block.think(.content) 为思考（不进正文）。
     鉴权：Authorization Bearer <JWT> + Cookie kimi-auth=<同一 JWT>
     两个都要带（只带普通 cookie 回 401 unauthenticated）。JWT 来源
-    优先级：整串 cURL 拆出的 auth_token（Authorization 头）>
-    cookie 里 kimi-auth > 裸 JWT cookie。使用者把整串/完整 cookie
+    优先级：cURL 拆出的 auth_token（Authorization 头）>
+    cookie 里 kimi-auth > 裸 JWT cookie。使用者把cURL/完整 cookie
     填本地私有配置，本类不提取到日志、不回显。scenario 默认
-    SCENARIO_K2D5，整串里捞到 SCENARIO_* 时用整串的。
+    SCENARIO_K2D5，cURL里捞到 SCENARIO_* 时用cURL的。
     会话复用：响应事件 chat.id 是新建会话的 id（真机形状
     {"op":"set","chat":{"id":...}}），抽出来带 chat_id 续聊；
     probe 每跑一次是新进程、内存会话留不住，所以 chat id 按
     group_key 落盘 session_file（默认 config 同目录
     kimi_session.local.json，不进仓），下次启动先读回来复用、
-    不每次新建一个会话把网页会话列表刷满。整串是续聊请求时
+    不每次新建一个会话把网页会话列表刷满。cURL是续聊请求时
     请求体里的 chat_id 也直接复用。想开新会话删掉那个文件，
     或配置 reuse_session=false（每次新建、不落盘）。
     token 自动刷新：access JWT 约 15 分钟过期；配置/paste
@@ -3288,7 +3288,7 @@ class KimiAdapter(CookieSiteAdapter):
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
                               if v not in (None, "")}
-        # 整串/配置里给的当前会话 id（续聊请求捞的），优先于落盘的
+        # cURL/配置里给的当前会话 id（续聊请求捞的），优先于落盘的
         self.chat_id = _valid_kimi_chat_id(chat_id)
         # None=不落盘（直接构造/自测）；工厂按配置给默认路径
         self.session_file = session_file or None
@@ -3300,7 +3300,7 @@ class KimiAdapter(CookieSiteAdapter):
         self.token_save_error = ""
         # 落盘的 token 对是上次刷新轮换出来的、比 paste 里的
         # 新（paste 的 access 多半已过期）；但使用者刚重新
-        # 复制了新整串时 paste 的 access 过期时间更晚，那时
+        # 复制了新cURL时 paste 的 access 过期时间更晚，那时
         # 以 paste 为准、别拿旧落盘覆盖。按 exp 比谁新用谁，
         # refresh 跟着同一对走。
         saved = _read_kimi_token_file(self.token_file)
@@ -3313,7 +3313,7 @@ class KimiAdapter(CookieSiteAdapter):
             self.refresh_token = saved["refresh_token"]
 
     def _jwt(self):
-        # 整串 Authorization 头拆出的 auth_token 最优先（浏览器
+        # cURL Authorization 头拆出的 auth_token 最优先（浏览器
         # 当前在用的就是它）；以前适配器根本没接 auth_token，
         # cookie 里没 kimi-auth 时一发都不带 Authorization，
         # 站点直接 401 unauthenticated。
@@ -3352,7 +3352,7 @@ class KimiAdapter(CookieSiteAdapter):
                    "Referer": "https://www.kimi.com/",
                    "Connect-Protocol-Version": "1",
                    "x-msh-platform": "web",
-                   # urllib 默认 UA 一眼假；整串带了浏览器 UA 就用
+                   # urllib 默认 UA 一眼假；cURL带了浏览器 UA 就用
                    # 那个（extra_headers 覆盖），没带给普通 UA 兜底
                    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; "
                                   "Win64; x64) AppleWebKit/537.36 "
@@ -3561,7 +3561,7 @@ class KimiAdapter(CookieSiteAdapter):
                 raise ProviderError(
                     "Kimi access token 已过期，自动刷新也失败"
                     "（refresh_token 可能也过期/被撤销）：重新在"
-                    "浏览器登录 Kimi，复制 token 对 JSON 整串"
+                    "浏览器登录 Kimi，复制 token 对 JSON cURL"
                     "覆盖 paste.txt 再跑。", kind="expired") from e
             reply = super().chat_text(prompt_text,
                                       group_key=group_key)
@@ -3947,7 +3947,7 @@ class DeepSeekAdapter(CookieSiteAdapter):
     /api/v0/chat/create_pow_challenge {target_path} 拿挑战，
     本地纯 Python 解 DeepSeekHashV1（见 solve_deepseek_pow），
     组 base64 JSON 作 X-Ds-Pow-Response 头；每发新挑战新解，
-    整串里复制来的旧 X-Ds-Pow-Response 一律丢弃不用。
+    cURL里复制来的旧 X-Ds-Pow-Response 一律丢弃不用。
     解不出/挑战接口变了如实停下不重试。会话默认复用：
     chat_session_id+parent_message_id 按 group_key 落盘
     session_file（默认 config 同目录
@@ -3973,7 +3973,7 @@ class DeepSeekAdapter(CookieSiteAdapter):
         self.model_type = model_type or "default"
         self.thinking = bool(thinking)
         self.search = bool(search)
-        # 整串复制来的 X-Ds-Pow-Response 是上一发的旧答案，
+        # cURL复制来的 X-Ds-Pow-Response 是上一发的旧答案，
         # 每发必须新解，旧值丢弃（其余签名/版本头保留）。
         self.extra_headers = {str(k): str(v) for k, v in
                               (extra_headers or {}).items()
@@ -4489,10 +4489,10 @@ class QwenAdapter(CookieSiteAdapter):
     endpoint = "https://chat.qwen.ai/api/v2/chat/completions"
     create_endpoint = "https://chat.qwen.ai/api/v2/chats/new"
 
-    # qwen_mode：signed=整串签名头+换文本（原路）；unsigned=去掉
-    # bx-* WAF 签名头只靠 cookie 换文本；verbatim=整串原样重放
+    # qwen_mode：signed=cURL签名头+换文本（原路）；unsigned=去掉
+    # bx-* WAF 签名头只靠 cookie 换文本；verbatim=cURL原样重放
     # 不换文本（仅对照诊断，会把原话再发一遍）；intl=强制
-    # chat.qwen.ai 建会话+completions（须贴该站整串/cookie）。
+    # chat.qwen.ai 建会话+completions（须贴该站cURL/cookie）。
     MODES = ("signed", "unsigned", "verbatim", "intl")
 
     def __init__(self, *a, model="qwen3.7-plus", thinking=False,
@@ -4539,7 +4539,7 @@ class QwenAdapter(CookieSiteAdapter):
              "Referer": self.origin + "/"}
         if "chat.qwen.ai" in self.origin:
             h.update({"Version": "0.2.66", "Source": "web"})
-            # 国际版鉴权靠 Authorization Bearer（整串拆到的
+            # 国际版鉴权靠 Authorization Bearer（cURL拆到的
             # auth_token 优先，其次 cookie 里的 token= 同值）；
             # 之前 auth_token 被丢掉、只带 cookie 会 401。
             token = self.auth_token
@@ -4549,7 +4549,7 @@ class QwenAdapter(CookieSiteAdapter):
                 token = m.group(1).strip() if m else ""
             if token:
                 h["Authorization"] = "Bearer " + token
-        # 整串签名头（bx-ua/bx-umidtoken/x-* 等）原样保留覆盖默认；
+        # cURL签名头（bx-ua/bx-umidtoken/x-* 等）原样保留覆盖默认；
         # unsigned 路去掉 bx-* WAF 签名头（旧签名绑请求/过期时
         # 带上反而被 punish，只靠 cookie 试一条对照路）。
         for k, v in self.extra_headers.items():
@@ -4595,7 +4595,7 @@ class QwenAdapter(CookieSiteAdapter):
             if self.qwen_mode != "verbatim":
                 self._replace_text(payload, prompt_text)
             # chat_id 对齐：国际版 completions 的 query 参数与
-            # body chat_id 必须一致，cmd 整串解析残留的 ^ 或
+            # body chat_id 必须一致，cmd cURL解析残留的 ^ 或
             # 旧 query 都会让站点回 Bad_Request。以 body 为准
             # 同步 query 与 x-chat-id 头；body 没有就用清洗后
             # 的 query 值补进 body。
@@ -4723,7 +4723,7 @@ class QwenAdapter(CookieSiteAdapter):
                     "千问被阿里 WAF 拦下（punish/rgv587）：bx-ua 等"
                     "签名绑请求或已过期。换路对照跑 "
                     "--probe-qwen-diag（去签名头/原样重放/"
-                    "chat.qwen.ai），别反复复制同一整串硬冲。",
+                    "chat.qwen.ai），别反复复制同一cURL硬冲。",
                     kind="risk")
             raise ProviderError(
                 "千问响应抽不到回复：可能 WAF 签名缺失/cookie 过期/"
@@ -4861,7 +4861,7 @@ def load_chat_config(path):
         if diag:
             cfg = dict(cfg, _diag=diag)
     if isinstance(cfg, dict) and cfg:
-        # 整串文件：一站一份 paste.<site>.txt（备用 .2/.3），优先级
+        # cookie 文件：一站一份 paste.<site>.txt（备用 .2/.3），优先级
         # config 选中的 paste_file > paste.<site>.txt > 旧 paste.txt
         # 兜底（提示改名）；--paste 显式指定在 CLI 层覆盖。
         _pdir = os.path.dirname(os.path.abspath(path))
@@ -4880,7 +4880,7 @@ def load_chat_config(path):
                 paste_path = os.path.join(_pdir, paste_path)
         if os.path.exists(paste_path):
             # paste.txt 只要存在就读（config 里旧 paste 没留空也不能
-            # 把新复制的整串挡掉）；记事本可能存 UTF-16/ANSI，逐个试
+            # 把新复制的 cURL挡掉）；记事本可能存 UTF-16/ANSI，逐个试
             try:
                 with open(paste_path, "rb") as f:
                     raw_paste = f.read()
@@ -4890,7 +4890,7 @@ def load_chat_config(path):
                 for enc in encs:
                     try:
                         _txt = raw_paste.decode(enc)
-                        # 防串站：paste.<site>.txt 里装了别家的整串直接报错
+                        # 防串站：paste.<site>.txt 里装了别家的 cURL直接报错
                         try:
                             import brain_menu as _bm2
                             _bad = _bm2.check_paste_site(paste_path, _txt)
@@ -5025,7 +5025,7 @@ def _doubao_template_text(cfg):
 
 
 def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
-    """豆包最小变量对照诊断（新鲜整串立刻跑，每路只发一发）。
+    """豆包最小变量对照诊断（新鲜 cURL立刻跑，每路只发一发）。
 
     2026-12-26 最小变量诊断已定性：verbatim 原样重放通；
     保留全部原参数换文本+换 id 回 710022004 rate limited、
@@ -5062,13 +5062,13 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
             kind="not_configured")
     if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
         raise ProviderError(
-            "豆包对照诊断没认到 cookie：先把 completion 请求整串存"
+            "豆包对照诊断没认到 cookie：先把 completion 请求cURL存"
             " paste.txt 再跑。", kind="not_configured")
     if not cfg.get("body_template") or not cfg.get("conversation_id"):
         raise ProviderError(
-            "豆包对照诊断要现有会话的 completion 整串（带 body "
+            "豆包对照诊断要现有会话的 completion cURL（带 body "
             "模板和 conversation_id）：豆包网页现有会话发一条，"
-            "F12 过滤 completion，右键该请求「复制为 cURL」整串"
+            "F12 过滤 completion，右键该请求「复制为 cURL」cURL"
             "覆盖 paste.txt 后立刻跑。", kind="not_configured")
     results = []
 
@@ -5137,7 +5137,7 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
                      "--probe-file 单发可用（不用写 "
                      "doubao_mode）；多轮未适配成功，同套 "
                      "id 连发可能去重重放，去重报错就重新"
-                     "复制整串或切 DeepSeek/Kimi/API 兜底。")
+                     "复制 cURL或切 DeepSeek/Kimi/API 兜底。")
             elif mode == "uk_only":
                 emit(f"豆包对照结论：{label} 通，但 "
                      "unique_key 轮换多发均曾限流，只作"
@@ -5148,7 +5148,7 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
                 emit(f"豆包对照结论：{label} 通，但换整套 "
                      "id 多发均曾限流，不作默认；正常路"
                      "仍是纯 text_only 单发，多轮去重就"
-                     "重新复制整串或切兜底。")
+                     "重新复制 cURL或切兜底。")
             return results
         if not good and results[-1][2].startswith("risk"):
             emit("豆包对照结论：遇限流（710022002 访问频繁/"
@@ -5164,9 +5164,9 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
              "档或 DeepSeek/Kimi cookie 档。")
     else:
         emit("豆包对照结论：四路都不通（且没遇限流）="
-             "换文本和换 id 单独都被拒，或整串已过期；"
+             "换文本和换 id 单独都被拒，或cURL已过期；"
              "确认是冷却后现有会话刚复制的 completion "
-             "整串立刻跑的，把形状行发回维护者。")
+             "cURL立刻跑的，把形状行发回维护者。")
     return results
 
 
@@ -5174,10 +5174,10 @@ def probe_qwen_diag(cfg, prompt_text, transport=None, out=None):
     """千问 WAF 对照诊断：依次试三条换文本路 + 一条原样重放。
 
     顺序：①unsigned 去 bx-* 签名头换文本（不消耗签名）→
-    ②signed 带签名换文本（原路）→ ③verbatim 整串原样重放
+    ②signed 带签名换文本（原路）→ ③verbatim cURL原样重放
     不换文本（对照：这条通而②不通=签名绑请求体；这条也不通=
     签名过期/指纹对不上）→ ④intl chat.qwen.ai 建会话+
-    completions（只在整串来自 qwen.ai 或带 auth_token 时真发，
+    completions（只在cURL来自 qwen.ai 或带 auth_token 时真发，
     不把 qianwen.com 的 cookie 发去另一个域；否则报跳过并给
     取法）。任一换文本路通了就停并报该路 qwen_mode 值，写进
     config 即可固定走那条。verbatim 通不算可用、只作对照。
@@ -5195,7 +5195,7 @@ def probe_qwen_diag(cfg, prompt_text, transport=None, out=None):
             kind="not_configured")
     if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
         raise ProviderError(
-            "千问对照诊断没认到 cookie：先把 chat 请求整串存"
+            "千问对照诊断没认到 cookie：先把 chat 请求cURL存"
             " paste.txt 再跑。", kind="not_configured")
     results = []
 
@@ -5246,10 +5246,10 @@ def probe_qwen_diag(cfg, prompt_text, transport=None, out=None):
                  "\"qwen_mode\": \"intl\" 固定走这条。")
             return results
     else:
-        msg = ("整串来自 qianwen.com、没带 auth_token，不把国内站"
+        msg = ("cURL来自 qianwen.com、没带 auth_token，不把国内站"
                " cookie 发去 chat.qwen.ai；想试国际版：浏览器登录 "
                "chat.qwen.ai 发一条，F12 过滤 completions 复制"
-               "整串覆盖 paste.txt，再跑本诊断或普通 --probe。")
+               "cURL覆盖 paste.txt，再跑本诊断或普通 --probe。")
         results.append(("intl", False, "跳过：" + msg))
         emit("千问对照 ④chat.qwen.ai：跳过。" + msg)
     if any(m == "verbatim" and ok for m, ok, _ in results):
@@ -5257,18 +5257,18 @@ def probe_qwen_diag(cfg, prompt_text, transport=None, out=None):
              "qianwen.com 这条发不了新问题；试国际版路或官方 API 档。")
     elif cfg.get("body_template"):
         emit("千问对照结论：三条都没通=签名过期或浏览器指纹对不上，"
-             "重新复制整串立刻跑诊断；还不行试国际版路或官方 API 档。")
+             "重新复制 cURL立刻跑诊断；还不行试国际版路或官方 API 档。")
     return results
 
 
 def probe_yuanbao_diag(cfg, prompt_text, transport=None, out=None):
     """元宝模板法三路对照诊断（同千问 --probe-qwen-diag 判读法）。
 
-    前提：paste.txt 是元宝 api/chat/<对话id> 请求整串（带
+    前提：paste.txt 是元宝 api/chat/<对话id> 请求cURL（带
     QIMEI 全套签名头 + body 模板 + conversationId），复制完
     立刻跑（签名时间戳放久过期）。顺序：①unsigned 去 QIMEI
     签名头换文本（不消耗签名）→ ②signed 带签名、模板只换
-    prompt/displayPrompt（豆包模板法原路）→ ③verbatim 整串
+    prompt/displayPrompt（豆包模板法原路）→ ③verbatim cURL
     原样重放不换文本（对照：这条通而②不通=签名绑请求体；
     这条也不通=签名过期/指纹对不上）。任一换文本路通了就停
     并报 yuanbao_mode 值，写进 config 固定走那条。verbatim
@@ -5287,13 +5287,13 @@ def probe_yuanbao_diag(cfg, prompt_text, transport=None, out=None):
             kind="not_configured")
     if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
         raise ProviderError(
-            "元宝对照诊断没认到 cookie：先把 api/chat 请求整串存"
+            "元宝对照诊断没认到 cookie：先把 api/chat 请求cURL存"
             " paste.txt 再跑。", kind="not_configured")
     if not cfg.get("body_template") or not cfg.get("conversation_id"):
         raise ProviderError(
-            "元宝对照诊断要 api/chat 整串（带 body 模板和 "
+            "元宝对照诊断要 api/chat cURL（带 body 模板和 "
             "conversationId）：元宝网页发一条，F12 网络页过滤 "
-            "api/chat，右键对话 id 那个请求「复制为 cURL」整串"
+            "api/chat，右键对话 id 那个请求「复制为 cURL」cURL"
             "覆盖 paste.txt 后立刻跑（贴 create 请求或只贴 "
             "cookie 判读不了）。", kind="not_configured")
     results = []
@@ -5340,7 +5340,7 @@ def probe_yuanbao_diag(cfg, prompt_text, transport=None, out=None):
              "API 档（openai_compat）。")
     else:
         emit("元宝对照结论：三条都没通=签名过期或浏览器指纹对不上，"
-             "重新复制 api/chat 整串覆盖 paste.txt 后立刻跑诊断；"
+             "重新复制 api/chat cURL覆盖 paste.txt 后立刻跑诊断；"
              "还不行走官方 API 档。")
     return results
 
@@ -5453,7 +5453,7 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
             f"cookie 网页版 provider（{site}）没认到 cookie：{detail}。"
             "检查：①改的是 providers/config.json 不是 config.example.json；"
             "②paste/cookie 在 capabilities.chat 段（键名大小写都认）；"
-            "③paste 整串里带 cookie 头，或 cookie 字段填 "
+            "③paste cURL里带 cookie 头，或 cookie 字段填 "
             "name=value; name=value 串。值不用发给任何人。",
             kind="not_configured")
     adapter = factory(cfg)
@@ -5607,7 +5607,7 @@ def _selftest():
     assert seen2[0][3]["option"]["need_create_conversation"] is True
     assert d.sessions.get("default")["session_id"] == "c1"
     # 显式 legacy 实验：有模板/种子/已存也不续聊，每次新建+
-    # 新 id（格式沿模板、互不相同），query/headers 带整串
+    # 新 id（格式沿模板、互不相同），query/headers 带cURL
     # 非单次参数，body 借模板骨架（ext 清关联保留）
     _legacy_seen = []
     def _fake_legacy(m, u, h, b):
@@ -5847,7 +5847,7 @@ def _selftest():
             body_template=copy.deepcopy(_tpl_draft))
         assert _dd2.chat_text("第二句") == "好呀～"
         _b2 = _seen_draft[1][1]
-        # 种子优先：第二跑仍用整串种子会话（不追求进历史）
+        # 种子优先：第二跑仍用cURL种子会话（不追求进历史）
         assert _b2["client_meta"]["conversation_id"] == \
             "1234567890123456789012", _b2["client_meta"]
         assert _b2["option"]["need_create_conversation"] is True
@@ -6141,7 +6141,7 @@ def _selftest():
             raise AssertionError("去重重放应报错")
         except ProviderError as e:
             assert "去重重放" in str(e), str(e)
-            assert "重新复制整串" in str(e), str(e)
+            assert "重新复制 cURL" in str(e), str(e)
             assert "uk_only" in str(e), str(e)
         assert len(_gate_seen) == 2
         # 遇限流记录冷却：状态文件有 cooldown_until，
@@ -6175,8 +6175,8 @@ def _selftest():
             {"_config_dir": _dbtd}).endswith(
             "state.doubao.local.json")
         assert _doubao_state_file_for_cfg({}) == ""
-        # 换账号：已存是旧号会话、新号整串模板在但种子
-        # 为空（新会话整串）时不许注入旧 cid/section/index
+        # 换账号：已存是旧号会话、新号cURL模板在但种子
+        # 为空（新会话cURL）时不许注入旧 cid/section/index
         with open(_dbf4, "w", encoding="utf-8") as _f:
             json.dump({"site": "doubao", "sessions": {
                 "default": "9991234567890123456|sec-other|99"}}, _f)
@@ -6297,7 +6297,7 @@ def _selftest():
     assert y.sessions.get("default")["session_id"] == "conv-1"
     y.chat_text("然后呢")
     assert len(seen3) == 3, "应复用会话不再建"
-    # 元宝整串 cURL（cmd 形状）：QIMEI 全套签名头 + agentId 必须
+    # 元宝cURL（cmd 形状）：QIMEI 全套签名头 + agentId 必须
     # 全拆到（旧白名单只留 X-Uskey 三件套，HY92/HY93/device-id
     # 被丢、站点回「服务繁忙」）；逐跳/编码头不带
     _yck = "hy_source=web; hy_user=u1; hy_token=" + "t1"
@@ -6393,7 +6393,7 @@ def _selftest():
          "paste": _ycmd2})
     assert not any("签名头没认全" in d for d in _ycfg3["_diag"]), _ycfg3["_diag"]
     assert "X-Uskey" in signature_param_names(_ycfg3)
-    # config 里旧 paste 没留空 + paste.txt 新整串：以 paste.txt 为准
+    # config 里旧 paste 没留空 + paste.txt 新cURL：以 paste.txt 为准
     # （旧 paste 只有 cookie 时以前 paste.txt 被忽略、签名恒为无）；
     # paste.txt 记事本 UTF-16 保存也认
     import os as _os2, tempfile as _tf2
@@ -6424,8 +6424,8 @@ def _selftest():
         assert "X-HY93" in str(e)
 
 
-    # api/chat 整串：复用 conversationId 只发一发（签名不用两次）、
-    # chatModelId 用整串的、^ 头名残留清洗去重、新版请求体字段齐
+    # api/chat cURL：复用 conversationId 只发一发（签名不用两次）、
+    # chatModelId 用cURL的、^ 头名残留清洗去重、新版请求体字段齐
     _ycmd3 = (
         'curl "https://yuanbao.tencent.com/api/chat/conv-77" ^\n'
         '  -H "cookie: ' + _yck + '" ^\n'
@@ -6471,7 +6471,7 @@ def _selftest():
         _yseen4.append((u, dict(h), json.loads(b.decode())))
         return 200, 'data: {"type":"text","msg":"好呀～"}\n'
     assert probe_once(_ycfg4, "你好", transport=_yfake4) == "好呀～"
-    assert len(_yseen4) == 1, "复用整串会话不应先建会话"
+    assert len(_yseen4) == 1, "复用cURL会话不应先建会话"
     _yu, _yh, _yb = _yseen4[0]
     assert _yu.endswith("/api/chat/conv-77")
     assert not any(k.startswith("^") for k in _yh)
@@ -6492,7 +6492,7 @@ def _selftest():
     assert _yb["conversationId"] == "conv-77"
     assert _yh["Referer"].endswith("/chat/agentABC123/conv-77")
     # chat_version 下划线不能被头名清洗剥成 chatversion 重复发；
-    # 整串请求体模板只换 prompt、其余真机字段逐字保留
+    # cURL请求体模板只换 prompt、其余真机字段逐字保留
     _ycmd4 = _ycmd3.replace(
         '-H "x-device-id: DEV3"',
         '-H "x-device-id: DEV3" -H "chat_version: v1" '
@@ -6637,7 +6637,7 @@ def _selftest():
     assert k.chat_text("然后呢") == "好呀～"
     _kp2 = json.loads(seen4[1][4][5:].decode())
     assert _kp2["chat_id"] == "chat-kimi-1"  # 同进程续聊带 chat_id
-    # Kimi 401 回归：整串只有 Authorization Bearer、cookie 里没有
+    # Kimi 401 回归：cURL只有 Authorization Bearer、cookie 里没有
     # kimi-auth 时也必须带上 Bearer 并补 kimi-auth cookie
     # （以前 auth_token 解析出来却没接进适配器，一发不带鉴权）
     _kjwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sigpart"
@@ -6706,7 +6706,7 @@ def _selftest():
         assert _kimi_session_file_for_cfg(
             {"_config_dir": _ktd}).endswith(
                 "session.kimi.local.json")
-    # 整串是续聊请求时 chat_id 直接捞出来复用
+    # cURL是续聊请求时 chat_id 直接捞出来复用
     _kcmd2 = _kcmd.replace(
         '--data-raw ^"SCENARIO_K2D5^"',
         '--data-raw ^"{^\\^"chat_id^\\^":'
@@ -6824,7 +6824,7 @@ def _selftest():
                 "target_path": "/api/v0/chat/completion"}
             return 200, json.dumps({"data": {"biz_data": {
                 "challenge": _pow_ch}}})
-        # completion 必须带新解的 PoW 头，不是整串里的旧值
+        # completion 必须带新解的 PoW 头，不是cURL里的旧值
         _sent = json.loads(base64.b64decode(seen5[-1][4]))
         assert _sent["answer"] == 1234 and _sent["salt"] == "salttest"
         return 200, ('data: {"response":{"message_id":7,"fragments":'
@@ -7090,7 +7090,7 @@ def _selftest():
         q.chat_text("你好"); raise AssertionError("WAF 应报错")
     except ProviderError as e:
         assert e.kind == "risk" and "WAF" in str(e)
-    # 对照诊断：unsigned 先通就停；qianwen 整串不发国际版
+    # 对照诊断：unsigned 先通就停；qianwen cURL不发国际版
     _diag_lines = []
     _res = probe_qwen_diag(
         {"provider": "cookie_web", "site": "qwen", "enabled": True,
@@ -7101,7 +7101,7 @@ def _selftest():
          "extra_headers": {"bx-ua": "SIG"}},
         "你好", transport=fake6, out=_diag_lines.append)
     assert _res[0][0] == "unsigned" and _res[0][1] and len(_res) == 1
-    # cmd 整串 query 尾巴 ^ 残留剥掉；query/body chat_id 不一致
+    # cmd cURL query 尾巴 ^ 残留剥掉；query/body chat_id 不一致
     # 时以 body 为准对齐（国际版 Bad_Request 的真因）
     _cmdq = parse_paste(
         'curl ^"https://chat.qwen.ai/api/v2/chat/completions'
@@ -7184,7 +7184,7 @@ def _selftest():
     except ProviderError as e:
         assert "config.example.json" in str(e)
 
-    # 整串粘贴解析：curl / URL / 头块 / 裸 cookie / 贴进 cookie 字段
+    # cURL 粘贴解析：curl / URL / 头块 / 裸 cookie / 贴进 cookie 字段
     _ck = "sessionid=abc123; ttwid=xyz"
     _url = ("https://www.doubao.com/chat/completion?aid=497858"
             "&msToken=MT1&a_bogus=AB1&device_id=D1&web_id=W1")
@@ -7215,7 +7215,7 @@ def _selftest():
     assert out == "好呀～" and "msToken=MT1" in probe_seen[0]
     assert "a_bogus=AB1" in probe_seen[0]  # 正常路保留原签名参数
 
-    # 填了却报没填的坑：键名大小写、PowerShell/fetch 整串、
+    # 填了却报没填的坑：键名大小写、PowerShell/fetch cURL、
     # paste 只贴 URL 时保留单独填的 cookie、填错段诊断
     _ps = ('Invoke-WebRequest -Uri "' + _url + '" -Headers @{\n'
            '"cookie"="' + _ck + '"\n}')
@@ -7310,7 +7310,7 @@ def _selftest():
         secrets=("sessionid=SECRETVALUE123",))
     assert "SECRETVALUE123" not in _sum and "MTSECRET" not in _sum
     assert _sum.startswith("HTTP 200") and len(_sum) < 260
-    # 整串 cURL 里的 bot_id / User-Agent / query 整串保留
+    # cURL 里的 bot_id / User-Agent / query cURL保留
     _curl2 = ('curl "' + _url + '&fp=FP1" ^\n'
               '  -H "user-agent: TestBrowser/1.0" ^\n'
               '  -H "cookie: ' + _ck + '" ^\n'
@@ -7417,7 +7417,7 @@ def _selftest():
         '"need_create_conversation":false,"ext":123,')
     _got_broken2 = parse_paste(_broken2).get("body_template") or {}
     assert _got_broken2.get("ext") == '{"a":1}', _got_broken2
-    # 整串没 bot_id：不塞扩展 bot 假装，来源报缺失并提示重复制
+    # cURL没 bot_id：不塞扩展 bot 假装，来源报缺失并提示重复制
     _cfg3 = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
          "cookie": _ck})
@@ -7426,26 +7426,26 @@ def _selftest():
     assert _cfg3.get("_bot_id_source") == "缺失"
     assert any("没认到 bot_id" in _d and "completion" in _d
                for _d in _cfg3["_diag"]), _cfg3["_diag"]
-    assert _cfg2.get("_bot_id_source") == "整串"
-    # 旧配置留扩展 bot、整串带真 bot_id：整串覆盖，不被挡住
+    assert _cfg2.get("_bot_id_source") == "cURL"
+    # 旧配置留扩展 bot、cURL带真 bot_id：cURL覆盖，不被挡住
     _cfg3b = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
          "bot_id": DOUBAO_EXTENSION_BOT_ID, "paste": _curl2})
     assert _cfg3b["bot_id"] == "bot123456", _cfg3b.get("bot_id")
-    assert _cfg3b.get("_bot_id_source") == "整串"
+    assert _cfg3b.get("_bot_id_source") == "cURL"
     # 配置单独填 bot_id：来源报配置
     _cfg3c = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
          "cookie": _ck, "bot_id": "bot654321"})
     assert _cfg3c.get("_bot_id_source") == "配置"
-    # 整串本身是扩展 bot 请求：按缺失处理并提示复制主聊天
+    # cURL本身是扩展 bot 请求：按缺失处理并提示复制主聊天
     _cfg3d = normalize_chat_config(
         {"provider": "cookie_web", "site": "doubao", "enabled": True,
          "paste": _curl2.replace("bot123456",
                                  DOUBAO_EXTENSION_BOT_ID)})
     assert _cfg3d.get("bot_id") == DOUBAO_EXTENSION_BOT_ID
-    assert _cfg3d.get("_bot_id_source") == "整串"
-    # curl 整串同时抽会话种子 conversation_id/last_section_id
+    assert _cfg3d.get("_bot_id_source") == "cURL"
+    # curl cURL同时抽会话种子 conversation_id/last_section_id
     _curl_seed = ('curl "' + _url + '" ^\n'
                   '  -H "cookie: ' + _ck + '" ^\n'
                   '  --data-raw "{\\"client_meta\\":{'
@@ -7477,7 +7477,7 @@ def _selftest():
     assert _pl2["client_meta"]["last_section_id"] == "98765432109876543"
     assert _pl2["option"]["need_create_conversation"] is False
 
-    # body 模板各整串格式：bash 单引号/cmd/fetch/PowerShell/-d
+    # body 模板各cURL格式：bash 单引号/cmd/fetch/PowerShell/-d
     _body = ('{"client_meta":{"bot_id":"123","conversation_id":"456"},'
              '"messages":[{"content":"hi"}]}')
     for _paste in (
@@ -7515,7 +7515,7 @@ def _selftest():
                 assert e.kind == "not_configured"
 
     print("cookie_web selftest OK：默认关/没填 cookie 拦截、假 transport 全链路、"
-          "会话复用、风控/过期停下、本地摘要重置、一发测试入口校验、整串粘贴解析"
+          "会话复用、风控/过期停下、本地摘要重置、一发测试入口校验、cURL 粘贴解析"
           "（未联网、未登录任何站）")
     return 0
 
@@ -7616,26 +7616,26 @@ if __name__ == "__main__":
             # 与 chat_text 实际选择一致：同一会话已存优先
             # （section 更新），不同会话种子优先
             # 与 chat_text 一致：同会话已存优先、不同会话
-            # 种子优先（换账号不串号）；有整串模板但没种子
-            # cid（新会话整串）不用已存，防旧账号会话注入
+            # 种子优先（换账号不串号）；有cURL模板但没种子
+            # cid（新会话cURL）不用已存，防旧账号会话注入
             _db_mode = str(_cfg.get("doubao_mode") or "").lower()
             _db_sess_desc = (
                 "每次新建（legacy显式实验）"
                 if _db_mode in ("legacy", "fresh") else
-                "整串模板text_only单发"
+                "cURL模板text_only单发"
                 if _db_mode in ("", "template") else
                 "每次新建（reuse_session=false）"
                 if not _db_sess_file else
                 "复用已存会话" if _db_saved and _db_seed_cid
                 and _db_saved.split("|")[0] == _db_seed_cid else
-                "复用整串种子会话" if _db_seed_cid else
+                "复用cURL种子会话" if _db_seed_cid else
                 "复用已存会话" if _db_saved
                 and not _cfg.get("body_template") else
                 "新建后保存复用")
             _kimi_sess_desc = (
                 "每次新建（reuse_session=false）"
                 if not _kimi_sess_file else
-                "复用整串会话" if _cfg.get("chat_id") else
+                "复用cURL会话" if _cfg.get("chat_id") else
                 "复用已存会话" if _read_kimi_session_file(
                     _kimi_sess_file).get("default") else
                 "新建后保存复用")
@@ -7651,11 +7651,11 @@ if __name__ == "__main__":
                 + f"，session={_kimi_sess_desc}"
                 if _cfg.get("site") == "kimi" else
                 f"agent_id={'认到了' if _cfg.get('agent_id') else '用默认'}，"
-                f"conversation={'复用整串会话' if _cfg.get('conversation_id') else '新建'}，"
+                f"conversation={'复用cURL会话' if _cfg.get('conversation_id') else '新建'}，"
                 f"model={_cfg.get('model') or '默认'}"
                 if _cfg.get("site") == "yuanbao" else
                 "auth=" + ("认到了" if _cfg.get("auth_token")
-                           else "没认到（会 401，重新复制 completion 整串）")
+                           else "没认到（会 401，重新复制 completion cURL）")
                 + "，pow=本地求解（约十几秒）"
                 + f"，session={_ds_sess_desc}"
                 if _cfg.get("site") == "deepseek" else
@@ -7663,7 +7663,7 @@ if __name__ == "__main__":
                     "认到了（" + str(_cfg.get("_bot_id_source")
                                      or "配置") + "）"
                     if _cfg.get("bot_id")
-                    else "缺失（需重新复制主聊天 completion 整串）")
+                    else "缺失（需重新复制主聊天 completion cURL）")
                 + (f"，session={_db_sess_desc}"
                    if _cfg.get("site") == "doubao" else ""))
             _api_mode = _api_probe_cfg(_cfg) is not None and \
@@ -7739,7 +7739,7 @@ if __name__ == "__main__":
                     print("probe：注意：种子/已存会话续聊失败，"
                           "降级新建也失败了，没重试成功；"
                           "签名 a_bogus 可能绑定请求体/已过期，"
-                          "重新复制 completion 整串覆盖 "
+                          "重新复制 completion cURL覆盖 "
                           "paste.txt 后立刻跑",
                           file=sys.stderr, flush=True)
                 for _shape_line in _diag.get("shape") or []:
@@ -7767,6 +7767,6 @@ if __name__ == "__main__":
             print(reply, flush=True)
         else:
             print("测通了但回复是空的（接口返回了空内容，"
-                  "多半签名参数过期，重新复制一整串再试）", flush=True)
+                  "多半签名参数过期，重新复制一cURL再试）", flush=True)
         sys.exit(0)
     print(__doc__)

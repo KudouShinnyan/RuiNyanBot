@@ -99,7 +99,7 @@ key / cookie 只存本地私有配置，不进仓（见
 <table>
 <thead><tr><th width="14%" style="white-space:nowrap">站点</th><th width="22%" style="white-space:nowrap">状态</th><th>说明</th></tr></thead>
 <tbody>
-<tr><td>豆包</td><td style="white-space:nowrap"><strong>实验不稳定</strong></td><td>新鲜整串单发曾通、多轮未解；12-24 曾全通过，后多次失败，详见下节</td></tr>
+<tr><td>豆包</td><td style="white-space:nowrap"><strong>实验不稳定</strong></td><td>新鲜 cURL单发曾通、多轮未解；12-24 曾全通过，后多次失败，详见下节</td></tr>
 <tr><td>Kimi</td><td style="white-space:nowrap">已验证通过</td><td>会话复用落盘，access 过期自动 refresh 续命</td></tr>
 <tr><td>DeepSeek</td><td style="white-space:nowrap">已验证通过</td><td>大肥鱼也能当大脑了：PoW 本地求解、会话复用，催眠词完整动作块验通</td></tr>
 <tr><td>千问</td><td style="white-space:nowrap">实验不可用</td><td>国内/国际版均 WAF punish/captcha 拦死，见下节</td></tr>
@@ -110,7 +110,7 @@ key / cookie 只存本地私有配置，不进仓（见
 ## 豆包：实验不稳定
 
 不能当稳定大脑。默认 template text_only 单发
-（`doubao_mode` 留空或 `"template"`，整串模板只换末条文本，
+（`doubao_mode` 留空或 `"template"`，cURL模板只换末条文本，
 id/时间/query/headers 全原样，只发一发、失败不自动重试）。
 
 - **证据**（2026-12-26 真机）：verbatim 原样重放通；
@@ -127,7 +127,7 @@ id/时间/query/headers 全原样，只发一发、失败不自动重试）。
   或 `a_bogus`/`msToken` 逐请求绑定、换 body/query/id 即失效，
   只能说可能这样，不直接断定站点变严。
 - **用法**：可牺牲小号低频单发；现有会话刚发一条，
-  F12 过滤 `completion` 复制新鲜整串覆盖 `paste.txt` 后立刻
+  F12 过滤 `completion` 复制新鲜 cURL覆盖 `paste.txt` 后立刻
   只跑一条。本地限速冷却落盘 `providers/doubao_state.local.json`
   （不进仓，默认间隔 60 秒、限流冷却 600 秒，期内不真发，
   别删文件绕冷却）。不要连发试错、不要多号轮换；
@@ -161,16 +161,16 @@ text_only 单发）；①只换文本 id
 
 - **千问**：国内站 qianwen.com 与国际版 chat.qwen.ai 均已真测，
   WAF punish/captcha 拦死（去签名/带签名/原样重放三路对照均不通）。
-- **元宝**：`api/chat` 强制 QIMEI 动态签名，整串 body 模板法
+- **元宝**：`api/chat` 强制 QIMEI 动态签名，cURL body 模板法
   三路对照（去签名/带签名/原样重放）均 HTTP 400。
 
-想自己复核判读，千问/元宝各有三路对照诊断（整串复制完立刻跑，
+想自己复核判读，千问/元宝各有三路对照诊断（cURL复制完立刻跑，
 签名放久过期；③原样重放会把原话再发一遍，介意先开新会话发一句）：
 
 ```bash
-# 千问：qianwen.com 过滤 chat 复制整串，或 chat.qwen.ai 过滤 completions
+# 千问：qianwen.com 过滤 chat 复制 cURL，或 chat.qwen.ai 过滤 completions
 python providers/cookie_web.py --probe-qwen-diag "你好"
-# 元宝：过滤 api/chat，复制对话 id 那个请求整串
+# 元宝：过滤 api/chat，复制对话 id 那个请求cURL
 python providers/cookie_web.py --probe-yuanbao-diag "你好"
 ```
 
@@ -191,7 +191,7 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
 2. 改 `capabilities.chat` 段，只动三处：`provider` 是
    `"cookie_web"`，`site` 填 `doubao` / `kimi` /
-   `deepseek` / `qwen` / `yuanbao` 之一，`enabled` 改 `true`，剩下整串粘贴。示例里内置的
+   `deepseek` / `qwen` / `yuanbao` 之一，`enabled` 改 `true`，剩下cURL 粘贴。示例里内置的
    `api_key`/`base_url`/`model` 是官方 API 档用的，cookie 档留空
    （切 API 档填法见上「官方 API 真测状态」）。
 
@@ -200,15 +200,15 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    想开新会话删该文件，或加 `"reuse_session": false`。
 
    **换账号测试**：已存会话文件只有一个槽位、不分账号；
-   新号整串是已有会话（带不同 `conversation_id`）时
-   种子优先、不会串号，新号整串是新会话时脚本也不会
+   新号cURL是已有会话（带不同 `conversation_id`）时
+   种子优先、不会串号，新号cURL是新会话时脚本也不会
    把旧号已存注入模板。但最干净还是换号前先删（或
    改名备份）`providers/doubao_session.local.json`，
-   `paste.txt` 用新号现有会话刚发的 `completion` 整串
+   `paste.txt` 用新号现有会话刚发的 `completion` cURL
    覆盖，并确认 `config.json` 里没手动留旧号的
-   `bot_id`/`conversation_id`/`section_id`（整串抽到
+   `bot_id`/`conversation_id`/`section_id`（cURL抽到
    的会覆盖，抽不到时旧值会残留）；启动行应是
-   `session=复用整串种子会话` 或`新建后保存复用`，
+   `session=复用cURL种子会话` 或`新建后保存复用`，
    若显示`复用已存会话`说明还在用旧号会话，先停下
    删已存文件再测。换号只为隔离限流状态验证一发，
    别多号轮换连发绕限流。
@@ -225,7 +225,7 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
       copy(JSON.stringify({access_token:localStorage.getItem('access_token'),refresh_token:localStorage.getItem('refresh_token')}))
       ```
 
-   3. 把剪贴板整串贴进 `providers/paste.txt` **覆盖**保存
+   3. 把剪贴板cURL贴进 `providers/paste.txt` **覆盖**保存
       （不是追加；config 里不用填 paste），然后直接跳到
       第 3 步跑 probe。启动行 `auth=认到了`、`refresh=认到了`
       就是带上了；token 对里本来没有 cookie，启动时那句
@@ -247,7 +247,7 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
    Kimi 兜底路（控制台拿不到 token 对时才用）：F12「网络」页
    过滤 `chat` 找名字叫 `Chat` 的请求，右键「复制为 cURL」
-   整串贴 `paste.txt`——鉴权靠它的 `Authorization: Bearer`
+   cURL贴 `paste.txt`——鉴权靠它的 `Authorization: Bearer`
    JWT 加 cookie 里 `kimi-auth` 同一个值，自动拆好；只贴
    普通 cookie 会回 HTTP 401 `unauthenticated`。这条路没有
    refresh_token，约 15 分钟过期就得重新复制，所以全新弄
@@ -255,9 +255,9 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    里单独填 `"refresh_token"`。
 
    DeepSeek 走「网络」页：过滤 `completion` 复制发消息的
-   请求整串贴 `paste.txt`（`site` 填 `deepseek`），
+   请求cURL贴 `paste.txt`（`site` 填 `deepseek`），
    `Authorization` userToken 和 cookie 自动拆，启动行
-   `auth=认到了，pow=本地求解` 就是对的；整串里的旧
+   `auth=认到了，pow=本地求解` 就是对的；cURL里的旧
    `X-Ds-Pow-Response` 不用管、会被丢弃，每发 completion
    前自动新拿 PoW 挑战本地解（纯 Python 约十几秒，probe
    会慢一会儿不是卡死），不用自己填 PoW。回
@@ -278,14 +278,14 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
    其他站（豆包等）：浏览器登录网页版发一句话，F12「网络」页
    找到发消息的请求（豆包过滤 `completion`），右键「复制为 cURL」
-   整串存进 `paste.txt` 覆盖保存，复制完立刻跑（签名参数会过期）。
+   cURL存进 `paste.txt` 覆盖保存，复制完立刻跑（签名参数会过期）。
    cookie、原请求 query、请求体里的 `bot_id`/`agentId`、浏览器
    `User-Agent`、各站签名头、`Authorization` 都自动拆好，不用逐个抄；
    只贴 Cookie 头、只贴 URL、PowerShell `Invoke-WebRequest`、fetch
-   整串也认，cmd 的 `^"` 转义、记事本 UTF-16 保存也认。旧字段
+   cURL也认，cmd 的 `^"` 转义、记事本 UTF-16 保存也认。旧字段
    `cookie`/`extra_query`/`extra_headers`/`auth_token` 仍可单独填，
    粘贴解析出的值优先。`paste.txt` 已在 .gitignore 里不进仓，
-   config 里旧 `paste` 没留空也不怕，`paste.txt` 最新整串优先覆盖。
+   config 里旧 `paste` 没留空也不怕，`paste.txt` 最新cURL优先覆盖。
 
 3. 只发一发看回复（cookie 不回显；enabled 没开、没填 cookie、
    site 写错都在发请求前报错，不会乱发）：
@@ -315,21 +315,21 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    不要连发重试。测完把 `enabled` 改回 `false` 并删掉 `paste.txt`，真要用再开，
    建议可牺牲小号、低频。
 
-## 大脑切换与整串管理（专属菜单）
+## 大脑切换与凭证管理（专属菜单）
 
 API 也多份管理：`api.<name>.txt`（如 `api.zhipu.txt`、
 `api.deepseek.txt`，备用 `api.zhipu.2.txt` 显示「官方 API · 智谱2」），
 每份含 api_key/base_url/model 三项（key=value 或 JSON，校验格式），
 扫描与 cookie 站并列进菜单切换，切换写回 config；状态只显示模型名
-与 key 有无打码不露 key；`/上传整串 api zhipu` 传 txt 自动命名，
+与 key 有无打码不露 key；`/上传API zhipu` 传 txt 自动命名，
 删除二次确认。`.gitignore` 挡 `api*.txt`。
 
-整串一站一份：`paste.<site>.txt`（如 `paste.doubao.txt`），备用份
+cURL一站一份：`paste.<site>.txt`（如 `paste.doubao.txt`），备用份
 `paste.<site>.2.txt` 菜单显示「cookie · 豆包2」，`.3` 豆包3；扫描自动
 生成菜单项。`session.<site>.local.json` / `state.<site>.local.json`
 统一命名（旧 `doubao_session.local.json` 等自动迁移）。旧 `paste.txt`
 兜底兼容、会提示改名。优先级：`--paste` 显式 > config 选中的
-`paste_file` > `paste.<site>.txt` > `paste.txt`。文件名站点与整串
+`paste_file` > `paste.<site>.txt` > `paste.txt`。文件名站点与cURL
 认出的站点不一致直接报错防串站。`.gitignore` 挡 `paste*.txt` 与
 `*.local.json`。
 
@@ -347,12 +347,12 @@ base_url/model 可复制值。大脑菜单、五站状态表与大脑帮助跟�
 状态靠右、自动切换与兜底顺序入图，编号与文本版一致仍可回复
 切换），渲染失败自动退文本。
 
-整串管理（主人私信）：`/上传整串 <平台>` 没带平台追问，之后发任意
+凭证管理（主人私信）：`/上传Cookie <平台>` 没带平台追问，之后发任意
 名 txt，校验站点一致自动命名 `paste.<site>[.N].txt`、旧份备份，
-不一致拒收。**上传默认关**：整串含 cookie，经私信传文件凭证会过
+不一致拒收。**上传默认关**：cURL 含 cookie，经私信传文件凭证会过
 聊天服务器，确认风险后在 config 把 `upload_enabled` 打开才可用，
-仅主人私信。`/删除整串` 白名单列文件选编号二次确认，删正在用的
-自动切回智能体。`/整串状态` 看每份更新时间与认出哪家，`/测大脑`
+仅主人私信。`/删除凭证` 白名单列文件选编号二次确认，删正在用的
+自动切回智能体。`/凭证状态` 看每份更新时间与认出哪家，`/测大脑`
 当前站一条 probe 限频。
 
 自动切换（按需开，默认关）：主人私信 `/自动切换 开` 后，当前大脑
@@ -361,7 +361,7 @@ API > DeepSeek > Kimi > 豆包 > 纯本地，`/自动切换 顺序 ...` 可调�
 冷却结束自动切回首选；失败计数+最小驻留防抖，切换私信通知主人、
 群里不刷屏，手动切换优先于自动。开关与顺序写回 config。
 
-取整串：豆包 F12 过滤 `completion` 复制 cURL；DeepSeek 同样过滤
+取 cookie：豆包 F12 过滤 `completion` 复制 cURL；DeepSeek 同样过滤
 `completion`；Kimi 控制台 copy token 对；千问过滤 `completions`
 （实验不可用）；元宝实验不可用。智谱 API：open.bigmodel.cn 控制台
 右上角 API Key → 标准 API Key，config 填 api_key（只填本地不发
