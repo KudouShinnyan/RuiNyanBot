@@ -1192,6 +1192,9 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
            "accompaniment": accompaniment or bool(ctx.get("accompaniment")),
            "accompaniment_density": accompaniment_density
            or ctx.get("accompaniment_density"),
+           "accompaniment_file": ctx.get("accompaniment_file") or "",
+           "accompaniment_tracks": ctx.get("accompaniment_tracks") or [],
+           "accompaniment_source": ctx.get("accompaniment_source") or "",
            "target_lang": target_lang,
            "reuse_from": (reuse_meta or {}).get("id") or "",
            "pv_mode": pv_mode, "pv_role": pv_role, "pv_aspect": pv_aspect,
@@ -2551,6 +2554,56 @@ def _align_note(lyric_chars, n_notes):
     return (f"歌词{len(lyric_chars)}字比音符{n_notes}个多，只唱前{n_notes}字对齐音符，"
             "多的字没硬塞。")
 
+def accompaniment_plan(tracks, melody_idx, acc_file=None, bpm=120):
+    """伴奏来源自洽优先级 (2026-12-26 锐锐定):
+    1) 群友给了伴奏文件 -> 用文件 (最贴原曲);
+    2) 多轨 MIDI -> 抽掉主旋律轨, 其余轨 (含鼓) 渲染成伴奏,
+       同调同速天然对齐, 不用找伴奏 mp3 (不一定找得到);
+    3) 单轨 mainline/工程文件没伴奏轨 -> 现编同调伴奏。
+    返回 dict(source, keep=[轨号], tracks=可序列化伴奏轨, note)。
+    伴奏轨时间窗与人声一致: 主旋律首音 t0 起 ~42 秒, 整体
+    平移 -t0+4拍 (1 小节前奏, 人声延迟一小节进)。"""
+    if acc_file:
+        return {"source": "file", "keep": [], "tracks": [],
+                "note": "伴奏用你给的伴奏文件"}
+    mel = tracks[melody_idx]["notes"] if 0 <= melody_idx < len(tracks) else []
+    keep = [i for i, tr in enumerate(tracks)
+            if i != melody_idx and tr.get("notes")]
+    if not keep:
+        return {"source": "compose", "keep": [], "tracks": [],
+                "note": "单轨没伴奏轨，伴奏现编同调的"}
+    t0 = min((n["start"] for n in mel), default=0)
+    end_beat = t0 + 42 * bpm / 60
+    out, used_ch = [], set()
+    for i in keep:
+        tr = tracks[i]
+        notes = []
+        for n in tr["notes"]:
+            if n["start"] >= end_beat:
+                continue
+            start = max(n["start"] - t0, 0) + 4
+            dur = min(n["dur"], end_beat - n["start"])
+            notes.append([round(start, 4), round(max(dur, 0.05), 4),
+                          int(n["pitch"]), 90 if n["ch"] == 9 else 80])
+        if not notes:
+            continue
+        chs = {n["ch"] for n in tr["notes"]}
+        if chs == {9}:
+            ch, prog = 9, 0
+        else:
+            ch = next((c for c in range(16) if c != 9 and c not in used_ch), 0)
+            used_ch.add(ch)
+            progs = tr.get("programs") or {}
+            prog = next((progs[c] for c in sorted(progs) if c != 9), 0)
+        out.append({"name": (tr.get("name") or f"track{i+1}")[:40],
+                    "channel": ch, "program": int(prog), "notes": notes})
+    if not out:
+        return {"source": "compose", "keep": [], "tracks": [],
+                "note": "其余轨在唱段里没音，伴奏现编同调的"}
+    return {"source": "midi_tracks", "keep": keep, "tracks": out,
+            "note": f"伴奏抽掉主旋律轨、用其余{len(out)}轨渲染（同调同速对齐）"}
+
+
 def parse_cover_arg(arg):
     """翻唱入口: /唱歌 翻唱 歌名 [歌手-歌名] [歌词:xxx] / 照原曲唱 歌名。
     只认显式翻唱词, 普通主题不劫持。返回 (title, artist, lyric_chars)|None"""
@@ -2617,8 +2670,13 @@ def cmd_sing_cover(ctx, arg):
             "认第" + str(idx + 1) + "轨主旋律照原旋律唱标志段")
     info += _align_note(lyric_chars, len([n for n in notes if n[0] != "R"]))
     info += "，带 MIDI 里的歌词。" if lyric_chars else "，没歌词先用「啦」哼唱，告诉我歌词下次带词唱。"
-    ctx2 = dict(ctx, bpm=mid["bpm"], title=title[:29], cover_done=True)
-    keep = "带伴奏 " if re.search(r"带伴奏", arg or "") else ""
+    plan = accompaniment_plan(mid["tracks"], idx,
+                              ctx.get("accompaniment_file"), mid["bpm"])
+    info += "；" + plan["note"] + "。"
+    ctx2 = dict(ctx, bpm=mid["bpm"], title=title[:29], cover_done=True,
+                accompaniment_tracks=plan["tracks"],
+                accompaniment_source=plan["source"])
+    keep = "" if re.search(r"纯干声|不要伴奏", arg or "") else "带伴奏 "
     lyrics = "".join(n[0] for n in notes if n[0] != "R")
     r = cmd_sing(ctx2, keep + "歌词:" + lyrics, notes=notes,
                  display_lyrics=lyrics)
@@ -2682,7 +2740,12 @@ def cmd_sing_file(ctx, arg):
                                            lyrics_aligned=bool(lyric_chars))
                 except Exception:
                     pass
-            ctx = dict(ctx, bpm=mid["bpm"], title=title)
+            plan = accompaniment_plan(mid["tracks"], idx,
+                                      ctx.get("accompaniment_file"), mid["bpm"])
+            ctx = dict(ctx, bpm=mid["bpm"], title=title,
+                       accompaniment_tracks=plan["tracks"],
+                       accompaniment_source=plan["source"])
+            acc_note = "；" + plan["note"]
             if _is_mainline_name(name):
                 info = f"收到 {name}，认出是 mainline 主旋律文件，共{len(mid['tracks'])}轨（{track_list}），读第{idx+1}轨主旋律照着唱（没 vsqx 也行）"
             elif _is_mainline_name(tr["name"]):
@@ -2691,6 +2754,7 @@ def cmd_sing_file(ctx, arg):
                 info = f"收到 {name}，共{len(mid['tracks'])}轨（{track_list}），挑了第{idx+1}轨主旋律照着唱"
             info += _align_note(lyric_chars, len([n for n in notes if n[0] != "R"]))
             info += "，带 MIDI 里的歌词。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？告诉我下次带词唱。"
+            info += acc_note + "。"
         else:
             mel, bpm = notes_from_mp3(path)
             notes = notes_from_melody(mel, bpm, lyric_chars)
@@ -2717,6 +2781,16 @@ def sing_file_rules_selftest():
     src = open(__file__, encoding="utf-8").read()
     assert 'ctx.get("file_sing")' in src and "默认带伴奏唱" in src
     assert "mp3粗扒" in src and "直接读文件唱" in src
+    # 伴奏自洽: 文件优先 > 多轨抽轨 > 单轨现编
+    _mt = [{"name": "mainline", "notes": [{"start": 8, "dur": 1, "pitch": 67, "ch": 0}], "lyrics": [], "programs": {0: 0}},
+           {"name": "piano", "notes": [{"start": 8, "dur": 2, "pitch": 60, "ch": 1}], "lyrics": [], "programs": {1: 0}},
+           {"name": "drums", "notes": [{"start": 9, "dur": 0.25, "pitch": 36, "ch": 9}], "lyrics": [], "programs": {}}]
+    _p = accompaniment_plan(_mt, 0, bpm=120)
+    assert _p["source"] == "midi_tracks" and len(_p["tracks"]) == 2
+    assert _p["tracks"][0]["notes"][0][0] == 4  # -t0+4拍前奏对齐
+    assert _p["tracks"][1]["channel"] == 9  # 鼓轨保留
+    assert accompaniment_plan(_mt[:1], 0)["source"] == "compose"
+    assert accompaniment_plan(_mt, 0, acc_file="x.mp3")["source"] == "file"
     # mainline 识别: 轨道名压过一般旋律名; 文件名 mainline 单轨直认
     def _tr(nm, n=8, pitch=67):
         return {"name": nm, "lyrics": [],

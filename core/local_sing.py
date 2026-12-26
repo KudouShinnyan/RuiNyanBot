@@ -949,6 +949,55 @@ def mix_vocal_accompaniment(vocal, acc, out, delay_ms=0):
          timeout=300)
     return vg, ag
 
+def _make_accompaniment(job, adir, notes, bpm, style_key, dur):
+    """伴奏自洽优先级: 伴奏文件 > 多轨MIDI抽轨 > 现编 (2026-12-26)。
+    返回 (acc_wav, acc_midi|None, vocal_delay_ms, source)。
+    混音平衡走 mix_vocal_accompaniment (量响度/温和ducking)。
+    任一档失败自动降下一档, 不让整首没伴奏。"""
+    acc = os.path.join(adir, "accompaniment.wav")
+    bar_ms = int(4 * 60 * 1000 / bpm)
+    acc_file = job.get("accompaniment_file") or ""
+    if acc_file and os.path.exists(acc_file):
+        try:
+            tmp = acc + ".src.wav"
+            _run(["ffmpeg", "-y", "-i", acc_file, "-ar", "44100", tmp],
+                 timeout=180)
+            os.replace(tmp, acc)
+            return acc, None, 0, "file"
+        except Exception:
+            pass
+    tracks = job.get("accompaniment_tracks") or []
+    if tracks:
+        try:
+            import arrange as _arr
+            acc_midi = os.path.join(adir, "accompaniment.mid")
+            _arr.write_midi(tracks, bpm, acc_midi,
+                            title=f"{job.get('title') or ''} 伴奏")
+            os.chmod(acc_midi, 0o600)
+            _arr.render_midi_wav(acc_midi, acc)
+            return acc, acc_midi, bar_ms, "midi_tracks"
+        except Exception:
+            pass
+    total_beats = sum(dur_beats(d) for _, _, d in notes)
+    try:
+        import arrange as _arr
+        st = STYLES.get(style_key) or STYLES["pop"]
+        tracks2, _s, _b = _arr.compose_accompaniment(
+            style_key, st["chords"], bpm, total_beats + 4,
+            seed_text=job.get("lyrics") or "",
+            density=job.get("accompaniment_density"))
+        acc_midi = os.path.join(adir, "accompaniment.mid")
+        _arr.write_midi(tracks2, bpm, acc_midi,
+                        title=f"{job.get('title') or ''} 伴奏")
+        os.chmod(acc_midi, 0o600)
+        _arr.render_midi_wav(acc_midi, acc)
+        return acc, acc_midi, bar_ms, "compose"
+    except Exception:
+        synth_accompaniment(dur + 4 * 60 / bpm + 0.4, acc, bpm=bpm,
+                            style_key=style_key)
+        return acc, None, bar_ms, "synth"
+
+
 def render(job, notes=None):
     """渲染一首并存档, 返回 (mp3_path, meta)。job 含 id/title/lyrics/voice,
     可选 style(风格 key)/bpm/accompaniment(默认 False 纯干声)。"""
@@ -1065,26 +1114,8 @@ def render(job, notes=None):
         # 伴奏轨(和弦进行用唱歌风格的 chords), FluidSynth 渲染后混音:
         # 1小节前奏, 人声延迟一小节进, 人声响度压过伴奏。
         # 引擎/音色库缺失时退回旧正弦合成伴奏, 不让整首失败。
-        acc = os.path.join(adir, "accompaniment.wav")
-        total_beats = sum(dur_beats(d) for _, _, d in notes)
-        intro_beats = 4
-        bar_ms = int(4 * 60 * 1000 / bpm)
-        try:
-            import arrange as _arr
-            st = STYLES.get(style_key) or STYLES["pop"]
-            tracks, acc_style, acc_bars = _arr.compose_accompaniment(
-                style_key, st["chords"], bpm, total_beats + intro_beats,
-                seed_text=job.get("lyrics") or "",
-                density=job.get("accompaniment_density"))
-            acc_midi = os.path.join(adir, "accompaniment.mid")
-            _arr.write_midi(tracks, bpm, acc_midi,
-                            title=f"{job.get('title') or ''} 伴奏")
-            os.chmod(acc_midi, 0o600)
-            _arr.render_midi_wav(acc_midi, acc)
-        except Exception:
-            acc_midi = None
-            synth_accompaniment(dur + 4 * 60 / bpm + 0.4, acc, bpm=bpm,
-                                style_key=style_key)
+        acc, acc_midi, bar_ms, acc_source = _make_accompaniment(
+            job, adir, notes, bpm, style_key, dur)
         mix_vocal_accompaniment(trimmed, acc, mp3, delay_ms=bar_ms)
         os.chmod(acc, 0o600)
         dur = dur + 4 * 60 / bpm
@@ -1105,6 +1136,7 @@ def render(job, notes=None):
             "style_name": (STYLES.get(style_key) or {}).get("name", "原旋律还原"),
             "bpm": bpm, "lang": lang, "target_lang": target_lang,
             "accompaniment": bool(job.get("accompaniment")),
+            "accompaniment_source": job.get("accompaniment_source") or "",
             "uid": job.get("uid") or "", "platform": job.get("platform") or "",
             "group_key": job.get("group_key") or "",
             "duration": round(dur, 1), "at": time.time(),
@@ -1179,26 +1211,8 @@ def render_reuse(job, src_meta):
     mp3 = os.path.join(adir, "song.mp3")
     acc_midi = None
     if job.get("accompaniment"):
-        acc = os.path.join(adir, "accompaniment.wav")
-        total_beats = sum(dur_beats(d) for _, _, d in notes)
-        intro_beats = 4
-        bar_ms = int(4 * 60 * 1000 / bpm)
-        try:
-            import arrange as _arr
-            st = STYLES.get(style_key) or STYLES["pop"]
-            tracks, acc_style, acc_bars = _arr.compose_accompaniment(
-                style_key, st["chords"], bpm, total_beats + intro_beats,
-                seed_text=src_meta.get("lyrics") or "",
-                density=job.get("accompaniment_density"))
-            acc_midi = os.path.join(adir, "accompaniment.mid")
-            _arr.write_midi(tracks, bpm, acc_midi,
-                            title=f"{src_meta.get('title') or ''} 伴奏")
-            os.chmod(acc_midi, 0o600)
-            _arr.render_midi_wav(acc_midi, acc)
-        except Exception:
-            acc_midi = None
-            synth_accompaniment(dur + 4 * 60 / bpm + 0.4, acc, bpm=bpm,
-                                style_key=style_key)
+        acc, acc_midi, bar_ms, acc_source = _make_accompaniment(
+            job, adir, notes, bpm, style_key, dur)
         mix_vocal_accompaniment(trimmed, acc, mp3, delay_ms=bar_ms)
         os.chmod(acc, 0o600)
         dur = dur + 4 * 60 / bpm
