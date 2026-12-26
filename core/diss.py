@@ -12,7 +12,7 @@ AI 理解是谁后调本脚本 CLI 落配置; 对不上账号就追问, 不硬�
   /怼人冷却 [秒|作息 秒]  /怼人文案 添加|删除 <池名> <文案>
   /怼人文案池 [列表]|查看 <池名>|新建 <池名> [触发]|删除 <池名>|恢复 <池名>
   /怼人文案池 绑定|解绑 <池名> <昵称>   (文案池注册表, 按需增减;
-  默认内置 通用/作息/工作 三池, 目标可绑多池, 纯本地可用)
+  默认内置 通用/作息/工作/唱歌 四池, 目标可绑多池, 纯本地可用)
   /怼人开关 开|关|群开 <群标识>|群关 <群标识>  /怼人关键词 添加|删除 [指代] <词>
 
 CLI(供AI/维护调用, 输出JSON):
@@ -137,7 +137,7 @@ def default_config():
 
 # ---- 文案池注册表(2026-12-26): 不固定通用/作息, 按需增减 ----
 # 每池 {id,name,trigger,builtin,templates,bound[昵称]}; 目标可绑多池。
-# 默认内置三池; 内置池可删(记 deleted_builtin 防自动复活), 可恢复。
+# 默认内置四池; 内置池可删(记 deleted_builtin 防自动复活), 可恢复。
 # 旧字段 cfg.reply_templates / watch.reply_templates / job_reply_templates
 # 与池双向同步(保存时池->旧字段), 旧代码/口径读旧字段不丢文案。
 # 池 v2(2026-12-26): 池 = 触发规则(关键词/正则/语义标签) + 文案模板
@@ -163,6 +163,14 @@ BUILTIN_POOLS = [
      "semantic_tags": ["问群主工作", "查户口式打听"],
      "fragments": {"open": ["又查户口了，{昵称}，", "打听得挺细啊，"],
                    "close": ["工资又不分你。", "下次换个问题。"]}},
+    {"id": "singing", "name": "唱歌", "trigger": "吐槽唱歌/翻唱/编曲不行",
+     "keywords": ["不会唱歌", "唱歌难听", "AI唱歌", "失败率", "翻唱",
+                  "唱得不行", "唱的什么", "没变化"],
+     "patterns": [r"(唱歌|翻唱|编曲).{0,8}(不行|难听|失败|没变化|太低)",
+                  r"AI.{0,4}唱歌.{0,8}(失败|不行|难听)"],
+     "semantic_tags": ["吐槽唱歌不行", "嫌翻唱不像", "阴阳AI唱歌"],
+     "fragments": {"open": ["唱歌这事吧，{昵称}，", "先说现状，"],
+                   "close": ["条件有限，先说清。", "不服你来一首。"]}},
 ]
 _OLD_BUILTIN_TEMPLATES = {
     "general": ["就这？骂人都没新词了", "我有名字，叫锐喵，别张口就来",
@@ -212,6 +220,19 @@ def _builtin_templates(pid):
             "{时段}就查户口，{昵称}你比人事还敬业",
             "在{群名}问这个，你是想给群主发 offer？",
         ]
+    if pid == "singing":
+        return [
+            "这套是本地实现的，{昵称}，适配好是有可能的，条件有限先说清",
+            "正儿八经的AI唱歌网站一般也做不到翻唱，{昵称}别拿它当标准答案",
+            "这就跟调教初音、洛天依唱歌一样，要一点点调，{昵称}你调一首试试",
+            "要不{昵称}你用VOCALOID弄一首出来？扒谱画音符调参数，弄完再来点评",
+            "失败率100%先记账，{昵称}，等这版发出来再更新数据",
+            "没扒到谱就是凭记忆还原标志段落，明说了，{昵称}别装没听见",
+            "本地音源加现编伴奏，条件就这些，{昵称}嫌弃可以，装懂不行",
+            "{昵称}点歌动嘴最快，真让你调教一首，怕是先投降",
+            "这版不行就重唱一版，{昵称}，数据更新了你也更新下评价",
+            "在{群名}嫌唱歌，{昵称}你倒是唱两句打个样",
+        ]
     return []
 
 def ensure_pools(cfg):
@@ -230,7 +251,8 @@ def ensure_pools(cfg):
             return out
         seeds = {"general": (list(cfg.get("reply_templates") or []) or _builtin_templates("general"), plain_names),
                  "schedule": (merged("reply_templates") or _builtin_templates("schedule"), watch_names),
-                 "job": (merged("job_reply_templates") or _builtin_templates("job"), watch_names)}
+                 "job": (merged("job_reply_templates") or _builtin_templates("job"), watch_names),
+                 "singing": (_builtin_templates("singing"), plain_names)}
         for b in BUILTIN_POOLS:
             tpl, bound = seeds[b["id"]]
             pools.append({**b, "builtin": True, "templates": tpl,
@@ -259,6 +281,17 @@ def ensure_pools(cfg):
     # 一次性迁移(2026-12-26 播报群主起床): 旧配置池/watch 已有 patterns
     # 不会被上面的空值补齐覆盖, 这里按标记补一次新触发与文案; 之后用户
     # 删掉不复活。只补内置作息池与已有 watch, 不新建目标/绑定。
+    # 唱歌池补齐(2026-12-26): 旧配置没有唱歌池且没删过就补, 绑定跟通用池
+    if not any(x.get("id") == "singing" for x in pools) and \
+            "singing" not in (cfg.get("deleted_builtin_pools") or []):
+        b = next(x for x in BUILTIN_POOLS if x["id"] == "singing")
+        gen = next((x for x in pools if x.get("id") == "general"), None)
+        bound = list((gen or {}).get("bound") or []) or \
+            [t.get("nickname") for t in cfg.get("targets") or [] if not t.get("watch")]
+        pools.append({**json.loads(json.dumps(b)), "builtin": True,
+                      "templates": _builtin_templates("singing"),
+                      "bound": [n for n in bound if n]})
+        changed = True
     migrations = cfg.setdefault("diss_migrations", [])
     if "schedule_wake_20261226" not in migrations:
         sched = next((x for x in pools if x.get("id") == "schedule"), None)
@@ -711,12 +744,12 @@ def handle_pool_command(cfg, parts):
     if act == "恢复" and len(parts) > 1:
         b = next((x for x in BUILTIN_POOLS if parts[1] in (x["name"], x["id"])), None)
         if not b:
-            return "只能恢复内置池：通用、作息、工作。"
+            return "只能恢复内置池：通用、作息、工作、唱歌。"
         if find_pool(cfg, b["name"]):
             return f"「{b['name']}」池还在，不用恢复。"
         watch_names = [t.get("nickname") for t in cfg.get("targets") or [] if t.get("watch")]
         plain_names = [t.get("nickname") for t in cfg.get("targets") or [] if not t.get("watch")]
-        bound = plain_names if b["id"] == "general" else watch_names
+        bound = plain_names if b["id"] in ("general", "singing") else watch_names
         cfg["pools"].append({**json.loads(json.dumps(b)), "builtin": True,
                              "templates": _builtin_templates(b["id"]),
                              "bound": [n for n in bound if n]})
@@ -1072,7 +1105,7 @@ def main():
         cfg2 = copy.deepcopy(cfg); ensure_pools(cfg2)
         rng = random.Random(42)
         samples = []
-        for name in ("通用", "作息", "工作"):
+        for name in ("通用", "作息", "工作", "唱歌"):
             for i in range(10):
                 t = pick_reply(cfg2, name,
                                {"昵称": "小明", "关键词": "笨", "群名": "示例群",
@@ -1088,6 +1121,8 @@ def main():
         assert match_schedule_watch("群主又起床了"), "watch wake match"
         assert match_pools(cfg2, "感兴趣群主是做什么工作的"), "job match"
         assert not match_pools(cfg2, "师傅你是做什么工作的"), "ac meme excluded"
+        assert any(m["pool_id"] == "singing"
+                   for m in match_pools(cfg2, "AI唱歌失败率100%")), "singing match"
         assert validate_template("{昵称}你好") is None
         assert validate_template("{未知}你好") is not None
         emit({"ok": True, "samples": samples,
