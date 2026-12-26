@@ -809,9 +809,28 @@ def _run(cmd, timeout=900):
 def _engine_notes(notes, voice):
     """给引擎的乐谱音符: 个别音源休止符号不同(绮萱 SP, 其余 R)。"""
     rest = (voice or {}).get("rest_lyric")
-    if not rest:
-        return notes
-    return [[rest if n[0] == "R" else n[0], n[1], n[2]] for n in notes]
+    # 时值整拍"1"/整数统一成分数, OpenUtau 只认 "1/8" 形(2026-12-27)
+    def _d(d):
+        s = str(d)
+        return s if "/" in s else s + "/1"
+    def _lyr(t):
+        t = str(t)
+        if t in ("っ", "ッ"):
+            return rest or "R"
+        # 一音多假名(だん/とう/だい)日语 phonemizer 直接报
+        # phoneme_errors 整首失败(2026-12-27 小号群千本樱):
+        # 只留首假名+拗音/长音尾, 其余省读, 节奏音高不变。
+        if len(t) > 1 and all("\u3040" <= c <= "\u30ff" for c in t):
+            keep = t[0]
+            for c in t[1:]:
+                if c in "ゃゅょぁぃぅぇぉャュョァィゥェォー":
+                    keep += c
+                else:
+                    break
+            return keep
+        return t
+    return [[rest if (rest and n[0] == "R") else _lyr(n[0]), n[1], _d(n[2])]
+            for n in notes]
 
 
 def export_mapped(notes, bpm, adir, src_lang, dst_lang, voice=None,
@@ -1116,6 +1135,7 @@ def render(job, notes=None):
         # 引擎/音色库缺失时退回旧正弦合成伴奏, 不让整首失败。
         acc, acc_midi, bar_ms, acc_source = _make_accompaniment(
             job, adir, notes, bpm, style_key, dur)
+        acc_source_actual = acc_source  # meta 记实际来源, 不记计划
         mix_vocal_accompaniment(trimmed, acc, mp3, delay_ms=bar_ms)
         os.chmod(acc, 0o600)
         dur = dur + 4 * 60 / bpm
@@ -1136,7 +1156,7 @@ def render(job, notes=None):
             "style_name": (STYLES.get(style_key) or {}).get("name", "原旋律还原"),
             "bpm": bpm, "lang": lang, "target_lang": target_lang,
             "accompaniment": bool(job.get("accompaniment")),
-            "accompaniment_source": job.get("accompaniment_source") or "",
+            "accompaniment_source": (locals().get("acc_source_actual") or job.get("accompaniment_source") or ""),
             "uid": job.get("uid") or "", "platform": job.get("platform") or "",
             "group_key": job.get("group_key") or "",
             "duration": round(dur, 1), "at": time.time(),
@@ -1213,6 +1233,7 @@ def render_reuse(job, src_meta):
     if job.get("accompaniment"):
         acc, acc_midi, bar_ms, acc_source = _make_accompaniment(
             job, adir, notes, bpm, style_key, dur)
+        acc_source_actual = acc_source  # meta 记实际来源, 不记计划
         mix_vocal_accompaniment(trimmed, acc, mp3, delay_ms=bar_ms)
         os.chmod(acc, 0o600)
         dur = dur + 4 * 60 / bpm

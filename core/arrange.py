@@ -724,7 +724,8 @@ def write_midi(tracks, bpm, path, title=""):
     for tr in tracks:
         track = mido.MidiTrack()
         mid.tracks.append(track)
-        track.append(mido.MetaMessage("track_name", name=tr["name"], time=0))
+        safe_name = (tr.get("name") or "track").encode("latin-1", "ignore").decode().strip() or "track"
+        track.append(mido.MetaMessage("track_name", name=safe_name, time=0))
         if tr["channel"] != 9:
             track.append(mido.Message("program_change", channel=tr["channel"],
                                       program=tr["program"], time=0))
@@ -757,9 +758,68 @@ def find_soundfont():
             return cand
     return None
 
+def _render_source_midi(job):
+    """已有曲子照 MIDI 谱渲染; explicit_style 才换配器风格, 音符/节奏不动。"""
+    vendor = os.path.join(ENGINE_DIR, "vendor")
+    if os.path.isdir(vendor) and vendor not in sys.path:
+        sys.path.insert(0, vendor)
+    import mido
+    mid = mido.MidiFile(job["source_midi"])
+    style_key = job.get("explicit_style")
+    if style_key and style_key in STYLES:
+        st = STYLES[style_key]
+        programs = [st["lead"], st["chord"], st["bass"], st["arp"]]
+        chans = sorted({m.channel for tr in mid.tracks for m in tr
+                        if hasattr(m, "channel") and m.channel != 9})
+        remap = {c: programs[i % len(programs)] for i, c in enumerate(chans)}
+        for tr in mid.tracks:
+            seen = set()
+            for m in tr:
+                if m.type == "program_change" and m.channel in remap:
+                    m.program = remap[m.channel]; seen.add(m.channel)
+            for c in chans:
+                if c not in seen and any(getattr(m, "channel", None) == c for m in tr):
+                    tr.insert(0, mido.Message("program_change", channel=c,
+                                              program=remap[c], time=0))
+    adir = os.path.join(ARCHIVE_DIR, job["id"])
+    os.makedirs(adir, exist_ok=True); os.chmod(ARCHIVE_DIR, 0o700)
+    midi_path = os.path.join(adir, "song.mid"); mid.save(midi_path)
+    wav_path = os.path.join(adir, "song.wav")
+    sf = render_midi_wav(midi_path, wav_path)
+    mp3_path = os.path.join(adir, "song.mp3")
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", wav_path,
+                        "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=2.5dB,alimiter=limit=0.95",
+                        "-codec:a", "libmp3lame", "-b:a", "128k", mp3_path],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode != 0 or not os.path.exists(mp3_path):
+        raise RuntimeError(f"ffmpeg 转码失败 {(r.stderr or '')[-160:]}")
+    os.remove(wav_path)
+    bpm = 120
+    for tr in mid.tracks:
+        for m in tr:
+            if m.type == "set_tempo":
+                bpm = round(mido.tempo2bpm(m.tempo)); break
+    meta = {"id": job["id"], "title": job["title"], "theme": job["theme"],
+            "desc": job.get("desc") or "", "style": style_key or "original",
+            "style_name": (STYLES[style_key]["name"] + "版(照谱换风格)" if style_key else "原曲照谱"),
+            "source_midi_label": job.get("source_label") or "",
+            "lead_name": job.get("lead_name") or "默认", "bpm": bpm,
+            "bars": max(1, round(mid.length * bpm / 240)),
+            "duration": round(mid.length, 1), "uid": job["uid"],
+            "platform": job["platform"], "group_key": job["group_key"],
+            "soundfont": os.path.basename(sf), "at": time.time(),
+            "files": {"midi": midi_path, "mp3": mp3_path}}
+    with open(os.path.join(adir, "meta.json"), "w", encoding="utf-8") as fh:
+        json.dump(meta, fh, ensure_ascii=False)
+    for p in (midi_path, mp3_path, os.path.join(adir, "meta.json")):
+        os.chmod(p, 0o600)
+    return mp3_path, meta
+
 def render(job):
     """编曲+渲染+存档, 返回 (mp3_path, meta)。"""
     style_key = job["style_key"]
+    if job.get("source_midi") and os.path.exists(job["source_midi"]):
+        return _render_source_midi(job)
     tracks, bpm, bars = compose(style_key, job["theme"],
                                 lead_program=job.get("lead_program"),
                                 ai_notes=job.get("ai_notes"),
@@ -866,6 +926,14 @@ def looks_like_existing_song(desc):
         r"|插曲|ost|《[^》]+》|弹奏|彈奏|演奏|theme song|soundtrack",
         d, re.I))
 
+def extract_existing_title(desc):
+    m = re.search(r"《([^》]+)》", desc or "")
+    if m:
+        return m.group(1).strip()
+    t = re.sub(r"bgm|主题曲|主題曲|主题歌|主題歌|原曲|片头曲|片頭曲|片尾曲|插曲|ost|弹奏|彈奏|演奏|theme song|soundtrack|的|版|编曲|編曲",
+               " ", desc or "", flags=re.I)
+    return re.sub(r"\s+", " ", t).strip(" -·")
+
 def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None,
                 density_override=None):
     arg = (arg or "").strip()
@@ -891,24 +959,41 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 项目口径)。
     if not desc and not ai_notes and not (style_key or lead or density):
         return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲"}
+    source_midi = source_label = None
+    explicit_style = style_key
     if desc and not ai_notes and looks_like_existing_song(desc):
-        # 点名已有曲子: 不走种子模板, 转 AI 扒谱。ai_notes 必须带
-        # 原旋律音符+原节奏型(休止/切分/附点别压成四分网格, 八度
-        # 别写错), 伴奏默认丰富满编但旋律音量抬升保证突出; 扒不到就明说现编版。
-        return {"ok": True, "needs_ai": True,
-                "ai_text": (
-                    f"【编曲点名已有曲子】{ctx.get('name') or '群友'} 要编：{arg}\n"
-                    "这是已有曲子，不要拿编曲模板种子旋律顶替，也不要只发链接。"
-                    "先找公开谱面/MIDI/简谱扒原旋律标志段，核对音符与节奏型"
-                    "（休止、切分、附点、三连感别量化抹平，八度别写错），"
-                    "再走 arrange.py ai --notes '[[pitch,beats],...]'（0=休止）"
-                    "传原旋律渲染，ctx 照常填 platform/group_key/group_kind/"
-                    "uid/msg_id/proactive，风格按对方要求。"
-                    + (f"对方显式要了伴奏{'清淡' if density == 'light' else '丰富'}，"
-                       f"加 --density {density}；" if density else
-                       "伴奏密度没显式说就默认丰富（满编，旋律音量保证突出）；")
-                    + "实在扒不到原谱就明说这是现编整活版、不冒充原调。"
-                    "汇报/配文前先解析存档 MIDI 的 melody 轨核对音符再下结论。")}
+        # 已有曲子先找 MIDI 照谱渲染(2026-12-27锐锐定): 本地缓存->
+        # MIDI渠道, 找到直接渲染, 显式带风格才换风格(换配器不换音符),
+        # 没说风格照原曲; 找不到才转AI扒谱, 不拿模板顶替。
+        _title = extract_existing_title(desc)
+        try:
+            import midi_channels as _mc
+            _found = _mc.find_midi(_title) if _title else {"ok": False}
+        except Exception:
+            _found = {"ok": False}
+        if _found.get("ok"):
+            source_midi = _found["path"]
+            source_label = ("本地缓存" if _found.get("from_cache")
+                            else (_found.get("entry") or {}).get("source") or "渠道")
+            desc = _title
+        else:
+            # 点名已有曲子: 不走种子模板, 转 AI 扒谱。ai_notes 必须带
+            # 原旋律音符+原节奏型(休止/切分/附点别压成四分网格, 八度
+            # 别写错), 伴奏默认丰富满编但旋律音量抬升保证突出; 扒不到就明说现编版。
+            return {"ok": True, "needs_ai": True,
+                    "ai_text": (
+                        f"【编曲点名已有曲子】{ctx.get('name') or '群友'} 要编：{arg}\n"
+                        "这是已有曲子，不要拿编曲模板种子旋律顶替，也不要只发链接。"
+                        "先找公开谱面/MIDI/简谱扒原旋律标志段，核对音符与节奏型"
+                        "（休止、切分、附点、三连感别量化抹平，八度别写错），"
+                        "再走 arrange.py ai --notes '[[pitch,beats],...]'（0=休止）"
+                        "传原旋律渲染，ctx 照常填 platform/group_key/group_kind/"
+                        "uid/msg_id/proactive，风格按对方要求。"
+                        + (f"对方显式要了伴奏{'清淡' if density == 'light' else '丰富'}，"
+                           f"加 --density {density}；" if density else
+                           "伴奏密度没显式说就默认丰富（满编，旋律音量保证突出）；")
+                        + "实在扒不到原谱就明说这是现编整活版、不冒充原调。"
+                        "汇报/配文前先解析存档 MIDI 的 melody 轨核对音符再下结论。")}
     # 描述处理(2026-12-22 最优解): 修饰词调速/情绪, 描述凝练标题,
     # 明确主题原样, 描述原文作种子(theme)不上书名号。
     import desc_title
@@ -924,6 +1009,8 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     else:
         title = theme = DEFAULT_TITLE[lang]
         bpm_delta, moods = 0, []
+    if source_midi:
+        title = theme = desc
     if not style_key:
         style_key = auto_style(desc)
         # 场景规则没命中(哈希兜底)时, 情绪倾向优先
@@ -943,7 +1030,9 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
            "lead_program": lead[0] if lead else None,
            "lead_name": lead[1] if lead else None,
            "density": density,
-           "ai_notes": ai_notes, "name": ctx.get("name") or "", "at": now}
+           "ai_notes": ai_notes, "name": ctx.get("name") or "", "at": now,
+           "source_midi": source_midi, "source_label": source_label,
+           "explicit_style": explicit_style}
 
     def enqueue(state):
         users = state.setdefault("users", {})
@@ -975,6 +1064,10 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
         json.dump(job, f, ensure_ascii=False)
     os.chmod(job_path, 0o600)
     accepted = T["queued"].format(pos=val) if val else T["accepted"]
+    if source_midi and lang == "zh":
+        accepted = (f"🎹 《{title}》找到 MIDI 了（{source_label}），照谱"
+                    + (f"换{STYLES[explicit_style]['name']}风格" if explicit_style else "原样")
+                    + "渲染，好了发语音条~")
     # 2026-12-22 项目口径: 不能主动发言的群也发等待提示(被动回复占1次,
     # 结果预留1次), 不再清空 accepted; 同日补超时说明(只 proactive
     # !=ok 的 QQ 群, 与唱歌共用 sing.wait_timeout_note 同一句)。

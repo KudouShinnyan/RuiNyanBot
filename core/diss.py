@@ -232,6 +232,12 @@ def _builtin_templates(pid):
             "{昵称}点歌动嘴最快，真让你调教一首，怕是先投降",
             "这版不行就重唱一版，{昵称}，数据更新了你也更新下评价",
             "在{群名}嫌唱歌，{昵称}你倒是唱两句打个样",
+            "打开工程画音符这事{昵称}怕是连第一步点哪都不知道，点评倒挺熟练",
+            "调教歌姬是细活，{昵称}你先把一小节调顺了再来挑",
+            "今晚刚优化过一轮，{昵称}，你那套旧评价也该更新了",
+            "比{昵称}强多了，我至少真唱出来了，你只会动嘴",
+            "谱在手里照着唱和凭空哼是两回事，{昵称}别混为一谈",
+            "这版抽轨伴奏都对齐了，{昵称}，失败率数据记得改",
         ]
     return []
 
@@ -317,6 +323,14 @@ def ensure_pools(cfg):
                         cur.append(pat)
         migrations.append("schedule_wake_20261226")
         changed = True
+    if "singing_rotate_20261227" not in migrations:
+        sing_pool = next((x for x in pools if x.get("id") == "singing"), None)
+        if sing_pool is not None:
+            cur_tpl = [template_text(x) for x in sing_pool.get("templates") or []]
+            for tpl in _builtin_templates("singing"):
+                if tpl not in cur_tpl:
+                    sing_pool.setdefault("templates", []).append(tpl)
+        migrations.append("singing_rotate_20261227"); changed = True
     if cfg.get("pool_version") != 2:
         cfg["pool_version"] = 2; changed = True
     return changed
@@ -457,6 +471,11 @@ def pick_reply(cfg, pool_name, ctx=None, rng=None, record=False):
             w *= 0.03
         elif rendered in recent:
             w *= 0.2
+        # 同一句式梗连用像复制粘贴(2026-12-27 VOCALOID句教训):
+        # 最近3句出现过的标志词(VOCALOID/调教/失败率)本轮降权轮换
+        for _mark in ("VOCALOID", "调教", "失败率", "打开工程"):
+            if _mark in rendered and any(_mark in r for r in recent[-3:]):
+                w *= 0.02
         cands.append((rendered, w))
     if not cands:
         return None
