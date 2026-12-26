@@ -2762,6 +2762,24 @@ def main():
         _r = _bm.handle_command(a.cmd.strip().lstrip("/"), a.arg, ctx,
                                 _pdir, _cfgp, attachment_text=_att_text,
                                 probe_fn=_probe)
+        # 大脑菜单图片模式(2026-12-26): /大脑 无参跟随 /显示模式 菜单
+        # 图片设置, 主人私信菜单图/群里状态表图, 只发图不附文字,
+        # 渲染失败退文本, 编号与文本版一致仍可回复切换。
+        if a.cmd.strip().lstrip("/") == "大脑" and not (a.arg or "").strip() \
+                and _r.get("text"):
+            try:
+                import image_mode as _im_brain
+                if _im_brain.load_config().get("menu") == "image":
+                    _kind = "menu" if (ctx.get("group_kind") in (None, "", "c2c")
+                                       and (ctx.get("from_owner")
+                                            or ctx.get("is_owner"))) else "status"
+                    _img = run("image_mode.py", "render-brain", ctx, _kind,
+                               timeout=30)
+                    if _img.get("image_path"):
+                        _r = {"ok": True, "image_path": _img["image_path"],
+                              "text": "", "text_fallback": _r["text"]}
+            except Exception:
+                pass
         if _r.get("notify_owner"):
             try:
                 import owner_ops as _ops2

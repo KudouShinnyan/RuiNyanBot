@@ -847,6 +847,133 @@ def render_panel(text, avatar_url="", avatar_candidates=None):
     return out
 
 
+def _brain_module():
+    """brain_menu 实现: 本地运行版同目录, 公开仓在 providers/。"""
+    import importlib.util
+    for path in (os.path.join(_HERE, "brain_menu.py"),
+                 os.path.join(_ROOT, "providers", "brain_menu.py")):
+        if os.path.exists(path):
+            spec = importlib.util.spec_from_file_location(
+                "brain_menu_img", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    raise FileNotFoundError("brain_menu.py")
+
+
+def render_brain(ctx, kind="menu"):
+    """大脑菜单/五站状态表图片版(2026-12-26): 跟随 /显示模式 菜单
+    图片设置, 只发图不附文字, 渲染失败由调用方退文本。当前项高亮,
+    状态靠右, 自动切换与兜底顺序入图, 编号与文本版一致可回复切换。"""
+    from PIL import Image, ImageDraw
+    lang = _menu_lang(ctx)
+    _set_font_lang(lang)
+    bm = _brain_module()
+    pdir = next((p for p in (os.path.join(_ROOT, "data", "providers"),
+                             os.path.join(_ROOT, "providers"))
+                 if os.path.isdir(p)), os.path.join(_ROOT, "providers"))
+    cfg = bm.load_config(os.path.join(pdir, "config.json"))
+    cur = bm.current_brain(cfg)
+    status_color = {"已验证通过": (22, 163, 74), "实验不稳定": (217, 119, 6),
+                    "实验不可用": (220, 38, 38)}
+    rows = []  # (左文, 右状态, 高亮)
+    if kind == "status":
+        title, subtitle = "cookie 五站真测状态", "没测过的不冒充通过 · 图片显示"
+        for site in ("doubao", "kimi", "deepseek", "qwen", "yuanbao"):
+            name, status, desc = bm.SITES[site]
+            rows.append((f"{name} · {desc}", status, False))
+        rows.append(("官方 API · 智谱 glm-4-flash", "已真测通", False))
+        footer = "切换大脑走主人私信 /大脑 · /大脑帮助 看取整串方法"
+    else:
+        items = bm.menu_items(cfg, pdir)
+        cur_label = next((i["label"] for i in items if i["key"] == cur), cur)
+        title, subtitle = "大脑切换", f"当前：{cur_label} · 图片显示"
+        for n, item in enumerate(items, 1):
+            status = ""
+            if item.get("site"):
+                status = bm.SITES[item["site"]][1]
+            elif item["key"] == "api":
+                status = "已真测通"
+            rows.append((f"{n}. {item['label']}", status,
+                         item["key"] == cur))
+        footer = "回复编号切换 · 删 编号 删整串 · /大脑帮助"
+    auto = bm.auto_config(cfg)
+    order = " > ".join(bm._key_label(k, cfg, pdir) for k in auto["order"])
+    auto_line = (f"自动切换：{'开' if auto['enabled'] else '关'}"
+                 f" · 首选 {bm._key_label(auto['preferred'], cfg, pdir)}")
+    W, pad, row_h = 1080, 44, 64
+    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    auto_wrapped = _wrap(probe, "兜底顺序：" + order, _font(26),
+                         W - 2 * pad - 56)
+    body_h = len(rows) * row_h + 36 + 44 + len(auto_wrapped) * 38 + 24
+    H = 44 + 196 + 24 + body_h + 24 + 84 + 44
+    img = Image.new("RGB", (W, H), (38, 32, 84))
+    d = ImageDraw.Draw(img)
+    for y in range(H):
+        t = y / max(1, H)
+        d.line([(0, y), (W, y)], fill=(int(38 + 30 * t), int(32 + 10 * t),
+                                       int(84 + 40 * (1 - t))))
+    _rounded(d, (pad, 44, W - pad, 240), 36, fill=(255, 255, 255))
+    av = _avatar(140)
+    if av is not None:
+        mask = Image.new("L", (140, 140), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, 140, 140), radius=28,
+                                               fill=255)
+        img.paste(av, (pad + 28, 72), mask)
+    else:
+        _rounded(d, (pad + 28, 72, pad + 168, 212), 28, fill=(237, 233, 254))
+        d.text((pad + 98, 142), "锐", font=_font(64, True),
+               fill=(124, 58, 237), anchor="mm")
+    d.text((pad + 196, 82), title, font=_font(54, True), fill=(30, 27, 75))
+    d.text((pad + 198, 156), subtitle, font=_font(30),
+           fill=(100, 116, 139))
+    card_top = 264
+    card_bottom = card_top + body_h
+    _rounded(d, (pad, card_top, W - pad, card_bottom), 28,
+             fill=(255, 255, 255))
+    d.rounded_rectangle((pad, card_top, pad + 14, card_bottom), radius=7,
+                        fill=(124, 58, 237))
+    y = card_top + 18
+    for left, status, highlight in rows:
+        if highlight:
+            _rounded(d, (pad + 24, y, W - pad - 24, y + row_h - 8), 18,
+                     fill=(237, 233, 254), outline=(124, 58, 237), width=2)
+        d.text((pad + 44, y + (row_h - 8) / 2), left,
+               font=_font(31, highlight), fill=(30, 27, 75), anchor="lm")
+        if status:
+            color = status_color.get(status, (22, 163, 74))
+            tw = d.textlength(status, font=_font(26, True)) + 36
+            x1 = W - pad - 44
+            _rounded(d, (x1 - tw, y + 8, x1, y + row_h - 16), 20,
+                     fill=tuple(min(255, c + 195) for c in color),
+                     outline=color, width=2)
+            d.text((x1 - tw / 2, y + (row_h - 8) / 2), status,
+                   font=_font(26, True), fill=color, anchor="mm")
+        if highlight:
+            d.text((W - pad - 56 - (d.textlength(status, font=_font(26, True)) + 48 if status else 0),
+                    y + (row_h - 8) / 2), "当前", font=_font(26, True),
+                   fill=(124, 58, 237), anchor="rm")
+        y += row_h
+    y += 10
+    d.text((pad + 44, y), auto_line, font=_font(28, True),
+           fill=(51, 65, 85))
+    y += 44
+    for ln in auto_wrapped:
+        d.text((pad + 44, y), ln, font=_font(26), fill=(100, 116, 139))
+        y += 38
+    _rounded(d, (pad, card_bottom + 24, W - pad, card_bottom + 108), 24,
+             fill=(15, 23, 42))
+    d.text((W / 2, card_bottom + 66), footer, font=_font(28),
+           fill=(226, 232, 240), anchor="mm")
+    os.makedirs(OUT_DIR, exist_ok=True)
+    digest = hashlib.sha256(
+        (kind + lang + json.dumps(rows, ensure_ascii=False)
+         + auto_line + order).encode()).hexdigest()[:12]
+    out = os.path.join(OUT_DIR, f"brain-{kind}-{digest}.png")
+    img.save(out, "PNG")
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("cmd", nargs="?", default="show")
@@ -861,6 +988,14 @@ def main():
         cmd_show(ctx, a.arg)
     if a.cmd == "get":
         emit({"ok": True, "mode": load_config()})
+    if a.cmd == "render-brain":
+        try:
+            path = render_brain(ctx, a.arg if a.arg in ("menu", "status")
+                                else "menu")
+            emit({"ok": True, "image_path": path, "text": ""})
+        except Exception as e:
+            emit({"ok": True, "image_path": "", "text": "",
+                  "render_error": type(e).__name__})
     if a.cmd in ("render-menu", "render-menu-page", "render-panel"):
         try:
             if a.cmd == "render-panel":
