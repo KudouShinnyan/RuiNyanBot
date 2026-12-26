@@ -9,7 +9,10 @@
       "enabled": false,
       "api_key": "",
       "base_url": "",
-      "model": ""
+      "model": "",
+      "paste_file": "",
+      "upload_enabled": false,
+      "_大脑说明": "大脑切换见 /大脑（主人私信菜单，群里指令生效不显示菜单）：智能体/官方API智谱/cookie各站/纯本地，切换写回本文件 brain_mode+site+paste_file。整串一站一份 paste.<site>.txt、备用 paste.<site>.2.txt（菜单显示豆包2），旧 paste.txt 兜底。/大脑帮助 有取整串与智谱填法。upload_enabled 默认关：打开后主人私信 /上传整串 <平台> 发 txt 自动命名，整串含 cookie 会经聊天服务器，确认风险再开。"
     },
     "image": {
       "_说明": "生图走单独生图 provider 不走语言 API；cookie 站点可带参考图。enabled 打开前确认按次费用与限流，骨架未真机验证",
@@ -28,5 +31,6 @@
       "_说明": "local = 本地 TTS；也可切 agent（智能体自身）或 api（自填服务地址与 key）",
       "provider": "local"
     }
-  }
+  },
+  "brain_mode": "agent"
 }

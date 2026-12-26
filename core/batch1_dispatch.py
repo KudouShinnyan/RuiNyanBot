@@ -143,7 +143,7 @@ def resolve(cmd):
     return None, lang
 
 
-_SLASH_EXTRA = ["专属功能","专属菜单","怼人设置","夺舍","生成设置","音源设置",
+_SLASH_EXTRA = ["大脑","大脑帮助","上传整串","删除整串","整串状态","测大脑","专属功能","专属菜单","怼人设置","夺舍","生成设置","音源设置",
                 "显示模式","图片模式","巡检","巡查","群类型","群類型","推码","推碼",
                 "推码频道","推碼頻道","群开关","群開關","原神","星铁","原神星铁",
                 "星鐵","スターレイル","绝区零","絕區零","崩坏三","崩壞三","崩三",
@@ -2722,6 +2722,54 @@ def main():
     if a.cmd.strip().lstrip("/") in ("群迁移","群遷移","グループ移行","groupmigrate","group-migrate"):
         import migration as _mig
         emit({"ok": True, "text": _mig.handle(ctx, a.arg)})
+    if a.cmd.strip().lstrip("/") in ("大脑","大脑帮助","上传整串","删除整串","整串状态","测大脑","__brain_attachment"):
+        # 大脑切换/整串管理(2026-12-26): 菜单只主人私信, 群里指令
+        # 生效不显示菜单结果私信确认, 别人发安静吞掉(认账号)。
+        import brain_menu as _bm
+        _pdir = os.path.join(os.path.dirname(BASE), "providers")
+        os.makedirs(_pdir, exist_ok=True)
+        _cfgp = os.path.join(_pdir, "config.json")
+        if not os.path.exists(_cfgp):
+            with open(_cfgp, "w", encoding="utf-8") as _f:
+                json.dump({"brain_mode": "agent", "capabilities": {"chat": {
+                    "provider": "cookie_web", "site": "doubao",
+                    "enabled": False, "upload_enabled": False,
+                    "api_key": "", "base_url": "", "model": ""}}}, _f,
+                    ensure_ascii=False, indent=2)
+            os.chmod(_cfgp, 0o600)
+        _att_text = None
+        _mp = ctx.get("media_path") or ""
+        if _mp and os.path.exists(_mp):
+            try:
+                with open(_mp, "rb") as _f:
+                    _att_text = _f.read(2 * 1024 * 1024 + 1).decode(
+                        "utf-8", "ignore")
+            except OSError:
+                _att_text = None
+        if a.cmd.strip() == "__brain_attachment":
+            _r = _bm.handle_attachment(ctx, _pdir, _cfgp, _att_text or "")
+            emit(_r or {"ok": True, "unknown": True})
+        def _probe():
+            import subprocess as _sp
+            _repo = os.path.join(os.path.dirname(BASE), "providers",
+                                 "cookie_web.py")
+            _out = _sp.run(["python3", _repo, "--config", _cfgp,
+                            "--probe", "你好"], capture_output=True,
+                           text=True, timeout=120)
+            if _out.returncode != 0:
+                raise RuntimeError((_out.stderr or "probe 失败").strip()[-200:])
+            return _out.stdout
+        _r = _bm.handle_command(a.cmd.strip().lstrip("/"), a.arg, ctx,
+                                _pdir, _cfgp, attachment_text=_att_text,
+                                probe_fn=_probe)
+        if _r.get("notify_owner"):
+            try:
+                import owner_ops as _ops2
+                _ops2.notify("general", _r["notify_owner"],
+                             platforms=["qq"], force=True)
+            except Exception:
+                pass
+        emit(_r)
     if a.cmd.strip().lstrip("/") in ("绑定","綁定"):
         a.cmd = "绑定账号"  # 个人迁移别名, 走既有绑定码
     # 群同名迁移首次触发先问确认(2026-12-24), 确认/拒绝后不再问

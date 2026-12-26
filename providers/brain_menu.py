@@ -1,0 +1,611 @@
+#!/usr/bin/env python3
+"""大脑切换 + 整串管理（专属菜单逻辑，2026-12-26）。
+
+文件结构（providers/ 下，全部不进仓，.gitignore 挡）：
+  paste.<site>.txt        一站一份整串（豆包 paste.doubao.txt）
+  paste.<site>.2.txt      备用份，菜单显示「cookie · 豆包2」，.3 豆包3
+  session.<site>.local.json / state.<site>.local.json
+  paste.txt               旧兜底，读到会提示改名
+扫描 paste.*.txt 自动生成菜单项，新放一份多一项、删掉少一项。
+
+口径：
+- 菜单只在主人私信显示；群里指令生效不显示菜单、结果私信确认，
+  别人发安静吞掉（认账号不认昵称，身份由调用方 ctx 给）。
+- 群里 /大脑 只回五站状态表，/大脑帮助 回取整串/API 帮助（无凭证）。
+- 切换写回 config.json（模式/site/paste 文件名），写失败不切换。
+- 上传走私信 txt：整串含 cookie，凭证会经聊天服务器，默认关，
+  config 里 upload_enabled 打开才可用，仅主人私信。
+纯本地逻辑，不联网；probe 由调用方注入。
+"""
+import json
+import os
+import re
+import time
+
+SITES = {  # site -> (显示名, 状态, 说明)
+    "doubao": ("豆包", "实验不稳定", "新鲜整串单发曾通、多轮未解"),
+    "deepseek": ("DeepSeek（大肥鱼）", "已验证通过", "大肥鱼也能当大脑了"),
+    "kimi": ("Kimi", "已验证通过", "会话复用、refresh 自动续命"),
+    "qwen": ("千问", "实验不可用", "WAF/captcha 拦死"),
+    "yuanbao": ("元宝", "实验不可用", "QIMEI 签名绑指纹"),
+}
+SITE_ORDER = ["deepseek", "kimi", "doubao", "qwen", "yuanbao"]
+ALIASES = {"豆包": "doubao", "大肥鱼": "deepseek", "深度求索": "deepseek", "千问": "qwen",
+           "元宝": "yuanbao", "智能体": "agent", "纯本地": "local",
+           "智谱": "api", "api": "api", "agent": "agent", "local": "local"}
+_PASTE_RE = re.compile(r"^paste\.([a-z]+)(?:\.(\d+))?\.txt$")
+_HOST_SITE = (("doubao.com", "doubao"), ("yuanbao.tencent.com", "yuanbao"),
+              ("kimi.com", "kimi"), ("moonshot.cn", "kimi"),
+              ("deepseek.com", "deepseek"), ("qwen.ai", "qwen"),
+              ("qianwen.com", "qwen"))
+PENDING_TTL = 600
+MAX_PASTE_BYTES = 2 * 1024 * 1024
+
+
+def detect_site(text):
+    """从整串认站点（只认域名/token 形状，不回显内容）。"""
+    low = (text or "").lower()
+    for host, site in _HOST_SITE:
+        if host in low:
+            return site
+    if "refresh_token" in low and "access_token" in low:
+        return "kimi"  # Kimi 控制台 token 对
+    return ""
+
+
+def paste_filename(site, index=1):
+    return f"paste.{site}.txt" if index <= 1 else f"paste.{site}.{index}.txt"
+
+
+def scan_pastes(providers_dir):
+    """扫描 paste.*.txt -> [{site,index,filename,label,mtime}]。"""
+    out = []
+    try:
+        names = os.listdir(providers_dir)
+    except OSError:
+        return out
+    for name in names:
+        m = _PASTE_RE.match(name)
+        if not m or m.group(1) not in SITES:
+            continue
+        site, index = m.group(1), int(m.group(2) or 1)
+        label = SITES[site][0] + (str(index) if index > 1 else "")
+        try:
+            mtime = os.path.getmtime(os.path.join(providers_dir, name))
+        except OSError:
+            mtime = 0
+        out.append({"site": site, "index": index, "filename": name,
+                    "label": label, "mtime": mtime})
+    out.sort(key=lambda p: (SITE_ORDER.index(p["site"]), p["index"]))
+    return out
+
+
+def resolve_paste_path(providers_dir, site, explicit="", selected=""):
+    """优先级：--paste 显式 > config 选中的 paste 文件 > paste.<site>.txt
+    > 旧 paste.txt 兜底。返回 (path, 来源说明)。"""
+    if explicit:
+        p = explicit if os.path.isabs(explicit) else os.path.join(
+            providers_dir, explicit)
+        return p, "显式指定"
+    if selected:
+        p = os.path.join(providers_dir, os.path.basename(selected))
+        if os.path.exists(p):
+            return p, "config 选中"
+    p = os.path.join(providers_dir, paste_filename(site))
+    if os.path.exists(p):
+        return p, "按站点"
+    legacy = os.path.join(providers_dir, "paste.txt")
+    if os.path.exists(legacy):
+        return legacy, "旧 paste.txt 兜底（建议改名为 paste.%s.txt）" % site
+    return p, "按站点（文件不存在）"
+
+
+def check_paste_site(filename, text):
+    """防串站：文件名站点与整串认出的站点不一致报错。"""
+    m = _PASTE_RE.match(os.path.basename(filename or ""))
+    if not m:
+        return ""
+    want, got = m.group(1), detect_site(text)
+    if got and got != want:
+        return (f"{os.path.basename(filename)} 里装的是 "
+                f"{SITES[got][0]} 的整串，不是 {SITES[want][0]} 的，"
+                "已拒收防串站。")
+    return ""
+
+
+def load_config(config_path):
+    try:
+        with open(config_path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _chat(cfg):
+    return ((cfg.get("capabilities") or {}).get("chat") or {})
+
+
+def current_brain(cfg):
+    """当前大脑：agent / api / cookie:<site>[:index] / local。"""
+    mode = str(cfg.get("brain_mode") or _chat(cfg).get("brain_mode")
+               or "").lower()
+    if mode in ("agent", "local", "api"):
+        return mode
+    if mode in ("semi_cookie", "cookie"):
+        site = _chat(cfg).get("site") or "doubao"
+        idx = _paste_index(_chat(cfg).get("paste_file") or "")
+        return f"cookie:{site}" + (f":{idx}" if idx > 1 else "")
+    # 旧配置推断：api_key 填了走 API，enabled+site 走 cookie，否则智能体
+    chat = _chat(cfg)
+    if str(chat.get("api_key") or "").strip():
+        return "api"
+    if chat.get("enabled") and chat.get("site"):
+        return f"cookie:{chat['site']}"
+    return "agent"
+
+
+def _paste_index(filename):
+    m = _PASTE_RE.match(os.path.basename(filename or ""))
+    return int(m.group(2) or 1) if m else 1
+
+
+def menu_items(cfg, providers_dir):
+    items = [{"key": "agent", "label": "智能体（默认）"},
+             {"key": "api", "label": "官方 API · 智谱"}]
+    for p in scan_pastes(providers_dir):
+        items.append({"key": f"cookie:{p['site']}"
+                             + (f":{p['index']}" if p["index"] > 1 else ""),
+                      "label": f"cookie · {p['label']}",
+                      "site": p["site"], "index": p["index"],
+                      "filename": p["filename"]})
+    items.append({"key": "local", "label": "纯本地"})
+    return items
+
+
+def render_menu(cfg, providers_dir):
+    cur = current_brain(cfg)
+    items = menu_items(cfg, providers_dir)
+    cur_label = next((i["label"] for i in items if i["key"] == cur), cur)
+    lines = [f"【大脑切换】当前：{cur_label}"]
+    for n, item in enumerate(items, 1):
+        mark = " ←当前" if item["key"] == cur else ""
+        lines.append(f"{n}. {item['label']}{mark}")
+    lines += ["回复编号切换；/大脑 <名> 直达（如 /大脑 deepseek、/大脑 豆包2）",
+              "回复「删 编号」删除对应整串（二次确认）",
+              "/上传整串 <平台> 传新整串，/整串状态 看文件，/测大脑 测当前站",
+              "/大脑帮助 看取整串和智谱 API 怎么填"]
+    return "\n".join(lines)
+
+
+def render_status_table():
+    lines = ["cookie 五站真测状态（没测过的不冒充通过）："]
+    for site in ("doubao", "kimi", "deepseek", "qwen", "yuanbao"):
+        name, status, desc = SITES[site]
+        lines.append(f"· {name}：{status}，{desc}")
+    lines.append("官方 API 档（智谱）已真测通，稳定保底。")
+    return "\n".join(lines)
+
+
+def render_help():
+    return "\n".join([
+        "【大脑帮助】取整串和填 API",
+        "整串存 providers/paste.<site>.txt（一站一份，备用 paste.<site>.2.txt），",
+        "或私信 /上传整串 <平台> 后发 txt 自动命名（需先在 config 打开 upload_enabled）。",
+        "· 豆包：F12 网络页过滤 completion，发一句消息，右键复制为 cURL 整串，",
+        "  存 paste.doubao.txt 后立刻用（签名放久过期）；实验不稳定、单发曾通。",
+        "· DeepSeek：F12 网络页过滤 completion，复制发消息请求整串，存 paste.deepseek.txt。",
+        "· Kimi：控制台 copy token 对（access+refresh）存 paste.kimi.txt，",
+        "  或网络页过滤 chat 复制 Chat 请求整串。",
+        "· 千问：过滤 completions 复制整串存 paste.qwen.txt；实验不可用，WAF/captcha 拦。",
+        "· 元宝：实验不可用，QIMEI 签名绑指纹，不用折腾。",
+        "智谱 API：open.bigmodel.cn 控制台右上角菜单 → API Key → 标准 API Key，",
+        "在 providers/config.json 的 capabilities.chat 填三项：",
+        "  api_key（只填本地，绝不发聊天/不进仓）、",
+        "  base_url=https://open.bigmodel.cn/api/paas/v4、model=glm-4-flash，",
+        "enabled 打开后 /大脑 智谱 切换。",
+        "整串含 cookie，只存本地私有文件，不要发群里、不要提交仓库。",
+    ])
+
+
+def _save_config(config_path, cfg):
+    tmp = config_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, config_path)
+
+
+def switch_brain(config_path, providers_dir, choice):
+    """按编号/名字/key 切换并写回 config；写失败不切换。返回确认文本。"""
+    cfg = load_config(config_path)
+    items = menu_items(cfg, providers_dir)
+    item = None
+    choice = str(choice or "").strip()
+    if choice.isdigit() and 1 <= int(choice) <= len(items):
+        item = items[int(choice) - 1]
+    else:
+        low = choice.lower().replace(" ", "")
+        for it in items:
+            names = {it["key"].lower(), it["label"].lower().replace(" ", "")}
+            if it.get("site"):
+                names.add(it["site"] + (str(it["index"])
+                                         if it["index"] > 1 else ""))
+                names.add(SITES[it["site"]][0]
+                          + (str(it["index"]) if it["index"] > 1 else ""))
+            if low in names or ALIASES.get(choice) == it["key"]:
+                item = it
+                break
+        if item is None and ALIASES.get(choice) in ("agent", "api", "local"):
+            item = next(i for i in items if i["key"] == ALIASES[choice])
+    if item is None:
+        # 站点名直达但没整串文件：明说先上传/放文件
+        site = ALIASES.get(choice) or (choice.lower()
+                                       if choice.lower() in SITES else "")
+        if site in SITES:
+            raise ValueError(
+                f"还没有 {SITES[site][0]} 的整串文件 "
+                f"{paste_filename(site)}，先 /上传整串 {site} "
+                "或本地放好文件再切换。")
+        raise ValueError("没认出要切哪个大脑，发 /大脑 看编号列表。")
+    cfg.setdefault("capabilities", {}).setdefault("chat", {})
+    chat = cfg["capabilities"]["chat"]
+    if item["key"] == "agent":
+        cfg["brain_mode"] = chat["brain_mode"] = "agent"
+    elif item["key"] == "local":
+        cfg["brain_mode"] = chat["brain_mode"] = "local"
+        chat["enabled"] = False
+    elif item["key"] == "api":
+        cfg["brain_mode"] = chat["brain_mode"] = "api"
+        chat["enabled"] = True
+    else:
+        cfg["brain_mode"] = chat["brain_mode"] = "semi_cookie"
+        chat["provider"] = "cookie_web"
+        chat["site"] = item["site"]
+        chat["paste_file"] = item["filename"]
+        chat["enabled"] = True
+    _save_config(config_path, cfg)  # 写失败抛错，上层报不切换
+    return f"已切换大脑：{item['label']}（已写回 config.json）"
+
+
+def upload_enabled(cfg):
+    return bool(_chat(cfg).get("upload_enabled")
+                or cfg.get("upload_enabled"))
+
+
+def save_uploaded_paste(providers_dir, site, index, text):
+    """校验站点一致后自动命名存盘，旧份备份。返回确认文本。"""
+    if site not in SITES:
+        raise ValueError("平台不认识，可选：" + "/".join(SITES))
+    raw = (text or "").encode("utf-8", "ignore")
+    if not raw.strip():
+        raise ValueError("文件是空的，没存。")
+    if len(raw) > MAX_PASTE_BYTES:
+        raise ValueError("文件太大了，不像整串，没存。")
+    got = detect_site(text)
+    if got and got != site:
+        raise ValueError(f"这份整串认出是 {SITES[got][0]} 的，"
+                         f"跟你选的 {SITES[site][0]} 对不上，已拒收防串站。")
+    if not got:
+        raise ValueError("这份文件没认出是哪家的整串，已拒收；"
+                         "确认复制的是发消息请求的 cURL 整串。")
+    name = paste_filename(site, index)
+    path = os.path.join(providers_dir, name)
+    os.makedirs(providers_dir, exist_ok=True)
+    backup = ""
+    if os.path.exists(path):
+        backup = f"{name}.bak-{int(time.time())}"
+        os.replace(path, os.path.join(providers_dir, backup))
+    with open(path, "wb") as f:
+        f.write(raw)
+    os.chmod(path, 0o600)
+    label = SITES[site][0] + (str(index) if index > 1 else "")
+    return (f"已存为 {name}（cookie · {label}）"
+            + (f"，旧份备份为 {backup}" if backup else "")
+            + "。发 /大脑 看编号切换。")
+
+
+def render_paste_status(providers_dir):
+    pastes = scan_pastes(providers_dir)
+    lines = ["【整串状态】"]
+    if not pastes:
+        lines.append("还没有整串文件。/上传整串 <平台> 传，或本地放 "
+                     "providers/paste.<site>.txt。")
+    for p in pastes:
+        path = os.path.join(providers_dir, p["filename"])
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                got = detect_site(f.read(200000))
+        except OSError:
+            got = ""
+        when = time.strftime("%m-%d %H:%M", time.localtime(p["mtime"])) \
+            if p["mtime"] else "?"
+        lines.append(f"· {p['filename']}（cookie · {p['label']}）"
+                     f"{when} 更新，认出："
+                     f"{SITES[got][0] if got else '没认出'}")
+    if os.path.exists(os.path.join(providers_dir, "paste.txt")):
+        lines.append("· paste.txt（旧兜底，建议改名为 paste.<site>.txt）")
+    return "\n".join(lines)
+
+
+# ---- 等文件 / 删除确认状态（本地 state 文件，10 分钟过期）----
+def _state_path(providers_dir):
+    return os.path.join(providers_dir, "state.brain_menu.local.json")
+
+
+def _load_state(providers_dir):
+    try:
+        with open(_state_path(providers_dir), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _save_state(providers_dir, state):
+    os.makedirs(providers_dir, exist_ok=True)
+    path = _state_path(providers_dir)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False)
+    os.chmod(path, 0o600)
+
+
+def _pending(providers_dir, kind):
+    st = _load_state(providers_dir).get(kind) or {}
+    if st.get("ts", 0) + PENDING_TTL < time.time():
+        return {}
+    return st
+
+
+def parse_platform(arg):
+    """「deepseek」「豆包2」「kimi 2」-> (site, index)。"""
+    arg = str(arg or "").strip()
+    m = re.match(r"^(.+?)\s*(\d+)?$", arg)
+    if not m:
+        return "", 1
+    name, index = m.group(1).strip(), int(m.group(2) or 1)
+    site = ALIASES.get(name) or (name.lower() if name.lower() in SITES
+                                 else "")
+    return (site if site in SITES else ""), index
+
+
+def handle_command(cmd, arg, ctx, providers_dir, config_path,
+                   attachment_text=None, probe_fn=None):
+    """统一指令入口。ctx: is_owner/from_owner, group_kind(c2c/group)。
+    返回 {ok,text,private_text?,silent?,notify_owner?}。"""
+    cmd = str(cmd or "").strip().lstrip("/")
+    arg = str(arg or "").strip()
+    is_owner = bool(ctx.get("from_owner") or ctx.get("is_owner"))
+    is_dm = ctx.get("group_kind") in (None, "", "c2c")
+    cfg = load_config(config_path)
+
+    if cmd in ("大脑帮助", "brain-help"):
+        return {"ok": True, "text": render_help()}
+    if cmd in ("大脑", "brain"):
+        if not arg:
+            if not is_dm:
+                return {"ok": True, "text": render_status_table()}
+            if not is_owner:
+                return {"ok": True, "text": render_status_table()}
+            return {"ok": True, "text": render_menu(cfg, providers_dir)}
+        if not is_owner:
+            return {"ok": True, "silent": True, "text": ""}
+        try:
+            msg = switch_brain(config_path, providers_dir, arg)
+        except Exception as e:
+            msg = f"没切换：{e}"
+        if is_dm:
+            return {"ok": True, "text": msg}
+        return {"ok": True, "text": "好的。", "private_text": msg,
+                "notify_owner": msg}
+    if cmd in ("整串状态", "paste-status"):
+        if not is_owner:
+            return {"ok": True, "silent": True, "text": ""}
+        text = render_paste_status(providers_dir)
+        return {"ok": True, "text": text if is_dm else "好的。",
+                **({} if is_dm else {"private_text": text,
+                                     "notify_owner": text})}
+    if cmd in ("上传整串", "paste-upload"):
+        if not is_owner:
+            return {"ok": True, "silent": True, "text": ""}
+        if not is_dm:
+            msg = "上传整串走私信发 txt，群里不传文件。"
+            return {"ok": True, "text": "好的。", "private_text": msg,
+                    "notify_owner": msg}
+        if not upload_enabled(cfg):
+            return {"ok": True, "text":
+                    "上传整串默认关：整串含 cookie、经私信传文件凭证会过"
+                    "聊天服务器。确认风险后在 config.json 的 "
+                    "capabilities.chat 里把 upload_enabled 打开再用。"}
+        site, index = parse_platform(arg)
+        if not site:
+            return {"ok": True, "text":
+                    "传哪家的整串？回平台名就行：deepseek / kimi / "
+                    "doubao / qwen / yuanbao，备用份加序号如 豆包2。"
+                    "然后发任意名字的 txt，我自动命名。"}
+        if attachment_text is not None:
+            try:
+                return {"ok": True, "text": save_uploaded_paste(
+                    providers_dir, site, index, attachment_text)}
+            except ValueError as e:
+                return {"ok": True, "text": str(e)}
+        st = _load_state(providers_dir)
+        st["upload"] = {"site": site, "index": index, "ts": time.time()}
+        _save_state(providers_dir, st)
+        label = SITES[site][0] + (str(index) if index > 1 else "")
+        return {"ok": True, "text":
+                f"好，传 {label} 的整串：直接发任意名字的 txt 文件，"
+                f"我校验站点后自动命名为 {paste_filename(site, index)}"
+                "（10 分钟内有效）。"}
+    if cmd in ("删除整串", "paste-delete") or \
+            (cmd == "删" and arg.isdigit()):
+        if not is_owner:
+            return {"ok": True, "silent": True, "text": ""}
+        items = [i for i in menu_items(cfg, providers_dir)
+                 if i.get("filename")]
+        if arg in ("确认", "确认删除"):
+            pend = _pending(providers_dir, "delete")
+            if not pend.get("filename"):
+                return {"ok": True, "text": "没有待确认的删除，先发 "
+                        "/删除整串 选编号。"}
+            name = os.path.basename(pend["filename"])
+            if not _PASTE_RE.match(name):
+                return {"ok": True, "text": "这个文件不在可删白名单里。"}
+            path = os.path.join(providers_dir, name)
+            try:
+                os.remove(path)
+            except OSError as e:
+                return {"ok": True, "text": f"没删掉：{e}"}
+            st = _load_state(providers_dir)
+            st.pop("delete", None)
+            _save_state(providers_dir, st)
+            msg = f"已删除 {name}。"
+            if _chat(cfg).get("paste_file") == name:
+                switch_brain(config_path, providers_dir, "agent")
+                msg += "正在用的就是这份，已自动切回智能体。"
+            return {"ok": True, "text": msg if is_dm else "好的。",
+                    **({} if is_dm else {"private_text": msg,
+                                         "notify_owner": msg})}
+        # 选编号：arg 是菜单编号或文件名
+        target = None
+        if arg.isdigit():
+            all_items = menu_items(cfg, providers_dir)
+            n = int(arg)
+            if 1 <= n <= len(all_items):
+                target = all_items[n - 1]
+        elif arg:
+            target = next((i for i in items
+                           if i["filename"] == os.path.basename(arg)), None)
+        if target is None or not target.get("filename"):
+            lines = ["【删除整串】可删的整串文件："]
+            all_items = menu_items(cfg, providers_dir)
+            for n, it in enumerate(all_items, 1):
+                if it.get("filename"):
+                    lines.append(f"{n}. {it['label']}（{it['filename']}）")
+            lines.append("发 /删除整串 编号 选，确认步骤走私信。")
+            text = "\n".join(lines)
+            return {"ok": True, "text": text if is_dm else "好的。",
+                    **({} if is_dm else {"private_text": text,
+                                         "notify_owner": text})}
+        st = _load_state(providers_dir)
+        st["delete"] = {"filename": target["filename"], "ts": time.time()}
+        _save_state(providers_dir, st)
+        msg = (f"确认删除 {target['filename']}（{target['label']}）？"
+               "私信回「/删除整串 确认」真删，10 分钟内有效。")
+        return {"ok": True, "text": msg if is_dm else "好的。",
+                **({} if is_dm else {"private_text": msg,
+                                     "notify_owner": msg})}
+    if cmd in ("测大脑", "brain-probe"):
+        if not is_owner:
+            return {"ok": True, "silent": True, "text": ""}
+        st = _load_state(providers_dir)
+        last = st.get("last_probe_ts", 0)
+        if time.time() - last < 60:
+            return {"ok": True, "text":
+                    f"测大脑限频：{int(60 - (time.time() - last))} 秒后再测。"}
+        st["last_probe_ts"] = time.time()
+        _save_state(providers_dir, st)
+        if probe_fn is None:
+            return {"ok": True, "text":
+                    "当前站 probe 入口未接（本地跑 providers/cookie_web.py "
+                    "--probe \"你好\" 一条）。"}
+        try:
+            reply = probe_fn()
+            msg = f"测通了，回复 {len((reply or '').strip())} 字。"
+        except Exception as e:
+            msg = f"没测通：{e}"
+        return {"ok": True, "text": msg if is_dm else "好的。",
+                **({} if is_dm else {"private_text": msg,
+                                     "notify_owner": msg})}
+    return {"ok": False, "unknown": True}
+
+
+def handle_attachment(ctx, providers_dir, config_path, attachment_text):
+    """等文件状态下私信收到 txt：自动命名存盘。无待上传返回 None。"""
+    if not (ctx.get("from_owner") or ctx.get("is_owner")):
+        return None
+    if ctx.get("group_kind") not in (None, "", "c2c"):
+        return None
+    pend = _pending(providers_dir, "upload")
+    if not pend.get("site"):
+        return None
+    cfg = load_config(config_path)
+    if not upload_enabled(cfg):
+        return {"ok": True, "text": "上传整串已关闭，这份文件没存。"}
+    st = _load_state(providers_dir)
+    st.pop("upload", None)
+    _save_state(providers_dir, st)
+    try:
+        return {"ok": True, "text": save_uploaded_paste(
+            providers_dir, pend["site"], pend.get("index", 1),
+            attachment_text)}
+    except ValueError as e:
+        return {"ok": True, "text": str(e)}
+
+
+def _selftest():
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        cfg_path = os.path.join(td, "config.json")
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump({"capabilities": {"chat": {
+                "provider": "cookie_web", "site": "doubao",
+                "enabled": False, "upload_enabled": True}}}, f)
+        for name, body in (("paste.doubao.txt", "curl https://www.doubao.com/chat/completion"),
+                           ("paste.doubao.2.txt", "curl https://www.doubao.com/x"),
+                           ("paste.deepseek.txt", "curl https://chat.deepseek.com/x")):
+            with open(os.path.join(td, name), "w") as f:
+                f.write(body)
+        pastes = scan_pastes(td)
+        assert [p["label"] for p in pastes] == ["DeepSeek（大肥鱼）", "豆包", "豆包2"]
+        menu = render_menu(load_config(cfg_path), td)
+        assert "cookie · 豆包2" in menu and "【大脑切换】" in menu
+        assert "completion" in render_help() and "open.bigmodel.cn" in render_help()
+        owner_dm = {"from_owner": True, "group_kind": "c2c"}
+        owner_group = {"from_owner": True, "group_kind": "group"}
+        member_group = {"from_owner": False, "group_kind": "group"}
+        # 群里非主人切换安静吞掉，状态表可看
+        assert handle_command("大脑", "deepseek", member_group, td,
+                              cfg_path)["silent"]
+        assert "五站" in handle_command("大脑", "", member_group, td,
+                                        cfg_path)["text"]
+        # 主人切换写回 config
+        r = handle_command("大脑", "豆包2", owner_dm, td, cfg_path)
+        cfg = load_config(cfg_path)
+        assert _chat(cfg)["paste_file"] == "paste.doubao.2.txt"
+        assert current_brain(cfg) == "cookie:doubao:2"
+        # 群里主人切换：群里只回好的，详情私信
+        r = handle_command("大脑", "deepseek", owner_group, td, cfg_path)
+        assert r["text"] == "好的。" and "DeepSeek" in r["private_text"]
+        # 上传：等文件 -> 任意名 txt 自动命名；串站拒收
+        handle_command("上传整串", "kimi", owner_dm, td, cfg_path)
+        r = handle_attachment(owner_dm, td, cfg_path,
+                              '{"access_token":"x","refresh_token":"y"}')
+        assert os.path.exists(os.path.join(td, "paste.kimi.txt"))
+        handle_command("上传整串", "deepseek", owner_dm, td, cfg_path)
+        r = handle_attachment(owner_dm, td, cfg_path,
+                              "curl https://www.doubao.com/x")
+        assert "拒收" in r["text"]
+        # 删除确认 + 删正在用的切回智能体
+        handle_command("大脑", "kimi", owner_dm, td, cfg_path)
+        items = menu_items(load_config(cfg_path), td)
+        n = next(i for i, it in enumerate(items, 1)
+                 if it.get("filename") == "paste.kimi.txt")
+        handle_command("删除整串", str(n), owner_dm, td, cfg_path)
+        r = handle_command("删除整串", "确认", owner_dm, td, cfg_path)
+        assert not os.path.exists(os.path.join(td, "paste.kimi.txt"))
+        assert current_brain(load_config(cfg_path)) == "agent"
+        # 防串站与优先级
+        assert check_paste_site("paste.deepseek.txt",
+                                "https://www.doubao.com/x")
+        path, why = resolve_paste_path(td, "doubao")
+        assert path.endswith("paste.doubao.txt")
+    print("brain_menu selftest OK：扫描映射/切换写config/上传命名校验/"
+          "删除确认/防串站/群里非主人吞掉")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    if "--selftest" in sys.argv:
+        sys.exit(_selftest())
+    print(__doc__)

@@ -311,12 +311,45 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    不要连发重试。测完把 `enabled` 改回 `false` 并删掉 `paste.txt`，真要用再开，
    建议可牺牲小号、低频。
 
+## 大脑切换与整串管理（专属菜单）
+
+整串一站一份：`paste.<site>.txt`（如 `paste.doubao.txt`），备用份
+`paste.<site>.2.txt` 菜单显示「cookie · 豆包2」，`.3` 豆包3；扫描自动
+生成菜单项。`session.<site>.local.json` / `state.<site>.local.json`
+统一命名（旧 `doubao_session.local.json` 等自动迁移）。旧 `paste.txt`
+兜底兼容、会提示改名。优先级：`--paste` 显式 > config 选中的
+`paste_file` > `paste.<site>.txt` > `paste.txt`。文件名站点与整串
+认出的站点不一致直接报错防串站。`.gitignore` 挡 `paste*.txt` 与
+`*.local.json`。
+
+主人私信 `/大脑` 显示菜单（智能体 / 官方 API 智谱 / cookie 各站含
+备用 / 纯本地），回复编号或 `/大脑 deepseek`、`/大脑 豆包2` 切换，
+写回 `config.json` 的 brain_mode/site/paste_file，写失败不切换。
+群里指令生效但不显示菜单、结果私信确认，别人发安静吞掉（认账号
+不认昵称）；群里 `/大脑` 只回五站状态表，`/大脑帮助` 回取整串与
+智谱填法（无凭证，群里可显示）。
+
+整串管理（主人私信）：`/上传整串 <平台>` 没带平台追问，之后发任意
+名 txt，校验站点一致自动命名 `paste.<site>[.N].txt`、旧份备份，
+不一致拒收。**上传默认关**：整串含 cookie，经私信传文件凭证会过
+聊天服务器，确认风险后在 config 把 `upload_enabled` 打开才可用，
+仅主人私信。`/删除整串` 白名单列文件选编号二次确认，删正在用的
+自动切回智能体。`/整串状态` 看每份更新时间与认出哪家，`/测大脑`
+当前站一条 probe 限频。
+
+取整串：豆包 F12 过滤 `completion` 复制 cURL；DeepSeek 同样过滤
+`completion`；Kimi 控制台 copy token 对；千问过滤 `completions`
+（实验不可用）；元宝实验不可用。智谱 API：open.bigmodel.cn 控制台
+右上角 API Key → 标准 API Key，config 填 api_key（只填本地不发
+聊天）/ base_url / model 三项。细节发 `/大脑帮助` 看原样。
+
 ## 自测（全部离线，不联网、不登录任何站）
 
 ```bash
 python3 providers/base.py --selftest
 python3 providers/openai_compat.py --selftest
 python3 providers/cookie_web.py --selftest
+python3 providers/brain_menu.py --selftest
 python3 providers/media.py --selftest
 python3 providers/action_parse.py --selftest
 python3 providers/ambient.py --selftest

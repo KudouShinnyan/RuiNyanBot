@@ -122,6 +122,20 @@ def _paste_site(url):
             return site
     return ""
 
+def _migrated_local_file(base, new_name, legacy_name):
+    """session/state 新命名 session.<site>.local.json：新文件优先，
+    只有旧文件时复制迁移（0600）后用新名，旧文件保留不删。"""
+    new = os.path.join(base, new_name)
+    legacy = os.path.join(base, legacy_name)
+    if not os.path.exists(new) and os.path.exists(legacy):
+        try:
+            import shutil
+            shutil.copyfile(legacy, new)
+            os.chmod(new, 0o600)
+        except OSError:
+            return legacy
+    return new
+
 
 def _paste_from_url(url, out):
     # 原请求 query 尽量整串保留（aid/fp/设备参数等都可能被站点校验，
@@ -1383,7 +1397,7 @@ def _doubao_session_file_for_cfg(cfg):
     base = str(cfg.get("_config_dir") or "") or os.path.dirname(
         os.path.abspath(__file__))
     if not path:
-        return os.path.join(base, "doubao_session.local.json")
+        return _migrated_local_file(base, "session.doubao.local.json", "doubao_session.local.json")
     return path if os.path.isabs(path) else os.path.join(base, path)
 
 
@@ -1436,7 +1450,7 @@ def _doubao_state_file_for_cfg(cfg):
     if path:
         return path if os.path.isabs(path) else os.path.join(
             base or os.path.dirname(os.path.abspath(__file__)), path)
-    return os.path.join(base, "doubao_state.local.json") if base else ""
+    return _migrated_local_file(base, "state.doubao.local.json", "doubao_state.local.json") if base else ""
 
 
 def _read_doubao_state(path):
@@ -3170,7 +3184,7 @@ def _kimi_session_file_for_cfg(cfg):
     base = str(cfg.get("_config_dir") or "") or os.path.dirname(
         os.path.abspath(__file__))
     if not path:
-        return os.path.join(base, "kimi_session.local.json")
+        return _migrated_local_file(base, "session.kimi.local.json", "kimi_session.local.json")
     return path if os.path.isabs(path) else os.path.join(base, path)
 
 
@@ -3219,7 +3233,7 @@ def _kimi_token_file_for_cfg(cfg):
     base = str(cfg.get("_config_dir") or "") or os.path.dirname(
         os.path.abspath(__file__))
     if not path:
-        return os.path.join(base, "kimi_token.local.json")
+        return _migrated_local_file(base, "token.kimi.local.json", "kimi_token.local.json")
     return path if os.path.isabs(path) else os.path.join(base, path)
 
 
@@ -3763,7 +3777,7 @@ def _deepseek_session_file_for_cfg(cfg):
     base = str(cfg.get("_config_dir") or "") or os.path.dirname(
         os.path.abspath(__file__))
     if not path:
-        return os.path.join(base, "deepseek_session.local.json")
+        return _migrated_local_file(base, "session.deepseek.local.json", "deepseek_session.local.json")
     return path if os.path.isabs(path) else os.path.join(base, path)
 
 
@@ -4837,12 +4851,23 @@ def load_chat_config(path):
         if diag:
             cfg = dict(cfg, _diag=diag)
     if isinstance(cfg, dict) and cfg:
-        # paste.txt 与 config.json 同目录：整串 curl 存那里免 JSON 转义
-        paste_path = cfg.get("paste_file") or os.path.join(
-            os.path.dirname(os.path.abspath(path)), "paste.txt")
-        if not os.path.isabs(paste_path):
-            paste_path = os.path.join(
-                os.path.dirname(os.path.abspath(path)), paste_path)
+        # 整串文件：一站一份 paste.<site>.txt（备用 .2/.3），优先级
+        # config 选中的 paste_file > paste.<site>.txt > 旧 paste.txt
+        # 兜底（提示改名）；--paste 显式指定在 CLI 层覆盖。
+        _pdir = os.path.dirname(os.path.abspath(path))
+        _site = str(cfg.get("site") or "").strip().lower()
+        paste_path, _paste_why = "", ""
+        try:
+            sys.path.insert(0, _pdir)
+            import brain_menu as _bm
+            paste_path, _paste_why = _bm.resolve_paste_path(
+                _pdir, _site or "doubao",
+                selected=str(cfg.get("paste_file") or ""))
+        except Exception:
+            paste_path = cfg.get("paste_file") or os.path.join(
+                _pdir, "paste.txt")
+            if not os.path.isabs(paste_path):
+                paste_path = os.path.join(_pdir, paste_path)
         if os.path.exists(paste_path):
             # paste.txt 只要存在就读（config 里旧 paste 没留空也不能
             # 把新复制的整串挡掉）；记事本可能存 UTF-16/ANSI，逐个试
@@ -4854,10 +4879,25 @@ def load_chat_config(path):
                     "utf-8-sig", "gb18030")
                 for enc in encs:
                     try:
-                        cfg = dict(cfg, _paste_txt=raw_paste.decode(enc))
+                        _txt = raw_paste.decode(enc)
+                        # 防串站：paste.<site>.txt 里装了别家的整串直接报错
+                        try:
+                            import brain_menu as _bm2
+                            _bad = _bm2.check_paste_site(paste_path, _txt)
+                        except Exception:
+                            _bad = ""
+                        if _bad:
+                            raise ProviderError(_bad, kind="not_configured")
+                        cfg = dict(cfg, _paste_txt=_txt,
+                                   _paste_source=_paste_why,
+                                   _paste_name=os.path.basename(paste_path))
                         break
+                    except ProviderError:
+                        raise
                     except (UnicodeDecodeError, LookupError):
                         continue
+            except ProviderError:
+                raise
             except OSError:
                 pass
         if cfg.get("site"):
@@ -5706,7 +5746,7 @@ def _selftest():
         assert _doubao_session_file_for_cfg(
             {"reuse_session": False}) == ""
         assert _doubao_session_file_for_cfg({}).endswith(
-            "doubao_session.local.json")
+            "session.doubao.local.json")
         # 真机形状：ACK conversation_id="0"+local_，真 id 在
         # 后续 NOTIFY 的 conversationId / conversation.id 里
         _ack = {"ack_client_meta": {
@@ -6123,7 +6163,7 @@ def _selftest():
         # 状态文件路径：有 config 目录才落盘，自测无目录不写仓
         assert _doubao_state_file_for_cfg(
             {"_config_dir": _dbtd}).endswith(
-            "doubao_state.local.json")
+            "state.doubao.local.json")
         assert _doubao_state_file_for_cfg({}) == ""
         # 换账号：已存是旧号会话、新号整串模板在但种子
         # 为空（新会话整串）时不许注入旧 cid/section/index
@@ -6629,7 +6669,7 @@ def _selftest():
     # 新适配器（=新跑一次 probe）读回来带 chat_id、不新建
     import tempfile as _tf2
     with _tf2.TemporaryDirectory() as _ktd:
-        _ksf = _os2.path.join(_ktd, "kimi_session.local.json")
+        _ksf = _os2.path.join(_ktd, "session.kimi.local.json")
         _kseen = []
         def _kfake(m, u, h, b):
             _kseen.append(json.loads(b[5:].decode()))
@@ -6655,7 +6695,7 @@ def _selftest():
             {"reuse_session": False}) == ""
         assert _kimi_session_file_for_cfg(
             {"_config_dir": _ktd}).endswith(
-                "kimi_session.local.json")
+                "session.kimi.local.json")
     # 整串是续聊请求时 chat_id 直接捞出来复用
     _kcmd2 = _kcmd.replace(
         '--data-raw ^"SCENARIO_K2D5^"',
@@ -6682,7 +6722,7 @@ def _selftest():
     assert _pcfg["refresh_token"] == _r_old
     assert _pcfg["cookie"] == f"kimi-auth={_old_jwt}"
     with _tf2.TemporaryDirectory() as _ktd2:
-        _ktf = _os2.path.join(_ktd2, "kimi_token.local.json")
+        _ktf = _os2.path.join(_ktd2, "token.kimi.local.json")
         _rseen = []
         def _rfake(m, u, h, b):
             _rseen.append((u, h.get("Authorization"), b))
@@ -6900,7 +6940,7 @@ def _selftest():
     # 同一 chat_session_id 且 parent_message_id 接上，不再建会话
     import tempfile as _tf2
     with _tf2.TemporaryDirectory() as _dstd:
-        _dsf = _os2.path.join(_dstd, "deepseek_session.local.json")
+        _dsf = _os2.path.join(_dstd, "session.deepseek.local.json")
         _seen_ds = []
         def _fake_ds(m, u, h, b):
             _seen_ds.append((u, json.loads(b.decode())))
@@ -6961,7 +7001,7 @@ def _selftest():
         assert _deepseek_session_file_for_cfg(
             {"reuse_session": False}) == ""
         assert _deepseek_session_file_for_cfg({}).endswith(
-            "deepseek_session.local.json")
+            "session.deepseek.local.json")
 
     # 千问：默认关 + 建会话→SSE（phase=think 不进正文、parent 链）
     q = QwenAdapter()
@@ -7477,7 +7517,7 @@ if __name__ == "__main__":
             "--probe-yuanbao-diag" in sys.argv or \
             "--probe-doubao-diag" in sys.argv or \
             "--probe" in sys.argv or any(
-            a == "--probe-file" or a.startswith("--probe-file=")
+            a in ("--paste",) or a == "--probe-file" or a.startswith("--probe-file=")
             or a == "--prompt-file" or a.startswith("--prompt-file=")
             for a in sys.argv):
         # 一发真测（使用者本地填好 cookie 后自己跑，只发一条）：
@@ -7518,7 +7558,7 @@ if __name__ == "__main__":
             elif args[i] == "--config" and i + 1 < len(args):
                 cfg_path = args[i + 1]
                 i += 2
-            elif args[i] == "--paste-file" and i + 1 < len(args):
+            elif args[i] in ("--paste", "--paste-file") and i + 1 < len(args):
                 paste_file = args[i + 1]
                 i += 2
             else:
