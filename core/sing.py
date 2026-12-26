@@ -1245,6 +1245,31 @@ def pv_worker(job_path):
         if extra:
             text += "（" + "；".join(extra) + "）"
         _pv_send_video(ctx, out, text)
+        # 投稿文案附后: 抖音/B站标题简介标签, 可复制单独成行
+        try:
+            copy_text = _pv.post_copy(meta, job.get("role") or "锐喵")
+            with open(os.path.join(d, "pv_post.txt"), "w",
+                      encoding="utf-8") as f:
+                f.write(copy_text)
+            if ctx.get("platform") == "qq":
+                if ctx.get("group_kind") == "c2c":
+                    if ctx.get("is_owner"):
+                        qq_cli(["notify-owner"], stdin_text=copy_text)
+                elif ctx.get("proactive") == "ok":
+                    qq_cli(["send-group", ctx.get("group_key") or ""],
+                           stdin_text=copy_text)
+                elif ctx.get("msg_id"):
+                    qq_cli(["send-group-reply", ctx.get("group_key") or "",
+                            ctx["msg_id"]], stdin_text=copy_text)
+            else:
+                _j = {"id": uuid.uuid4().hex[:12],
+                      "platform": ctx.get("platform") or "",
+                      "group_key": ctx.get("group_key") or "",
+                      "group_kind": ctx.get("group_kind") or "group",
+                      "title": ""}
+                queue_entry(_j, copy_text, None)
+        except Exception as e:
+            log("pv post copy fail", type(e).__name__)
     except Exception as e:
         log("pv worker exception", type(e).__name__, str(e)[:200])
 

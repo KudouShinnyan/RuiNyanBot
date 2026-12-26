@@ -462,6 +462,64 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵"):
     return out_path, notes, len(assets)
 
 
+_STYLE_TAGS = {"rock": ["摇滚", "燃向"], "guofeng": ["国风", "古风"],
+               "gufeng": ["古风", "国风"], "shuqing": ["抒情"],
+               "erge": ["儿歌"], "pop": ["流行"], "liuxing": ["流行"]}
+_IMAGERY = ["夜幕", "旌旗", "星火", "长夜", "山河", "乾坤", "穹苍", "阴阳",
+            "灰飞烟灭", "江湖", "桃花", "月光", "星空", "大海", "樱花",
+            "雪", "雨", "风", "梦", "光", "王", "战", "城", "心"]
+
+
+def post_copy(meta, role="锐喵"):
+    """投稿文案: 抖音/B站标题/简介/标签, 歌名+歌词意象生成,
+    含音源署名 (绮萱+DiffSinger+AI合成), 可复制项单独成行。"""
+    title = meta.get("title") or "无题"
+    lyrics = (meta.get("lyrics") or "").replace(" ", "")
+    imagery = [w for w in _IMAGERY if w in lyrics or w in title][:4]
+    style = meta.get("style") or ""
+    style_name = meta.get("style_name") or ""
+    tags = ["AI唱歌", "原创歌曲", "PV"]
+    tags += _STYLE_TAGS.get(style, [])
+    if style_name and style_name not in tags:
+        tags.append(style_name.replace("快歌", ""))
+    tags += imagery[:3]
+    if role and role != "锐喵":
+        tags.append(role)
+    tags = list(dict.fromkeys(tags))[:8]
+    hook = ""
+    lines = [x for x in re.split(r"[\s，。！？、]+", meta.get("lyrics") or "") if x]
+    # 副歌钩子: 重复行优先
+    for x in lines:
+        if lines.count(x) > 1:
+            hook = x; break
+    if not hook:
+        for kw in ("燃", "为王", "绝不", "战"):
+            hit = [x for x in lines if kw in x]
+            if hit:
+                hook = hit[-1]; break
+    if not hook and lines:
+        hook = max(lines, key=len)
+    credit = meta.get("credit") or "音源：绮萱 (DiffSinger)，AI合成"
+    if "绮萱" in credit and "DiffSinger" not in credit:
+        credit += " (DiffSinger)"
+    if "AI" not in credit:
+        credit += "，AI合成"
+    role_txt = f"{role}出镜，" if role else ""
+    dy_title = f"《{title}》{hook}｜AI唱歌PV" if hook else f"《{title}》AI唱歌PV"
+    dy_desc = (f"{role_txt}现编现唱的{style_name or '原创'}PV，歌词意象："
+               f"{'、'.join(imagery) if imagery else title}。{credit}。")
+    bili_title = f"【AI唱歌PV】《{title}》{hook}" if hook else f"【AI唱歌PV】《{title}》"
+    bili_desc = (f"现编歌词+本地音源演唱+动态漫镜头合成的PV，无对话框纯歌词字幕。\n"
+                 f"歌名：《{title}》\n{credit}。\n"
+                 f"角色：{role}。歌词意象：{'、'.join(imagery) if imagery else '见歌词'}。")
+    return ("📝 投稿文案（可直接复制）\n"
+            "【抖音】\n标题：\n" + dy_title + "\n简介：\n" + dy_desc +
+            "\n标签：\n" + " ".join("#" + t for t in tags) +
+            "\n【B站】\n标题：\n" + bili_title + "\n简介：\n" + bili_desc +
+            "\n标签：\n" + ",".join(tags))
+
+
+
 def selftest():
     assert parse_pv_arg("PV") == ("", "pv", "锐喵")
     assert parse_pv_arg("PV 夜幕 卡拉OK") == ("夜幕", "karaoke", "锐喵")
@@ -474,6 +532,10 @@ def selftest():
     lines = timeline(d, meta)
     assert len(lines) >= 8 and any(l["chorus"] for l in lines), lines
     assets, degraded = collect_assets(d)
+    pc = post_copy(meta)
+    assert "绮萱" in pc and "DiffSinger" in pc and "AI合成" in pc
+    assert "【抖音】" in pc and "【B站】" in pc
+    print(pc)
     for r in ("锐喵", "芙宁娜", "不存在的角色xyz"):
         print("role", r, resolve_role(r, d)["kind"], resolve_role(r, d)["note"])
     print("selftest ok: lines", len(lines), "chorus",
@@ -494,5 +556,6 @@ if __name__ == "__main__":
             print("找不到存档:", title); sys.exit(1)
         out, notes, n = render_pv(d, meta, mode, role=role)
         print(out, f"assets={n}", "; ".join(notes))
+        print(post_copy(meta, role))
     else:
         print(__doc__)
