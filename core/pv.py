@@ -4,9 +4,10 @@
 入口 (sing.py 转发): /唱歌 PV [歌名] [形态] [PV字幕|卡拉OK|普通字幕|无字幕] [横屏|竖屏] [角色 <名>] (默认竖屏9:16, 横屏16:9; 素材复用只重合成)
   形态 (2026-12-27 音乐视频全形态, music_video.py 本地频谱渲染):
   组合=律动+歌词 (不写默认) / 律动=频谱可视化 / 歌词MV=逐句高亮 /
-  节拍=图片按鼓点剪辑 / 立绘=立绘随节拍律动 / 经典PV=关键图镜头版。
+  节拍=图片按鼓点剪辑 / 立绘=立绘随节拍律动 /
+  角色律动=差分按句轮换+动作轮换+歌词 / 经典PV=关键图镜头版。
   组合/律动/歌词MV 默认纯视觉(+歌词)不叠角色背景, 显式写 角色 [名]/背景 才按需叠加;
-  立绘版保留角色, 节拍版图片即形态。换角色查图库/头像库存/存档生图参考, 无库存明说降级回锐喵。
+  立绘/角色律动保留角色, 节拍版图片即形态。换角色查图库/头像库存/存档生图参考, 无库存明说降级回锐喵。
   无歌名=最近一首存档; 字幕默认 PV字幕。
 点唱带 PV: /唱歌 带伴奏 PV 主题 -> 唱完音频先发, PV 补发 (sing.py job 标记)。
 时间轴: 存档 score.json 音符时值 (本地档); 无 score 按歌词行均分时长估算。
@@ -825,7 +826,7 @@ def selftest():
     assert parse_pv_arg("PV 角色律动") == ("", "pv", "锐喵", "portrait", "character", "")
     assert parse_pv_arg("PV 角色律动 角色 芙宁娜")[2:] == ("芙宁娜", "portrait", "character", "character")
     assert parse_pv_arg("PV 口型")[4] == "combo"  # 口型形态已移除
-    assert parse_pv_arg("PV 舞台")[4] == "combo"  # 舞台名留真组件版, 暂未开放
+    assert parse_pv_arg("PV 舞台")[4] == "combo"  # 舞台形态已移除
     assert parse_pv_arg("PV 经典PV")[4] == "pv"
     assert parse_pv_arg("PV 组合")[5] == ""  # 默认纯视觉不叠
     assert parse_pv_arg("PV 组合 背景")[5] == "background"
