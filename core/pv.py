@@ -98,7 +98,7 @@ def parse_pv_arg(arg):
     """认 PV 入口: 返回 (歌名或'', 字幕档, 角色名, 画幅, 形态, overlay) 或 None。
     形如 PV / PV 歌名 / PV 律动 / PV 歌名 节拍 横屏 角色 芙宁娜 / 歌名 PV。
     形态不写默认组合 (律动+歌词纯视觉); overlay 显式 角色/背景 才叠加,
-    立绘版保留角色。"""
+    立绘/口型版保留角色。"""
     a = (arg or "").strip()
     m = re.search(r"(?<![A-Za-z])PV(?![A-Za-z])|ＰＶ|pv(?![A-Za-z])", a)
     if not m:
@@ -565,7 +565,7 @@ def _sprite_variant(im, kind, aspect):
 def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵",
               aspect="portrait", form="combo", overlay=""):
     """合成 PV mp4; 返回 (out_path, notes, assets_used)。notes 含降级明说。
-    form=combo/visualizer/lyrics/beatcut/sprite 走 music_video 本地频谱
+    form=combo/visualizer/lyrics/beatcut/sprite/lipsync 走 music_video 本地频谱
     渲染 (律动跟音乐走); form=pv 走下面的经典关键图镜头版。"""
     if form and form != "pv":
         import music_video as _mv
@@ -580,7 +580,7 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵",
                 archive_dir,
                 f"《{stem}》（{tag}{'横屏' if aspect == 'landscape' else ''}）.mp4")
         ov = {x for x in str(overlay or "").split(",") if x}
-        want_char = form == "sprite" or "character" in ov
+        want_char = form in ("sprite", "lipsync") or "character" in ov
         want_bg = form == "beatcut" or "background" in ov
         assets, degraded = collect_assets(archive_dir) if want_bg else ([], False)
         role_info = resolve_role(role, archive_dir) if want_char else \

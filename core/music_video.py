@@ -10,6 +10,9 @@
   lyrics    歌词 MV: 逐句高亮 (逐字变色) + 前后句预览
   beatcut   节拍剪辑: 图片按鼓点切换 + 节拍缩放冲击
   sprite    立绘律动: 立绘随节拍轻晃/缩放, 表情差分按段切换
+  lipsync   口型律动: 立绘大画面, 嘴部开合对歌词逐字时间轴 (无歌词退
+            音量包络), 表情/姿势差分按句轮换 + 轻晃/点头/弹跳动作轮换;
+            已知差分嘴位标定, 用户给图肤色连通域检测嘴位, 可手动框覆盖
   pv        经典 PV (关键图镜头版, 在 pv.py 里, 不走本模块)
 
 唱歌存档经 pv.render_pv(form=...) 转发; 编曲/任意音频成品可直接:
@@ -24,11 +27,12 @@ FPS = 24
 ASPECTS = {"portrait": (720, 1280), "landscape": (1280, 720)}
 FORMS = {"combo": "律动+歌词组合", "visualizer": "律动可视化",
          "lyrics": "歌词MV", "beatcut": "节拍剪辑",
-         "sprite": "立绘律动", "pv": "经典PV"}
+         "sprite": "立绘律动", "lipsync": "口型律动", "pv": "经典PV"}
 _FORM_WORDS = [
     ("combo", r"律动\s*\+\s*歌词|组合版?|律动歌词|combo"),
     ("visualizer", r"律动版?|可视化|频谱版?|visualizer|spectrum"),
     ("beatcut", r"节拍剪辑|节拍版?|鼓点剪辑|beat\s*cut"),
+    ("lipsync", r"口型版?|对口型|嘴型版?|口パク|lip\s*sync|lipsync"),
     ("sprite", r"立绘律动|立绘版?|sprite"),
     ("lyrics", r"歌词\s*MV|歌词版|lyrics?\s*mv"),
     ("pv", r"经典\s*PV|经典版|镜头版"),
@@ -309,15 +313,185 @@ def _title_card(d, title, w, h, form_label):
                  (255, 205, 120, 235), 3)
 
 
+# ---------------- 口型: 嘴位检测 / 开合包络 / 嘴型绘制 ----------------
+# 已知差分嘴位标定 (相对坐标 cx, cy, 嘴宽/图宽), 2026-12-27 逐张核对。
+MOUTH_CALIB = {
+    "expr_happy.png": (0.573, 0.218, 0.115),
+    "expr_proud.png": (0.465, 0.148, 0.085),
+    "expr_thinking.png": (0.385, 0.145, 0.045),
+    "expr_surprised.png": (0.470, 0.167, 0.100),
+    "expr_shy.png": (0.468, 0.196, 0.075),
+}
+
+
+def detect_mouth(im, name=None):
+    """嘴位 (cx, cy, 嘴宽/图宽) 相对坐标; 已知差分走标定, 其余肤色
+    连通域启发式 (脸部肤色块: 上部/居中/面积大, 米色衣服靠 r-b 阈值
+    排除), 检测不到返回 None。纯 numpy + 下采样 BFS, 不依赖 cv2。"""
+    base = os.path.basename(name or "")
+    if base in MOUTH_CALIB:
+        return MOUTH_CALIB[base]
+    try:
+        import numpy as np
+        small = im.copy()
+        small.thumbnail((220, 440))
+        arr = np.array(small.convert("RGBA")).astype(int)
+        r, g, b, a = arr[..., 0], arr[..., 1], arr[..., 2], arr[..., 3]
+        skin = ((a > 200) & (r > 228) & (g > 180) & (b > 145) & (r >= g)
+                & (g >= b - 5) & (r - b > 10) & (r - b < 62))
+        hh, ww = a.shape
+        skin[int(hh * 0.40):] = False
+        seen = np.zeros_like(skin)
+        best = None
+        for sy in range(hh):
+            for sx in range(ww):
+                if not skin[sy, sx] or seen[sy, sx]:
+                    continue
+                stack, pts = [(sy, sx)], []
+                seen[sy, sx] = True
+                while stack:
+                    y, x = stack.pop()
+                    pts.append((y, x))
+                    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        ny, nx = y + dy, x + dx
+                        if (0 <= ny < hh and 0 <= nx < ww
+                                and skin[ny, nx] and not seen[ny, nx]):
+                            seen[ny, nx] = True
+                            stack.append((ny, nx))
+                ys = [p[0] for p in pts]; xs = [p[1] for p in pts]
+                x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+                cx, cy = (x0 + x1) / 2 / ww, (y0 + y1) / 2 / hh
+                if not (0.22 < cx < 0.78) or cy > 0.32 or len(pts) < 60:
+                    continue
+                score = len(pts) / (1 + (cy / 0.2) ** 2)
+                if best is None or score > best[0]:
+                    best = (score, x0, x1, y0, y1)
+        if best is None:
+            return None
+        _, x0, x1, y0, y1 = best
+        return ((x0 + x1) / 2 / ww, (y0 + (y1 - y0) * 0.72) / hh,
+                max(0.05, (x1 - x0) / ww * 0.34))
+    except Exception:
+        return None
+
+
+# 元音口型 (参考 Halfne Miku Studio 的 aiueo vowel_set 思路, 自行实现):
+# a 大张 / i 扁宽 / u 小圆 / e 中张 / o 圆。值=(嘴宽系数, 嘴高系数)。
+_VOWEL_SHAPES = {"a": (1.05, 1.0), "i": (1.25, 0.45), "u": (0.55, 0.70),
+                 "e": (1.10, 0.65), "o": (0.70, 0.90)}
+_KANA_VOWEL = {}
+for _v, _row in (("a", "あかさたなはまやらわがざだばぱぁゃ"),
+                 ("i", "いきしちにひみりゐぎじぢびぴぃ"),
+                 ("u", "うくすつぬふむゆるぐずづぶぷぅゅっ"),
+                 ("e", "えけせてねへめれゑげぜでべぺぇ"),
+                 ("o", "おこそとのほもよろをごぞどぼぽぉょ")):
+    for _c in _row:
+        _KANA_VOWEL[_c] = _v
+        _KANA_VOWEL[chr(ord(_c) + 0x60)] = _v  # 片假名
+
+
+def _char_shape(ch):
+    """单字口型 (宽,高) 系数: 假名/拉丁按元音, 汉字按字种子微变宽
+    (无拼音字典不硬猜韵母), 其余默认。"""
+    v = _KANA_VOWEL.get(ch)
+    if v:
+        return _VOWEL_SHAPES[v]
+    if ch.isascii() and ch.lower() in _VOWEL_SHAPES:
+        return _VOWEL_SHAPES[ch.lower()]
+    if "一" <= ch <= "鿿":
+        return (0.88 + (ord(ch) * 37 % 30) / 100.0, 0.85)
+    return (1.0, 0.85)
+
+
+def mouth_envelope(lines, rms, fps=FPS):
+    """每帧 (嘴开合 0..1, 口型宽系数, 口型高系数): 有逐字时间轴按字
+    开合 (字内张-合, 字间闭) 叠音量微调; 无歌词退音量包络门控。"""
+    import numpy as np
+    n = len(rms)
+    env = np.zeros(n, dtype=np.float32)
+    wid = np.ones(n, dtype=np.float32)
+    hei = np.full(n, 0.85, dtype=np.float32)
+    chars = [(c, s, e) for ln in (lines or [])
+             for c, s, e in ln.get("chars") or []]
+    if chars:
+        for c, s, e in chars:
+            f0, f1 = int(s * fps), max(int(s * fps) + 1, int(e * fps))
+            sw, sh = _char_shape(c)
+            for f in range(max(0, f0), min(n, f1)):
+                prog = (f - f0) / max(1, f1 - f0)
+                v = 0.35 + 0.65 * math.sin(math.pi * prog) ** 0.7
+                if v >= env[f]:
+                    env[f], wid[f], hei[f] = v, sw, sh
+        env = env * (0.75 + 0.25 * np.clip(rms, 0, 1))
+    else:
+        env = np.clip((rms - 0.22) / 0.55, 0, 1)
+    # 快攻慢放平滑, 防抖; 口型系数同步平滑过渡 (phase 插值)
+    out = np.zeros_like(env)
+    prev = 0.0
+    for f in range(n):
+        prev = env[f] if env[f] > prev else max(env[f], prev * 0.62)
+        out[f] = prev
+        if f:
+            wid[f] = wid[f - 1] + (wid[f] - wid[f - 1]) * 0.45
+            hei[f] = hei[f - 1] + (hei[f] - hei[f - 1]) * 0.45
+    return out, wid, hei
+
+
+def draw_mouth(im, mouth, openness, shape=(1.0, 0.85)):
+    """在立绘副本上画嘴: 肤色羽化盖原嘴 + 程序化开合嘴 (口腔/舌/牙)。
+    mouth=(cx,cy,嘴宽/图宽) 相对坐标。openness 0..1。"""
+    from PIL import Image, ImageDraw, ImageFilter
+    out = im.copy()
+    w, h = out.size
+    cx, cy = mouth[0] * w, mouth[1] * h
+    mw = max(8.0, mouth[2] * w * shape[0])
+    # 采样嘴上方最亮肤色盖原嘴 (小羽化椭圆, 只盖立绘不透明处)
+    # 克隆嘴上方皮肤纹理 (垂直翻转) 盖原嘴, 羽化椭圆融合渐变/腮红
+    cw, ch = int(mw * 0.58), int(mw * 0.44)
+    x0, y0 = int(cx - cw), int(cy - ch)
+    src_y1 = max(ch * 2, int(cy - mw * 0.30))
+    patch = out.crop((x0, src_y1 - ch * 2, x0 + cw * 2, src_y1))
+    patch = patch.transpose(Image.FLIP_TOP_BOTTOM)
+    patch = patch.filter(ImageFilter.GaussianBlur(max(2, mw * 0.09)))
+    mask = Image.new("L", (cw * 2, ch * 2), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, cw * 2, ch * 2], fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(max(1.5, mw * 0.07)))
+    out.paste(patch, (x0, y0), mask)
+    d = ImageDraw.Draw(out, "RGBA")
+    o = max(0.0, min(1.0, openness))
+    if o < 0.07:  # 闭嘴: 一条微笑弧
+        d.arc([cx - mw * 0.42, cy - mw * 0.30, cx + mw * 0.42, cy + mw * 0.22],
+              start=15, end=165, fill=(150, 80, 80, 255),
+              width=max(2, int(mw * 0.07)))
+        return out
+    mh = mw / max(0.3, shape[0]) * (0.10 + 0.52 * o) * shape[1] / 0.85
+    box = [cx - mw / 2, cy - mh / 2, cx + mw / 2, cy + mh / 2]
+    d.ellipse(box, fill=(122, 42, 52, 255))               # 口腔
+    if o > 0.30:  # 舌
+        d.ellipse([cx - mw * 0.32, cy + mh * 0.02, cx + mw * 0.32,
+                   cy + mh * 0.52], fill=(232, 120, 130, 255))
+    if o > 0.45:  # 上牙
+        d.pieslice(box, start=180, end=360, fill=(255, 252, 245, 255))
+        d.ellipse([cx - mw / 2, cy - mh * 0.18, cx + mw / 2, cy + mh * 0.18],
+                  fill=(122, 42, 52, 255))
+        if o > 0.30:
+            d.ellipse([cx - mw * 0.32, cy + mh * 0.05, cx + mw * 0.32,
+                       cy + mh * 0.52], fill=(232, 120, 130, 255))
+    d.ellipse(box, outline=(150, 80, 80, 200), width=max(1, int(mw * 0.04)))
+    return out
+
+
 # ---------------- 主渲染 ----------------
 
 def render(audio, out_path, form="combo", aspect="portrait", title="无题",
-           lines=None, images=None, sprites=None, credit="", overlay=""):
+           lines=None, images=None, sprites=None, credit="", overlay="",
+           mouth=None):
     """渲染音乐视频 mp4, 返回 (out_path, notes)。images=背景/节拍图路径,
     sprites=透明立绘差分路径, lines=歌词时间轴 (可空)。
     overlay: 逗号分隔 character/background, 显式才叠角色/背景;
-    组合/律动/歌词MV 默认纯视觉 (+歌词), 立绘版保留角色,
-    节拍版图片即形态本身。"""
+    组合/律动/歌词MV 默认纯视觉 (+歌词), 立绘/口型版保留角色,
+    节拍版图片即形态本身。mouth=(cx,cy,嘴宽/图宽) 手动框嘴位
+    (用户给图检测不准时覆盖, 相对坐标)。"""
     from PIL import Image, ImageDraw
     if form not in FORMS or form == "pv":
         form = "combo"
@@ -331,7 +505,7 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
         notes.append("没有歌词时间轴，歌词层为空，只剩律动与歌名卡")
     ov = {x.strip() for x in str(overlay or "").split(",") if x.strip()}
     want_bg = form == "beatcut" or "background" in ov
-    want_char = form == "sprite" or "character" in ov
+    want_char = form in ("sprite", "lipsync") or "character" in ov
     if form in ("combo", "visualizer", "lyrics"):
         notes.append("纯视觉" + ("+歌词" if form != "visualizer" else "")
                      + ("" if ov else "，不叠角色/背景"))
@@ -350,16 +524,34 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
         bgs = [_gradient(int(w * 1.18), int(h * 1.18))]
         if want_bg:
             notes.append("没有背景图，程序化渐变背景")
-    spr = []
+    spr, mouths = [], []
     for p in (sprites or []) if want_char else []:
         try:
             im = Image.open(p).convert("RGBA")
             bbox = im.getchannel("A").getbbox()
-            spr.append(im.crop(bbox) if bbox else im)
+            if bbox and bbox != (0, 0, im.width, im.height):
+                # 裁剪后嘴位相对坐标同步换算
+                m = mouth or detect_mouth(im, p)
+                if m:
+                    m = ((m[0] * im.width - bbox[0]) / (bbox[2] - bbox[0]),
+                         (m[1] * im.height - bbox[1]) / (bbox[3] - bbox[1]),
+                         m[2] * im.width / (bbox[2] - bbox[0]))
+                im = im.crop(bbox)
+            else:
+                m = mouth or detect_mouth(im, p)
+            spr.append(im)
+            mouths.append(m)
         except Exception:
             pass
     if want_char and not spr:
         notes.append("没有立绘素材，只做频谱律动")
+    if form == "lipsync":
+        if spr and all(mouths):
+            notes.append("口型对歌词逐字开合" if lines
+                         else "无歌词时间轴，口型按音量包络开合")
+        elif spr:
+            notes.append("有立绘没检测到嘴位，该张只律动不张嘴"
+                         "（可手动框嘴位）")
     rng = random.Random(20261227)
     points = [(rng.random(), rng.random(), rng.uniform(0.02, 0.06),
                rng.uniform(0.8, 2.0)) for _ in range(160)]
@@ -372,6 +564,17 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
         s = scale_h / max(1, im.height)
         return im.resize((max(1, int(im.width * s)),
                           max(1, int(im.height * s))), Image.LANCZOS)
+
+    menv = mouth_envelope(lines, ana["rms"]) if form == "lipsync" else None
+    _spr_cache = {}
+
+    def lipsync_sprite(idx, scale_h, openness, shape=(1.0, 0.85)):
+        key = (idx % len(spr), int(scale_h))
+        if key not in _spr_cache:
+            _spr_cache[key] = sprite_frame(idx, scale_h)
+        im = _spr_cache[key]
+        m = mouths[idx % len(spr)] if mouths else None
+        return draw_mouth(im, m, openness, shape) if m else im
 
     cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
@@ -421,6 +624,49 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                 _draw_bars(d, bands, w, h, h - 14, h * 0.10)
                 if not _draw_lyrics(d, lines, t, w, h, big=True):
                     _title_card(d, title, w, h, FORMS[form])
+            elif form == "lipsync":
+                frame = _bg_frame(bgs[0], w, h, pulse * 0.6).convert("RGBA")
+                _darken(frame, 80)
+                d = ImageDraw.Draw(frame, "RGBA")
+                cx, cy = w // 2, int(h * 0.44)
+                _glow_disc(frame, cx, cy, min(w, h) * 0.40, energy, pulse)
+                _draw_ring(d, bands, cx, cy, min(w, h) * 0.34, pulse)
+                _particles(d, w, h, t, energy, points)
+                if spr:
+                    # 差分/姿势按歌词句轮换 (举手/思考/害羞…), 动作四式轮换:
+                    # 轻晃 / 点头 / 弹跳 / 反向倾, 幅度随节拍
+                    seg = next((i for i, ln in enumerate(lines)
+                                if ln["start"] <= t < ln["end"] + 0.4),
+                               int(t // 4))
+                    move = seg % 4
+                    sh = int(h * 0.74)
+                    if move == 1:      # 点头: 上下 bob 快
+                        bob = int(14 * abs(math.sin(t * 6.0)) * (0.4 + pulse))
+                        ang = 1.2 * math.sin(t * 3.0)
+                    elif move == 2:    # 弹跳: 鼓点起跳
+                        bob = -int(22 * pulse)
+                        ang = 2.6 * math.sin(t * 2.4) * (0.4 + pulse)
+                    elif move == 3:    # 反向倾
+                        bob = int(8 * math.sin(t * 4.8) * (0.3 + pulse))
+                        ang = -2.4 * math.sin(t * 2.0) * (0.4 + pulse)
+                    else:              # 轻晃
+                        bob = int(10 * math.sin(t * 4.8) * (0.3 + pulse))
+                        ang = 2.2 * math.sin(t * 2.4) * (0.4 + pulse)
+                    openness, shape = 0.0, (1.0, 0.85)
+                    if menv is not None:
+                        fi = min(f, len(menv[0]) - 1)
+                        openness = float(menv[0][fi])
+                        shape = (float(menv[1][fi]), float(menv[2][fi]))
+                    im = lipsync_sprite(seg, sh, openness, shape)
+                    im = im.rotate(ang, expand=True, resample=Image.BICUBIC)
+                    frame.alpha_composite(
+                        im, (cx - im.width // 2, cy - im.height // 2 + bob))
+                    d = ImageDraw.Draw(frame, "RGBA")
+                _draw_bars(d, bands, w, h, h - 18, h * 0.10)
+                _text_center(d, w, f"《{title}》", int(h * 0.05),
+                             _fit_font(d, f"《{title}》", w, 44),
+                             (255, 240, 210, 255), 3)
+                _draw_lyrics(d, lines, t, w, h, big=False)
             elif form == "sprite":
                 frame = _bg_frame(bgs[0], w, h, pulse * 0.6).convert("RGBA")
                 _darken(frame, 90)
@@ -492,9 +738,25 @@ def selftest():
     assert parse_form("PV 歌词MV")[0] == "lyrics"
     assert parse_form("PV 节拍")[0] == "beatcut"
     assert parse_form("PV 立绘")[0] == "sprite"
+    assert parse_form("PV 口型")[0] == "lipsync"
+    assert parse_form("PV 对口型版")[0] == "lipsync"
     assert parse_form("PV 经典PV")[0] == "pv"
     assert parse_form("PV 江南")[0] is None
     assert beat_pulse([1.0], 1.0) == 1.0 and beat_pulse([1.0], 0.5) == 0.0
+    # 口型: 标定嘴位 / 包络字内开字间闭 / 画嘴不崩
+    from PIL import Image
+    assert detect_mouth(Image.new("RGBA", (100, 200)),
+                       "expr_happy.png") == MOUTH_CALIB["expr_happy.png"]
+    import numpy as np
+    lines = [{"text": "你好", "start": 0.0, "end": 1.0,
+              "chars": [("你", 0.0, 0.4), ("好", 0.6, 1.0)]}]
+    env, wid, hei = mouth_envelope(lines, np.ones(48, dtype=np.float32))
+    assert env[5] > 0.5 and env[12] < env[5] and env[20] > 0.5, env
+    assert _char_shape("あ")[1] > _char_shape("い")[1]  # a 张 i 扁
+    assert _char_shape("う")[0] < _char_shape("い")[0]  # u 小圆 i 扁宽
+    base = Image.new("RGBA", (200, 400), (252, 223, 204, 255))
+    for o in (0.0, 0.5, 1.0):
+        assert draw_mouth(base, (0.5, 0.2, 0.12), o).size == (200, 400)
     print("music_video selftest ok, forms:", "、".join(FORMS.values()))
     return True
 
@@ -509,8 +771,9 @@ if __name__ == "__main__":
         title = sys.argv[6] if len(sys.argv) > 6 else \
             os.path.splitext(os.path.basename(audio))[0]
         overlay = sys.argv[7] if len(sys.argv) > 7 else ""
+        sprites = sys.argv[8].split(",") if len(sys.argv) > 8 else None
         path, notes = render(audio, out, form, aspect, title,
-                             overlay=overlay)
+                             overlay=overlay, sprites=sprites)
         print(path, "; ".join(notes))
     else:
         print(__doc__)
