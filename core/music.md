@@ -423,7 +423,8 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   力度），主旋律仍按主题种子现编，不存不复制任何音符序列。
   质量门槛：先过 `sing.accompaniment_quality`（strikes>=3 跳过），
   单轨无伴奏/点缀轨/机械重复/伴奏太稀也跳过，差劲的 MIDI 不进
-  模板特征；合格样本<2 或无缓存时走原模板。`arrange.py
+  模板特征；合格样本<2 或无缓存时走原模板。唱歌现编伴奏
+  （`compose_accompaniment`）与编曲共用同一套特征一起变好。`arrange.py
   reference-profile` 看特征，`reference-selftest` 自测。
 - 选音源（2026-12-27）：`/编曲 音源 GeneralUser 主题`（默认）/
   `/编曲 音源 FluidR3 主题`，大小写/别名宽松（generaluser、

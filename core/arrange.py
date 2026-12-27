@@ -917,7 +917,8 @@ SING_STYLE_MAP = {"guofeng": "guofeng", "erge": "chiptune", "shuqing": "ballad",
                   "custom": "ballad"}
 
 def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
-                          density=None):
+                          density=None, reference=True,
+                          reference_profile=None):
     """结合模式伴奏轨: 与人声同调(chords=唱歌风格和弦进行)/同速,
     编曲引擎的和弦/贝斯/琶音/鼓型, 无主旋律(人声就是主旋律)。
     chords: [(根音midi, [和弦音midi...]), ...] 每小节轮一个。
@@ -931,6 +932,17 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
     chord_notes, bass, arp, drums = [], [], [], []
     chord_pat = rng.randrange(3)
     arp_dir = rng.choice([1, 1, -1])
+    # 唱歌现编伴奏与编曲共用参考特征 (2026-12-27): 同一套聚合
+    # 参数调切分/密度/配器/段落力度, 人声旋律与和弦进行不动。
+    ref = reference_profile if reference_profile is not None else (
+        load_reference_profile() if reference else None)
+    rng_ref = random.Random(rng.randrange(1 << 30) ^ 0xACC)
+    ref_density = (ref or {}).get("density_median", 0)
+    ref_offbeat = (ref or {}).get("offbeat_ratio", 0)
+    ref_curve = (ref or {}).get("section_curve") or [1, 1, 1, 1]
+    if ref:
+        chord_pat = _ref_weighted_choice(
+            rng_ref, [0, 1, 2], [1, 1 + ref_offbeat * 4, 1 + ref_offbeat * 2])
     for bar in range(bars):
         croot, cnotes = chords[bar % len(chords)]
         intervals = [n - cnotes[0] for n in cnotes]
@@ -948,6 +960,10 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
             for beat in (0, 1.5, 2.5):
                 for n in cnotes:
                     chord_notes.append((bar * 4 + beat, 0.7, n, 60))
+        elif ref and ref_offbeat >= 0.2:
+            for beat, dur in ((0, 1.4), (1.5, 0.9), (2.5, 1.4)):
+                for n in cnotes:
+                    chord_notes.append((bar * 4 + beat, dur, n, 54))
         else:
             for n in cnotes:
                 chord_notes.append((bar * 4, 3.9, n, 52))
@@ -960,8 +976,15 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
         else:
             bass.append((bar * 4, 1.9, croot, 80))
             bass.append((bar * 4 + 2, 1.9, croot + 7, 76))
+            if ref and ref_density >= 3:
+                bass.append((bar * 4 + 1.5, 0.45, croot + 7, 62))
+                bass.append((bar * 4 + 3.5, 0.45, croot + 12, 58))
         if style_key in ("guofeng", "ballad", "electronic", "chiptune"):
             steps = 8 if style_key != "ballad" else 4
+            if ref and ref_density >= 4:
+                steps = 16 if style_key != "ballad" else 8
+            elif ref and ref_density >= 2.5 and style_key == "ballad":
+                steps = 8
             seq = list(range(steps))[::-1] if arp_dir < 0 else list(range(steps))
             for pos, i in enumerate(seq):
                 n = cnotes[i % len(cnotes)] + (12 if i >= len(cnotes) else 0)
@@ -986,6 +1009,14 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
             drums += [(bar * 4 + b, 0.08, 36, 88) for b in (0, 2)]
             drums += [(bar * 4 + b, 0.08, 38, 82) for b in (1, 3)]
             drums += [(bar * 4 + b * 0.5, 0.04, 42, 48) for b in range(8)]
+    if ref:
+        def _curve_vel(notes):
+            return [(s0, d0, p0, max(18, min(115, round(
+                v0 * (0.82 + 0.3 * ref_curve[min(
+                    3, int(s0 / max(bars * 4, 1) * 4))])))))
+                for (s0, d0, p0, v0) in notes]
+        chord_notes, bass, arp = (_curve_vel(chord_notes),
+                                  _curve_vel(bass), _curve_vel(arp))
     if density == "light":
         # 清淡: 同 compose 减薄口径, 人声更突出
         chord_notes = [(s, d, p, 34) for (s, d, p, v) in chord_notes
@@ -994,10 +1025,17 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
         bass = [(s, d, p, 68) for (s, d, p, v) in bass if abs(s % 1) < 1e-6]
         drums = [(s, d, p, max(18, int(v * 0.6))) for (s, d, p, v) in drums
                  if abs(s % 1) < 1e-6]
+    programs = {"chord": st["chord"], "bass": st["bass"], "arp": st["arp"]}
+    if ref:
+        hist = {int(k): v for k, v in (ref.get("program_hist") or {}).items()}
+        for k, pool in (STYLE_PROGRAMS.get(style_key) or {}).items():
+            if k in programs and pool:
+                programs[k] = _ref_weighted_choice(
+                    rng_ref, pool, [1 + hist.get(p, 0) / 200 for p in pool])
     return [
-        {"channel": 1, "program": st["chord"], "name": "chords", "notes": chord_notes},
-        {"channel": 2, "program": st["bass"], "name": "bass", "notes": bass},
-        {"channel": 3, "program": st["arp"], "name": "arp", "notes": arp},
+        {"channel": 1, "program": programs["chord"], "name": "chords", "notes": chord_notes},
+        {"channel": 2, "program": programs["bass"], "name": "bass", "notes": bass},
+        {"channel": 3, "program": programs["arp"], "name": "arp", "notes": arp},
         {"channel": 9, "program": 0, "name": "drums", "notes": drums},
     ], style_key, bars
 
@@ -1711,12 +1749,24 @@ def reference_selftest():
                     + b"MTrk" + len(ev).to_bytes(4, "big") + ev)
         stats, reason = _ref_file_stats(p)
         assert stats is None and "单轨" in reason, reason
+    # 唱歌现编伴奏共用参考特征: 参考版伴奏更密
+    _chords = [(50, [62, 65, 69]), (46, [58, 62, 65]),
+               (53, [65, 69, 72]), (48, [60, 64, 67])]
+    acc_ref, _, _ = compose_accompaniment(
+        "guofeng", _chords, 84, 48, seed_text="江南烟雨",
+        reference_profile=profile)
+    acc_old, _, _ = compose_accompaniment(
+        "guofeng", _chords, 84, 48, seed_text="江南烟雨", reference=False)
+    n_ref = sum(len(t["notes"]) for t in acc_ref)
+    n_old = sum(len(t["notes"]) for t in acc_old)
+    assert n_ref > n_old, (n_ref, n_old)
     real = load_reference_profile()
     if real:
         banned = {"title", "titles", "notes", "sequence", "source_url", "file"}
         assert not (banned & set(real)), real.keys()
         assert real["samples_used"] >= 2
     return {"ok": True, "acc_ref": acc(t_ref), "acc_old": acc(t_old),
+            "sing_acc_ref": n_ref, "sing_acc_old": n_old,
             "real_profile": real}
 
 
