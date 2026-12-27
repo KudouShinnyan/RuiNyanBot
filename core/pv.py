@@ -98,12 +98,18 @@ def parse_pv_arg(arg):
     """认 PV 入口: 返回 (歌名或'', 字幕档, 角色名, 画幅, 形态, overlay) 或 None。
     形如 PV / PV 歌名 / PV 律动 / PV 歌名 节拍 横屏 角色 芙宁娜 / 歌名 PV。
     形态不写默认组合 (律动+歌词纯视觉); overlay 显式 角色/背景 才叠加,
-    立绘/口型/舞台版保留角色。"""
+    立绘/角色律动保留角色。"""
     a = (arg or "").strip()
     m = re.search(r"(?<![A-Za-z])PV(?![A-Za-z])|ＰＶ|pv(?![A-Za-z])", a)
     if not m:
         return None
     rest = (a[:m.start()] + " " + a[m.end():]).strip(" ，,、:：")
+    forced_form = None
+    fm = re.search(r"角色律[动動]版?|キャラ律動|character\s*(?:groove|dance)",
+                   rest, re.I)
+    if fm:  # 角色律动是形态名, 不是「角色 律动」选角
+        forced_form = "character"
+        rest = (rest[:fm.start()] + " " + rest[fm.end():]).strip(" ，,、:：")
     role = "锐喵"
     overlay = []
     rm = re.search(r"(?:加|叠|带)?角色\s*[:：]?\s*(\S*)", rest)
@@ -127,7 +133,7 @@ def parse_pv_arg(arg):
             break
     import music_video as _mv
     form, rest = _mv.parse_form(rest)
-    form = form or "combo"
+    form = forced_form or form or "combo"
     mode = "pv"
     for name, pat in _SUB_WORDS:
         mm = re.search(pat, rest, re.I)
@@ -565,7 +571,7 @@ def _sprite_variant(im, kind, aspect):
 def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵",
               aspect="portrait", form="combo", overlay=""):
     """合成 PV mp4; 返回 (out_path, notes, assets_used)。notes 含降级明说。
-    form=combo/visualizer/lyrics/beatcut/sprite/lipsync/stage 走 music_video 本地频谱
+    form=combo/visualizer/lyrics/beatcut/sprite/character 走 music_video 本地频谱
     渲染 (律动跟音乐走); form=pv 走下面的经典关键图镜头版。"""
     if form and form != "pv":
         import music_video as _mv
@@ -580,7 +586,7 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵",
                 archive_dir,
                 f"《{stem}》（{tag}{'横屏' if aspect == 'landscape' else ''}）.mp4")
         ov = {x for x in str(overlay or "").split(",") if x}
-        want_char = form in ("sprite", "lipsync", "stage") or "character" in ov
+        want_char = form in ("sprite", "character") or "character" in ov
         want_bg = form == "beatcut" or "background" in ov
         assets, degraded = collect_assets(archive_dir) if want_bg else ([], False)
         role_info = resolve_role(role, archive_dir) if want_char else \
@@ -816,6 +822,10 @@ def selftest():
     assert parse_pv_arg("PV 夜幕 节拍 横屏") == ("夜幕", "pv", "锐喵", "landscape", "beatcut", "")
     assert parse_pv_arg("PV 歌词MV")[4] == "lyrics"
     assert parse_pv_arg("PV 立绘")[4] == "sprite"
+    assert parse_pv_arg("PV 角色律动") == ("", "pv", "锐喵", "portrait", "character", "")
+    assert parse_pv_arg("PV 角色律动 角色 芙宁娜")[2:] == ("芙宁娜", "portrait", "character", "character")
+    assert parse_pv_arg("PV 口型")[4] == "combo"  # 口型形态已移除
+    assert parse_pv_arg("PV 舞台")[4] == "combo"  # 舞台名留真组件版, 暂未开放
     assert parse_pv_arg("PV 经典PV")[4] == "pv"
     assert parse_pv_arg("PV 组合")[5] == ""  # 默认纯视觉不叠
     assert parse_pv_arg("PV 组合 背景")[5] == "background"

@@ -10,17 +10,11 @@
   lyrics    歌词 MV: 逐句高亮 (逐字变色) + 前后句预览
   beatcut   节拍剪辑: 图片按鼓点切换 + 节拍缩放冲击
   sprite    立绘律动: 立绘随节拍轻晃/缩放, 表情差分按段切换
-  lipsync   口型律动: 立绘大画面整图轻晃, 嘴部开合对歌词逐字时间轴
-            (无歌词退音量包络), 表情/姿势差分按句轮换 + 动作四式轮换;
-            已知差分嘴位标定, 用户给图肤色连通域检测嘴位, 可手动框覆盖
-  stage     舞台拆件 (Halfne Miku Studio 形态锐喵版, 2026-12-27):
-            真小组件: 立绘按解剖多边形切成独立透明件 (头/马尾/双臂/
-            躯干/裙/双腿), 隐藏部扩边扩散补绘, 关节层级大摆幅舞蹈
-            (臂±30°/马尾±24°/裙±14°/腿±11°) + 弹簧滞后过冲, 不垫
-            淡底; aiueo 五元音嘴形对歌词, 眨眼, 差分按句轮换; 已知
-            差分逐张标定臂形/关节, 用户给图走通用多边形。形态思路
-            参考 Halfne, 素材全是锐喵母版差分拆件, 不用 SWF 素材。
-            music_video.py components <立绘> <目录> 可导出组件 PNG
+  character 角色律动: 立绘大画面整图律动, 表情/姿势差分按句轮换 +
+            轻晃/点头/弹跳/反向倾动作四式轮换 + 歌词高亮 (不贴嘴,
+            2026-12-27 锐锐定口型贴嘴移除改此名)
+  (舞台名留给真小组件版, 尚未作为形态开放; 下方拆件/嘴形函数保留
+   供其接入, music_video.py components <立绘> <目录> 可导出组件 PNG)
   pv        经典 PV (关键图镜头版, 在 pv.py 里, 不走本模块)
 
 唱歌存档经 pv.render_pv(form=...) 转发; 编曲/任意音频成品可直接:
@@ -35,14 +29,12 @@ FPS = 24
 ASPECTS = {"portrait": (720, 1280), "landscape": (1280, 720)}
 FORMS = {"combo": "律动+歌词组合", "visualizer": "律动可视化",
          "lyrics": "歌词MV", "beatcut": "节拍剪辑",
-         "sprite": "立绘律动", "lipsync": "口型律动",
-         "stage": "舞台拆件", "pv": "经典PV"}
+         "sprite": "立绘律动", "character": "角色律动", "pv": "经典PV"}
 _FORM_WORDS = [
+    ("character", r"角色律[动動]版?|キャラ律動|character\s*(?:groove|dance)"),
     ("combo", r"律动\s*\+\s*歌词|组合版?|律动歌词|combo"),
     ("visualizer", r"律动版?|可视化|频谱版?|visualizer|spectrum"),
     ("beatcut", r"节拍剪辑|节拍版?|鼓点剪辑|beat\s*cut"),
-    ("stage", r"舞台版?|拆件版?|ステージ|stage"),
-    ("lipsync", r"口型版?|对口型|嘴型版?|口パク|lip\s*sync|lipsync"),
     ("sprite", r"立绘律动|立绘版?|sprite"),
     ("lyrics", r"歌词\s*MV|歌词版|lyrics?\s*mv"),
     ("pv", r"经典\s*PV|经典版|镜头版"),
@@ -1112,9 +1104,8 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
     """渲染音乐视频 mp4, 返回 (out_path, notes)。images=背景/节拍图路径,
     sprites=透明立绘差分路径, lines=歌词时间轴 (可空)。
     overlay: 逗号分隔 character/background, 显式才叠角色/背景;
-    组合/律动/歌词MV 默认纯视觉 (+歌词), 立绘/口型版保留角色,
-    节拍版图片即形态本身。mouth=(cx,cy,嘴宽/图宽) 手动框嘴位
-    (用户给图检测不准时覆盖, 相对坐标)。"""
+    组合/律动/歌词MV 默认纯视觉 (+歌词), 立绘/角色律动保留角色,
+    节拍版图片即形态本身。mouth 参数保留兼容 (角色律动不贴嘴不用)。"""
     from PIL import Image, ImageDraw
     if form not in FORMS or form == "pv":
         form = "combo"
@@ -1128,7 +1119,7 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
         notes.append("没有歌词时间轴，歌词层为空，只剩律动与歌名卡")
     ov = {x.strip() for x in str(overlay or "").split(",") if x.strip()}
     want_bg = form == "beatcut" or "background" in ov
-    want_char = form in ("sprite", "lipsync", "stage") or "character" in ov
+    want_char = form in ("sprite", "character") or "character" in ov
     if form in ("combo", "visualizer", "lyrics"):
         notes.append("纯视觉" + ("+歌词" if form != "visualizer" else "")
                      + ("" if ov else "，不叠角色/背景"))
@@ -1147,38 +1138,22 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
         bgs = [_gradient(int(w * 1.18), int(h * 1.18))]
         if want_bg:
             notes.append("没有背景图，程序化渐变背景")
-    spr, mouths, spr_names = [], [], []
+    spr, spr_names = [], []
     for p in (sprites or []) if want_char else []:
         try:
             im = Image.open(p).convert("RGBA")
             bbox = im.getchannel("A").getbbox()
             if bbox and bbox != (0, 0, im.width, im.height):
-                # 裁剪后嘴位相对坐标同步换算
-                m = mouth or detect_mouth(im, p)
-                if m:
-                    m = ((m[0] * im.width - bbox[0]) / (bbox[2] - bbox[0]),
-                         (m[1] * im.height - bbox[1]) / (bbox[3] - bbox[1]),
-                         m[2] * im.width / (bbox[2] - bbox[0])) \
-                        + tuple(m[3:])
                 im = im.crop(bbox)
-            else:
-                m = mouth or detect_mouth(im, p)
             spr.append(im)
-            mouths.append(m)
             spr_names.append(os.path.basename(p))
         except Exception:
             pass
     if want_char and not spr:
         notes.append("没有立绘素材，只做频谱律动")
-    if form in ("lipsync", "stage"):
-        if spr and all(mouths):
-            notes.append(("口型对歌词逐字开合" if lines
-                          else "无歌词时间轴，口型按音量包络开合")
-                         + ("，真组件拆件大摆幅舞蹈+五元音嘴形+眨眼"
-                            if form == "stage" else ""))
-        elif spr:
-            notes.append("有立绘没检测到嘴位，该张只律动不张嘴"
-                         "（可手动框嘴位）")
+    if form == "character" and spr:
+        notes.append("差分按句轮换+动作四式轮换"
+                     + ("+歌词高亮" if lines else "，无歌词时间轴只律动"))
     rng = random.Random(20261227)
     points = [(rng.random(), rng.random(), rng.uniform(0.02, 0.06),
                rng.uniform(0.8, 2.0)) for _ in range(160)]
@@ -1192,36 +1167,14 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
         return im.resize((max(1, int(im.width * s)),
                           max(1, int(im.height * s))), Image.LANCZOS)
 
-    menv = mouth_envelope(lines, ana["rms"]) if form in ("lipsync", "stage") else None
     _spr_cache = {}
-    _parts_cache = {}
-    _springs = {}
 
-    def lipsync_sprite(idx, scale_h, openness, shape=(1.0, 0.85),
-                       vowel="a", drive=0.0, t=0.0, seg=0, pulse=0.0):
-        """口型版整图画嘴 (原形态保留); 舞台版真组件组装, 件按
-        (差分,高度) 缓存, 弹簧跨帧跨差分持续。"""
+    def character_sprite(idx, scale_h):
+        """角色律动整图 (不贴嘴), 按 (差分,高度) 缓存缩放。"""
         key = (idx % len(spr), int(scale_h))
         if key not in _spr_cache:
             _spr_cache[key] = sprite_frame(idx, scale_h)
-        im = _spr_cache[key]
-        m = mouths[idx % len(spr)] if mouths else None
-        if not m:
-            return im
-        if form == "lipsync":
-            return draw_mouth(im, m, openness, shape, vowel)
-        if key not in _parts_cache:
-            _parts_cache[key] = split_parts(
-                im, m, spr_names[idx % len(spr)] if spr_names else None)
-        from PIL import Image as _Im
-        # 真组件组装不垫淡底: 接缝靠拆件补绘的隐藏部
-        base = _Im.new("RGBA", im.size, (0, 0, 0, 0))
-        eyes = EYE_CALIB.get(spr_names[idx % len(spr)]) if spr_names else None
-        return compose_parts(base, _parts_cache[key], _springs, drive,
-                             1.0 / FPS, mouth=m, openness=openness,
-                             shape=shape, vowel=vowel, eyes=eyes,
-                             blink=blink_amount(t), t=t, seg=seg,
-                             pulse=pulse)
+        return _spr_cache[key]
 
     cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
@@ -1271,7 +1224,7 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                 _draw_bars(d, bands, w, h, h - 14, h * 0.10)
                 if not _draw_lyrics(d, lines, t, w, h, big=True):
                     _title_card(d, title, w, h, FORMS[form])
-            elif form in ("lipsync", "stage"):
+            elif form == "character":
                 frame = _bg_frame(bgs[0], w, h, pulse * 0.6).convert("RGBA")
                 _darken(frame, 80)
                 d = ImageDraw.Draw(frame, "RGBA")
@@ -1299,23 +1252,9 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                     else:              # 轻晃
                         bob = int(10 * math.sin(t * 4.8) * (0.3 + pulse))
                         ang = 2.2 * math.sin(t * 2.4) * (0.4 + pulse)
-                    openness, shape, vowel = 0.0, (1.0, 0.85), "a"
-                    if menv is not None:
-                        fi = min(f, len(menv[0]) - 1)
-                        openness = float(menv[0][fi])
-                        shape = (float(menv[1][fi]), float(menv[2][fi]))
-                        vowel = menv[3][fi]
-                    # 弹簧驱动: 身体晃动+鼓点冲击, 各件滞后过冲
-                    drive = max(-1.0, min(1.0,
-                                math.sin(t * 2.4) * (0.35 + 0.65 * pulse)
-                                + (pulse - 0.45) * 0.7))
-                    im = lipsync_sprite(seg, sh, openness, shape, vowel,
-                                        drive, t, seg, pulse)
-                    if form == "lipsync":  # 口型版整图动作轮换 (原形态)
-                        im = im.rotate(ang, expand=True,
-                                       resample=Image.BICUBIC)
-                    else:  # 舞台版弹跳/摆幅在组件编排里, 外层不再 bob
-                        bob = 0
+                    im = character_sprite(seg, sh)
+                    im = im.rotate(ang, expand=True,
+                                   resample=Image.BICUBIC)
                     frame.alpha_composite(
                         im, (cx - im.width // 2, cy - im.height // 2 + bob))
                     d = ImageDraw.Draw(frame, "RGBA")
@@ -1395,16 +1334,17 @@ def selftest():
     assert parse_form("PV 歌词MV")[0] == "lyrics"
     assert parse_form("PV 节拍")[0] == "beatcut"
     assert parse_form("PV 立绘")[0] == "sprite"
-    assert parse_form("PV 口型")[0] == "lipsync"
-    assert parse_form("PV 舞台")[0] == "stage"
-    assert parse_form("PV 拆件版")[0] == "stage"
-    assert parse_form("PV ステージ")[0] == "stage"
-    assert parse_form("PV stage")[0] == "stage"
-    assert parse_form("PV 对口型版")[0] == "lipsync"
+    assert parse_form("PV 角色律动")[0] == "character"
+    assert parse_form("PV 角色律動")[0] == "character"
+    assert parse_form("PV キャラ律動")[0] == "character"
+    assert parse_form("PV character groove")[0] == "character"
+    assert "lipsync" not in FORMS and "stage" not in FORMS  # 口型/舞台形态已移除, 舞台名留真组件版
+    assert parse_form("PV 口型")[0] is None
+    assert parse_form("PV 舞台")[0] is None
     assert parse_form("PV 经典PV")[0] == "pv"
     assert parse_form("PV 江南")[0] is None
     assert beat_pulse([1.0], 1.0) == 1.0 and beat_pulse([1.0], 0.5) == 0.0
-    # 口型: 标定嘴位 / 包络字内开字间闭 / 画嘴不崩
+    # 保留函数 (待舞台真组件版接入): 标定嘴位 / 包络 / 画嘴不崩
     from PIL import Image
     assert detect_mouth(Image.new("RGBA", (100, 200)),
                        "expr_happy.png") == MOUTH_CALIB["expr_happy.png"]
