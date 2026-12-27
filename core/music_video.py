@@ -14,10 +14,13 @@
             (无歌词退音量包络), 表情/姿势差分按句轮换 + 动作四式轮换;
             已知差分嘴位标定, 用户给图肤色连通域检测嘴位, 可手动框覆盖
   stage     舞台拆件 (Halfne Miku Studio 形态锐喵版, 2026-12-27):
-            立绘拆件 (头/马尾/双臂/躯干/裙/腿) + 弹簧次级摆动 (马尾
-            裙摆滞后过冲), aiueo 五元音嘴形差分对歌词, 眨眼, 差分按句
-            轮换; 已知差分嘴位/眼位/枢轴标定, 用户给图走通用拆件。
-            形态思路参考 Halfne, 素材全是锐喵母版差分拆件, 不用 SWF 素材
+            真小组件: 立绘按解剖多边形切成独立透明件 (头/马尾/双臂/
+            躯干/裙/双腿), 隐藏部扩边扩散补绘, 关节层级大摆幅舞蹈
+            (臂±30°/马尾±24°/裙±14°/腿±11°) + 弹簧滞后过冲, 不垫
+            淡底; aiueo 五元音嘴形对歌词, 眨眼, 差分按句轮换; 已知
+            差分逐张标定臂形/关节, 用户给图走通用多边形。形态思路
+            参考 Halfne, 素材全是锐喵母版差分拆件, 不用 SWF 素材。
+            music_video.py components <立绘> <目录> 可导出组件 PNG
   pv        经典 PV (关键图镜头版, 在 pv.py 里, 不走本模块)
 
 唱歌存档经 pv.render_pv(form=...) 转发; 编曲/任意音频成品可直接:
@@ -468,7 +471,7 @@ def _erased_base(im, cx, cy, mw, angle):
     from PIL import Image, ImageDraw, ImageFilter
     import numpy as np
     w, h = im.size
-    hw, hh = mw * 1.52, mw * 0.98
+    hw, hh = mw * 0.95, mw * 0.72
     x0, y0 = max(0, int(cx - hw - 6)), max(0, int(cy - hh - 6))
     x1, y1 = min(w, int(cx + hw + 6)), min(h, int(cy + hh + 6))
     crop = im.crop((x0, y0, x1, y1))
@@ -617,19 +620,6 @@ TAIL_PIVOT = {
     "expr_thinking.png": (0.70, 0.070), "expr_surprised.png": (0.74, 0.060),
     "expr_shy.png": (0.72, 0.055),
 }
-# 拆件定义: (y0,y1 羽化带相对高, x0,x1 相对宽, 枢轴相对坐标, 弹簧刚度,
-# 阻尼, 摆幅°) 枢轴 x=None 用嘴 cx; 马尾枢轴走 TAIL_PIVOT/通用右上。
-_PART_DEFS = [
-    ("legs",  (0.60, 1.01), (0.0, 1.0), (None, 0.62), 60.0, 7.0, 0.5),
-    ("skirt", (0.47, 0.68), (0.0, 1.0), (None, 0.50), 26.0, 4.2, 1.8),
-    ("torso", (0.21, 0.56), (0.0, 1.0), (None, 0.54), 44.0, 6.0, 0.9),
-    ("arm_l", (0.10, 0.58), (0.0, 0.30), (0.27, 0.28), 30.0, 4.6, 2.2),
-    ("arm_r", (0.22, 0.58), (0.70, 1.0), (0.73, 0.28), 30.0, 4.6, 2.2),
-    ("head",  (-0.01, 0.31), (0.0, 1.0), (None, 0.285), 70.0, 8.0, 1.6),
-    ("tail",  (-0.01, 0.30), (0.60, 1.01), ("tail", None), 15.0, 2.6, 5.0),
-]
-
-
 class _Spring:
     """一维弹簧 (Halfne Swinger 同理): 目标驱动, 滞后+过冲。"""
     __slots__ = ("x", "v", "k", "c")
@@ -699,93 +689,418 @@ def draw_blink(im, eyes, amount, angle=0.0):
     return out
 
 
-def _feather_mask(size, band, span, feather=0.045):
-    """羽化矩形掩膜: band=(y0,y1) span=(x0,x1) 相对坐标, 边缘
-    feather 相对高内线性渐变, 拆件接缝靠重叠羽化藏住。"""
+# 真小组件拆件 (2026-12-27 锐锐定: 不能真做成一个个小组件吗):
+# 不再羽化矩形整图叠淡底, 而是按解剖多边形把立绘切成独立透明件
+# (头/马尾/双臂/躯干/裙/双腿), 每件向相邻身体部位扩边并扩散补绘
+# 隐藏部 (肩球/脖颈/髋部/被臂遮住的躯干/被裙遮住的大腿/被马尾
+# 遮住的后脑), 大角度关节旋转时接缝不露空、不重影。关节层级:
+# 髋部律动 -> 躯干 -> 头/双臂, 马尾跟头, 裙/双腿跟髋; 弹簧只管
+# 马尾/裙摆/手臂的滞后过冲, 舞蹈编排给大摆幅 (臂±30°/裙±14°/
+# 马尾±24°/腿±11°/躯干±7°/头±10°)。已知差分逐张标定臂形多边形
+# 与肩关节, 用户给图走通用多边形 (身体中心由躯干段 alpha 重心估)。
+_COMPONENT_BX = {  # 身体中心 x/图宽 (嘴位是脸中心, 躯干中心另标)
+    "expr_happy.png": 0.48, "expr_proud.png": 0.47,
+    "expr_thinking.png": 0.45, "expr_surprised.png": 0.50,
+    "expr_shy.png": 0.50,
+}
+# 双臂多边形 (相对坐标, 逐姿势标定) + 肩关节 (左, 右)
+_ARM_POLYS = {
+    "expr_happy.png": (  # 左臂高举挥手, 右臂下垂
+        [(0.00, 0.00), (0.16, 0.015), (0.35, 0.27), (0.40, 0.315),
+         (0.335, 0.345), (0.16, 0.16), (0.05, 0.10), (0.01, 0.07)],
+        [(0.70, 0.29), (0.87, 0.31), (0.97, 0.54), (1.00, 0.63),
+         (0.87, 0.64), (0.74, 0.44)],
+        (0.33, 0.31), (0.72, 0.31)),
+    "expr_proud.png": (  # 双手叉腰
+        [(0.01, 0.29), (0.19, 0.27), (0.29, 0.42), (0.31, 0.51),
+         (0.15, 0.53), (0.01, 0.44)],
+        [(0.99, 0.29), (0.81, 0.27), (0.71, 0.42), (0.69, 0.51),
+         (0.85, 0.53), (0.99, 0.44)],
+        (0.24, 0.30), (0.76, 0.30)),
+    "expr_shy.png": (  # 双臂垂在身前交叠
+        [(0.13, 0.28), (0.31, 0.27), (0.37, 0.57), (0.51, 0.64),
+         (0.42, 0.69), (0.23, 0.56), (0.15, 0.39)],
+        [(0.87, 0.28), (0.69, 0.27), (0.63, 0.57), (0.53, 0.64),
+         (0.62, 0.69), (0.77, 0.56), (0.85, 0.39)],
+        (0.28, 0.30), (0.72, 0.30)),
+    "expr_surprised.png": (  # 双手捧脸
+        [(0.09, 0.49), (0.20, 0.31), (0.33, 0.20), (0.44, 0.24),
+         (0.34, 0.35), (0.29, 0.51), (0.17, 0.52)],
+        [(0.91, 0.49), (0.80, 0.31), (0.67, 0.20), (0.56, 0.24),
+         (0.66, 0.35), (0.71, 0.51), (0.83, 0.52)],
+        (0.24, 0.32), (0.76, 0.32)),
+    "expr_thinking.png": (  # 左臂下垂, 右手托腮
+        [(0.09, 0.29), (0.27, 0.27), (0.31, 0.52), (0.23, 0.57),
+         (0.11, 0.48)],
+        [(0.91, 0.29), (0.75, 0.27), (0.59, 0.21), (0.51, 0.25),
+         (0.65, 0.37), (0.71, 0.53), (0.87, 0.53)],
+        (0.26, 0.30), (0.74, 0.30)),
+}
+# 手在脸前面的姿势: 臂件画在头件之后
+_ARMS_FRONT = {"expr_surprised.png", "expr_thinking.png"}
+
+
+def _poly_mask(size, poly):
+    from PIL import Image, ImageDraw
+    m = Image.new("L", size, 0)
+    ImageDraw.Draw(m).polygon(
+        [(x * size[0], y * size[1]) for x, y in poly], fill=255)
+    return m
+
+
+def _diffuse_fill(rgb, known, fill, iters=90):
+    """扩散补绘: fill 区颜色由 known 区边界逐轮邻域平均渗入
+    (隐藏部补绘, 不用外部模型)。rgb float32 HxWx3, 返回同形。"""
     import numpy as np
-    w, h = size
-    yy = np.linspace(0, 1, h)[:, None]
-    xx = np.linspace(0, 1, w)[None, :]
-    def ramp(v, lo, hi):
-        return np.clip(np.minimum((v - lo) / feather,
-                                  (hi - v) / feather), 0, 1)
-    m = ramp(yy, band[0], band[1]) * ramp(xx, span[0], span[1])
-    return (m * 255).astype("uint8")
+    out = rgb.copy()
+    unknown = fill & ~known
+    if not unknown.any():
+        return out
+    out[unknown] = 0.0
+    wgt = known.astype(np.float32)
+    for _ in range(iters):
+        if not unknown.any():
+            break
+        acc = np.zeros_like(out)
+        cnt = np.zeros(wgt.shape, np.float32)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            acc += np.roll(out * wgt[..., None], (dy, dx), (0, 1))
+            cnt += np.roll(wgt, (dy, dx), (0, 1))
+        frontier = unknown & (cnt > 0)
+        if not frontier.any():
+            break
+        out[frontier] = acc[frontier] / cnt[frontier][:, None]
+        wgt[frontier] = 1.0
+        unknown &= ~frontier
+    # 剩余孤岛用已知均值兜底
+    if unknown.any() and known.any():
+        out[unknown] = rgb[known].mean(axis=0)
+    return out
+
+
+def _component_specs(im, mouth, name=None):
+    """组件多边形+关节 (相对坐标): 返回 (specs, joints)。
+    specs: {件名: 多边形}; joints: {关节名: (x,y)}。"""
+    import numpy as np
+    base = os.path.basename(name or "")
+    w, h = im.size
+    if base in _COMPONENT_BX:
+        bx = _COMPONENT_BX[base]
+    else:  # 通用图: 躯干段 alpha 重心估身体中心
+        a = np.array(im.getchannel("A"), np.float32)
+        band = a[int(h * 0.34):int(h * 0.50)]
+        xs = np.arange(w, dtype=np.float32)
+        bx = float((band.sum(axis=0) * xs).sum()
+                   / max(1.0, band.sum())) / w if band.sum() else 0.5
+        bx = min(0.65, max(0.35, bx))
+    my = mouth[1] if mouth else 0.19
+    neck = min(0.30, my + 0.055)
+    shoulder = neck + 0.035
+    waist, hip, hem = 0.50, 0.545, 0.645
+    tail = TAIL_PIVOT.get(base, (bx + 0.26, 0.07))
+    tx = tail[0]
+    if base in _ARM_POLYS:
+        arm_l, arm_r, sh_l, sh_r = _ARM_POLYS[base]
+    else:
+        arm_l = [(bx - 0.36, shoulder), (bx - 0.17, shoulder - 0.02),
+                 (bx - 0.15, 0.57), (bx - 0.31, 0.59)]
+        arm_r = [(bx + 0.36, shoulder), (bx + 0.17, shoulder - 0.02),
+                 (bx + 0.15, 0.57), (bx + 0.31, 0.59)]
+        sh_l, sh_r = (bx - 0.21, shoulder), (bx + 0.21, shoulder)
+    specs = {
+        "tail": [(tx - 0.03, -0.02), (1.02, -0.02), (1.02, 0.28),
+                 (tx + 0.04, 0.255), (tx - 0.01, 0.14)],
+        # 双腿共用一条斜切分界, 不互相带走对方内侧条
+        "leg_l": [(bx - 0.19, hip - 0.05), (bx + 0.005, hip - 0.05),
+                  (bx + 0.02, 1.01), (bx - 0.34, 1.01)],
+        "leg_r": [(bx + 0.005, hip - 0.05), (bx + 0.19, hip - 0.05),
+                  (bx + 0.34, 1.01), (bx + 0.02, 1.01)],
+        # 躯干向下延伸到裙内 (裙摆动时不露空), 延伸部补绘背心色
+        "torso": [(bx - 0.21, shoulder - 0.03), (bx + 0.21, shoulder - 0.03),
+                  (bx + 0.19, hip + 0.01), (bx - 0.19, hip + 0.01)],
+        "skirt": [(bx - 0.24, waist - 0.02), (bx + 0.24, waist - 0.02),
+                  (bx + 0.37, hem - 0.015), (bx - 0.37, hem - 0.015)],
+        "arm_l": arm_l, "arm_r": arm_r,
+        "head": [(bx - 0.30, 0.06), (tx + 0.02, -0.02), (tx - 0.02, 0.17),
+                 (bx + 0.17, neck - 0.01), (bx + 0.08, neck + 0.015),
+                 (bx - 0.08, neck + 0.015), (bx - 0.21, neck - 0.01),
+                 (bx - 0.32, 0.20)],
+    }
+    joints = {"waist": (bx, waist), "hip": (bx, hip), "neck": (bx, neck),
+              "sh_l": sh_l, "sh_r": sh_r, "tail": tail,
+              "hip_l": (bx - 0.10, hip), "hip_r": (bx + 0.10, hip),
+              "skirt": (bx, waist)}
+    return specs, joints
 
 
 def split_parts(im, mouth, name=None):
-    """把立绘拆成件: 返回 [(件名, 件图RGBA裁剪, 偏移x, 偏移y,
-    枢轴x, 枢轴y, 刚度, 阻尼, 摆幅)] 坐标均为原图尺度。
-    头件带原图 (嘴/眨眼逐帧画在头件上再变换, 跟着头走)。"""
+    """真拆件: 返回 [(件名, 件图RGBA带旋转留白, 偏移x, 偏移y,
+    枢轴x, 枢轴y, meta)] 坐标为原图尺度。件图是独立透明小组件:
+    多边形切件 + 向相邻部位扩边扩散补绘隐藏部, 偏移/枢轴供组装
+    时关节旋转对齐。meta 含关节表/绘制顺序/旋转缓存。"""
     import numpy as np
-    from PIL import Image
+    from PIL import Image, ImageFilter
     base = os.path.basename(name or "")
     w, h = im.size
-    mcx = mouth[0] if mouth else 0.5
-    tail = TAIL_PIVOT.get(base, (0.74, 0.07))
+    specs, joints = _component_specs(im, mouth, name)
+    arr = np.array(im).astype(np.float32)
+    solid = arr[..., 3] > 10
+    masks = {k: np.array(_poly_mask((w, h), p)) > 0
+             for k, p in specs.items()}
+    # 被遮挡区: 下层件在上层件底下的部分要补绘成自己的颜色,
+    # 上层件摆开后露出来的是躯干/大腿/后脑, 不是原图的臂/裙/马尾
+    yy = np.linspace(0, 1, h)[:, None] * np.ones((1, w))
+    occluded = {
+        "torso": masks["arm_l"] | masks["arm_r"] | masks["skirt"]
+        | masks["head"],
+        "skirt": masks["arm_l"] | masks["arm_r"],
+        "leg_l": yy < 0.63, "leg_r": yy < 0.63,
+        "head": masks["tail"] & (yy < 0.13),
+        "arm_l": masks["head"] if base not in _ARMS_FRONT else None,
+        "arm_r": masks["head"] if base not in _ARMS_FRONT else None,
+    }
+    pivot_of = {"tail": "tail", "leg_l": "hip_l", "leg_r": "hip_r",
+                "torso": "waist", "skirt": "skirt", "arm_l": "sh_l",
+                "arm_r": "sh_r", "head": "neck"}
+    order = ["tail", "leg_l", "leg_r", "torso", "skirt"]
+    order += (["head", "arm_l", "arm_r"] if base in _ARMS_FRONT
+              else ["arm_l", "arm_r", "head"])
+    grow = max(3, int(h * 0.014)) | 1
+    trim = {}
+    if base == "expr_happy.png":
+        trim = {"arm_l": masks["torso"] | masks["skirt"],
+                "arm_r": masks["skirt"]}
+    elif base in ("expr_proud.png", "expr_surprised.png",
+                  "expr_thinking.png"):
+        trim = {"arm_l": masks["skirt"], "arm_r": masks["skirt"]}
+    if base not in _ARMS_FRONT:
+        trim["head"] = masks["arm_l"] | masks["arm_r"]
     parts = []
-    arr = np.array(im)
-    for pname, band, span, pivot, k, c, amp in _PART_DEFS:
-        mask = _feather_mask((w, h), band, span)
-        alpha = (arr[..., 3].astype(np.float32) * mask / 255.0)
-        ys, xs = np.where(alpha > 4)
-        if not len(xs):
+    for pname in order:
+        own = masks[pname] & solid
+        if not own.any():
             continue
-        x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
-        piece = arr[y0:y1, x0:x1].copy()
-        piece[..., 3] = alpha[y0:y1, x0:x1].astype("uint8")
-        px = tail[0] if pivot[0] == "tail" else \
-            (mcx if pivot[0] is None else pivot[0])
-        py = tail[1] if pivot[1] is None else pivot[1]
-        parts.append((pname, Image.fromarray(piece, "RGBA"),
-                      int(x0), int(y0), px * w, py * h, k, c, amp))
+        # 扩边: 只扩进相邻身体部位 (不扩进透明背景, 轮廓不发胖)
+        grown = np.array(Image.fromarray(
+            (own * 255).astype("uint8")).filter(
+                ImageFilter.MaxFilter(grow))) > 0
+        region = grown & solid
+        if pname in trim:
+            region &= ~trim[pname]
+            own &= region
+        hole = region & ~own
+        occ = occluded.get(pname)
+        if occ is not None:
+            hole |= own & occ  # 被遮挡的自有像素也重绘
+        known = own & ~hole
+        if pname.startswith("leg"):
+            # 裙摆深蓝像素不作补绘源, 免大腿顶染成裙色
+            known &= ~((arr[..., 2] > arr[..., 0] + 18)
+                       & (arr[..., 0] < 95))
+        ys, xs = np.where(region)
+        x0, x1 = max(0, xs.min() - 2), min(w, xs.max() + 3)
+        y0, y1 = max(0, ys.min() - 2), min(h, ys.max() + 3)
+        rgb = _diffuse_fill(arr[y0:y1, x0:x1, :3],
+                            known[y0:y1, x0:x1],
+                            ~known[y0:y1, x0:x1])
+        piece = np.zeros((y1 - y0, x1 - x0, 4), np.uint8)
+        piece[..., :3] = np.clip(rgb, 0, 255).astype("uint8")
+        alpha = Image.fromarray(
+            (region[y0:y1, x0:x1] * 255).astype("uint8")).filter(
+                ImageFilter.GaussianBlur(1.1))
+        piece[..., 3] = np.array(alpha)
+        img = Image.fromarray(piece, "RGBA")
+        # 旋转留白: 枢轴为中心扩画布, 大角度旋转不裁边
+        px, py = joints[pivot_of[pname]]
+        px, py = px * w, py * h
+        pad = int(0.42 * math.hypot(img.width, img.height)) + 4
+        canvas = Image.new("RGBA", (img.width + 2 * pad,
+                                    img.height + 2 * pad), (0, 0, 0, 0))
+        canvas.alpha_composite(img, (pad, pad))
+        meta = {"joints": joints, "order": order, "rot": {},
+                "scale": h / 950.0}
+        parts.append((pname, canvas, x0 - pad, y0 - pad, px, py, meta))
     return parts
+
+
+def export_components(im, mouth, name, outdir):
+    """把拆件导出成独立透明 PNG + 拆件总览图 (核查/复用素材)。
+    返回 (件文件列表, 总览图路径)。"""
+    from PIL import Image, ImageDraw
+    os.makedirs(outdir, exist_ok=True)
+    parts = split_parts(im, mouth, name)
+    labels = {"head": "头", "tail": "马尾", "arm_l": "左臂",
+              "arm_r": "右臂", "torso": "躯干", "skirt": "裙",
+              "leg_l": "左腿", "leg_r": "右腿"}
+    files = []
+    for pname, img, ox, oy, px, py, meta in parts:
+        bbox = img.getchannel("A").getbbox()
+        piece = img.crop(bbox) if bbox else img
+        path = os.path.join(outdir, f"component-{pname}.png")
+        piece.save(path)
+        files.append(path)
+    cols, cw, chh = 4, 300, 430
+    rows = (len(parts) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * cw, rows * chh), (38, 38, 56))
+    d = ImageDraw.Draw(sheet)
+    for i, (pname, img, ox, oy, px, py, meta) in enumerate(parts):
+        bbox = img.getchannel("A").getbbox()
+        piece = img.crop(bbox) if bbox else img
+        piece.thumbnail((cw - 24, chh - 56))
+        cx, cy = (i % cols) * cw, (i // cols) * chh
+        sheet.paste(piece, (cx + (cw - piece.width) // 2,
+                            cy + 40 + (chh - 56 - piece.height) // 2),
+                    piece)
+        d.text((cx + 14, cy + 10),
+               f"{labels.get(pname, pname)} {pname}", fill=(255, 240, 210))
+    sheet_path = os.path.join(outdir, "components-sheet.jpg")
+    sheet.save(sheet_path, quality=90)
+    return files, sheet_path
+
+
+def _rot_point(pt, center, ang_deg):
+    """点绕中心旋转 (PIL 角度: 正=逆时针, y 向下)。"""
+    a = math.radians(-ang_deg)
+    dx, dy = pt[0] - center[0], pt[1] - center[1]
+    return (center[0] + dx * math.cos(a) - dy * math.sin(a),
+            center[1] + dx * math.sin(a) + dy * math.cos(a))
+
+
+def _dance_pose(t, drive, pulse, seg, springs, dt, scale):
+    """舞蹈编排: 返回 {件名: (角度°, dx, dy)} 大摆幅, 四式按段轮换。
+    弹簧件 (马尾/裙/臂) 滞后过冲; 其余关节直接跟编排走。"""
+    move = seg % 4
+    s1 = math.sin(t * 4.8)          # 主律动 ~0.76Hz
+    s2 = math.sin(t * 2.4)          # 半速摆
+    c1 = math.cos(t * 4.8)
+    amp = 0.55 + 0.45 * pulse
+    hip_x = 17 * s2 * amp * scale
+    bounce = (-11 * pulse - 5 * abs(s1)) * scale
+    torso = 7.0 * s2 * amp
+    head = -9.0 * s2 * amp + 3.5 * s1
+    if move == 0:      # 双臂平行大摆 + 扭腰
+        arm_l = arm_r = 30 * s1 * amp
+        leg_l, leg_r = 9 * s1, -9 * s1
+    elif move == 1:    # 双臂对称开合 (像扑翼) + 弹跳
+        arm_l, arm_r = 30 * s1 * amp, -30 * s1 * amp
+        leg_l = leg_r = 5 * s2
+        bounce -= 9 * pulse * scale
+    elif move == 2:    # 踏步: 双腿交替抬, 臂反向摆
+        arm_l, arm_r = -26 * s1 * amp, 26 * s1 * amp
+        leg_l, leg_r = 12 * s1, -12 * s1
+    else:              # 大扭胯: 裙马尾甩起来
+        arm_l = arm_r = 22 * c1 * amp
+        leg_l, leg_r = 7 * s2, -7 * s2
+        hip_x *= 1.5
+        torso *= 1.4
+    def spr(key, target, k, c):
+        sp = springs.get(key)
+        if sp is None:
+            sp = springs[key] = _Spring(k, c)
+        return sp.step(target, dt)
+    tail = 24 * spr("tail", -s2 * amp, 16.0, 2.8)
+    skirt = 14 * spr("skirt", s2 * amp, 24.0, 3.6)
+    arm_l = 0.72 * arm_l + 0.28 * 30 * spr("arm_l", arm_l / 30, 34.0, 5.0)
+    arm_r = 0.72 * arm_r + 0.28 * 30 * spr("arm_r", arm_r / 30, 34.0, 5.0)
+    lift_l = -9 * max(0.0, s1) * scale if move == 2 else 0.0
+    lift_r = -9 * max(0.0, -s1) * scale if move == 2 else 0.0
+    return {"hip": (hip_x, bounce), "torso": torso, "head": head,
+            "arm_l": arm_l, "arm_r": arm_r, "skirt": skirt,
+            "tail": tail, "leg_l": (leg_l, lift_l),
+            "leg_r": (leg_r, lift_r), "flare": 1.0 + 0.07 * pulse}
 
 
 def compose_parts(base_im, parts, springs, drive, dt, mouth=None,
                   openness=0.0, shape=(1.0, 0.85), vowel="a",
-                  eyes=None, blink=0.0):
-    """拆件合成一帧: drive=身体律动目标 (-1..1, 鼓点/晃动合成),
-    每件弹簧追 drive 滞后过冲, 绕枢轴旋转+横移; 头件先画嘴+眨眼。
-    base_im 是同尺度透明画布 (或原图淡底防接缝露空)。"""
+                  eyes=None, blink=0.0, t=0.0, seg=0, pulse=0.0):
+    """真组件组装一帧: 关节层级变换 (髋->躯干->头/臂, 马尾跟头,
+    裙/腿跟髋), 每件绕自己关节大角度旋转; 不垫淡底, 接缝靠拆件
+    时补绘的隐藏部。base_im 是同尺度透明画布。"""
     from PIL import Image
     out = base_im.copy()
-    for pname, piece, ox, oy, px, py, k, c, amp in parts:
-        sp = springs.get(pname)
-        if sp is None:
-            sp = springs[pname] = _Spring(k, c)
-        val = sp.step(drive, dt)
+    if not parts:
+        return out
+    w0, h0 = base_im.size
+    meta0 = parts[0][6]
+    joints = {k: (v[0] * w0, v[1] * h0)
+              for k, v in meta0["joints"].items()}
+    pose = _dance_pose(t, drive, pulse, seg, springs, dt,
+                       meta0["scale"])
+    hip_dx, hip_dy = pose["hip"]
+    # 关节位移: 躯干绕腰转 -> 脖/肩跟着走; 头绕颈转 -> 马尾根跟着走
+    def joint_shift(jname, center, ang, base=(hip_dx, hip_dy)):
+        rx, ry = _rot_point(joints[jname], joints[center], ang)
+        return (rx - joints[jname][0] + base[0],
+                ry - joints[jname][1] + base[1])
+    neck_shift = joint_shift("neck", "waist", pose["torso"])
+    shifts = {
+        "leg_l": (hip_dx, hip_dy), "leg_r": (hip_dx, hip_dy),
+        "skirt": (hip_dx, hip_dy), "torso": (hip_dx, hip_dy),
+        "head": neck_shift,
+        "arm_l": joint_shift("sh_l", "waist", pose["torso"]),
+        "arm_r": joint_shift("sh_r", "waist", pose["torso"]),
+        "tail": joint_shift("tail", "neck", pose["head"], neck_shift),
+    }
+    angles = {"leg_l": pose["leg_l"][0], "leg_r": pose["leg_r"][0],
+              "skirt": pose["skirt"], "torso": pose["torso"],
+              "head": pose["torso"] + pose["head"],
+              "arm_l": pose["torso"] + pose["arm_l"],
+              "arm_r": pose["torso"] + pose["arm_r"],
+              "tail": pose["torso"] + pose["head"] + pose["tail"]}
+    extra_dy = {"leg_l": pose["leg_l"][1], "leg_r": pose["leg_r"][1]}
+    for pname, piece, ox, oy, px, py, meta in parts:
         im = piece
-        if pname == "head" and mouth:
-            # 嘴/眼坐标换算到头件裁剪系
-            w0 = base_im.width
+        if pname == "head" and mouth and (openness > 0.25 or blink >= 0.15):
             m = ((mouth[0] * w0 - ox) / piece.width,
-                 (mouth[1] * base_im.height - oy) / piece.height,
+                 (mouth[1] * h0 - oy) / piece.height,
                  mouth[2] * w0 / piece.width) + tuple(mouth[3:])
-            im = draw_mouth(im, m, openness, shape, vowel)
+            if openness > 0.25:
+                im = draw_mouth(im, m, openness, shape, vowel)
             if eyes and blink >= 0.15:
                 e = ((eyes[0] * w0 - ox) / piece.width,
-                     (eyes[1] * base_im.height - oy) / piece.height,
+                     (eyes[1] * h0 - oy) / piece.height,
                      (eyes[2] * w0 - ox) / piece.width,
-                     (eyes[3] * base_im.height - oy) / piece.height,
+                     (eyes[3] * h0 - oy) / piece.height,
                      eyes[4] * w0 / piece.width)
                 im = draw_blink(im, e, blink,
                                 mouth[3] if len(mouth) > 3 else 0.0)
-        ang = -val * amp
-        dx = int(val * amp * 1.6)
-        if abs(ang) > 0.02:
-            # 绕枢轴旋转: 扩画布使枢轴成中心再转, 贴回时对齐
-            cxp, cyp = px - ox, py - oy
-            S = int(2 * max(cxp, piece.width - cxp,
-                            cyp, piece.height - cyp)) + 4
-            canvas = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-            canvas.alpha_composite(im, (int(S / 2 - cxp), int(S / 2 - cyp)))
-            canvas = canvas.rotate(ang, resample=Image.BICUBIC,
-                                   center=(S / 2, S / 2))
-            out.alpha_composite(canvas,
-                                (int(px - S / 2) + dx, int(py - S / 2)))
-        else:
-            out.alpha_composite(im, (ox + dx, oy))
+        ang = angles.get(pname, 0.0)
+        dx, dy = shifts.get(pname, (hip_dx, hip_dy))
+        dy += extra_dy.get(pname, 0.0)
+        # 裙摆鼓点外扩 (flare) 与旋转一起走量化缓存, 逐帧只贴图
+        flare = pose["flare"] if pname == "skirt" else 1.0
+        if pname == "head" and mouth and (openness > 0.25 or blink >= 0.15):
+            rot = im.rotate(ang, resample=Image.BILINEAR,
+                            center=(px - ox, py - oy))
+            bbox = rot.getchannel("A").getbbox()
+            if bbox:
+                out.alpha_composite(rot.crop(bbox),
+                                    (int(ox + bbox[0] + dx),
+                                     int(oy + bbox[1] + dy)))
+            continue
+        key = (round(ang * 1.5), round(flare, 2))
+        cache = meta["rot"]
+        if key not in cache:
+            src = piece
+            if flare != 1.0:
+                src = piece.resize(
+                    (int(piece.width * flare), piece.height),
+                    Image.BILINEAR)
+                # 横向缩放后枢轴 x 同比, 贴回时偏移补偿
+                cxp = (px - ox) * flare
+            else:
+                cxp = px - ox
+            rot = src.rotate(ang, resample=Image.BILINEAR,
+                             center=(cxp, py - oy))
+            bbox = rot.getchannel("A").getbbox()
+            cache[key] = (rot.crop(bbox), bbox[0] - (cxp - (px - ox)),
+                          bbox[1]) if bbox else (rot, 0, 0)
+            if len(cache) > 240:  # 防长歌缓存膨胀
+                cache.clear()
+                cache[key] = (rot.crop(bbox), bbox[0], bbox[1]) \
+                    if bbox else (rot, 0, 0)
+        rot, bx0, by0 = cache[key]
+        out.alpha_composite(rot, (int(ox + bx0 + dx), int(oy + by0 + dy)))
     return out
 
 
@@ -859,7 +1174,7 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
         if spr and all(mouths):
             notes.append(("口型对歌词逐字开合" if lines
                           else "无歌词时间轴，口型按音量包络开合")
-                         + ("，拆件弹簧摆动+五元音嘴形+眨眼"
+                         + ("，真组件拆件大摆幅舞蹈+五元音嘴形+眨眼"
                             if form == "stage" else ""))
         elif spr:
             notes.append("有立绘没检测到嘴位，该张只律动不张嘴"
@@ -883,8 +1198,8 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
     _springs = {}
 
     def lipsync_sprite(idx, scale_h, openness, shape=(1.0, 0.85),
-                       vowel="a", drive=0.0, t=0.0):
-        """口型版整图画嘴 (原形态保留); 舞台版拆件合成, 件按
+                       vowel="a", drive=0.0, t=0.0, seg=0, pulse=0.0):
+        """口型版整图画嘴 (原形态保留); 舞台版真组件组装, 件按
         (差分,高度) 缓存, 弹簧跨帧跨差分持续。"""
         key = (idx % len(spr), int(scale_h))
         if key not in _spr_cache:
@@ -899,14 +1214,14 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
             _parts_cache[key] = split_parts(
                 im, m, spr_names[idx % len(spr)] if spr_names else None)
         from PIL import Image as _Im
-        # 淡底: 原图 35% 透明垫底, 拆件摆动接缝不露空也不重影
-        base = im.copy()
-        base.putalpha(base.getchannel("A").point(lambda a: int(a * 0.35)))
+        # 真组件组装不垫淡底: 接缝靠拆件补绘的隐藏部
+        base = _Im.new("RGBA", im.size, (0, 0, 0, 0))
         eyes = EYE_CALIB.get(spr_names[idx % len(spr)]) if spr_names else None
         return compose_parts(base, _parts_cache[key], _springs, drive,
                              1.0 / FPS, mouth=m, openness=openness,
                              shape=shape, vowel=vowel, eyes=eyes,
-                             blink=blink_amount(t))
+                             blink=blink_amount(t), t=t, seg=seg,
+                             pulse=pulse)
 
     cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
@@ -995,10 +1310,12 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                                 math.sin(t * 2.4) * (0.35 + 0.65 * pulse)
                                 + (pulse - 0.45) * 0.7))
                     im = lipsync_sprite(seg, sh, openness, shape, vowel,
-                                        drive, t)
+                                        drive, t, seg, pulse)
                     if form == "lipsync":  # 口型版整图动作轮换 (原形态)
                         im = im.rotate(ang, expand=True,
                                        resample=Image.BICUBIC)
+                    else:  # 舞台版弹跳/摆幅在组件编排里, 外层不再 bob
+                        bob = 0
                     frame.alpha_composite(
                         im, (cx - im.width // 2, cy - im.height // 2 + bob))
                     d = ImageDraw.Draw(frame, "RGBA")
@@ -1112,12 +1429,24 @@ def selftest():
     vals = [sp.step(1.0, 1 / 24) for _ in range(48)]
     assert vals[2] < 0.3 and max(vals) > 1.05  # 滞后且过冲
     parts = split_parts(base, (0.5, 0.2, 0.12), "expr_happy.png")
-    assert {p[0] for p in parts} >= {"head", "tail", "skirt", "torso"}
-    out = compose_parts(Image.new("RGBA", (200, 400), (0, 0, 0, 0)),
-                        parts, {}, 0.8, 1 / 24, mouth=(0.5, 0.2, 0.12),
-                        openness=0.9, vowel="o",
-                        eyes=EYE_CALIB["expr_happy.png"], blink=1.0)
-    assert out.size == (200, 400)
+    assert {p[0] for p in parts} == {"head", "tail", "arm_l", "arm_r",
+                                     "torso", "skirt", "leg_l", "leg_r"}
+    # 真组件: 每件是独立透明件 (有透明区, 不是整图复制)
+    for pname, img, ox, oy, px, py, meta in parts:
+        a = img.getchannel("A")
+        assert a.getextrema()[0] == 0 and a.getbbox() != (0, 0) + img.size
+    springs = {}
+    outs = []
+    for i in range(48):  # 大摆幅舞蹈两秒: 帧间必须明显不同
+        outs.append(compose_parts(
+            Image.new("RGBA", (200, 400), (0, 0, 0, 0)), parts, springs,
+            0.8, 1 / 24, mouth=(0.5, 0.2, 0.12), openness=0.9, vowel="o",
+            eyes=EYE_CALIB["expr_happy.png"], blink=1.0,
+            t=i / 24, seg=i // 12, pulse=1.0))
+    assert outs[0].size == (200, 400)
+    assert len({o.tobytes() for o in outs[::6]}) >= 6
+    pose = _dance_pose(0.33, 0.8, 1.0, 0, {}, 1 / 24, 1.0)
+    assert abs(pose["arm_l"]) > 15  # 大摆幅, 不是小晃
     print("music_video selftest ok, forms:", "、".join(FORMS.values()))
     return True
 
@@ -1125,6 +1454,13 @@ def selftest():
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
         selftest()
+    elif len(sys.argv) > 3 and sys.argv[1] == "components":
+        from PIL import Image as _Im
+        _im = _Im.open(sys.argv[2]).convert("RGBA")
+        _files, _sheet = export_components(
+            _im, detect_mouth(_im, sys.argv[2]),
+            os.path.basename(sys.argv[2]), sys.argv[3])
+        print("\n".join(_files + [_sheet]))
     elif len(sys.argv) > 3 and sys.argv[1] == "render":
         audio, out = sys.argv[2], sys.argv[3]
         form = sys.argv[4] if len(sys.argv) > 4 else "combo"
