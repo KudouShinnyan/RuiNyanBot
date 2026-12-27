@@ -3,8 +3,10 @@
 本地 ffmpeg + 频谱分析, 不走 AI 生视频, 基本不翻车可直接发。
 
 形态 (form):
-  combo     律动+歌词组合版 (默认推荐): 频谱律动 + 逐句歌词高亮
-  visualizer 律动可视化: 环形频谱/柱状频谱/波形/粒子随节拍, 立绘背景
+  combo     律动+歌词组合版 (默认推荐): 纯视觉频谱律动 + 逐句歌词高亮
+  visualizer 律动可视化: 纯视觉环形频谱/柱状频谱/波形/粒子/光效随节拍
+  角色/背景不默认叠 (2026-12-27 锐锐定): overlay 显式含 character/background
+  才叠角色立绘/背景图; 立绘版保留角色, 节拍版图片即形态本身。
   lyrics    歌词 MV: 逐句高亮 (逐字变色) + 前后句预览
   beatcut   节拍剪辑: 图片按鼓点切换 + 节拍缩放冲击
   sprite    立绘律动: 立绘随节拍轻晃/缩放, 表情差分按段切换
@@ -227,6 +229,47 @@ def _particles(d, w, h, t, energy, points):
                   fill=(255, 200, 130, a))
 
 
+def _glow_disc(frame, cx, cy, radius, energy, pulse):
+    """中心光晕: 多层同心圆随能量呼吸 (纯视觉层次, 独立层真透明)。"""
+    from PIL import Image, ImageDraw
+    layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer, "RGBA")
+    for i in range(6, 0, -1):
+        r = radius * (0.30 + 0.11 * i) * (1 + 0.10 * pulse + 0.08 * energy)
+        a = int((8 + 20 * energy + 14 * pulse) * (7 - i) / 6)
+        d.ellipse([cx - r, cy - r, cx + r, cy + r],
+                  fill=(120, 90, 255, a))
+    frame.alpha_composite(layer)
+
+
+def _draw_ring2(d, bands, cx, cy, radius, pulse, t):
+    """第二层反向旋转细环 + 鼓点射线。"""
+    n = len(bands)
+    for i, v in enumerate(bands):
+        ang = -2 * math.pi * i / n - math.pi / 2 + t * 0.25
+        r0 = radius * 1.18
+        r1 = r0 + 6 + float(v) * radius * 0.30
+        d.line([cx + r0 * math.cos(ang), cy + r0 * math.sin(ang),
+                cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)],
+               fill=(255, 190, 120, 170), width=3)
+    if pulse > 0.35:
+        for k in range(12):
+            ang = 2 * math.pi * k / 12 + t * 0.6
+            r0, r1 = radius * 1.45, radius * (1.55 + 0.35 * pulse)
+            d.line([cx + r0 * math.cos(ang), cy + r0 * math.sin(ang),
+                    cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)],
+                   fill=(255, 230, 170, int(150 * pulse)), width=3)
+
+
+def _draw_bars_mirror(d, bands, w, top_y, max_h):
+    n = len(bands); bw = w / n
+    for i, v in enumerate(bands):
+        bh = max(9, float(v) * max_h)
+        d.rounded_rectangle([i * bw + bw * 0.22, top_y,
+                             (i + 1) * bw - bw * 0.22, top_y + bh],
+                            radius=2, fill=(150, 200, 255, 130))
+
+
 def _draw_lyrics(d, lines, t, w, h, big=True):
     """逐句高亮: 当前句逐字变色, 前后句小字预览。无当前句画歌名卡由调用方。"""
     cur = next((i for i, ln in enumerate(lines)
@@ -269,9 +312,12 @@ def _title_card(d, title, w, h, form_label):
 # ---------------- 主渲染 ----------------
 
 def render(audio, out_path, form="combo", aspect="portrait", title="无题",
-           lines=None, images=None, sprites=None, credit=""):
+           lines=None, images=None, sprites=None, credit="", overlay=""):
     """渲染音乐视频 mp4, 返回 (out_path, notes)。images=背景/节拍图路径,
-    sprites=透明立绘差分路径, lines=歌词时间轴 (可空)。"""
+    sprites=透明立绘差分路径, lines=歌词时间轴 (可空)。
+    overlay: 逗号分隔 character/background, 显式才叠角色/背景;
+    组合/律动/歌词MV 默认纯视觉 (+歌词), 立绘版保留角色,
+    节拍版图片即形态本身。"""
     from PIL import Image, ImageDraw
     if form not in FORMS or form == "pv":
         form = "combo"
@@ -283,9 +329,18 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
              f"鼓点{len(beats)}个"]
     if form in ("combo", "lyrics") and not lines:
         notes.append("没有歌词时间轴，歌词层为空，只剩律动与歌名卡")
-    # 背景图池 (节拍剪辑轮换, 其余取首图/渐变)
+    ov = {x.strip() for x in str(overlay or "").split(",") if x.strip()}
+    want_bg = form == "beatcut" or "background" in ov
+    want_char = form == "sprite" or "character" in ov
+    if form in ("combo", "visualizer", "lyrics"):
+        notes.append("纯视觉" + ("+歌词" if form != "visualizer" else "")
+                     + ("" if ov else "，不叠角色/背景"))
+        if ov:
+            notes.append("按需叠加：" + "、".join(
+                "角色" if x == "character" else "背景" for x in sorted(ov)))
+    # 背景图池 (节拍剪辑轮换; 其余显式背景才用图, 默认渐变纯视觉)
     bgs = []
-    for p in (images or []):
+    for p in (images or []) if want_bg else []:
         try:
             bgs.append(_cover(Image.open(p).convert("RGB"),
                               int(w * 1.18), int(h * 1.18)))
@@ -293,20 +348,21 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
             pass
     if not bgs:
         bgs = [_gradient(int(w * 1.18), int(h * 1.18))]
-        notes.append("没有背景图，程序化渐变背景")
+        if want_bg:
+            notes.append("没有背景图，程序化渐变背景")
     spr = []
-    for p in (sprites or []):
+    for p in (sprites or []) if want_char else []:
         try:
             im = Image.open(p).convert("RGBA")
             bbox = im.getchannel("A").getbbox()
             spr.append(im.crop(bbox) if bbox else im)
         except Exception:
             pass
-    if form in ("visualizer", "sprite", "combo") and not spr:
+    if want_char and not spr:
         notes.append("没有立绘素材，只做频谱律动")
     rng = random.Random(20261227)
     points = [(rng.random(), rng.random(), rng.uniform(0.02, 0.06),
-               rng.uniform(0.8, 2.0)) for _ in range(90)]
+               rng.uniform(0.8, 2.0)) for _ in range(160)]
     # 节拍剪辑切图点: 鼓点隔一个切一张, 没鼓点按 0.8s 均切
     cuts = beats[::2] if len(beats) >= 4 else \
         [i * 0.8 for i in range(int(dur / 0.8) + 1)]
@@ -353,7 +409,15 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                 frame = frame.convert("RGBA")
                 _darken(frame, 120)
                 d = ImageDraw.Draw(frame, "RGBA")
+                _glow_disc(frame, w // 2, int(h * 0.34), min(w, h) * 0.30,
+                           energy, pulse)
+                _draw_ring(d, bands, w // 2, int(h * 0.34),
+                           min(w, h) * 0.24, pulse)
+                _draw_ring2(d, bands, w // 2, int(h * 0.34),
+                            min(w, h) * 0.24, pulse, t)
                 _particles(d, w, h, t, energy, points)
+                _draw_wave(d, bands, w, int(h * 0.60), h * 0.04)
+                _draw_bars_mirror(d, bands, w, 0, h * 0.07)
                 _draw_bars(d, bands, w, h, h - 14, h * 0.10)
                 if not _draw_lyrics(d, lines, t, w, h, big=True):
                     _title_card(d, title, w, h, FORMS[form])
@@ -385,8 +449,11 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                 _darken(frame, 105)
                 d = ImageDraw.Draw(frame, "RGBA")
                 cx, cy = w // 2, int(h * (0.38 if form == "combo" else 0.44))
+                _glow_disc(frame, cx, cy, min(w, h) * 0.34, energy, pulse)
                 _draw_ring(d, bands, cx, cy, min(w, h) * 0.27, pulse)
+                _draw_ring2(d, bands, cx, cy, min(w, h) * 0.27, pulse, t)
                 _particles(d, w, h, t, energy, points)
+                _draw_bars_mirror(d, bands, w, 0, h * 0.08)
                 if spr:  # 立绘背景: 环内半身, 随节拍呼吸
                     sh = int(min(w, h) * (0.52 + 0.02 * pulse))
                     im = sprite_frame(int(t // 6), sh)
@@ -394,6 +461,7 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                         im, (cx - im.width // 2, cy - im.height // 2))
                     d = ImageDraw.Draw(frame, "RGBA")
                 _draw_wave(d, bands, w, int(h * 0.64), h * 0.05)
+                _draw_wave(d, bands[::-1], w, int(h * 0.68), h * 0.035)
                 _draw_bars(d, bands, w, h, h - 16,
                            h * (0.13 if form == "combo" else 0.20))
                 _text_center(d, w, f"《{title}》", int(h * 0.05),
@@ -440,7 +508,9 @@ if __name__ == "__main__":
         aspect = sys.argv[5] if len(sys.argv) > 5 else "portrait"
         title = sys.argv[6] if len(sys.argv) > 6 else \
             os.path.splitext(os.path.basename(audio))[0]
-        path, notes = render(audio, out, form, aspect, title)
+        overlay = sys.argv[7] if len(sys.argv) > 7 else ""
+        path, notes = render(audio, out, form, aspect, title,
+                             overlay=overlay)
         print(path, "; ".join(notes))
     else:
         print(__doc__)

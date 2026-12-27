@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""唱歌 PV (2026-12-26): 唱歌存档 + 动态漫镜头语言, 无 Galgame 对话框。
+"""唱歌 PV (2026-12-26 锐锐批准): 唱歌存档 + 动态漫镜头语言, 无 Galgame 对话框。
 
 入口 (sing.py 转发): /唱歌 PV [歌名] [形态] [PV字幕|卡拉OK|普通字幕|无字幕] [横屏|竖屏] [角色 <名>] (默认竖屏9:16, 横屏16:9; 素材复用只重合成)
   形态 (2026-12-27 音乐视频全形态, music_video.py 本地频谱渲染):
   组合=律动+歌词 (不写默认) / 律动=频谱可视化 / 歌词MV=逐句高亮 /
   节拍=图片按鼓点剪辑 / 立绘=立绘随节拍律动 / 经典PV=关键图镜头版。
-  角色默认锐喵立绘差分; 换角色查图库/头像库存/存档生图参考, 无库存明说降级回锐喵。
+  组合/律动/歌词MV 默认纯视觉(+歌词)不叠角色背景, 显式写 角色 [名]/背景 才按需叠加;
+  立绘版保留角色, 节拍版图片即形态。换角色查图库/头像库存/存档生图参考, 无库存明说降级回锐喵。
   无歌名=最近一首存档; 字幕默认 PV字幕。
 点唱带 PV: /唱歌 带伴奏 PV 主题 -> 唱完音频先发, PV 补发 (sing.py job 标记)。
 时间轴: 存档 score.json 音符时值 (本地档); 无 score 按歌词行均分时长估算。
@@ -23,9 +24,8 @@
 import json, math, os, random, re, subprocess, sys
 from fractions import Fraction
 
-# 仓库版: core/pv.py, 数据在仓库根 data/ (QQ_DATA_DIR 可覆盖)
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.environ.get("QQ_DATA_DIR") or os.path.join(BASE, "data")
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(BASE, "data")
 ARCHIVE_DIR = os.path.join(DATA, "sing_archive")
 ASSET_DIR = os.path.join(DATA, "motion_comic_assets")
 FONT_CANDIDATES = [
@@ -95,19 +95,29 @@ _SUB_WORDS = [
 
 
 def parse_pv_arg(arg):
-    """认 PV 入口: 返回 (歌名或'', 字幕档, 角色名, 画幅, 形态) 或 None。
+    """认 PV 入口: 返回 (歌名或'', 字幕档, 角色名, 画幅, 形态, overlay) 或 None。
     形如 PV / PV 歌名 / PV 律动 / PV 歌名 节拍 横屏 角色 芙宁娜 / 歌名 PV。
-    角色默认锐喵, 形态不写默认组合 (律动+歌词)。"""
+    形态不写默认组合 (律动+歌词纯视觉); overlay 显式 角色/背景 才叠加,
+    立绘版保留角色。"""
     a = (arg or "").strip()
     m = re.search(r"(?<![A-Za-z])PV(?![A-Za-z])|ＰＶ|pv(?![A-Za-z])", a)
     if not m:
         return None
     rest = (a[:m.start()] + " " + a[m.end():]).strip(" ，,、:：")
     role = "锐喵"
-    rm = re.search(r"角色\s*[:：]?\s*(\S+)", rest)
-    if rm:
-        role = rm.group(1).strip(" ，,、")
+    overlay = []
+    rm = re.search(r"(?:加|叠|带)?角色\s*[:：]?\s*(\S*)", rest)
+    if rm and ("角色" in rest):
+        overlay.append("character")
+        if rm.group(1) == "背景":
+            overlay.append("background")
+        elif rm.group(1):
+            role = rm.group(1).strip(" ，,、")
         rest = (rest[:rm.start()] + " " + rest[rm.end():]).strip(" ，,、")
+    bm = re.search(r"(?:加|叠|带)?背景", rest)
+    if bm:
+        overlay.append("background")
+        rest = (rest[:bm.start()] + " " + rest[bm.end():]).strip(" ，,、")
     aspect = "portrait"
     for name, pat in _ASPECT_WORDS:
         mm = re.search(pat, rest, re.I)
@@ -125,14 +135,14 @@ def parse_pv_arg(arg):
             mode = name
             rest = (rest[:mm.start()] + " " + rest[mm.end():]).strip(" ，,、")
             break
-    return rest, mode, role, aspect, form
+    return rest, mode, role, aspect, form, ",".join(dict.fromkeys(overlay))
 
 
 def strip_pv_flag(arg):
     """点唱带 PV: 返回 (去掉 PV 的参数, 字幕档或 None)。"""
     got = parse_pv_arg(arg)
     if not got:
-        return arg, None, "锐喵", "portrait", "combo"
+        return arg, None, "锐喵", "portrait", "combo", ""
     return got
 
 
@@ -448,7 +458,7 @@ def resolve_role(role, archive_dir):
             names = [k] + list(v.get("aliases") or [])
             if name in names or any(name in n for n in names):
                 f = v.get("master") or v.get("file") or ""
-                p = f if os.path.isabs(f) else os.path.join(os.path.dirname(DATA), f)
+                p = f if os.path.isabs(f) else os.path.join(BASE, f)
                 if os.path.isfile(p) and not is_dashed_sheet(p):
                     return {"kind": "avatar", "name": name, "avatar": p,
                             "note": f"角色{name}只有头像库存，PV 里用头像徽章降级"
@@ -553,7 +563,7 @@ def _sprite_variant(im, kind, aspect):
 
 
 def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵",
-              aspect="portrait", form="combo"):
+              aspect="portrait", form="combo", overlay=""):
     """合成 PV mp4; 返回 (out_path, notes, assets_used)。notes 含降级明说。
     form=combo/visualizer/lyrics/beatcut/sprite 走 music_video 本地频谱
     渲染 (律动跟音乐走); form=pv 走下面的经典关键图镜头版。"""
@@ -569,16 +579,21 @@ def render_pv(archive_dir, meta, mode="pv", out_path=None, role="锐喵",
             out_path = os.path.join(
                 archive_dir,
                 f"《{stem}》（{tag}{'横屏' if aspect == 'landscape' else ''}）.mp4")
-        assets, degraded = collect_assets(archive_dir)
-        role_info = resolve_role(role, archive_dir)
-        if role_info["kind"] == "gallery":
+        ov = {x for x in str(overlay or "").split(",") if x}
+        want_char = form == "sprite" or "character" in ov
+        want_bg = form == "beatcut" or "background" in ov
+        assets, degraded = collect_assets(archive_dir) if want_bg else ([], False)
+        role_info = resolve_role(role, archive_dir) if want_char else \
+            {"kind": "none", "note": "纯视觉，不叠角色"}
+        if want_bg and role_info["kind"] == "gallery":
             assets = role_info["images"]; degraded = False
         sprites = role_info.get("sprites") or []
         if role_info["kind"] == "avatar":
             sprites = [role_info["avatar"]]
         lines = timeline(archive_dir, meta) if mode != "none" else []
         out, notes = _mv.render(audio, out_path, form, aspect, title,
-                                lines=lines, images=assets, sprites=sprites)
+                                lines=lines, images=assets, sprites=sprites,
+                                overlay=overlay)
         notes = [role_info["note"]] + notes
         if degraded:
             notes.append("没有生图关键图，背景用现成素材/渐变")
@@ -786,22 +801,26 @@ def post_copy(meta, role="锐喵", aspect="portrait"):
 
 
 def selftest():
-    assert parse_pv_arg("PV") == ("", "pv", "锐喵", "portrait", "combo")
-    assert parse_pv_arg("PV 横屏") == ("", "pv", "锐喵", "landscape", "combo")
-    assert parse_pv_arg("PV 16:9 卡拉OK") == ("", "karaoke", "锐喵", "landscape", "combo")
-    assert parse_pv_arg("PV 竖屏") == ("", "pv", "锐喵", "portrait", "combo")
-    assert parse_pv_arg("PV 无字幕 横屏") == ("", "none", "锐喵", "landscape", "combo")
+    assert parse_pv_arg("PV") == ("", "pv", "锐喵", "portrait", "combo", "")
+    assert parse_pv_arg("PV 横屏") == ("", "pv", "锐喵", "landscape", "combo", "")
+    assert parse_pv_arg("PV 16:9 卡拉OK") == ("", "karaoke", "锐喵", "landscape", "combo", "")
+    assert parse_pv_arg("PV 竖屏") == ("", "pv", "锐喵", "portrait", "combo", "")
+    assert parse_pv_arg("PV 无字幕 横屏") == ("", "none", "锐喵", "landscape", "combo", "")
     assert SUB_MODES["pv"] == "PV字幕"  # 默认档
-    assert parse_pv_arg("PV 夜幕 卡拉OK") == ("夜幕", "karaoke", "锐喵", "portrait", "combo")
-    assert parse_pv_arg("PV 角色 芙宁娜") == ("", "pv", "芙宁娜", "portrait", "combo")
-    assert parse_pv_arg("PV 夜幕 普通字幕 角色 飛龍") == ("夜幕", "plain", "飛龍", "portrait", "combo")
-    assert parse_pv_arg("PV 普通字幕") == ("", "plain", "锐喵", "portrait", "combo")
+    assert parse_pv_arg("PV 夜幕 卡拉OK") == ("夜幕", "karaoke", "锐喵", "portrait", "combo", "")
+    assert parse_pv_arg("PV 角色 芙宁娜") == ("", "pv", "芙宁娜", "portrait", "combo", "character")
+    assert parse_pv_arg("PV 夜幕 普通字幕 角色 飛龍") == ("夜幕", "plain", "飛龍", "portrait", "combo", "character")
+    assert parse_pv_arg("PV 普通字幕") == ("", "plain", "锐喵", "portrait", "combo", "")
     assert parse_pv_arg("古风 江南") is None
     assert parse_pv_arg("PV 律动")[4] == "visualizer"
-    assert parse_pv_arg("PV 夜幕 节拍 横屏") == ("夜幕", "pv", "锐喵", "landscape", "beatcut")
+    assert parse_pv_arg("PV 夜幕 节拍 横屏") == ("夜幕", "pv", "锐喵", "landscape", "beatcut", "")
     assert parse_pv_arg("PV 歌词MV")[4] == "lyrics"
     assert parse_pv_arg("PV 立绘")[4] == "sprite"
     assert parse_pv_arg("PV 经典PV")[4] == "pv"
+    assert parse_pv_arg("PV 组合")[5] == ""  # 默认纯视觉不叠
+    assert parse_pv_arg("PV 组合 背景")[5] == "background"
+    assert parse_pv_arg("PV 组合 角色 背景")[5] == "character,background"
+    assert parse_pv_arg("PV 立绘")[5] == ""  # 立绘版形态本身保留角色
     d, meta = find_archive("夜幕压城风卷旌旗 孤身立")
     assert d, "样片存档不存在"
     lines = timeline(d, meta)
@@ -848,10 +867,11 @@ if __name__ == "__main__":
         role = sys.argv[4] if len(sys.argv) > 4 else "锐喵"
         aspect = sys.argv[5] if len(sys.argv) > 5 else "portrait"
         form = sys.argv[6] if len(sys.argv) > 6 else "combo"
+        overlay = sys.argv[7] if len(sys.argv) > 7 else ""
         d, meta = find_archive(title)
         if not d:
             print("找不到存档:", title); sys.exit(1)
-        out, notes, n = render_pv(d, meta, mode, role=role, aspect=aspect, form=form)
+        out, notes, n = render_pv(d, meta, mode, role=role, aspect=aspect, form=form, overlay=overlay)
         print(out, f"assets={n}", "; ".join(notes))
         print(post_copy(meta, role, aspect))
     else:

@@ -42,7 +42,7 @@ TEXTS = {
                   "· 翻唱回歌名，我找工程/MIDI 照谱唱；有工程/MIDI 文件也可以发我直接读，工程文件优先（VOCALOID/UTAU/Synthesizer V/CeVIO 等带词工程最好），MIDI 挑主旋律轨（带 mainline 的轨优先认）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；默认纯干声，说带伴奏才带（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "唱完拿文件：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音频 [歌名] [干声/伴奏/混音]，不带歌名拿最近一首，带歌名按名取（模糊匹配，撞名列候选加序号）；存档各拿各的，只看自己点唱的，/唱歌 存档 列表 看自己的\n"
                   "· 找到的工程/MIDI 不满意不想复用：/唱歌 缓存 换一份 歌名（删旧份重新找）· /唱歌 缓存 删除|不用|恢复|列表 [歌名]（可加 工程/MIDI 只动一类）\n"
-                  "· 做 PV：/唱歌 PV [歌名] [组合/律动/歌词MV/节拍/立绘/经典PV] [横屏/竖屏] [角色 名]，不写形态默认组合（律动+歌词），默认竖屏、不带歌名做最近一首，角色默认锐喵；点唱带 PV 唱完自动补发 PV\n"
+                  "· 做 PV：/唱歌 PV [歌名] [组合/律动/歌词MV/节拍/立绘/经典PV] [横屏/竖屏] [角色 名]，不写形态默认组合（律动+歌词），默认竖屏、不带歌名做最近一首，组合/律动纯视觉+歌词不叠角色背景、写 角色/背景 才叠（立绘版保留角色）；点唱带 PV 唱完自动补发 PV\n"
                   "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
                   "直接 @我喊唱歌也行，那我就随意发挥啦"),
         "denied": "Suno 完整编曲版暂时只给指定的人点哦，本地音源版所有人都能点，直接 /唱歌 主题 就行。",
@@ -70,7 +70,7 @@ TEXTS = {
                   "· 想帶伴奏就說「帶伴奏/伴奏」，比如「帶伴奏 古風 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照譜唱；有工程/MIDI 檔案也可以發我直接讀，工程檔案優先（VOCALOID/UTAU/Synthesizer V/CeVIO 等帶詞工程最好），MIDI 挑主旋律軌（帶 mainline 的軌優先認）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；預設純乾聲，說帶伴奏才帶（原MIDI伴奏品質不行改現編、會明說）\n"
                   "唱完拿檔案：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音頻 [歌名] [乾聲/伴奏/混音]，不帶歌名拿最近一首，帶歌名按名取（模糊匹配，撞名列候選加序號）；存檔各拿各的，只看自己點唱的，/唱歌 存檔 列表 看自己的\n"
-                  "· 做 PV：/唱歌 PV [歌名] [組合/律動/歌詞MV/節拍/立繪/經典PV] [橫屏/豎屏] [角色 名]，不寫形態預設組合（律動+歌詞），預設豎屏、不帶歌名做最近一首，角色預設銳喵\n"
+                  "· 做 PV：/唱歌 PV [歌名] [組合/律動/歌詞MV/節拍/立繪/經典PV] [橫屏/豎屏] [角色 名]，不寫形態預設組合（律動+歌詞），預設豎屏、不帶歌名做最近一首，組合/律動純視覺+歌詞不疊角色背景、寫 角色/背景 才疊（立繪版保留角色）\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
                   "直接 @我喊唱歌也行，那我就隨意發揮啦"),
         "denied": "Suno 完整編曲版暫時只給指定的人點哦，本地音源版所有人都能點，直接 /唱歌 主題 就行。",
@@ -98,7 +98,7 @@ TEXTS = {
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
                   "· カバーは曲名を送ってくれればプロジェクト/MIDIを探して楽譜どおり歌うよ。プロジェクト/MIDIファイルがあれば送ってくれてもそのまま読んで歌うよ。プロジェクト優先（VOCALOID/UTAU/Synthesizer V/CeVIOなど歌詞付きが一番正確）、MIDIは主旋律トラックを選ぶ（mainlineトラックを優先して認める）；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、元のMIDI伴奏の質が悪ければ作り直してその旨伝えるよ）\n"
                   "ファイル取得：/歌う 工程 [曲名]、/歌う MIDI [曲名]、/歌う 音声ファイル [曲名] [ボーカル/伴奏/ミックス]、曲名なしは直近の曲、曲名ありは名前で取得（あいまい一致、同名は候補に番号）；保存は自分のリクエスト分だけ、/歌う アーカイブ 一覧 で確認\n"
-                  "· PV作成：/歌う PV [曲名] [組合/律動/歌詞MV/ビート/立ち絵/クラシックPV] [横/縦] [キャラ 名]、形態を書かなければ組合（律動+歌詞）、既定は縦・直近の曲・キャラは銳喵\n"
+                  "· PV作成：/歌う PV [曲名] [組合/律動/歌詞MV/ビート/立ち絵/クラシックPV] [横/縦] [キャラ 名]、形態を書かなければ組合（律動+歌詞）、既定は縦・直近の曲、組合/律動は純視覚+歌詞でキャラ/背景なし・キャラ/背景と書けば重ねる（立ち絵版はキャラあり）\n"
                   "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
                   "そのまま@して頼んでもOK、そのときは自由に歌うよ"),
         "denied": "Suno版は指定の人だけだよ。ローカル音源版はみんなリクエストできるから /歌う テーマ でどうぞ。",
@@ -126,7 +126,7 @@ TEXTS = {
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
                   "· For covers, send a title and I'll find a project/MIDI and sing from the score; if you have a project/MIDI file you can also send it and I'll read it directly. Project files first (VOCALOID/UTAU/Synthesizer V/CeVIO etc. with per-note lyrics are best); for MIDI I pick the melody track (a mainline track is taken as the melody first). Send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for; poor original MIDI accompaniment is recomposed instead, and I will say so)\n"
                   "Get files: /sing project [title], /sing midi [title], /sing audio [title] [vocal/instrumental/mix] — no title means the latest song, a title fetches by name (fuzzy match; duplicates list candidates, add the number); archives are per-requester (only your own), /sing archive list shows yours\n"
-                  "· PV: /sing PV [title] [combo/visualizer/lyrics MV/beat cut/sprite/classic PV] [landscape/portrait] [character name]; form defaults to combo (visualizer+lyrics), default portrait, latest song, character RuiNyan\n"
+                  "· PV: /sing PV [title] [combo/visualizer/lyrics MV/beat cut/sprite/classic PV] [landscape/portrait] [character name]; form defaults to combo (visualizer+lyrics), default portrait, latest song, combo/visualizer are pure visuals+lyrics with no character/background unless you write character/background (sprite keeps character)\n"
                   "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
                   "Or just @ me and ask — then I'll improvise freely"),
         "denied": "The Suno full-arrangement version is for designated people only; the local voicebank version is open to everyone — just /sing <theme>.",
@@ -1517,12 +1517,12 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     # 带语种=导出对应语种近音映射工程, 本地生成不走 AI)
     # 唱歌 PV: PV 开头/只带字幕角色/歌名命中存档 -> 存档 PV;
     # 其余带 PV 是点唱主题, 摘掉 PV 继续唱, 唱完补发 (job 标记)。
-    pv_mode, pv_role, pv_aspect, pv_form = None, "锐喵", "portrait", "combo"
+    pv_mode, pv_role, pv_aspect, pv_form, pv_overlay = None, "锐喵", "portrait", "combo", ""
     if not notes:
         import pv as _pvmod
         _pvgot = _pvmod.parse_pv_arg(arg)
         if _pvgot:
-            _pvtitle, pv_mode, pv_role, pv_aspect, pv_form = _pvgot
+            _pvtitle, pv_mode, pv_role, pv_aspect, pv_form, pv_overlay = _pvgot
             _starts_pv = bool(re.match(r"\s*(?:PV|pv|ＰＶ)(?![A-Za-z])", arg))
             _d, _m = _pvmod.find_archive(
                 _pvtitle,
@@ -1533,7 +1533,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                 r"古风|搖滾|摇滚|抒情|兒歌|儿歌|流行|中國風|中国风|带伴奏|"
                 r"歌词[:：]|唱一首|新歌", _pvtitle))
             if (_starts_pv and not _new_song) or not _pvtitle or _d:
-                return send_pv(ctx, _pvtitle, pv_mode, pv_role, lang, pv_aspect, pv_form)
+                return send_pv(ctx, _pvtitle, pv_mode, pv_role, lang, pv_aspect, pv_form, pv_overlay)
             arg = _pvtitle  # 点唱主题带 PV
     if parse_archive_list_arg(arg):
         return {"ok": True, "text": archive_list_text(lang, ctx=ctx)}
@@ -1798,7 +1798,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
            "target_lang": target_lang,
            "reuse_from": (reuse_meta or {}).get("id") or "",
            "pv_mode": pv_mode, "pv_role": pv_role, "pv_aspect": pv_aspect,
-           "pv_form": pv_form,
+           "pv_form": pv_form, "pv_overlay": pv_overlay,
            "internal": bool(ctx.get("internal"))}
 
     # job 文件先落盘再入队: worker 被杀后恢复靠它重新入队,
@@ -1882,7 +1882,7 @@ def spawn_worker():
 # ---------------- 唱歌 PV (2026-12-26 锐锐批准) ----------------
 # /唱歌 PV [歌名] [字幕档] [角色 名]: 存档做 PV 异步合成补发;
 # 点唱带 PV: job 带 pv_mode/pv_role, 音频先发, run_job 后补 PV。
-# 角色默认锐喵立绘差分, 换角色图库/头像/生图参考, 无库存明说降级 (pv.py)。
+# 组合/律动/歌词MV纯视觉不叠角色背景, 显式角色/背景才叠; 立绘版保留角色 (pv.py)。
 def _pv_send_video(ctx, path, text):
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
@@ -1923,7 +1923,8 @@ def pv_worker(job_path):
         out, notes, _n = _pv.render_pv(d, meta, job.get("mode") or "pv",
                                        role=job.get("role") or "锐喵",
                                        aspect=_aspect,
-                                       form=job.get("form") or "combo")
+                                       form=job.get("form") or "combo",
+                                       overlay=job.get("overlay") or "")
         out = export_named(out, meta.get("title") or title,
                            "PV横屏" if _aspect == "landscape" else "PV")
         text = f"🎬《{meta.get('title') or title}》PV 好啦"
@@ -1961,7 +1962,7 @@ def pv_worker(job_path):
         log("pv worker exception", type(e).__name__, str(e)[:200])
 
 
-def send_pv(ctx, title, mode, role, lang, aspect="portrait", form="combo"):
+def send_pv(ctx, title, mode, role, lang, aspect="portrait", form="combo", overlay=""):
     """存档 PV 入口: 校验存档后异步合成, 先回等待提示。"""
     import pv as _pv
     d, meta = _pv.find_archive(
@@ -1976,13 +1977,14 @@ def send_pv(ctx, title, mode, role, lang, aspect="portrait", form="combo"):
     if os.environ.get("SING_NO_SPAWN"):
         return {"ok": True, "text": f"🎬 在做《{real_title}》的 PV 了",
                 "pv_title": real_title, "pv_mode": mode, "pv_role": role,
-                "pv_aspect": aspect, "pv_form": form}
+                "pv_aspect": aspect, "pv_form": form, "pv_overlay": overlay}
     jobs = os.path.join(DATA, "pv_jobs")
     os.makedirs(jobs, exist_ok=True)
     jp = os.path.join(jobs, uuid.uuid4().hex[:12] + ".json")
     with open(jp, "w", encoding="utf-8") as f:
         json.dump({"ctx": ctx, "title": real_title, "mode": mode,
-                   "role": role, "aspect": aspect, "form": form},
+                   "role": role, "aspect": aspect, "form": form,
+                   "overlay": overlay},
                   f, ensure_ascii=False)
     os.chmod(jp, 0o600)
     logf = open(os.path.join(DATA, "sing_worker.log"), "a", encoding="utf-8")
@@ -2450,7 +2452,8 @@ def run_job(job):
                 send_pv(_ctx, meta.get("title") or job["title"],
                         job["pv_mode"], job.get("pv_role") or "锐喵",
                         job["lang"], job.get("pv_aspect") or "portrait",
-                        job.get("pv_form") or "combo")
+                        job.get("pv_form") or "combo",
+                        job.get("pv_overlay") or "")
             except Exception as e:
                 log(job["id"], "pv spawn fail", type(e).__name__)
         return ok
