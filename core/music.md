@@ -35,6 +35,8 @@ engines/
     ou/OpenUtau.Cli         # OpenUtau CLI
     ou/Singers/Chiaki/      # CHiAKi 音源（CLI 包内含）
     singers/qixuan/         # 绮萱 Qixuan（默认音源）
+    singers/awata-weak/     # Awata Weak DiffSinger（候选少女音，可商用免许可）
+    singers/hanami/         # Hoshino Hanami DiffSinger（候选少女音，可商用须署名）
     singers/ritsu-ds/       # 波音リツ DiffSinger（候选，可商用免署名）
     singers/ritsu-utau/     # 波音リツ UTAU 连续音（候选，非AI快档）
     singers/teto/           # 重音テト UTAU（候选，非AI快档）
@@ -141,6 +143,25 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   - 以上四款只有日文 phonemizer：点名唱中/英歌词时脚本自动近音
     映射到日语演唱，不换音源不失败。UTAU 三款拼接合成约 5 秒
     出歌（非 AI 生成），DiffSinger 约 40 秒。
+  - **Awata Weak v3（少女音，DiffSinger 中/日/英）**：官方
+    GitHub `hhskt/Awata_Weak` 配布解到 `singers/awata-weak/`。
+    授权：**商用可、无需许可、正常使用不要求署名、不要求标
+    AI**（包内 readme 原文；转其他引擎须 credit HHS_kt，禁止
+    冒充作者与过度粗口/不尊重角色的作品）。注意训练数据含
+    公开数据集，这是作者的授权口径。**中文要先修词典**：上游
+    `dsdur/dspitch` 的 `dsdict.yaml`/`dsdict-zh.yaml` 中文条目
+    是整音节（`yue -> zh/yue`），主/dur/pitch 模型音素集却只有
+    拆分声母+韵母（`zh/y`、`zh/ve`），不修中文直接报
+    Unrecognized phoneme。解压后跑
+    `python3 tools/awata_zh_dict_fix.py engines/singing-prototype/singers/awata-weak`
+    把 601 条拼音条目改拆分（自动备份 `.orig`），中/日/英
+    即可唱（2026-12-27 实测中文渲染通）。
+  - **Hoshino Hanami ~AI❤dol~ v1.0（少女音，DiffSinger
+    中/日/英）**：作者 Lotte V 官方站配布解到 `singers/hanami/`。
+    授权：**商用可、无需事前许可、不要求标 AI，必须署名原
+    作者**（脚本完成文案自动带 `Vocal: Hoshino Hanami
+    (DiffSinger) / Lotte V`）；不得修改/再分发原始音频，移植
+    须许可。中文数据较少（约 6 分钟），日文约 40 分钟。
 - **GeneralUser GS（默认 GM 音色库，2026-12-27 换默认）**：
   作者 S. Christian Collins，官网
   https://www.schristiancollins.com/generaluser ，下
@@ -268,7 +289,7 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 ### /唱歌
 
 - 本地档**对所有人开放**，默认绮萱 Qixuan **纯干声**（不用伴奏）；
-  可切 CHiAKi/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌
+  可切 CHiAKi/Awata Weak/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌
   （`/唱歌 CHiAKi 主题` 等，候选列表与商用/署名标注见上「候选声源」）；6 套旋律风格（中国风小调/欢快儿歌/
   抒情慢歌/摇滚快歌/古风/流行副歌）按主题情绪自动选或指定，
   同风格内弧线/节奏/拖腔由种子组合，不套同一条旋律。

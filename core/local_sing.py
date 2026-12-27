@@ -172,6 +172,53 @@ VOICES = {
                  "ja": "UTAU 日本語 · 商用可・クレジット要 · 非AI高速",
                  "en": "UTAU Japanese · commercial, credit required · non-AI fast"},
     },
+    # 少女音候选 (2026-12-27 锐锐定保留备用): Awata Weak/Hoshino
+    # Hanami 均 DiffSinger 可商用、授权不要求标 AI (本身是 AI,
+    # 平台口径另算); 绮萱保持默认。Awata 中文词典上游整音节与
+    # 主模型拆分音素对不上, 本地副本 dsdict(-zh).yaml 已改拆分
+    # (601 拼音条目声母+韵母, 见 core/music.md), 中/日/英可唱。
+    "awata": {
+        "name": "Awata Weak", "commercial": True,
+        "credit": "音源：Awata Weak (DiffSinger)",
+        "singer": os.path.join(ENGINE_DIR, "singers", "awata-weak"),
+        "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+        "phonemizers": {
+            "zh": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+            "ja": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer",
+            "en": "OpenUtau.Core.DiffSinger.DiffSingerEnglishPhonemizer",
+        },
+        "langs": ["zh", "ja", "en"], "kind": "DiffSinger",
+        "extra": ["--load-pitch", "untuned", "--steps", "20",
+                  "--steps-variance", "40", "--steps-pitch", "10",
+                  "--seed", "1"],
+        "aliases": r"awata\s*weak|awata|アワタ",
+        "rest_lyric": "SP",
+        "note": {"zh": "DiffSinger 中/日/英 · 可商用免许可，授权不要求标AI",
+                 "zh-tw": "DiffSinger 中/日/英 · 可商用免許可，授權不要求標AI",
+                 "ja": "DiffSinger 中/日/英 · 商用可・許可不要、AI表記要求なし",
+                 "en": "DiffSinger zh/ja/en · commercial, no permission or AI label required by license"},
+    },
+    "hanami": {
+        "name": "Hoshino Hanami", "commercial": True,
+        "credit": "Vocal: Hoshino Hanami (DiffSinger) / Lotte V",
+        "singer": os.path.join(ENGINE_DIR, "singers", "hanami"),
+        "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+        "phonemizers": {
+            "zh": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+            "ja": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer",
+            "en": "OpenUtau.Core.DiffSinger.DiffSingerEnglishPhonemizer",
+        },
+        "langs": ["zh", "ja", "en"], "kind": "DiffSinger",
+        "extra": ["--load-pitch", "untuned", "--steps", "20",
+                  "--steps-variance", "40", "--steps-pitch", "10",
+                  "--seed", "1"],
+        "aliases": r"hoshino\s*hanami|hanami|星野はなみ|はなみ",
+        "rest_lyric": "SP",
+        "note": {"zh": "DiffSinger 中/日/英 · 可商用须署名，授权不要求标AI",
+                 "zh-tw": "DiffSinger 中/日/英 · 可商用須署名，授權不要求標AI",
+                 "ja": "DiffSinger 中/日/英 · 商用可・クレジット要、AI表記要求なし",
+                 "en": "DiffSinger zh/ja/en · commercial, credit required, no AI label required by license"},
+    },
 }
 DEFAULT_VOICE = "qixuan"  # 出厂默认(可商用); 主人可在专属 /音源设置 改默认音源
 FALLBACK_VOICE = "chiaki"  # 出厂默认回退(可商用); 主人可在专属 /音源设置 改
