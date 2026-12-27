@@ -157,6 +157,39 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   GeneralUser 饱满不违和（江南烟雨/文艺复兴的皓神两首
   对比试听定版），统一默认。`ARRANGE_SOUNDFONT` 显式指定
   永远优先，不被此规则覆盖。
+- **额外真采样乐器（2026-12-27 逐样核查接入，`core/extra_samples.py`）**：
+  像古筝一样单独映射：显式主音色走对应真采样，伴奏轨按 program
+  自动（弦乐和弦轨→弦乐组、竖琴琶音轨→竖琴、钢琴轨→Salamander、
+  贝斯轨→电贝斯、鼓轨→原声鼓组，电子/8bit 除外），其余轨默认
+  GM 音源，MIDI 本体仍写 GM program，采样缺失逐轨回退 GM 不中断，
+  meta `lead_render` 记实际档位。采样只存引擎 `soundfonts/<目录>/`
+  不入仓，复刻者按下面来源自行下载；目录名带后缀也能认
+  （`EXTRA_SAMPLE_<KEY>_DIR` 可指定）。力度层/演奏法按包里有的用：
+  round-robin 轮换、短音走 short/staccato 奏法、长音颤音揉弦、
+  三味线按力度选 ff/f/sukui/pizz/p 奏法、合唱按 vel 选 p/mf/f 层、
+  钢琴 16 力度层+延音踏板。已接入（来源/授权）：
+  二胡 sfzinstruments/aliexpress-erhu CC0（长/短/sul tasto，
+  SFZ 标注比实际发声低八度已修正）；竹笛 Freesound Hypnotriod
+  「Flute Dizi C」CC0 逐音（预览 MP3，音域 MIDI 67–91）；
+  钢琴 Salamander Grand（Alexander Holm，FreePats SF2 版，
+  **CC BY 3.0** 发布须署名，16 力度层，SF2 简化版无踏板共鸣噪声）；
+  弦乐/竖琴 VSCO 2 CE CC0（独奏小提琴/大提琴组/小提琴组/竖琴，
+  SusVib 长音 2–3 力度层，短音 Spic）；木吉他 FreePats Spanish
+  Classical CC0（尼龙弦，单力度层）；电吉他 Karoryfer Emilyguitar
+  CC0（2022-11-04 后版，4 力度层×3RR，直录）；电贝斯 Karoryfer
+  Growlybass CC0（4 力度层×4RR+release）；鼓组 MuldjordKit
+  FreePats 版 **CC BY 4.0**（credits 写 Drum samples provided by
+  DrumGizmo.org，键位非 GM 已映射）；三味线 yukinisuzume 原始采样
+  （乐曲使用自由可商用，采样包本身不可再分发，5 奏法×23 自然音，
+  attack 静音头渲染层自动裁）；太鼓 SCC Taiko Drums **CC BY-SA 4.0**
+  （须署名，ShareAlike 是否波及成品自行判断）；合唱 epic-choir
+  **CC BY 4.0**（署名 VocalSet+thepok，SATB ah 元音 p/mf/f）；
+  民族打击 VCSL CC0（锣/木鱼/镲按音高段映射，世界打击近似）。
+  **没有合格免费逐音包、继续 GM 的**：琵琶（Pianobook 有真包但
+  下载需登录）、尺八（同 Pianobook 需登录，本地只有 CC0 单音素材
+  不当音源）、篠笛、唢呐、扬琴、古琴（只有开放弦一遍原料不够格）。
+  主音色名照样可点（琵琶/尺八/篠笛/唢呐/古琴/扬琴），本地没采样
+  就回退 GM 对应 program，不冒充真采样。
 - **pilk（QQ 语音条 silk 编码）**：在仓库根执行
   `pip install --target vendor pilk`。`voice_silk.py` 启动自检：
   pilk/ffmpeg 缺失时输出 JSON 如实报错并指明装法，
@@ -416,7 +449,7 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 ### /编曲
 
 - FluidSynth + MIDI 现编纯音乐，6 套风格（中国风/抒情/摇滚/
-  电子/爵士/8bit），可选主音色（古筝/钢琴/弦乐/吉他/合成器），
+  电子/爵士/8bit），可选主音色（古筝/二胡/竹笛/钢琴/小提琴/大提琴/弦乐/木吉他/电吉他/竖琴/合唱/三味线/太鼓/合成器等，真采样映射见上额外采样条），
   按主题情绪自动选风格，种子=主题+风格哈希可复现，约 30–60 秒。
   中国风不写主音色默认古筝：MIDI 写 GM 107、本地渲染走真古筝
   采样（见上 Osaka-Sunset 条，缺采样回退 GM）；显式指定其他

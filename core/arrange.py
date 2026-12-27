@@ -40,7 +40,7 @@ TEXTS = {
         "usage": ("想编什么风格的？直接回我就行（10分钟内有效）：\n"
                   "· 回主题或情绪，比如「雨夜」「怼人战歌」「生日」\n"
                   "· 可带风格：中国风/抒情/摇滚/电子/爵士/8bit，比如「电子 夜店」\n"
-                  "· 可选主音色：古筝/钢琴/弦乐/吉他/合成器，不写中国风默认古筝、其他按风格配\n"
+                  "· 可选主音色：古筝/二胡/竹笛/钢琴/小提琴/大提琴/弦乐/木吉他/电吉他/竖琴/合唱/三味线/太鼓/合成器等，不写中国风默认古筝、其他按风格配\n"
                   "· 伴奏密度可选：伴奏清淡（旋律突出）/伴奏丰富（满编），比如「伴奏清淡 8bit 雨夜」；点名原曲和现编都默认丰富，清淡需显式写\n"
                   "· 音源可选：音源 GeneralUser（默认）/音源 FluidR3，比如「音源 FluidR3 中国风 江南」\n"
                   "编完发语音条，想要 MIDI 工程发 /编曲 MIDI\n"
@@ -58,7 +58,7 @@ TEXTS = {
         "usage": ("想編什麼風格的？直接回我就行（10分鐘內有效）：\n"
                   "· 回主題或情緒，比如「雨夜」「生日」\n"
                   "· 可帶風格：中國風/抒情/搖滾/電子/爵士/8bit，比如「電子 夜店」\n"
-                  "· 可選主音色：古箏/鋼琴/弦樂/吉他/合成器，不寫中國風預設古箏、其他按風格配\n"
+                  "· 可選主音色：古箏/二胡/竹笛/鋼琴/小提琴/大提琴/弦樂/木吉他/電吉他/豎琴/合唱/三味線/太鼓/合成器等，不寫中國風預設古箏、其他按風格配\n"
                   "· 伴奏密度可選：伴奏清淡（旋律突出）/伴奏豐富（滿編），比如「伴奏清淡 8bit 雨夜」；點名原曲和現編都預設豐富，清淡需顯式寫\n"
                   "· 音源可選：音源 GeneralUser（預設）/音源 FluidR3，比如「音源 FluidR3 中國風 江南」\n"
                   "編完發語音條，想要 MIDI 工程發 /編曲 MIDI\n"
@@ -76,7 +76,7 @@ TEXTS = {
         "usage": ("どんな曲を作ってほしい？そのまま返信してね（10分以内有効）：\n"
                   "· テーマや気分を送ってね、例「雨の夜」「誕生日」\n"
                   "· スタイル指定可：中国風/バラード/ロック/エレクトロ/ジャズ/8bit、例「エレクトロ クラブ」\n"
-                  "· 主音色も選べるよ：古箏/ピアノ/ストリングス/ギター/シンセ、書かなければ中国風は古箏、他はスタイルに合わせるね\n"
+                  "· 主音色も選べるよ：古箏/二胡/竹笛/ピアノ/バイオリン/チェロ/ストリングス/ギター/ハープ/コーラス/三味線/太鼓/シンセなど、書かなければ中国風は古箏、他はスタイルに合わせるね\n"
                   "· 伴奏の濃さも選べるよ：伴奏清淡（メロディ重視）/伴奏丰富（フル編成）、例「伴奏清淡 8bit 雨の夜」\n"
                   "· 音源も選べるよ：音源 GeneralUser（デフォルト）/音源 FluidR3、例「音源 FluidR3 中国風 江南」\n"
                   "できたらボイスで送るよ、MIDIがほしいときは /編曲 MIDI\n"
@@ -94,7 +94,7 @@ TEXTS = {
         "usage": ("What style should I compose? Just reply (valid for 10 min):\n"
                   "· A theme or mood, e.g. \"rainy night\", \"birthday\"\n"
                   "· Optional style: chinese/ballad/rock/electronic/jazz/8bit, e.g. \"electronic club\"\n"
-                  "· Optional lead: guzheng/piano/strings/guitar/synth — omit and Chinese style defaults to guzheng, others match the style\n"
+                  "· Optional lead: guzheng/erhu/dizi/piano/violin/cello/strings/guitar/harp/choir/shamisen/taiko/synth — omit and Chinese style defaults to guzheng, others match the style\n"
                   "· Optional density: light accompaniment (melody forward) / rich accompaniment (full band), e.g. \"light accompaniment 8bit rainy night\"\n"
                   "· Optional soundfont: soundfont GeneralUser (default) / soundfont FluidR3, e.g. \"soundfont FluidR3 chinese jiangnan\"\n"
                   "I'll send a voice message when done; for the MIDI file send /arrange midi\n"
@@ -233,11 +233,37 @@ STYLE_ALIASES = [
 ]
 LEAD_ALIASES = [
     (r"古筝|古箏|guzheng|中国筝|中國箏", (107, "古筝")),
+    (r"二胡|erhu", (110, "二胡")),
+    (r"竹笛|笛子|dizi", (73, "竹笛")),
+    (r"琵琶|pipa", (106, "琵琶")),
+    (r"三味线|三味線|shamisen", (106, "三味线")),
+    (r"尺八|shakuhachi", (77, "尺八")),
+    (r"篠笛|shinobue", (73, "篠笛")),
+    (r"唢呐|嗩吶|suona", (111, "唢呐")),
+    (r"古琴|guqin", (107, "古琴")),
+    (r"扬琴|揚琴|yangqin", (15, "扬琴")),
+    (r"竖琴|豎琴|harp|ハープ", (46, "竖琴")),
+    (r"合唱|choir|コーラス", (52, "合唱")),
     (r"钢琴|鋼琴|piano|ピアノ", (0, "钢琴")),
-    (r"弦乐|弦樂|strings|ストリングス|小提琴", (48, "弦乐")),
+    (r"小提琴|violin|バイオリン", (40, "小提琴")),
+    (r"大提琴|cello|チェロ", (42, "大提琴")),
+    (r"弦乐|弦樂|strings|ストリングス", (48, "弦乐")),
+    (r"电吉他|電吉他|electric guitar|エレキギター", (27, "电吉他")),
+    (r"木吉他|acoustic guitar|アコースティックギター", (24, "木吉他")),
     (r"吉他|guitar|ギター", (27, "吉他")),
+    (r"太鼓|和太鼓|taiko", (116, "太鼓")),
     (r"合成器|synth|シンセ|合成音", (81, "合成器")),
 ]
+# 主音色名 -> 额外真采样 key (extra_samples.INSTRUMENTS);
+# 钢琴走 Salamander SF2 单独渲染, 不在此表。采样缺失回退 GM
+# program, 显式指定其他主音色不强换 (2026-12-27)。
+LEAD_EXTRA = {"二胡": "erhu", "竹笛": "dizi", "琵琶": "pipa",
+              "三味线": "shamisen", "尺八": "shakuhachi",
+              "篠笛": "shinobue", "唢呐": "suona", "古琴": "guqin",
+              "扬琴": "yangqin", "竖琴": "harp", "合唱": "choir",
+              "小提琴": "violin", "大提琴": "cello", "弦乐": "strings",
+              "木吉他": "guitar", "电吉他": "eguitar",
+              "吉他": "eguitar", "太鼓": "taiko"}
 AUTO_RULES = [
     (r"雨|夜|月|思念|伤感|傷感|离别|離別|温柔|溫柔|安静|安靜|睡|梦|夢|rain|night|雨の", "ballad"),
     (r"战歌|戰歌|怼|戰|燃|热血|熱血|冲|衝|battle|fight", "rock"),
@@ -293,7 +319,7 @@ def _extract_earliest(arg, aliases, suffix):
     rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
     return val, re.sub(r"\s+", " ", rest)
 
-# 伴奏密度(2026-12-25 项目口径): 清淡=旋律突出/伴奏减薄,
+# 伴奏密度(2026-12-25 锐锐批准): 清淡=旋律突出/伴奏减薄,
 # 丰富=满编。带「伴奏」前缀的写法任何位置都认(含粘连); 裸别名
 # (清淡/丰富等)只在参数开头/结尾摘, 主题中间的同名词作意境保留。
 _DENSITY_PREFIXED = [
@@ -334,7 +360,7 @@ def extract_density(arg):
         m = re.search(rf"[\s，,、]*(?:{pat})\s*$", arg)
         if m and arg[:m.start()].strip():
             return val, arg[:m.start()].strip(" ，,、")
-        # 整串就是裸别名(/编曲 清淡): 当选项, 主题为空随意发挥
+        # 整段就是裸别名(/编曲 清淡): 当选项, 主题为空随意发挥
         if re.fullmatch(pat, arg):
             return val, ""
     return None, arg
@@ -1222,9 +1248,9 @@ def render_midi_wav(midi_path, wav_path, soundfont=None):
     candidates = find_soundfonts(soundfont)
     if not candidates:
         raise RuntimeError("音色库没找到")
-    # 优先引擎目录持久版 bin/fluidsynth(wrapper+解压的 deb 库):
-    # apt 装在 /usr 的随 VM/容器更换消失, 曾致 /编曲 间歇
-    # "fluidsynth 没装"必然失败。系统版只作兜底。
+    # 优先 workspace 持久版 bin/fluidsynth(wrapper+解压的 deb 库):
+    # apt 装在 /usr 的随 VM 更换消失, 曾致 /编曲 间歇"fluidsynth 没装"
+    # 必然失败(2026-12-23)。系统版只作兜底。
     persist = os.path.join(ENGINE_DIR, "bin", "fluidsynth")
     fluid = persist if os.path.exists(persist) else shutil.which("fluidsynth")
     if not fluid:
@@ -1246,89 +1272,203 @@ def render_midi_wav(midi_path, wav_path, soundfont=None):
             os.remove(wav_path)
     raise RuntimeError(f"fluidsynth 渲染失败 {last_err}")
 
-def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None, soundfont=None):
-    """渲染 tracks -> wav, 返回 (soundfont名, lead_render档位)。
-
-    guzheng_track 指定轨名时该轨走真古筝采样 (guzheng.py)、其余轨
-    FluidSynth, 混音后输出; MIDI 本体仍写 GM program 107 兼容传站。
-    采样/依赖缺失或渲染失败自动回退全 GM 渲染, 不中断, 档位记
-    "gm-koto-fallback" 并打 stderr 日志。"""
-    adir = os.path.dirname(os.path.abspath(wav_path))
-    if guzheng_track:
-        try:
-            if BASE not in sys.path:
-                sys.path.insert(0, BASE)
-            try:
-                import guzheng as _gz
-            except ImportError:
-                _core = os.path.join(BASE, "core")
-                if _core not in sys.path:
-                    sys.path.insert(0, _core)
-                import guzheng as _gz
-            if not _gz.available(ENGINE_DIR):
-                raise RuntimeError("古筝采样/依赖缺失")
-            lead = next(t for t in tracks if t.get("name") == guzheng_track)
-            acc_tracks = [t for t in tracks if t.get("name") != guzheng_track]
-            if total_sec is None:
-                last = max((s + d for t in tracks for s, d, p, v in t["notes"]),
-                           default=0)
-                total_sec = last * 60.0 / bpm + 1.5
-            acc_midi = os.path.join(adir, ".acc_tmp.mid")
-            acc_wav = os.path.join(adir, ".acc_tmp.wav")
-            gz_wav = os.path.join(adir, ".guzheng_tmp.wav")
-            try:
-                write_midi(acc_tracks, bpm, acc_midi, title="accompaniment")
-                # 选库定版 (2026-12-27): 真古筝直接搭默认音源,
-                # 其余轨走默认候选序 (GeneralUser 优先), 不搞特殊;
-                # 用户选了音源就按选的排前面。
-                sf = render_midi_wav(acc_midi, acc_wav, soundfont=soundfont)
-                _gz.render_notes_wav(lead["notes"], bpm, total_sec, gz_wav,
-                                     ENGINE_DIR, gain=0.85)
-                r = subprocess.run(
-                    ["ffmpeg", "-y", "-v", "error", "-i", acc_wav, "-i", gz_wav,
-                     "-filter_complex",
-                     "[1:a]aecho=0.8:0.7:60:0.22[gz];"
-                     "[0:a][gz]amix=inputs=2:normalize=0[out]",
-                     "-map", "[out]", "-ar", "44100", wav_path],
-                    capture_output=True, text=True, timeout=300)
-                if r.returncode != 0 or not os.path.exists(wav_path):
-                    raise RuntimeError(f"古筝混音失败 {(r.stderr or '')[-160:]}")
-            finally:
-                for p in (acc_midi, acc_wav, gz_wav):
-                    if os.path.exists(p):
-                        os.remove(p)
-            print(f"[arrange] lead_render=guzheng-sample track={guzheng_track}",
-                  file=sys.stderr)
-            return sf, "guzheng-sample"
-        except Exception as e:
-            print(f"[arrange] lead_render=gm-koto-fallback ({e})",
-                  file=sys.stderr)
-            tmp_midi = os.path.join(adir, ".full_tmp.mid")
-            try:
-                write_midi(tracks, bpm, tmp_midi, title="arrange")
-                sf = render_midi_wav(tmp_midi, wav_path, soundfont=soundfont)
-            finally:
-                if os.path.exists(tmp_midi):
-                    os.remove(tmp_midi)
-            return sf, "gm-koto-fallback"
-    tmp_midi = os.path.join(adir, ".full_tmp.mid")
+def _import_sibling(name):
+    if BASE not in sys.path:
+        sys.path.insert(0, BASE)
     try:
-        write_midi(tracks, bpm, tmp_midi, title="arrange")
-        sf = render_midi_wav(tmp_midi, wav_path, soundfont=soundfont)
+        return __import__(name)
+    except ImportError:
+        _core = os.path.join(BASE, "core")
+        if _core not in sys.path:
+            sys.path.insert(0, _core)
+        return __import__(name)
+
+
+def find_piano_sf2():
+    """Salamander Grand SF2 (CC BY 3.0, 采样不入仓)。"""
+    env = os.environ.get("PIANO_SF2")
+    if env and os.path.exists(env):
+        return env
+    d = os.path.join(ENGINE_DIR, "soundfonts", "salamander-grand")
+    if os.path.isdir(d):
+        for root, _dirs, files in os.walk(d):
+            for f in sorted(files):
+                if f.lower().endswith(".sf2"):
+                    return os.path.join(root, f)
+    return None
+
+
+def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None,
+                      total_sec=None, soundfont=None,
+                      sample_tracks=None, piano_tracks=None):
+    """渲染 tracks -> wav, 返回 (soundfont路径, lead_render档位)。
+
+    guzheng_track: 该轨走真古筝采样 (guzheng.py)。
+    sample_tracks: {轨名: extra_samples key} 对应轨走真采样
+    (二胡/竹笛/弦乐/吉他/贝斯/鼓组等, 2026-12-27)。
+    piano_tracks: 轨名列表, 走 Salamander Grand SF2 单独渲染
+    (力度层+踏板共鸣靠 SF2 本体, MIDI 加延音踏板)。
+    其余轨 FluidSynth 默认 GM 音源混音。任一采样缺失/失败只
+    该轨回退 GM, 不中断整首; MIDI 本体仍写 GM program。
+    """
+    adir = os.path.dirname(os.path.abspath(wav_path))
+    sample_tracks = dict(sample_tracks or {})
+    piano_tracks = list(piano_tracks or [])
+    if total_sec is None:
+        last = max((s0 + d for t in tracks for s0, d, p0, v in t["notes"]),
+                   default=0)
+        total_sec = last * 60.0 / bpm + 1.5
+    extra_wavs = []   # (wav路径, 是否加回声)
+    used = []
+    tmp_files = []
+    remaining = []
+    try:
+        for tr in tracks:
+            name = tr.get("name")
+            done = False
+            if guzheng_track and name == guzheng_track:
+                try:
+                    _gz = _import_sibling("guzheng")
+                    if not _gz.available(ENGINE_DIR):
+                        raise RuntimeError("古筝采样/依赖缺失")
+                    w = os.path.join(adir, ".guzheng_tmp.wav")
+                    _gz.render_notes_wav(tr["notes"], bpm, total_sec, w,
+                                         ENGINE_DIR, gain=0.85)
+                    extra_wavs.append((w, True))
+                    tmp_files.append(w)
+                    used.append("guzheng-sample")
+                    done = True
+                except Exception as e:
+                    print(f"[arrange] 古筝采样回退GM ({e})",
+                          file=sys.stderr)
+            elif name in sample_tracks:
+                key = sample_tracks[name]
+                try:
+                    _ex = _import_sibling("extra_samples")
+                    if not _ex.available(ENGINE_DIR, key):
+                        raise RuntimeError(f"{key}采样缺失")
+                    w = os.path.join(adir, f".extra_{name}_tmp.wav")
+                    _ex.render_notes_wav(ENGINE_DIR, key, tr["notes"],
+                                         bpm, total_sec, w)
+                    extra_wavs.append((w, name == "melody"))
+                    tmp_files.append(w)
+                    used.append(f"{key}-sample")
+                    done = True
+                except Exception as e:
+                    print(f"[arrange] {key}采样回退GM ({e})",
+                          file=sys.stderr)
+            elif name in piano_tracks:
+                try:
+                    sf2 = find_piano_sf2()
+                    if not sf2:
+                        raise RuntimeError("Salamander SF2 缺失")
+                    pm = os.path.join(adir, f".piano_{name}_tmp.mid")
+                    pw = os.path.join(adir, f".piano_{name}_tmp.wav")
+                    write_midi([dict(tr, channel=0, program=0)], bpm,
+                               pm, title="piano")
+                    _add_pedal(pm)
+                    persist = os.path.join(ENGINE_DIR, "bin", "fluidsynth")
+                    fluid = persist if os.path.exists(persist) \
+                        else shutil.which("fluidsynth")
+                    r = subprocess.run(
+                        [fluid, "-ni", "-F", pw, "-r", "44100",
+                         "-g", "0.9", sf2, pm],
+                        capture_output=True, text=True, timeout=300)
+                    if r.returncode != 0 or not os.path.exists(pw):
+                        raise RuntimeError("Salamander 渲染失败")
+                    extra_wavs.append((pw, name == "melody"))
+                    tmp_files += [pm, pw]
+                    used.append("salamander-piano")
+                    done = True
+                except Exception as e:
+                    print(f"[arrange] 钢琴采样回退GM ({e})",
+                          file=sys.stderr)
+            if not done:
+                remaining.append(tr)
+        acc_wav = os.path.join(adir, ".acc_tmp.wav")
+        acc_midi = os.path.join(adir, ".acc_tmp.mid")
+        tmp_files += [acc_wav, acc_midi]
+        if remaining:
+            write_midi(remaining, bpm, acc_midi, title="accompaniment")
+            sf = render_midi_wav(acc_midi, acc_wav, soundfont=soundfont)
+            inputs = [(acc_wav, False)] + extra_wavs
+        else:
+            sf = find_soundfont(soundfont) or ""
+            inputs = extra_wavs
+        if len(inputs) == 1 and not inputs[0][1]:
+            shutil.copyfile(inputs[0][0], wav_path)
+        else:
+            cmd = ["ffmpeg", "-y", "-v", "error"]
+            for w, _e in inputs:
+                cmd += ["-i", w]
+            filt, labels = [], []
+            for i, (_w, echo) in enumerate(inputs):
+                if echo:
+                    filt.append(f"[{i}:a]aecho=0.8:0.7:60:0.22[e{i}]")
+                    labels.append(f"[e{i}]")
+                else:
+                    labels.append(f"[{i}:a]")
+            filt.append("".join(labels) +
+                        f"amix=inputs={len(inputs)}:normalize=0[out]")
+            cmd += ["-filter_complex", ";".join(filt),
+                    "-map", "[out]", "-ar", "44100", wav_path]
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               timeout=300)
+            if r.returncode != 0 or not os.path.exists(wav_path):
+                raise RuntimeError(f"混音失败 {(r.stderr or '')[-160:]}")
+        lead_render = "+".join(used) if used else "gm"
+        if guzheng_track and "guzheng-sample" not in used:
+            lead_render = "gm-koto-fallback"
+        print(f"[arrange] lead_render={lead_render}", file=sys.stderr)
+        return sf, lead_render
     finally:
-        if os.path.exists(tmp_midi):
-            os.remove(tmp_midi)
-    return sf, "gm"
+        for pth in tmp_files:
+            if os.path.exists(pth):
+                os.remove(pth)
+
+
+def _add_pedal(midi_path):
+    """给钢琴 MIDI 加延音踏板 (每小节踩下/抬起), 激发 SF2
+    踏板共鸣层; 无踏板采样时也只是延音, 不有害。"""
+    vendor = os.path.join(ENGINE_DIR, "vendor")
+    if vendor not in sys.path:
+        sys.path.insert(0, vendor)
+    import mido
+    mid = mido.MidiFile(midi_path)
+    for tr in mid.tracks:
+        if not any(m.type == "note_on" for m in tr):
+            continue
+        total = sum(m.time for m in tr)
+        bar = TICKS * 4
+        events = []
+        t = 0
+        while t < total:
+            events.append((t, 127))
+            events.append((min(t + bar - TICKS // 2, total), 0))
+            t += bar
+        # 展开为绝对 tick 后合并重排
+        abs_msgs, cur = [], 0
+        for m in tr:
+            cur += m.time
+            abs_msgs.append((cur, m))
+        for tick, val in events:
+            abs_msgs.append((tick, mido.Message(
+                "control_change", channel=0, control=64, value=val)))
+        abs_msgs.sort(key=lambda e: e[0])
+        tr.clear()
+        last = 0
+        for tick, m in abs_msgs:
+            m.time = max(0, tick - last)
+            last = tick
+            tr.append(m)
+    mid.save(midi_path)
+
 
 def write_midi(tracks, bpm, path, title=""):
     vendor = os.path.join(ENGINE_DIR, "vendor")
     if os.path.isdir(vendor) and vendor not in sys.path:
         sys.path.insert(0, vendor)
-    try:
-        import mido
-    except ImportError:
-        raise RuntimeError("mido 没装: pip install --target "
-                           "engines/music-arrange/vendor mido (见 core/music.md)")
+    import mido
     mid = mido.MidiFile(type=1, ticks_per_beat=TICKS)
     meta = mido.MidiTrack()
     mid.tracks.append(meta)
@@ -1413,6 +1553,78 @@ def find_soundfont(choice=None):
     cands = find_soundfonts(choice)
     return cands[0] if cands else None
 
+def _sample_map(tracks, lead_name=None, style_key=None):
+    """轨 -> 真采样映射 (2026-12-27): 显式主音色走对应采样;
+    伴奏轨按 program 自动。返回 (guzheng_track, sample_tracks,
+    piano_tracks); 采样缺失逐轨回退 GM。"""
+    gz = None
+    sample_tracks, piano_tracks = {}, []
+    for tr in tracks:
+        nm, prog = tr.get("name"), tr.get("program")
+        if nm == "melody" and lead_name == "古筝":
+            gz = "melody"
+        elif nm == "melody" and lead_name in LEAD_EXTRA:
+            sample_tracks["melody"] = LEAD_EXTRA[lead_name]
+        elif nm == "melody" and lead_name == "钢琴":
+            piano_tracks.append("melody")
+        elif prog == 107 and gz is None and lead_name in (None, "古筝"):
+            gz = nm
+        elif nm == "bass" or prog in (32, 33, 34, 35, 36, 37, 38, 39):
+            sample_tracks.setdefault(nm, "bass")
+        elif nm == "drums" and style_key not in ("electronic",
+                                                  "chiptune"):
+            sample_tracks.setdefault(nm, "drums")
+        elif prog in (48, 49):
+            sample_tracks.setdefault(nm, "strings")
+        elif prog == 46:
+            sample_tracks.setdefault(nm, "harp")
+        elif prog == 0:
+            piano_tracks.append(nm)
+    return gz, sample_tracks, piano_tracks
+
+
+def _tracks_from_midi(mid):
+    """mido MidiFile -> tracks 结构 (channel/program/notes 拍)。"""
+    tpb = mid.ticks_per_beat or TICKS
+    by_chan = {}
+    prog_all = {}
+    for tr in mid.tracks:
+        tick = 0
+        prog = {}
+        on = {}
+        for m in tr:
+            tick += m.time
+            if m.type == "program_change":
+                prog[m.channel] = m.program
+            elif m.type == "note_on" and m.velocity > 0:
+                on.setdefault((m.channel, m.note), []).append(
+                    (tick, m.velocity))
+            elif m.type in ("note_off", "note_on"):
+                lst = on.get((m.channel, m.note))
+                if lst:
+                    t0, vel = lst.pop(0)
+                    by_chan.setdefault(m.channel, []).append(
+                        (t0 / tpb, max(0.05, (tick - t0) / tpb),
+                         m.note, vel))
+        for (chan, note), lst in on.items():
+            for t0, vel in lst:
+                by_chan.setdefault(chan, []).append(
+                    (t0 / tpb, 1.0, note, vel))
+        prog_all.update(prog)
+    tracks = []
+    names = {0: "melody", 1: "chords", 2: "bass", 3: "arp", 9: "drums"}
+    for chan in sorted(by_chan):
+        if not by_chan[chan]:
+            continue
+        tracks.append({"name": names.get(chan, f"ch{chan}"),
+                       "channel": chan,
+                       "program": prog_all.get(chan, 0),
+                       "notes": sorted(by_chan[chan])})
+    return tracks
+
+
+
+
 def _render_source_midi(job):
     """已有曲子照 MIDI 谱渲染; explicit_style 才换配器风格, 音符/节奏不动。"""
     vendor = os.path.join(ENGINE_DIR, "vendor")
@@ -1440,8 +1652,18 @@ def _render_source_midi(job):
     os.makedirs(adir, exist_ok=True); os.chmod(ARCHIVE_DIR, 0o700)
     midi_path = os.path.join(adir, "song.mid"); mid.save(midi_path)
     wav_path = os.path.join(adir, "song.wav")
-    sf = render_midi_wav(midi_path, wav_path,
-                         soundfont=job.get("soundfont"))
+    bpm0 = 120
+    for tr in mid.tracks:
+        for m in tr:
+            if m.type == "set_tempo":
+                bpm0 = round(mido.tempo2bpm(m.tempo)); break
+    tracks = _tracks_from_midi(mid)
+    gz, sample_tracks, piano_tracks = _sample_map(
+        tracks, lead_name=job.get("lead_name"), style_key=style_key)
+    sf, lead_render = render_tracks_wav(
+        tracks, bpm0, wav_path, guzheng_track=gz,
+        total_sec=mid.length + 1.5, soundfont=job.get("soundfont"),
+        sample_tracks=sample_tracks, piano_tracks=piano_tracks)
     mp3_path = os.path.join(adir, "song.mp3")
     r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", wav_path,
                         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=2.5dB,alimiter=limit=0.95",
@@ -1464,6 +1686,7 @@ def _render_source_midi(job):
             "duration": round(mid.length, 1), "uid": job["uid"],
             "platform": job["platform"], "group_key": job["group_key"],
             "soundfont": os.path.basename(sf),
+            "lead_render": lead_render,
             "soundfont_choice": job.get("soundfont") or "generaluser",
             "reference_used": bool(load_reference_profile()),
             "at": time.time(),
@@ -1492,13 +1715,17 @@ def render(job):
     wav_path = os.path.join(adir, "song.wav")
     duration = bars * 4 * 60 / bpm
     # 中国风默认/显式古筝主音色走真古筝采样; 显式其他主音色不强换
-    _lead = job.get("lead_program")
-    _gz_track = "melody" if (_lead == 107 or
-                             (style_key == "guofeng" and _lead is None)) else None
+    _lead_name = job.get("lead_name")
+    if style_key == "guofeng" and job.get("lead_program") is None:
+        _lead_name = _lead_name or "古筝"
+    _gz_track, sample_tracks, piano_tracks = _sample_map(
+        tracks, lead_name=_lead_name, style_key=style_key)
     sf, lead_render = render_tracks_wav(tracks, bpm, wav_path,
                                         guzheng_track=_gz_track,
                                         total_sec=duration + 1.5,
-                                        soundfont=job.get("soundfont"))
+                                        soundfont=job.get("soundfont"),
+                                        sample_tracks=sample_tracks,
+                                        piano_tracks=piano_tracks)
     mp3_path = os.path.join(adir, "song.mp3")
     r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", wav_path,
                         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=2.5dB,alimiter=limit=0.95",
@@ -1624,7 +1851,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     if density_override in ("light", "rich"):
         density = density_override
     # 只给风格/音色没给主题(/编曲 8bit、追问只回「钢琴」): 按该风格/
-    # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 项目口径)。
+    # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 锐锐截图纠正)。
     if not desc and not ai_notes and not (style_key or lead or density or soundfont):
         return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲",
                 "page": "arrange_usage", "lang": lang}
@@ -1737,7 +1964,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
         accepted = (f"🎹 《{title}》找到 MIDI 了（{source_label}），照谱"
                     + (f"换{STYLES[explicit_style]['name']}风格" if explicit_style else "原样")
                     + "渲染，好了发语音条~")
-    # 2026-12-22 项目口径: 不能主动发言的群也发等待提示(被动回复占1次,
+    # 2026-12-22 锐锐改: 不能主动发言的群也发等待提示(被动回复占1次,
     # 结果预留1次), 不再清空 accepted; 同日补超时说明(只 proactive
     # !=ok 的 QQ 群, 与唱歌共用 sing.wait_timeout_note 同一句)。
     import sing as _sing
