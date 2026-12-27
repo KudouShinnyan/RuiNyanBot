@@ -1877,18 +1877,22 @@ def render(job):
         os.close(fd)
     return mp3_path, meta
 
-def latest_archive(uid=None, group_key=None, platform=None):
+def latest_archive(uid=None, group_key=None, platform=None, see_all=False):
     idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
     try:
         rows = [json.loads(x) for x in open(idx, encoding="utf-8") if x.strip()]
     except Exception:
         return None
-    for r in reversed(rows):
-        if uid and r.get("uid") == uid:
-            break
-        if group_key and r.get("group_key") == group_key and r.get("platform") == platform:
-            break
-    else:
+    r = None
+    for cand in reversed(rows):
+        if see_all or uid is None:
+            if uid and cand.get("uid") == uid:
+                r = cand; break
+            if group_key and cand.get("group_key") == group_key and cand.get("platform") == platform:
+                r = cand; break
+        elif uid and str(cand.get("uid") or "") == str(uid):
+            r = cand; break
+    if r is None and (see_all or uid is None):
         r = rows[-1] if rows else None
     if not r:
         return None
@@ -2098,7 +2102,9 @@ def send_midi(ctx, lang):
     uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
-    meta = latest_archive(uid, group_key, platform)
+    meta = latest_archive(uid, group_key, platform, see_all=bool(
+        ctx.get("is_owner") or ctx.get("from_owner")
+        or ctx.get("rule_break")))
     if not meta:
         return {"ok": True, "text": TEXTS[lang]["no_archive"]}
     path = (meta.get("files") or {}).get("midi")

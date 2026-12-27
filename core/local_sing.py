@@ -1442,20 +1442,35 @@ def render(job, notes=None):
     return mp3, meta
 
 
-def latest_archive(uid=None, group_key=None, platform=None):
-    """找最近一首存档(优先同人同群, 其次同群, 再次同人)。"""
+def _archive_visible(row, uid=None, see_all=False):
+    """存档归属 (2026-12-27): 各拿各的, 只看自己点唱的;
+    主人/指定的人 see_all 看全部; uid=None=本地 CLI 自己跑看全部。"""
+    if see_all or uid is None:
+        return True
+    return bool(uid) and str(row.get("uid") or "") == str(uid)
+
+def latest_archive(uid=None, group_key=None, platform=None, see_all=False):
+    """找最近一首存档: 普通人只找自己点唱的(同群优先);
+    see_all(主人/指定的人)优先同人同群, 其次同群, 再次同人。"""
     idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
     try:
         rows = [json.loads(l) for l in open(idx, encoding="utf-8") if l.strip()]
     except Exception:
         return None
-    for pred in (
+    if see_all or uid is None:
+        preds = (
             lambda r: uid and r.get("uid") == uid and
             r.get("group_key") == group_key,
             lambda r: group_key and r.get("group_key") == group_key and
             r.get("platform") == platform,
             lambda r: uid and r.get("uid") == uid,
-            lambda r: True):
+            lambda r: True)
+    else:
+        preds = (
+            lambda r: _archive_visible(r, uid) and
+            r.get("group_key") == group_key,
+            lambda r: _archive_visible(r, uid))
+    for pred in preds:
         for r in reversed(rows):
             if pred(r):
                 try:
@@ -1483,18 +1498,21 @@ def _archive_rows():
         out.append(meta)
     return out
 
-def list_archives(limit=20):
-    """存档列表(最近在前): meta 列表。"""
-    return list(reversed(_archive_rows()))[:limit]
+def list_archives(limit=20, uid=None, see_all=False):
+    """存档列表(最近在前): 只列自己点唱的, see_all 列全部。"""
+    rows = [m for m in reversed(_archive_rows())
+            if _archive_visible(m, uid, see_all)]
+    return rows[:limit]
 
 def _norm_title(t):
     return re.sub(r'[\s《》「」『』"\'·・_-]+', '', str(t or '')).lower()
 
-def find_archive_by_title(query, pick=None):
+def find_archive_by_title(query, pick=None, uid=None, see_all=False):
     """按歌名找存档: 精确>包含, 模糊匹配。
     返回 (meta|None, candidates): 唯一命中 meta; 多个撞名 candidates
     为 meta 列表(最近在前), pick=序号(1起)选定; 没找到 (None, [])。"""
-    rows = list(reversed(_archive_rows()))
+    rows = [m for m in reversed(_archive_rows())
+            if _archive_visible(m, uid, see_all)]
     q = _norm_title(query)
     if not q:
         return None, []

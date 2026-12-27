@@ -40,7 +40,7 @@ TEXTS = {
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏/伴奏」，比如「带伴奏 古风 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照谱唱；有工程/MIDI 文件也可以发我直接读，工程文件优先（VOCALOID/UTAU/Synthesizer V/CeVIO 等带词工程最好），MIDI 挑主旋律轨（带 mainline 的轨优先认）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；默认纯干声，说带伴奏才带（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
-                  "唱完拿文件：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音频 [歌名] [干声/伴奏/混音]，不带歌名拿最近一首，带歌名按名取（模糊匹配，撞名列候选加序号）；/唱歌 存档 列表 看存了哪些\n"
+                  "唱完拿文件：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音频 [歌名] [干声/伴奏/混音]，不带歌名拿最近一首，带歌名按名取（模糊匹配，撞名列候选加序号）；存档各拿各的，只看自己点唱的，/唱歌 存档 列表 看自己的\n"
                   "· 找到的工程/MIDI 不满意不想复用：/唱歌 缓存 换一份 歌名（删旧份重新找）· /唱歌 缓存 删除|不用|恢复|列表 [歌名]（可加 工程/MIDI 只动一类）\n"
                   "· 做 PV：/唱歌 PV [歌名] [组合/律动/歌词MV/节拍/立绘/经典PV] [横屏/竖屏] [角色 名]，不写形态默认组合（律动+歌词），默认竖屏、不带歌名做最近一首，角色默认锐喵；点唱带 PV 唱完自动补发 PV\n"
                   "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
@@ -69,7 +69,7 @@ TEXTS = {
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏/伴奏」，比如「帶伴奏 古風 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照譜唱；有工程/MIDI 檔案也可以發我直接讀，工程檔案優先（VOCALOID/UTAU/Synthesizer V/CeVIO 等帶詞工程最好），MIDI 挑主旋律軌（帶 mainline 的軌優先認）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；預設純乾聲，說帶伴奏才帶（原MIDI伴奏品質不行改現編、會明說）\n"
-                  "唱完拿檔案：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音頻 [歌名] [乾聲/伴奏/混音]，不帶歌名拿最近一首，帶歌名按名取（模糊匹配，撞名列候選加序號）；/唱歌 存檔 列表 看存了哪些\n"
+                  "唱完拿檔案：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音頻 [歌名] [乾聲/伴奏/混音]，不帶歌名拿最近一首，帶歌名按名取（模糊匹配，撞名列候選加序號）；存檔各拿各的，只看自己點唱的，/唱歌 存檔 列表 看自己的\n"
                   "· 做 PV：/唱歌 PV [歌名] [組合/律動/歌詞MV/節拍/立繪/經典PV] [橫屏/豎屏] [角色 名]，不寫形態預設組合（律動+歌詞），預設豎屏、不帶歌名做最近一首，角色預設銳喵\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
                   "直接 @我喊唱歌也行，那我就隨意發揮啦"),
@@ -97,7 +97,7 @@ TEXTS = {
                   "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
                   "· カバーは曲名を送ってくれればプロジェクト/MIDIを探して楽譜どおり歌うよ。プロジェクト/MIDIファイルがあれば送ってくれてもそのまま読んで歌うよ。プロジェクト優先（VOCALOID/UTAU/Synthesizer V/CeVIOなど歌詞付きが一番正確）、MIDIは主旋律トラックを選ぶ（mainlineトラックを優先して認める）；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、元のMIDI伴奏の質が悪ければ作り直してその旨伝えるよ）\n"
-                  "ファイル取得：/歌う 工程 [曲名]、/歌う MIDI [曲名]、/歌う 音声ファイル [曲名] [ボーカル/伴奏/ミックス]、曲名なしは直近の曲、曲名ありは名前で取得（あいまい一致、同名は候補に番号）；/歌う アーカイブ 一覧 で保存一覧\n"
+                  "ファイル取得：/歌う 工程 [曲名]、/歌う MIDI [曲名]、/歌う 音声ファイル [曲名] [ボーカル/伴奏/ミックス]、曲名なしは直近の曲、曲名ありは名前で取得（あいまい一致、同名は候補に番号）；保存は自分のリクエスト分だけ、/歌う アーカイブ 一覧 で確認\n"
                   "· PV作成：/歌う PV [曲名] [組合/律動/歌詞MV/ビート/立ち絵/クラシックPV] [横/縦] [キャラ 名]、形態を書かなければ組合（律動+歌詞）、既定は縦・直近の曲・キャラは銳喵\n"
                   "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
                   "そのまま@して頼んでもOK、そのときは自由に歌うよ"),
@@ -125,7 +125,7 @@ TEXTS = {
                   "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
                   "· For covers, send a title and I'll find a project/MIDI and sing from the score; if you have a project/MIDI file you can also send it and I'll read it directly. Project files first (VOCALOID/UTAU/Synthesizer V/CeVIO etc. with per-note lyrics are best); for MIDI I pick the melody track (a mainline track is taken as the melody first). Send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for; poor original MIDI accompaniment is recomposed instead, and I will say so)\n"
-                  "Get files: /sing project [title], /sing midi [title], /sing audio [title] [vocal/instrumental/mix] — no title means the latest song, a title fetches by name (fuzzy match; duplicates list candidates, add the number); /sing archive list shows saved songs\n"
+                  "Get files: /sing project [title], /sing midi [title], /sing audio [title] [vocal/instrumental/mix] — no title means the latest song, a title fetches by name (fuzzy match; duplicates list candidates, add the number); archives are per-requester (only your own), /sing archive list shows yours\n"
                   "· PV: /sing PV [title] [combo/visualizer/lyrics MV/beat cut/sprite/classic PV] [landscape/portrait] [character name]; form defaults to combo (visualizer+lyrics), default portrait, latest song, character RuiNyan\n"
                   "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
                   "Or just @ me and ask — then I'll improvise freely"),
@@ -369,10 +369,20 @@ def _archive_line(meta, lang, idx=None):
     head = f"{idx}. " if idx else "· "
     return f"{head}《{meta.get('title') or '?'}》{when} {form}".strip()
 
-def archive_list_text(lang, limit=15):
+def _archive_see_all(ctx):
+    """主人/指定的人(rule_break)可看全部存档; 无平台=本地 CLI。"""
+    if not (ctx or {}).get("platform"):
+        return True
+    return bool(ctx.get("is_owner") or ctx.get("from_owner")
+                or ctx.get("rule_break"))
+
+def archive_list_text(lang, limit=15, ctx=None):
     import local_sing
     T = _ARCHIVE_TEXTS.get(lang, _ARCHIVE_TEXTS["zh"])
-    rows = local_sing.list_archives(limit)
+    uid = str((ctx or {}).get("uid") or (ctx or {}).get("raw_id") or "anon") \
+        if ctx else None
+    rows = local_sing.list_archives(limit, uid=uid,
+                                    see_all=_archive_see_all(ctx or {}))
     if not rows:
         return T["empty"]
     lines = [T["head"]] + [_archive_line(m, lang) for m in rows]
@@ -388,9 +398,12 @@ def resolve_archive(ctx, title, pick, lang, cmd):
         uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
         meta = local_sing.latest_archive(
             uid, str(ctx.get("group_key") or ""),
-            str(ctx.get("platform") or "qq").lower())
+            str(ctx.get("platform") or "qq").lower(),
+            see_all=_archive_see_all(ctx))
         return meta, (None if meta else T["empty"]), []
-    meta, cands = local_sing.find_archive_by_title(title, pick)
+    uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
+    meta, cands = local_sing.find_archive_by_title(
+        title, pick, uid=uid, see_all=_archive_see_all(ctx))
     if meta:
         return meta, None, cands
     if not cands:
@@ -1237,6 +1250,10 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                         encoding="utf-8"))
                 except Exception:
                     _meta = None
+                if _meta and not (_archive_see_all(ctx) or
+                        str(_meta.get("uid") or "") ==
+                        str(ctx.get("uid") or ctx.get("raw_id") or "anon")):
+                    _meta = None
                 if _meta:
                     if _act.get("type") == "audio":
                         return send_audio(ctx, _act.get("form"), lang,
@@ -1290,7 +1307,10 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         if _pvgot:
             _pvtitle, pv_mode, pv_role, pv_aspect, pv_form = _pvgot
             _starts_pv = bool(re.match(r"\s*(?:PV|pv|ＰＶ)(?![A-Za-z])", arg))
-            _d, _m = _pvmod.find_archive(_pvtitle) if _pvtitle else (None, None)
+            _d, _m = _pvmod.find_archive(
+                _pvtitle,
+                uid=str(ctx.get("uid") or ctx.get("raw_id") or "anon"),
+                see_all=_archive_see_all(ctx)) if _pvtitle else (None, None)
             # PV+风格/歌词词=点唱新歌; PV+纯歌名没存档=报错提示
             _new_song = bool(re.search(
                 r"古风|搖滾|摇滚|抒情|兒歌|儿歌|流行|中國風|中国风|带伴奏|"
@@ -1299,7 +1319,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                 return send_pv(ctx, _pvtitle, pv_mode, pv_role, lang, pv_aspect, pv_form)
             arg = _pvtitle  # 点唱主题带 PV
     if parse_archive_list_arg(arg):
-        return {"ok": True, "text": archive_list_text(lang)}
+        return {"ok": True, "text": archive_list_text(lang, ctx=ctx)}
     _audio_req = parse_audio_request(arg)
     if _audio_req is not False:
         return send_audio(ctx, _audio_req[0], lang,
@@ -1668,7 +1688,9 @@ def pv_worker(job_path):
     ctx, title = job["ctx"], job.get("title") or ""
     try:
         import pv as _pv
-        d, meta = _pv.find_archive(title)
+        d, meta = _pv.find_archive(
+            title, uid=str(ctx.get("uid") or ctx.get("raw_id") or "anon"),
+            see_all=_archive_see_all(ctx))
         if not d:
             _pv_send_video(ctx, "", f"没找到《{title}》的存档，PV 没做成。") \
                 if False else None
@@ -1718,7 +1740,9 @@ def pv_worker(job_path):
 def send_pv(ctx, title, mode, role, lang, aspect="portrait", form="combo"):
     """存档 PV 入口: 校验存档后异步合成, 先回等待提示。"""
     import pv as _pv
-    d, meta = _pv.find_archive(title)
+    d, meta = _pv.find_archive(
+        title, uid=str(ctx.get("uid") or ctx.get("raw_id") or "anon"),
+        see_all=_archive_see_all(ctx))
     if not d:
         return {"ok": True,
                 "text": (f"没找到《{title}》的存档哦，先 /唱歌 唱一首，"
@@ -3955,6 +3979,10 @@ def sing_file_rules_selftest():
     assert parse_archive_arg("工程 日语") == ("ustx", "ja", None, None)
     assert parse_archive_arg("唱工程主题") is None
     assert parse_archive_list_arg("存档 列表") and parse_archive_list_arg("archive list")
+    # 存档归属 (2026-12-27): 各拿各的, 主人/指定的人看全部
+    assert not _archive_see_all({"platform": "qq", "uid": "u2"})
+    assert _archive_see_all({"platform": "qq", "is_owner": True})
+    assert _archive_see_all({"platform": "qq", "rule_break": True})
     assert parse_audio_request("音频 江南 混音")[:1] == ("mix",)
     assert parse_audio_request("音频 江南")[3] == "江南"
     assert parse_audio_request("唱音频主题歌") is False

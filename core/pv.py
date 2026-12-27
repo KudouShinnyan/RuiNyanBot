@@ -136,8 +136,10 @@ def strip_pv_flag(arg):
     return got
 
 
-def find_archive(title=""):
-    """按歌名找存档 (精确>包含>最近); 返回 (dir, meta) 或 (None, None)。"""
+def find_archive(title="", uid=None, see_all=False):
+    """按歌名找存档 (精确>包含>最近); 只找自己点唱的,
+    see_all(主人/指定的人)找全部, uid=None=本地 CLI。
+    返回 (dir, meta) 或 (None, None)。"""
     idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
     rows = []
     if os.path.isfile(idx):
@@ -148,6 +150,9 @@ def find_archive(title=""):
                 pass
     rows = [r for r in rows if os.path.isfile(
         os.path.join(ARCHIVE_DIR, r.get("id", ""), "meta.json"))]
+    if not see_all and uid is not None:
+        rows = [r for r in rows
+                if uid and str(r.get("uid") or "") == str(uid)]
     if not rows:
         return None, None
     pick = None
