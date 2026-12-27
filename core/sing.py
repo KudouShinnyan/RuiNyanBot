@@ -822,10 +822,10 @@ def format_list_text(lang):
              "zh-tw": "識別和索要共用這一份清單：我需要檔案時會按需求從裡面指定一種，你照著發就行。先發檔案再 @我唱歌也行。\n" + UNSUPPORTED_FORMATS,
              "ja": "対応形式と依頼形式はこの一覧で共通だよ。必要なときはこの中から指定するね。先にファイルを送って後から頼んでもOK。\n" + UNSUPPORTED_FORMATS,
              "en": "Reading and requesting share this one list: when I need a file I will name one format from it. Send the file first and ask later also works.\n" + UNSUPPORTED_FORMATS}
-    sect = {"zh": ("【可输出·优先】", "【只读】"),
-            "zh-tw": ("【可輸出·優先】", "【只讀】"),
-            "ja": ("【出力可・優先】", "【読み取り専用】"),
-            "en": ("[Output · preferred]", "[Read-only]")}[lang]
+    sect = {"zh": ("【可输出】", "【只读】"),
+            "zh-tw": ("【可輸出】", "【只讀】"),
+            "ja": ("【出力可】", "【読み取り専用】"),
+            "en": ("[Output]", "[Read-only]")}[lang]
     lines, seen_ro = [sect[0]], False
     for n, e, io, d in SUPPORTED_FORMATS:
         if io == "只读" and not seen_ro:
