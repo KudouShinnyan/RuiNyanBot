@@ -38,7 +38,7 @@ TEXTS = {
                   "· 回「歌词:xxx」唱你给的词\n"
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
-                  "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
+                  "· 想带伴奏就说「带伴奏/伴奏」，比如「带伴奏 古风 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照谱唱；有工程/MIDI 文件也可以发我直接读，工程文件优先（VOCALOID/UTAU/Synthesizer V/CeVIO 等带词工程最好），MIDI 挑主旋律轨（带 mainline 的轨优先认）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；默认纯干声，说带伴奏才带（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI，要音频文件发 /唱歌 音频（带伴奏的会问你要干声/伴奏/混音）\n"
                   "· 找到的工程/MIDI 不满意不想复用：/唱歌 缓存 换一份 歌名（删旧份重新找）· /唱歌 缓存 删除|不用|恢复|列表 [歌名]（可加 工程/MIDI 只动一类）\n"
@@ -67,7 +67,7 @@ TEXTS = {
                   "· 回「歌詞:xxx」唱你給的詞\n"
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
-                  "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
+                  "· 想帶伴奏就說「帶伴奏/伴奏」，比如「帶伴奏 古風 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照譜唱；有工程/MIDI 檔案也可以發我直接讀，工程檔案優先（VOCALOID/UTAU/Synthesizer V/CeVIO 等帶詞工程最好），MIDI 挑主旋律軌（帶 mainline 的軌優先認）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；預設純乾聲，說帶伴奏才帶（原MIDI伴奏品質不行改現編、會明說）\n"
                   "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI，要音頻檔案發 /唱歌 音頻（帶伴奏的會問你要乾聲/伴奏/混音）\n"
                   "· 做 PV：/唱歌 PV [歌名] [PV字幕/卡拉OK/普通字幕/無字幕] [橫屏/豎屏] [角色 名]，預設豎屏、不帶歌名做最近一首，角色預設銳喵\n"
@@ -1056,10 +1056,10 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
             accompaniment = True
             arg = _arg_density
     if engine == "local" and re.search(
-            r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment", arg, re.I):
+            r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|(?:^|\s)伴奏(?=\s|$)", arg, re.I):
         accompaniment = True
-        arg = re.sub(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment",
-                     "", arg, flags=re.I).strip(" ，,、")
+        arg = re.sub(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|(?:^|\s)伴奏(?=\s|$)",
+                     " ", arg, flags=re.I).strip(" ，,、")
     # 纯干声追加版 (2026-12-22 锐锐定): 上一首带伴奏时说干声版,
     # 复用上一首人声轨直接发, 不重唱。
     dry_request = False
@@ -3101,7 +3101,7 @@ def cmd_sing_cache(ctx, arg):
         return r
     return {"ok": True, "text": _CACHE_USAGE, "prompt_cmd": "唱歌"}
 
-_WANT_ACC_RE = re.compile(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|伴奏\s*(?:清淡|淡|丰富|豐富|满|滿)|\b(?:light|rich|full)\s+accompaniment\b", re.I)
+_WANT_ACC_RE = re.compile(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|伴奏\s*(?:清淡|淡|丰富|豐富|满|滿)|\b(?:light|rich|full)\s+accompaniment\b|(?:^|\s)伴奏(?=\s|$)", re.I)  # 裸「伴奏」只认独立参数词, 歌名含伴奏不误摘
 _DRY_RE = re.compile(r"纯干声|干声版|不要伴奏|伴奏なし|伴奏無し|no accompaniment", re.I)
 def want_accompaniment(arg, ctx=None):
     """伴奏默认不带(2026-12-27定版): 明确说带伴奏/密度、或明确发了
@@ -3127,7 +3127,7 @@ def parse_cover_arg(arg):
     if lm:
         lyric_chars = [c for c in lm.group(1) if "\u4e00" <= c <= "\u9fa5" or "\u3040" <= c <= "\u30ff"]
         rest = rest[:lm.start()].strip()
-    rest = re.sub(r"带伴奏|纯干声|不要伴奏", "", rest).strip(" ，,、")
+    rest = re.sub(r"带伴奏|純乾聲|纯干声|不要伴奏|(?:^|\s)伴奏(?=\s|$)", " ", rest).strip(" ，,、")
     title, artist = rest, ""
     sm = re.match(r"(.+?)\s*[-—–]\s*(.+)$", rest)
     # 歌名本身带连字符(Os-宇宙人)不拆歌手: 左边纯拉丁短串视为歌名一部分
