@@ -1283,6 +1283,30 @@ def _chunk_wav_ok(path, expected_sec):
 # (单位 tick) 把尾 n 收短, 歌词保持汉字: 句尾/长音符收 90ms,
 # 下字鼻音声母收 25ms, 下字元音起头收 35ms 防串字 (晚 nan),
 # 下字阻塞音声母的短音符 (晚风) 不动, 别把晚修回去。
+def _nasal_split_targets(phon, bpm):
+    """un/uan 拆韵主元音目标时长 {note序号: ms}。
+
+    温像们/暖像满 (2026-12-27 锐锐听感): un 元音弱、uan 滑音弱,
+    显式 zh/n 段又让鼻音占主导。拆成 u 滑音 + en/an 主元音
+    (温 w+u+en、暖 n+u+an), 主元音给足音符四到五成, u 只作
+    过渡; 频谱实测拆后暖的 u->a 过渡明显、管线旧版 ua+an
+    渐变听不出滑音。dur 模型对 offset 响应非线性 (长短音符
+    差很多), 初值只是猜, _apply_nasal_cap 再迭代校准。
+    """
+    part = (phon.get("parts") or [{}])[0]
+    notes, phs = part.get("notes") or [], part.get("phonemes") or []
+    out = {}
+    for i, n in enumerate(notes):
+        idxs = n.get("phonemes") or []
+        names = [phs[j].get("phoneme") or "" for j in idxs]
+        note_ms = (n.get("end_ms") or 0) - (n.get("ms") or 0)
+        if len(names) >= 3 and names[-2:] == ["zh/un", "zh/n"]:
+            out[i] = min(340, max(140, 0.42 * note_ms))
+        elif len(names) >= 3 and names[-2:] == ["zh/uan", "zh/n"]:
+            out[i] = min(700, max(160, 0.5 * note_ms))
+    return out
+
+
 def _nasal_overrides(phon, bpm):
     """phonemize 结果 -> {note序号: [(音素序号, 音素, offset tick)]}。
 
@@ -1292,7 +1316,9 @@ def _nasal_overrides(phon, bpm):
     温尾 n 与暖 n 声母连成长鼻音、uan 滑音弱, 听成嗯 nan。
     对策: 下字元音起头尾 n 强收 35ms, 下字鼻音声母收 25ms,
     安类 (元音起头 an+n) 拆 zh/a+zh/n 让起音变口腔元音,
-    暖类 (声母+uan+n) 拆 zh/ua+zh/an 并把 an 尾收 150ms。
+    温类 (声母+un+n) 拆 zh/u+zh/en、暖类 (声母+uan+n) 拆
+    zh/u+zh/an, 主元音时长按 _nasal_split_targets 迭代校准,
+    防 un/uan 弱听成们/满。
     """
     part = (phon.get("parts") or [{}])[0]
     notes, phs = part.get("notes") or [], part.get("phonemes") or []
@@ -1300,6 +1326,7 @@ def _nasal_overrides(phon, bpm):
     ms_tick = 60000.0 / max(1, bpm) / res
     cons = ("b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
             "j", "q", "x", "zh", "ch", "sh", "r", "z", "c", "s")
+    targets = _nasal_split_targets(phon, bpm)
     out = {}
     for i, n in enumerate(notes):
         idxs = n.get("phonemes") or []
@@ -1307,14 +1334,14 @@ def _nasal_overrides(phon, bpm):
             continue
         names = [phs[j].get("phoneme") or "" for j in idxs]
         ov = []
-        split_uan = names[-2:] == ["zh/uan", "zh/n"] and len(names) >= 3
         if names[0] == "zh/an" and names[-1] == "zh/n":
             ov.append((0, "zh/a", 0))  # 安类: 元音起头拆口腔元音
-        if split_uan:
-            ov.append((len(names) - 2, "zh/ua", 0))
+        if i in targets:
             tail = phs[idxs[-1]].get("duration_ms") or 0
-            ov.append((len(names) - 1, "zh/an",
-                       max(0, int(round((tail - 150) / ms_tick)))))
+            main = "zh/en" if names[-2] == "zh/un" else "zh/an"
+            ov.append((len(names) - 2, "zh/u", 0))
+            ov.append((len(names) - 1, main,
+                       int(round((tail - targets[i]) / ms_tick))))
             out[i] = ov
             continue
         last = phs[idxs[-1]]
@@ -1333,7 +1360,7 @@ def _nasal_overrides(phon, bpm):
         if nxt is None or note_ms >= 900:
             target = 70
         elif nxt in ("zh/n", "zh/m"):
-            target = 25  # 温暖型: 尾 n+鼻音声母连哼, 强收
+            target = 25  # 尾 n+鼻音声母连哼, 强收
         elif nxt in ("zh/y", "zh/w"):
             target = 60  # 下字滑音起头 (安温), 中收
         elif not nxt.startswith("zh/") or nxt[3:] not in cons:
@@ -1358,39 +1385,74 @@ def _nasal_cap_offsets(phon, bpm):
 
 
 def _apply_nasal_cap(cli, voice, bpm, phonemizer, ustx):
-    """Awata 中文渲染前收尾 n; 失败静默不挡唱歌。"""
+    """Awata 中文渲染前收尾 n / 拆 un·uan; 失败静默不挡唱歌。
+
+    拆韵主元音 (en/an) 时长迭代校准: dur 模型对 offset 响应
+    非线性, 写完 overrides 再 phonemize 实测, 误差 >40ms 就
+    按误差平移 offset 重写, 最多 3 轮。"""
     try:
         if os.path.basename(voice.get("singer") or "") != "awata-weak" \
                 or "Chinese" not in (phonemizer or ""):
             return False
-        r = subprocess.run(
-            [cli, "phonemize", ustx, "--singer", voice["singer"],
-             "--phonemizer", phonemizer],
-            capture_output=True, text=True, timeout=180)
-        phon = json.loads(r.stdout)
-        offsets = _nasal_overrides(phon, bpm)
+
+        def phonemize():
+            r = subprocess.run(
+                [cli, "phonemize", ustx, "--singer", voice["singer"],
+                 "--phonemizer", phonemizer],
+                capture_output=True, text=True, timeout=180)
+            return json.loads(r.stdout)
+
+        phon = phonemize()
+        offsets = {i: list(v) for i, v in
+                   _nasal_overrides(phon, bpm).items()}
         if not offsets:
             return False
+        targets = _nasal_split_targets(phon, bpm)
         with open(ustx, encoding="utf-8-sig") as f:
-            text = f.read()
-        parts = text.split("phoneme_overrides: []")
+            template = f.read()
+        parts = template.split("phoneme_overrides: []")
         n_notes = len((phon.get("parts") or [{}])[0].get("notes") or [])
         if len(parts) - 1 != n_notes:
             return False  # 音符数对不上就不乱改
-        out = parts[0]
-        for i in range(n_notes):
-            if i in offsets:
-                out += "phoneme_overrides:\n" + "\n".join(
-                    f"    - {{index: {a}, phoneme: {b}, offset: {c}}}"
-                    for a, b, c in offsets[i])
-            else:
-                out += "phoneme_overrides: []"
-            out += parts[i + 1]
-        tmp = ustx + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(out)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, ustx)
+        res = (phon.get("project") or {}).get("resolution") or 480
+        ms_tick = 60000.0 / max(1, bpm) / res
+
+        def write():
+            out = parts[0]
+            for i in range(n_notes):
+                if i in offsets:
+                    out += "phoneme_overrides:\n" + "\n".join(
+                        f"    - {{index: {a}, phoneme: {b}, offset: {c}}}"
+                        for a, b, c in offsets[i])
+                else:
+                    out += "phoneme_overrides: []"
+                out += parts[i + 1]
+            tmp = ustx + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(out)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, ustx)
+
+        write()
+        for _ in range(3):
+            if not targets:
+                break
+            part = (phonemize().get("parts") or [{}])[0]
+            notes, phs = part.get("notes") or [], part.get("phonemes") or []
+            changed = False
+            for i, target in targets.items():
+                if i >= len(notes) or not notes[i].get("phonemes"):
+                    continue
+                actual = phs[notes[i]["phonemes"][-1]].get(
+                    "duration_ms") or 0
+                if abs(actual - target) > 40:
+                    a, b, c = offsets[i][-1]
+                    offsets[i][-1] = (a, b, c + int(round(
+                        (actual - target) / ms_tick)))
+                    changed = True
+            if not changed:
+                break
+            write()
         return True
     except Exception:
         return False
@@ -1421,12 +1483,15 @@ def nasal_cap_selftest():
             "parts": [{"notes": notes, "phonemes": phs}]}
     got = _nasal_cap_offsets(phon, 100)
     assert 0 not in got, f"晚风不该动: {got}"
-    assert set(got) == {2, 3, 4}, got  # 暖走拆韵不走收 n
-    # 串字档位: 晚安强收35 (166-35)/1.25=105, 安温中收60, 温暖强收25
-    assert got[2][1] == 105 and got[3][1] == 55 and got[4][1] == 100, got
+    assert set(got) == {2, 3}, got  # 温/暖走拆韵不走收 n
+    # 串字档位: 晚安强收35 (166-35)/1.25=105, 安温中收60 (129-60)/1.25=55
+    assert got[2][1] == 105 and got[3][1] == 55, got
     ov = _nasal_overrides(phon, 100)
     assert (0, "zh/a", 0) in ov[3], ov  # 安拆 a+n
-    assert ov[5] == [(1, "zh/ua", 0), (2, "zh/an", 301)], ov  # 暖拆 ua+an
+    # 温拆 u+en: en 目标 0.42*600=252, offset (150-252)/1.25=-82
+    assert ov[4] == [(1, "zh/u", 0), (2, "zh/en", -82)], ov
+    # 暖拆 u+an: an 目标 0.5*1200=600, offset (526-600)/1.25=-59
+    assert ov[5] == [(1, "zh/u", 0), (2, "zh/an", -59)], ov
     return {"ok": True, "offsets": {str(k): v for k, v in got.items()}}
 
 
