@@ -931,6 +931,11 @@ def render_lyrics_of(lyrics, lang, pron_map=None):
         out = (out.replace("てぃ", "てい").replace("でぃ", "でい")
                   .replace("ティ", "テイ").replace("ディ", "デイ"))
     elif lang in ("zh", "zh-tw"):
+        # 繁体字绮萱词典多半没有, 【飛龍在天】直接 phoneme_errors
+        # 整首失败(2026-12-27 萌ACG群大叔歌): 渲染层繁->简+去
+        # 昵称括号, 展示歌词原样。只映射常见繁体, 不冒充全量转换。
+        _t2s = str.maketrans('飛龍鳳龜鶴鷹鵬鯨獅貓豬雞鴨鵝馬愛國華語樂歡慶夢雲風電霧時來運轉發財進寶萬順長壽無這裡們個為麼還遠邊達選適過連書畫詩詞賦劍俠義氣節禮', '飞龙凤龟鹤鹰鹏鲸狮猫猪鸡鸭鹅马爱国华语乐欢庆梦云风电雾时来运转发财进宝万顺长寿无这里们个为么还远边达选适过连书画诗词赋剑侠义气节礼')
+        out = out.translate(_t2s).replace("【", "").replace("】", "")
         out = re.sub(r"[\u3040-\u30ff]+",
                      lambda m: " ".join(
                          pm.kana_token_to_pinyin(t)

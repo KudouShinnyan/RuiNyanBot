@@ -26,7 +26,7 @@ AI 路径可传现编 notes(点唱已有歌曲走原旋律还原, 口径见 core
 每首存档 data/sing_archive/<job_id>/ (score.json/song.ustx/song.mid/
 song.mp3/meta.json, 0600) + index.jsonl, 工程/MIDI 按需发送。
 """
-import hashlib, json, math, os, random, re, shutil, struct, subprocess, sys, time, wave
+import hashlib, json, unicodedata, math, os, random, re, shutil, struct, subprocess, sys, time, wave
 from fractions import Fraction
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
@@ -767,7 +767,13 @@ def split_lyrics(lyrics):
             if t.isspace():
                 pending_space = bool(raw)
                 continue
-            if re.fullmatch(r"[\-—~·…]+", t):
+            # 昵称/歌词里的装饰符号不占拍 (2026-12-27 【飛龍在天】
+            # 断句错位): 【】「」《》☆♡★() 等标点/符号/格式字符
+            # (含昵称里的不可见隔离符) 一律不进乐句, 否则每个符号
+            # 被当一个音符 token 占一拍、还可能 phoneme_errors 整首
+            # 失败。展示歌词不动, 只影响演唱拆句。英文词 token
+            # (含词内撇号) 与数字保留。
+            if len(t) == 1 and unicodedata.category(t)[0] in "PSC":
                 continue
             if pending_space:
                 space_before.add(len(raw))
@@ -2260,6 +2266,15 @@ def japanese_phrasing_selftest():
                                reference=False)
     assert all(b[2] == "1/8" for a, b in zip(long_notes, long_notes[1:])
                if b[0] == "R" and a[0] != "ね"), "促音休止应占一拍"
+    # 装饰符号不占拍: 带符号昵称与纯文字版拆句完全一致
+    for _decorated, _plain in (
+            ("【飛龍在天】别逞强，嘴巴辣辣像辣椒", "飛龍在天别逞强，嘴巴辣辣像辣椒"),
+            ("♡萌のACG♡一起唱", "萌のACG一起唱"),
+            ("☆BGMの和弦★响起来", "BGMの和弦响起来"),
+            ("「若溪」你好（笑）", "若溪你好笑"),
+            ("《江南》烟雨~·…", "江南烟雨"),
+            ("断绝爱☆鹏来了", "断绝爱鹏来了")):
+        assert split_lyrics(_decorated) == split_lyrics(_plain), _decorated
     return {"ok": True, "phrases": phrases}
 
 def melody_reference_selftest():
