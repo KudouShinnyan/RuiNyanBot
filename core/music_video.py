@@ -314,13 +314,16 @@ def _title_card(d, title, w, h, form_label):
 
 
 # ---------------- 口型: 嘴位检测 / 开合包络 / 嘴型绘制 ----------------
-# 已知差分嘴位标定 (相对坐标 cx, cy, 嘴宽/图宽), 2026-12-27 逐张核对。
+# 已知差分嘴位标定 (相对坐标 cx, cy, 嘴宽/图宽, 倾角°), 2026-12-27
+# 逐张核对。倾角按眼线/嘴线方向: 正=右侧低 (顺时针), 差分脸朝向不同
+# 嘴必须跟着转, 水平嘴贴斜脸会诡异。嘴宽按各差分脸宽比例定
+# (约脸宽 1/6), 不按图宽一刀切。
 MOUTH_CALIB = {
-    "expr_happy.png": (0.573, 0.218, 0.115),
-    "expr_proud.png": (0.465, 0.148, 0.085),
-    "expr_thinking.png": (0.385, 0.145, 0.045),
-    "expr_surprised.png": (0.470, 0.167, 0.100),
-    "expr_shy.png": (0.468, 0.196, 0.075),
+    "expr_happy.png": (0.565, 0.215, 0.082, -4.0),
+    "expr_proud.png": (0.450, 0.161, 0.068, -11.0),
+    "expr_thinking.png": (0.370, 0.163, 0.052, 9.0),
+    "expr_surprised.png": (0.480, 0.193, 0.078, 0.0),
+    "expr_shy.png": (0.488, 0.205, 0.072, -7.0),
 }
 
 
@@ -437,49 +440,113 @@ def mouth_envelope(lines, rms, fps=FPS):
     return out, wid, hei
 
 
-def draw_mouth(im, mouth, openness, shape=(1.0, 0.85)):
-    """在立绘副本上画嘴: 肤色羽化盖原嘴 + 程序化开合嘴 (口腔/舌/牙)。
-    mouth=(cx,cy,嘴宽/图宽) 相对坐标。openness 0..1。"""
+_ERASE_CACHE = {}
+
+
+def _erased_base(im, cx, cy, mw, angle):
+    """原嘴+嘴角残影皱纹抹净的底图 (缓存, 每帧只画新嘴)。
+    抹除区比新嘴大一圈的旋转椭圆, 只动肤色/嘴唇像素 (发丝不动),
+    内部用边界扩散 (Laplace) 平滑填充: 腮红渐变保留, 原嘴线/酒窝
+    皱纹线被平滑掉, 羽化融合。"""
     from PIL import Image, ImageDraw, ImageFilter
+    import numpy as np
+    w, h = im.size
+    hw, hh = mw * 1.52, mw * 0.98
+    x0, y0 = max(0, int(cx - hw - 6)), max(0, int(cy - hh - 6))
+    x1, y1 = min(w, int(cx + hw + 6)), min(h, int(cy + hh + 6))
+    crop = im.crop((x0, y0, x1, y1))
+    key = (w, h, round(cx), round(cy), round(mw), round(angle, 1),
+           hash(crop.tobytes()))
+    if key in _ERASE_CACHE:
+        return _ERASE_CACHE[key]
+    cw, ch = crop.size
+    mask_im = Image.new("L", (cw, ch), 0)
+    ImageDraw.Draw(mask_im).ellipse(
+        [cw / 2 - hw, ch / 2 - hh, cw / 2 + hw, ch / 2 + hh], fill=255)
+    if angle:
+        mask_im = mask_im.rotate(-angle, resample=Image.BILINEAR,
+                                 center=(cw / 2, ch / 2))
+    arr = np.array(crop).astype(np.float32)
+    r, g, b, a = arr[..., 0], arr[..., 1], arr[..., 2], arr[..., 3]
+    skinish = (a > 200) & (r > 145) & (g > 85) & (r >= g - 12)
+    ellipse = np.array(mask_im) > 10
+    inner = Image.new("L", (cw, ch), 0)
+    ImageDraw.Draw(inner).ellipse(
+        [cw / 2 - hw * 0.88, ch / 2 - hh * 0.92,
+         cw / 2 + hw * 0.88, ch / 2 + hh * 0.92], fill=255)
+    if angle:
+        inner = inner.rotate(-angle, resample=Image.BILINEAR,
+                             center=(cw / 2, ch / 2))
+    mouth_dark = (a > 200) & (r > 80) & (r > g + 18)
+    mask = ellipse & (skinish | ((np.array(inner) > 10) & mouth_dark))
+    # 扩散填充: 掩膜内反复取四邻均值, 边界肤色/腮红自然渗入
+    fill = arr.copy()
+    skin_ref = np.median(arr[skinish & ~mask], axis=0) \
+        if (skinish & ~mask).any() else np.array([255, 225, 205, 255.])
+    fill[mask] = skin_ref
+    bright_skin = (a > 200) & (r > 195) & (g > 135) & (r - g < 55)
+    valid = (bright_skin | mask).astype(np.float32)
+    for _ in range(240):
+        num = np.zeros_like(fill); den = np.zeros(mask.shape, np.float32)
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            v = np.roll(valid, (dy, dx), (0, 1))
+            num += np.roll(fill, (dy, dx), (0, 1)) * v[..., None]
+            den += v
+        avg = num / np.maximum(den, 1)[..., None]
+        fill[mask] = avg[mask]
+    patch = Image.fromarray(fill.astype("uint8"), "RGBA").filter(
+        ImageFilter.GaussianBlur(max(1.5, mw * 0.05)))
+    alpha = Image.fromarray((mask * 255).astype("uint8")).filter(
+        ImageFilter.GaussianBlur(max(1.2, mw * 0.05)))
     out = im.copy()
-    w, h = out.size
-    cx, cy = mouth[0] * w, mouth[1] * h
-    mw = max(8.0, mouth[2] * w * shape[0])
-    # 采样嘴上方最亮肤色盖原嘴 (小羽化椭圆, 只盖立绘不透明处)
-    # 克隆嘴上方皮肤纹理 (垂直翻转) 盖原嘴, 羽化椭圆融合渐变/腮红
-    cw, ch = int(mw * 0.58), int(mw * 0.44)
-    x0, y0 = int(cx - cw), int(cy - ch)
-    src_y1 = max(ch * 2, int(cy - mw * 0.30))
-    patch = out.crop((x0, src_y1 - ch * 2, x0 + cw * 2, src_y1))
-    patch = patch.transpose(Image.FLIP_TOP_BOTTOM)
-    patch = patch.filter(ImageFilter.GaussianBlur(max(2, mw * 0.09)))
-    mask = Image.new("L", (cw * 2, ch * 2), 0)
-    ImageDraw.Draw(mask).ellipse([0, 0, cw * 2, ch * 2], fill=255)
-    mask = mask.filter(ImageFilter.GaussianBlur(max(1.5, mw * 0.07)))
-    out.paste(patch, (x0, y0), mask)
-    d = ImageDraw.Draw(out, "RGBA")
-    o = max(0.0, min(1.0, openness))
-    if o < 0.07:  # 闭嘴: 一条微笑弧
-        d.arc([cx - mw * 0.42, cy - mw * 0.30, cx + mw * 0.42, cy + mw * 0.22],
-              start=15, end=165, fill=(150, 80, 80, 255),
-              width=max(2, int(mw * 0.07)))
-        return out
-    mh = mw / max(0.3, shape[0]) * (0.10 + 0.52 * o) * shape[1] / 0.85
-    box = [cx - mw / 2, cy - mh / 2, cx + mw / 2, cy + mh / 2]
-    d.ellipse(box, fill=(122, 42, 52, 255))               # 口腔
-    if o > 0.30:  # 舌
-        d.ellipse([cx - mw * 0.32, cy + mh * 0.02, cx + mw * 0.32,
-                   cy + mh * 0.52], fill=(232, 120, 130, 255))
-    if o > 0.45:  # 上牙
-        d.pieslice(box, start=180, end=360, fill=(255, 252, 245, 255))
-        d.ellipse([cx - mw / 2, cy - mh * 0.18, cx + mw / 2, cy + mh * 0.18],
-                  fill=(122, 42, 52, 255))
-        if o > 0.30:
-            d.ellipse([cx - mw * 0.32, cy + mh * 0.05, cx + mw * 0.32,
-                       cy + mh * 0.52], fill=(232, 120, 130, 255))
-    d.ellipse(box, outline=(150, 80, 80, 200), width=max(1, int(mw * 0.04)))
+    out.paste(patch, (x0, y0), alpha)
+    if len(_ERASE_CACHE) > 24:
+        _ERASE_CACHE.clear()
+    _ERASE_CACHE[key] = out
     return out
 
+
+def draw_mouth(im, mouth, openness, shape=(1.0, 0.85)):
+    """在立绘副本上画嘴: 抹净原嘴残影 + 程序化开合嘴 (口腔/舌/牙),
+    整嘴按差分脸倾角旋转。mouth=(cx,cy,嘴宽/图宽[,倾角°])。"""
+    from PIL import Image, ImageDraw
+    w, h = im.size
+    cx, cy = mouth[0] * w, mouth[1] * h
+    angle = float(mouth[3]) if len(mouth) > 3 else 0.0
+    base_mw = max(8.0, mouth[2] * w)
+    mw = base_mw * min(shape[0], 1.12)
+    out = _erased_base(im, cx, cy, base_mw * 1.30, angle).copy()  # 抹除比嘴大, 嘴收小残影不回来
+    # 嘴画在透明层上再旋转贴回, 闭嘴弧/口腔/舌/牙一起转
+    S = int(base_mw * 3.2) | 1
+    layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer, "RGBA")
+    lx = ly = S / 2
+    o = max(0.0, min(1.0, openness))
+    if o < 0.07:  # 闭嘴: 一条微笑弧
+        d.arc([lx - mw * 0.42, ly - mw * 0.30, lx + mw * 0.42,
+               ly + mw * 0.22], start=15, end=165,
+              fill=(150, 80, 80, 255), width=max(2, int(mw * 0.07)))
+    else:
+        mh = mw / max(0.3, shape[0]) * (0.08 + 0.34 * o ** 1.15) * shape[1] / 0.85  # 开合收敛, 别张过大
+        box = [lx - mw / 2, ly - mh / 2, lx + mw / 2, ly + mh / 2]
+        d.ellipse(box, fill=(122, 42, 52, 255))               # 口腔
+        if o > 0.30:  # 舌
+            d.ellipse([lx - mw * 0.32, ly + mh * 0.02, lx + mw * 0.32,
+                       ly + mh * 0.52], fill=(232, 120, 130, 255))
+        if o > 0.45:  # 上牙
+            d.pieslice(box, start=180, end=360, fill=(255, 252, 245, 255))
+            d.ellipse([lx - mw / 2, ly - mh * 0.18, lx + mw / 2,
+                       ly + mh * 0.18], fill=(122, 42, 52, 255))
+            if o > 0.30:
+                d.ellipse([lx - mw * 0.32, ly + mh * 0.05, lx + mw * 0.32,
+                           ly + mh * 0.52], fill=(232, 120, 130, 255))
+        d.ellipse(box, outline=(150, 80, 80, 200),
+                  width=max(1, int(mw * 0.04)))
+    if angle:
+        layer = layer.rotate(-angle, resample=Image.BICUBIC,
+                             center=(lx, ly))
+    out.alpha_composite(layer, (int(cx - lx), int(cy - ly)))
+    return out
 
 # ---------------- 主渲染 ----------------
 
@@ -535,7 +602,8 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                 if m:
                     m = ((m[0] * im.width - bbox[0]) / (bbox[2] - bbox[0]),
                          (m[1] * im.height - bbox[1]) / (bbox[3] - bbox[1]),
-                         m[2] * im.width / (bbox[2] - bbox[0]))
+                         m[2] * im.width / (bbox[2] - bbox[0])) \
+                        + tuple(m[3:])
                 im = im.crop(bbox)
             else:
                 m = mouth or detect_mouth(im, p)
