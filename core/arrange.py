@@ -410,9 +410,224 @@ MOOD_STYLE = {"cheerful": "electronic", "lively": "electronic",
               "romantic": "ballad", "dreamy": "ballad", "cute": "chiptune",
               "slow": "ballad", "steady": "jazz"}
 
+# ---------------- 编曲参考学习 (2026-12-27) ----------------
+# 唱现有歌找的 MIDI 缓存 (data/midi_cache/, 不上仓) 只提取聚合
+# 风格特征沉淀成模板参数: 配器组合频次/伴奏密度/切分比例/速度
+# 与调式分布/贝斯根音走向间隔/段落密度曲线。只存统计量, 不存
+# 任何音符序列/歌名/链接, 生成时借鉴结构参数, 主旋律仍按主题
+# 种子现编, 不复制缓存旋律。质量门槛: 先过 sing.accompaniment_
+# quality (strikes>=3 跳过), 单轨无伴奏/点缀轨/机械重复也跳过,
+# 本身差劲的 MIDI 不进模板特征。无缓存/合格样本<2 时返回 None,
+# 编曲走原模板不变 (纯本地抄作业无缓存也能跑)。
+def _ref_cache_dir():
+    for cand in (os.environ.get("MIDI_CACHE_DIR"),
+                 os.path.join(DATA, "midi_cache"),
+                 os.path.join(BASE, "data", "midi_cache")):
+        if cand and os.path.isdir(os.path.join(cand, "files")):
+            return cand
+    return None
+
+def _ref_median(vals, default=0):
+    vals = sorted(vals)
+    if not vals:
+        return default
+    n = len(vals)
+    return vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
+
+def _ref_file_stats(path):
+    """单份 MIDI 聚合统计 + 质量门槛。返回 (stats|None, skip_reason)。
+    stats 只含计数/中位数/直方图, 音符序列看完即弃不留存。"""
+    try:
+        import sing as _sing
+        parsed = _sing.parse_midi(path)
+    except Exception as e:
+        return None, f"解析失败({type(e).__name__})"
+    tracks = parsed["tracks"]
+    got = _sing.pick_melody_track(tracks, os.path.basename(path))
+    mel_idx = got[0] if got else -1
+    quality = _sing.accompaniment_quality(tracks, mel_idx)
+    nonempty = [t for t in tracks if t["notes"]]
+    if len(nonempty) <= 1:
+        return None, "单轨无伴奏"
+    if not quality["ok"]:  # strikes>=3
+        return None, "伴奏质量不合格 strikes=%d: %s" % (
+            quality["strikes"], "/".join(quality["reasons"]) or "无伴奏")
+    m = quality["metrics"]
+    if m.get("nondrum_tracks", 0) <= 1 and m.get("density_per_beat", 0) < 2:
+        return None, "伴奏只有点缀轨"
+    if m.get("top_pitch_share", 0) >= 0.6:
+        return None, "机械重复(单音占比过高)"
+    if m.get("density_per_beat", 0) < 0.8:
+        return None, "伴奏太稀"
+    acc = [t for i, t in enumerate(tracks)
+           if i != mel_idx and t["notes"]]
+    notes = [n for t in acc for n in t["notes"] if n["ch"] != 9]
+    drums = [n for t in acc for n in t["notes"] if n["ch"] == 9]
+    if not notes:
+        return None, "没有非鼓伴奏音符"
+    span = max(n["start"] + n["dur"] for n in notes + drums) or 1
+    programs = {}
+    for t in acc:
+        for ch, prog in (t.get("programs") or {}).items():
+            if ch != 9:
+                programs[prog] = programs.get(prog, 0) + len(t["notes"])
+    pc_hist = [0] * 12
+    for n in notes:
+        pc_hist[n["pitch"] % 12] += 1
+    # 贝斯根音走向: 每小节最低音的音级间隔直方图 (只记间隔计数)
+    bar_root = {}
+    for n in notes:
+        bar = int(n["start"] // 4)
+        if bar not in bar_root or n["pitch"] < bar_root[bar]:
+            bar_root[bar] = n["pitch"]
+    roots = [bar_root[b] % 12 for b in sorted(bar_root)]
+    transitions = {}
+    for a, b in zip(roots, roots[1:]):
+        iv = (b - a) % 12
+        transitions[iv] = transitions.get(iv, 0) + 1
+    # 段落密度曲线: 全曲四等分各段伴奏音符密度 (归一化)
+    quarters = [0, 0, 0, 0]
+    for n in notes:
+        quarters[min(3, int(n["start"] / span * 4))] += 1
+    qmax = max(quarters) or 1
+    # 调式粗判: 大调/小调音阶音级覆盖占比 (聚合, 不记具体调)
+    total_pc = sum(pc_hist) or 1
+    def _scale_share(steps):
+        return max(sum(pc_hist[(r + s) % 12] for s in steps) / total_pc
+                   for r in range(12))
+    major_share = _scale_share([0, 2, 4, 5, 7, 9, 11])
+    minor_share = _scale_share([0, 2, 3, 5, 7, 8, 10])
+    return {
+        "bpm": parsed.get("bpm") or 120,
+        "density": len(notes) / span,
+        "drum_density": len(drums) / span,
+        "offbeat": sum(1 for n in notes
+                       if abs(n["start"] % 1 - 0.5) < 0.06) / len(notes),
+        "dur_median": _ref_median([n["dur"] for n in notes], 0.5),
+        "programs": programs,
+        "pc_hist": [round(c / total_pc, 4) for c in pc_hist],
+        "transitions": transitions,
+        "section_curve": [round(q / qmax, 3) for q in quarters],
+        "acc_tracks": len(acc),
+        "minor_lean": round(minor_share - major_share, 3),
+        "strikes": quality["strikes"],
+    }, None
+
+def extract_reference_profile(cache_dir=None):
+    """扫 MIDI 缓存提取聚合特征。合格样本<2 返回 None (防单曲照抄)。
+    返回 profile 只含统计量 + 跳过计数/原因汇总, 无歌名无序列。"""
+    cache_dir = cache_dir or _ref_cache_dir()
+    if not cache_dir:
+        return None
+    files_dir = os.path.join(cache_dir, "files")
+    seen_hash, stats_list, skipped = set(), [], []
+    for name in sorted(os.listdir(files_dir)):
+        if not name.lower().endswith((".mid", ".midi")):
+            continue
+        path = os.path.join(files_dir, name)
+        try:
+            digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        except Exception:
+            continue
+        if digest in seen_hash:
+            skipped.append("重复文件去重")
+            continue
+        seen_hash.add(digest)
+        stats, reason = _ref_file_stats(path)
+        if stats is None:
+            skipped.append(reason)
+        else:
+            stats_list.append(stats)
+    if len(stats_list) < 2:
+        return None
+    prog_hist, trans_hist = {}, {}
+    for s in stats_list:
+        for p, c in s["programs"].items():
+            prog_hist[p] = prog_hist.get(p, 0) + c
+        for iv, c in s["transitions"].items():
+            trans_hist[iv] = trans_hist.get(iv, 0) + c
+    top_progs = sorted(prog_hist.items(), key=lambda kv: -kv[1])[:12]
+    skip_reasons = {}
+    for r in skipped:
+        skip_reasons[r] = skip_reasons.get(r, 0) + 1
+    return {
+        "version": 1,
+        "samples_used": len(stats_list),
+        "samples_skipped": len(skipped),
+        "skip_reasons": skip_reasons,
+        "bpm_median": round(_ref_median([s["bpm"] for s in stats_list]), 1),
+        "density_median": round(_ref_median(
+            [s["density"] for s in stats_list]), 2),
+        "drum_density_median": round(_ref_median(
+            [s["drum_density"] for s in stats_list]), 2),
+        "offbeat_ratio": round(_ref_median(
+            [s["offbeat"] for s in stats_list]), 3),
+        "note_dur_median": round(_ref_median(
+            [s["dur_median"] for s in stats_list]), 3),
+        "acc_tracks_median": _ref_median(
+            [s["acc_tracks"] for s in stats_list]),
+        "minor_lean_median": round(_ref_median(
+            [s["minor_lean"] for s in stats_list]), 3),
+        "program_hist": {str(p): c for p, c in top_progs},
+        "root_transition_hist": {str(k): v for k, v in
+                                 sorted(trans_hist.items())},
+        "section_curve": [round(_ref_median(
+            [s["section_curve"][i] for s in stats_list]), 3)
+            for i in range(4)],
+        "pc_hist": [round(_ref_median(
+            [s["pc_hist"][i] for s in stats_list]), 4) for i in range(12)],
+    }
+
+_REF_PROFILE_CACHE = {"key": None, "profile": None}
+def load_reference_profile():
+    """读/生成 data/arrange_reference.json (0600, 只统计量不上仓)。
+    缓存文件增减后按指纹自动重提取。无缓存返回 None。"""
+    cache_dir = _ref_cache_dir()
+    if not cache_dir:
+        return None
+    files_dir = os.path.join(cache_dir, "files")
+    try:
+        fingerprint = hashlib.sha256("|".join(
+            f"{n}:{os.path.getsize(os.path.join(files_dir, n))}:"
+            f"{int(os.path.getmtime(os.path.join(files_dir, n)))}"
+            for n in sorted(os.listdir(files_dir))).encode()).hexdigest()
+    except Exception:
+        return None
+    if _REF_PROFILE_CACHE["key"] == fingerprint:
+        return _REF_PROFILE_CACHE["profile"]
+    profile_path = os.path.join(DATA, "arrange_reference.json")
+    profile = None
+    try:
+        saved = json.load(open(profile_path, encoding="utf-8"))
+        if saved.get("fingerprint") == fingerprint:
+            profile = saved.get("profile")
+    except Exception:
+        pass
+    if profile is None:
+        profile = extract_reference_profile(cache_dir)
+        try:
+            os.makedirs(DATA, exist_ok=True)
+            with open(profile_path, "w", encoding="utf-8") as f:
+                json.dump({"fingerprint": fingerprint, "profile": profile},
+                          f, ensure_ascii=False)
+            os.chmod(profile_path, 0o600)
+        except Exception:
+            pass
+    _REF_PROFILE_CACHE.update(key=fingerprint, profile=profile)
+    return profile
+
+def _ref_weighted_choice(rng, items, weights):
+    total = sum(weights) or 1
+    pick = rng.random() * total
+    for item, w in zip(items, weights):
+        pick -= w
+        if pick <= 0:
+            return item
+    return items[-1]
+
 # ---------------- 编曲引擎 ----------------
 def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
-            density=None):
+            density=None, reference=True, reference_profile=None):
     """返回 (tracks, bpm, bars)。tracks: [{channel, program, notes:[(start_beat, dur, pitch, vel)]}]
     bpm_delta: 描述修饰词调速(欢快+10/慢一点-12, 见 desc_title)。
     density: 'light' 伴奏清淡(减薄突出旋律, 显式写才用)/
@@ -426,12 +641,40 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
     bars -= bars % 4
     seed = int(hashlib.sha256(f"{theme}|{style_key}".encode()).hexdigest()[:12], 16)
     rng = random.Random(seed)
+    # 参考学习: 聚合特征只调伴奏参数 (配器权重/密度/切分/进行偏好/
+    # 段落力度), 独立种子不扰动主旋律生成; 无缓存走原模板。
+    ref = reference_profile if reference_profile is not None else (
+        load_reference_profile() if reference else None)
+    rng_ref = random.Random(seed ^ 0x5EED)
+    if ref and not bpm_delta:
+        bpm = max(50, min(180, bpm + max(-6, min(6, round(
+            (ref.get("bpm_median", bpm) - bpm) * 0.15)))))
+        bars = max(12, min(24, round(42 * bpm / 240)))
+        bars -= bars % 4
     scale, root = st["scale"], st["root"]
     progs = STYLE_PROGS.get(style_key) or [st["prog"]]
     prog_start = rng.randrange(len(progs))  # 本首起始进行(种子抽选)
+    if ref:
+        trans = {int(k): v for k, v in
+                 (ref.get("root_transition_hist") or {}).items()}
+        def _prog_score(p):
+            roots = [c[0] % 12 for c in p]
+            return 1 + sum(trans.get((b - a) % 12, 0)
+                           for a, b in zip(roots, roots[1:] + roots[:1])) / 50
+        prog_start = _ref_weighted_choice(
+            rng_ref, list(range(len(progs))),
+            [_prog_score(p) for p in progs])
     prog = progs[prog_start]
-    programs = {k: rng.choice(v) for k, v in
-                (STYLE_PROGRAMS.get(style_key) or {}).items()}
+    if ref:
+        hist = {int(k): v for k, v in (ref.get("program_hist") or {}).items()}
+        programs = {}
+        for k, v in (STYLE_PROGRAMS.get(style_key) or {}).items():
+            rng.choice(v)  # 保持主种子序列不变, 主旋律不受参考影响
+            programs[k] = _ref_weighted_choice(
+                rng_ref, v, [1 + hist.get(p, 0) / 200 for p in v])
+    else:
+        programs = {k: rng.choice(v) for k, v in
+                    (STYLE_PROGRAMS.get(style_key) or {}).items()}
     melody, chords, bass, arp, drums = [], [], [], [], []
 
     def scale_note(idx):
@@ -519,6 +762,15 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
     chord_pat = rng.randrange(3)
     bass_pat = rng.randrange(3)
     arp_dir = rng.choice([1, 1, -1])  # 琶音上行/下行
+    ref_density = (ref or {}).get("density_median", 0)
+    ref_offbeat = (ref or {}).get("offbeat_ratio", 0)
+    ref_curve = (ref or {}).get("section_curve") or [1, 1, 1, 1]
+    if ref:
+        # 切分多 -> 偏切分型; 密度高 -> 贝斯走向偏活跃型
+        chord_pat = _ref_weighted_choice(
+            rng_ref, [0, 1, 2], [1, 1 + ref_offbeat * 4, 1 + ref_offbeat * 2])
+        bass_pat = _ref_weighted_choice(
+            rng_ref, [0, 1, 2], [1, 1 + ref_density / 3, 1 + ref_density / 4])
     for bar in range(bars):
         # 进行按段落轮换: 每4小节换下一套进行(副歌换进行感)
         cur_prog = progs[(prog_start + bar // 4) % len(progs)]
@@ -538,6 +790,13 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
             for beat in (0, 2):
                 for iv in intervals:
                     chords.append((bar * 4 + beat, 1.8, croot + 12 + iv, 78))
+        elif ref and ref_offbeat >= 0.2:
+            # 参考切分: 整小节垫底改切分和弦 hits (借鉴节奏密度,
+            # 和弦音仍是本首进行, 不复制缓存音符)
+            for beat, dur in ((0, 1.4), (1.5, 0.9), (2.5, 1.4)):
+                for iv in intervals:
+                    chords.append((bar * 4 + beat, dur,
+                                   croot + 12 + iv, 60))
         else:
             for iv in intervals:
                 chords.append((bar * 4, 3.9, croot + 12 + iv, 58))
@@ -561,9 +820,17 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
             bass.append((bar * 4, 1.9, croot, 84))
             second = [7, 4, 12][bass_pat]
             bass.append((bar * 4 + 2, 1.9, croot + second, 80))
+            if ref and ref_density >= 3:
+                # 参考密度高: 贝斯加弱拍经过音 (根音/五度, 本首和弦内)
+                bass.append((bar * 4 + 1.5, 0.45, croot + 7, 66))
+                bass.append((bar * 4 + 3.5, 0.45, croot + 12, 62))
         # 琶音
         if style_key in ("guofeng", "ballad", "electronic", "chiptune"):
             steps = 8 if style_key != "ballad" else 4
+            if ref and ref_density >= 4:
+                steps = 16 if style_key != "ballad" else 8
+            elif ref and ref_density >= 2.5 and style_key == "ballad":
+                steps = 8
             seq = list(range(steps))
             if arp_dir < 0:
                 seq = seq[::-1]
@@ -598,6 +865,18 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
             drums += [(bar * 4 + 3 + i * 0.25, 0.06, 38, 70 + i * 8)
                       for i in range(4)]
 
+    if ref:
+        # 段落密度曲线 -> 伴奏力度起伏 (只调力度, 不动音符)
+        def _curve_vel(notes, base=1.0):
+            out = []
+            for (s0, d0, p0, v0) in notes:
+                q = min(3, int(s0 / max(bars * 4, 1) * 4))
+                out.append((s0, d0, p0, max(20, min(120, round(
+                    v0 * (0.82 + 0.3 * ref_curve[q]) * base)))))
+            return out
+        chords, bass, arp = _curve_vel(chords), _curve_vel(bass), _curve_vel(arp)
+        if (ref.get("drum_density_median") or 0) >= 1:
+            drums = _curve_vel(drums, 1.05)
     if density == "light":
         # 伴奏清淡(2026-12-25 定版, 显式写才用; 默认丰富):
         # 通用伴奏太满会盖住主旋律, 减薄突出旋律——和弦只留每2拍
@@ -976,6 +1255,7 @@ def _render_source_midi(job):
             "platform": job["platform"], "group_key": job["group_key"],
             "soundfont": os.path.basename(sf),
             "soundfont_choice": job.get("soundfont") or "generaluser",
+            "reference_used": bool(load_reference_profile()),
             "at": time.time(),
             "files": {"midi": midi_path, "mp3": mp3_path}}
     with open(os.path.join(adir, "meta.json"), "w", encoding="utf-8") as fh:
@@ -1402,6 +1682,44 @@ def queue_worker():
         with_state(lambda s: s.update({"running": {}}))
         log(job["id"], "done delivered=", delivered)
 
+def reference_selftest():
+    """参考学习自测: 特征只有统计量/主旋律不受参考影响/质量门槛。"""
+    import tempfile
+    profile = {"bpm_median": 84, "density_median": 6.0,
+               "drum_density_median": 1.5, "offbeat_ratio": 0.3,
+               "program_hist": {"46": 900, "48": 100},
+               "root_transition_hist": {"5": 40, "7": 30, "10": 20},
+               "section_curve": [0.7, 1.0, 0.85, 0.9]}
+    t_ref, bpm_ref, _ = compose("guofeng", "江南烟雨", reference_profile=profile)
+    t_old, bpm_old, _ = compose("guofeng", "江南烟雨", reference=False)
+    assert bpm_ref == bpm_old
+    mel = lambda t: [x for x in t if x["name"] == "melody"][0]["notes"]
+    assert mel(t_ref) == mel(t_old), "参考学习不能改主旋律"
+    acc = lambda t: sum(len(x["notes"]) for x in t if x["name"] != "melody")
+    assert acc(t_ref) > acc(t_old), "参考密度应让伴奏更密"
+    # 质量门槛: 单轨 MIDI 跳过
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "single.mid")
+        # 手写最小 SMF 单轨 (自测不依赖 mido)
+        ev = b""
+        for i in range(32):
+            ev += bytes([0, 0x90, 60 + i % 5, 90, 0x60, 0x80, 60 + i % 5, 0])
+        ev += b"\x00\xff\x2f\x00"
+        with open(p, "wb") as f:
+            f.write(b"MThd" + (6).to_bytes(4, "big") + (0).to_bytes(2, "big")
+                    + (1).to_bytes(2, "big") + (96).to_bytes(2, "big")
+                    + b"MTrk" + len(ev).to_bytes(4, "big") + ev)
+        stats, reason = _ref_file_stats(p)
+        assert stats is None and "单轨" in reason, reason
+    real = load_reference_profile()
+    if real:
+        banned = {"title", "titles", "notes", "sequence", "source_url", "file"}
+        assert not (banned & set(real)), real.keys()
+        assert real["samples_used"] >= 2
+    return {"ok": True, "acc_ref": acc(t_ref), "acc_old": acc(t_old),
+            "real_profile": real}
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("sub")
@@ -1412,6 +1730,12 @@ def main():
     p.add_argument("--notes", default="")
     p.add_argument("--density", default="", choices=["", "light", "rich"])
     a = p.parse_args()
+    if a.sub == "reference-profile":
+        print(json.dumps(load_reference_profile(), ensure_ascii=False))
+        return
+    if a.sub == "reference-selftest":
+        print(json.dumps(reference_selftest(), ensure_ascii=False))
+        return
     if a.sub == "queue-worker":
         queue_worker()
         return

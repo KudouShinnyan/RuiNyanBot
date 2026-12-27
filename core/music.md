@@ -415,6 +415,16 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   主音色不强换。唱歌带中国风伴奏时伴奏琶音轨同样走古筝采样，
   唱歌默认无伴奏口径不变。真古筝其余轨同样走默认音源
   GeneralUser（选库定版见上古筝条）。
+- 参考学习（2026-12-27）：唱现有歌找的 MIDI 缓存（`data/midi_cache/`，
+  不上仓）只提取聚合风格特征沉淀到 `data/arrange_reference.json`
+  （0600，只统计量）：配器组合频次、伴奏/鼓密度、切分比例、速度
+  与调式分布、贝斯根音走向间隔、段落密度曲线。生成时借鉴结构
+  参数（配器权重/琶音密度/切分和弦/贝斯经过音/进行偏好/段落
+  力度），主旋律仍按主题种子现编，不存不复制任何音符序列。
+  质量门槛：先过 `sing.accompaniment_quality`（strikes>=3 跳过），
+  单轨无伴奏/点缀轨/机械重复/伴奏太稀也跳过，差劲的 MIDI 不进
+  模板特征；合格样本<2 或无缓存时走原模板。`arrange.py
+  reference-profile` 看特征，`reference-selftest` 自测。
 - 选音源（2026-12-27）：`/编曲 音源 GeneralUser 主题`（默认）/
   `/编曲 音源 FluidR3 主题`，大小写/别名宽松（generaluser、
   fluid 也认，裸 generaluser/fluidr3 也认），不写走默认

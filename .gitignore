@@ -91,3 +91,4 @@ __pycache__/
 data/midi_cache/
 data/midi_channels.json
 data/sing_pending_file.json
+data/arrange_reference.json
