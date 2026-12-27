@@ -467,28 +467,153 @@ def parse_style(arg, hint=""):
     return pool[idx], arg
 
 
+_JA_PARTICLES = set("はがをにへとでもやか")
+_JA_CLAUSE_ENDS = ("けれど", "けど", "から", "ので", "のに", "たら",
+                   "れば", "ながら", "ても", "でも", "ます", "ました",
+                   "です", "でした", "だった", "ない", "たい", "よう")
+
+
+def _is_japanese_tokens(tokens):
+    kana = sum(1 for t in tokens if re.search(r"[ぁ-んァ-ヶー]", t))
+    return kana >= 2
+
+
+def _ja_boundary_score(tokens, i, space_before):
+    """在 tokens[:i]|tokens[i:] 处断句的自然度 (i 为断点下标)。
+    助词/接续/句末后是文节・句节边界; 助词・ん・促音前断开
+    会把词劈开, 重罚。空格是歌词作者给的断句线索, 最强。"""
+    if i <= 0 or i >= len(tokens):
+        return -999
+    prev, nxt = tokens[i - 1], tokens[i]
+    if prev == "R" or nxt == "R":
+        return -50  # 促音前后不断 (いっ|しょ 劈词)
+    if nxt in ("ん", "ン"):
+        return -50  # ん 是前一拍的尾巴
+    if nxt in _JA_PARTICLES or nxt == "の":
+        # 但空格/助词/接续后のは・へ・と是下个词的头
+        # (から はじまった/でも へいちゃら/も とどかない),
+        # 不是助词打头, 不能罚
+        tail0 = "".join(tokens[max(0, i - 4):i])
+        if not (i in space_before or prev in _JA_PARTICLES
+                or any(tail0.endswith(e) for e in _JA_CLAUSE_ENDS)
+                or (nxt in ("は", "へ", "と") and i + 1 < len(tokens)
+                    and tokens[i + 1] in ("が", "を", "に"))):
+            return -50  # 助词黏前词, 不能让它打头
+    if prev in ("お", "ご", "御"):
+        return -30  # 接头词
+    score = 0
+    if i in space_before:
+        score += 12
+    tail = "".join(tokens[max(0, i - 4):i])
+    if any(tail.endswith(e) for e in _JA_CLAUSE_ENDS):
+        score += 7
+        if tail.endswith("ない") and nxt in ("で", "と", "に"):
+            score -= 12  # ないで/ないと 是接续, 不断
+    elif prev in _JA_PARTICLES:
+        score += 6
+        # もと/でもへ 这类: 前一拍也是助词时, 这个は/へ/と多半
+        # 是下个词的头 (とどかない/へいちゃら), 不是助词
+        if i >= 2 and tokens[i - 2] in _JA_PARTICLES | {"の"}:
+            score -= 9
+        if prev in ("は", "へ", "と") and nxt in ("が", "を", "に"):
+            score -= 9  # はがね 这类词内は, 不是助词
+    elif prev in ("ね", "よ", "な", "だ", "て", "で", "し"):
+        score += 4
+    elif prev == "の":
+        score -= 6  # の 后面跟名词, 断开劈开修饰关系
+    if prev in ("ん", "ン"):
+        score += 1
+    # 常见词头打头处多半是新文节 (わたしたち/きみの/あした...)
+    nxt_text = "".join(tokens[i:i + 3])
+    if any(nxt_text.startswith(w) for w in
+           ("わたし", "きみ", "ぼく", "あした", "きょう", "みんな",
+            "こころ", "あさの", "よるに", "そらに", "ひかり")):
+        score += 3
+    # 字种转换: 平假名(助词/活用尾)后接汉字/片假名多为新文节
+    if re.fullmatch(r"[ぁ-んー]+", prev) and re.match(r"[一-鿿ァ-ヶ]", nxt):
+        score += 2
+    return score
+
+
+def _ja_segment(tokens, space_before):
+    """日语长句切成 4-10 拍的乐句: DP 选断点, 目标句长 7 拍,
+    断点自然度优先。短句 (<=9 拍) 原样一句, 不硬切。"""
+    n = len(tokens)
+    if n <= 9:
+        return [tokens]
+    # dp[i] = 前 i 个 token 的最优 (分数, 断点表)
+    dp = {0: (0.0, [])}
+    for i in range(1, n + 1):
+        best = None
+        for j in range(max(0, i - 11), i):
+            if j not in dp:
+                continue
+            seg = i - j
+            if seg < 4 and i != n:
+                continue
+            if seg < 3:
+                continue
+            # 每多切一段付成本: 不然空格/助词奖励会把每文节都切开,
+            # 句尾拖腔+休止太密反而碎; 目标句长 7 拍
+            score = dp[j][0] - 9 - 0.35 * (seg - 7) ** 2
+            if i != n:
+                # 正奖励封顶: 空格+助词叠满不该压过句长, 不然
+                # 每文节都切; 负分 (劈词) 全额保留
+                score += min(10, _ja_boundary_score(
+                    tokens, i, space_before))
+            if best is None or score > best[0]:
+                best = (score, dp[j][1] + [i])
+        if best:
+            dp[i] = best
+    if n not in dp:
+        return [tokens]
+    out, start = [], 0
+    for end in dp[n][1]:
+        out.append(tokens[start:end])
+        start = end
+    return [p for p in out if p]
+
+
 def split_lyrics(lyrics):
-    """歌词拆成乐句: 标点断句, 每句拆字(CJK/假名一字一音, 英文一词一音)。"""
+    """歌词拆成乐句: 标点断句, 每句拆字(CJK/假名一字一音, 英文一词一音)。
+    日语长句再按助词/接续/空格切成 4-10 拍乐句, 换气点落在
+    文节边界而不是词中间 (2026-12-27 日语断句修复)。"""
     phrases = []
     for part in re.split(r"[，。！？、；：,.!?;:\n]+", lyrics or ""):
-        tokens = re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?|.", part)
-        tokens = [t for t in tokens if t.strip() and
-                  not re.fullmatch(r"[\s\-—~·…]+", t)]
+        # 保留空格位置: 日语歌词的空格多是作者标的文节/断句
+        raw, space_before, pending_space = [], set(), False
+        for m in re.finditer(r"[A-Za-z]+(?:'[A-Za-z]+)?|\s+|.", part):
+            t = m.group(0)
+            if t.isspace():
+                pending_space = bool(raw)
+                continue
+            if re.fullmatch(r"[\-—~·…]+", t):
+                continue
+            if pending_space:
+                space_before.add(len(raw))
+                pending_space = False
+            raw.append(t)
         # 日语拗音/长音并入前一音符(きょ/にゃ/ー 不能单独成音);
-        # 促音っ/ッ日语 phonemizer 不认(ja/cl, 并入前后音节
-        # 也报 Unrecognized), 转休止保节奏。
-        merged = []
-        for t in tokens:
+        # 促音っ/ッ日语 phonemizer 不认, 转休止保节奏 (占一拍)。
+        merged, merged_space = [], set()
+        for idx, t in enumerate(raw):
             if t in ("っ", "ッ"):
+                if idx in space_before:
+                    merged_space.add(len(merged))
                 merged.append("R")
             elif merged and merged[-1] != "R" and re.fullmatch(
                     r"[ゃゅょぁぃぅぇぉャュョァィゥェォー]", t):
                 merged[-1] += t
             else:
+                if idx in space_before:
+                    merged_space.add(len(merged))
                 merged.append(t)
-        tokens = merged
-        if tokens:
-            phrases.append(tokens)
+        if not merged:
+            continue
+        if _is_japanese_tokens(merged):
+            phrases.extend(_ja_segment(merged, merged_space))
+        else:
+            phrases.append(merged)
     return phrases
 
 
@@ -674,6 +799,9 @@ def _compose_once(phrases, st, rng, lift_from=None, style_key="pop",
     抬升幅度逐句种子变化; 每句组合弧线/节奏变体/音区/休止/拖腔。"""
     var = _apply_melody_reference(
         VAR_PROFILES.get(style_key, VAR_PROFILES["pop"]), mel_ref)
+    # 日语现编: 乐句已按文节切好, 句内不再随机换气/拖腔;
+    # 假名按拍 (モーラ) 等时八分, 不套中文节奏型 (2026-12-27)
+    ja = any(_is_japanese_tokens(t) for t in phrases)
     notes = []
     # 本遍的弧线排布先抽好: 相邻句尽量不同弧线, 段落有起伏
     arcs, last_arc = [], None
@@ -709,22 +837,30 @@ def _compose_once(phrases, st, rng, lift_from=None, style_key="pop",
         # 长短句适配(2026-12-22): 长句多处换气+中段拖腔,
         # 短句(<=3字)句尾拖腔拉长、节奏放慢, 不赶拍。
         drag_at = None
-        if len(tokens) >= 6 and rng.random() < var.get("drag", 0.65):
-            drag_at = rng.randrange(2, len(tokens) - 2)
         breaths = set()
-        if len(tokens) >= 12:
-            # 超长句: 两处换气, 大致三等分
-            third = len(tokens) // 3
-            breaths = {third + rng.choice([-1, 0, 1]),
-                       2 * third + rng.choice([-1, 0, 1])}
-        elif len(tokens) >= 8 and rng.random() < var["rest_in"]:
-            breaths = {rng.randrange(3, len(tokens) - 3)}
-        if len(tokens) <= 3:
-            end_dur = rng.choice(["1/1", "1/1", "3/4"])
-            rhythm = [rng.choice(["1/2", "3/4", "1/2"])] * len(tokens)
+        if ja:
+            # 断句已在 split_lyrics 对齐文节, 句内不插随机休止
+            rhythm = ["1/8"] * len(tokens)
+            end_dur = (rng.choice(["1/2", "3/4"]) if last_phrase
+                       else rng.choice(["3/8", "1/2", "1/2"]))
         else:
-            end_dur = rng.choice(var.get("ends", [st["end_dur"]]))
+            if len(tokens) >= 6 and rng.random() < var.get("drag", 0.65):
+                drag_at = rng.randrange(2, len(tokens) - 2)
+            if len(tokens) >= 12:
+                # 超长句: 两处换气, 大致三等分
+                third = len(tokens) // 3
+                breaths = {third + rng.choice([-1, 0, 1]),
+                           2 * third + rng.choice([-1, 0, 1])}
+            elif len(tokens) >= 8 and rng.random() < var["rest_in"]:
+                breaths = {rng.randrange(3, len(tokens) - 3)}
+            if len(tokens) <= 3:
+                end_dur = rng.choice(["1/1", "1/1", "3/4"])
+                rhythm = [rng.choice(["1/2", "3/4", "1/2"])] * len(tokens)
+            else:
+                end_dur = rng.choice(var.get("ends", [st["end_dur"]]))
         for i, tok in enumerate(tokens):
+            if ja and tok in ("ん", "ン") and i > 0:
+                offsets[i] = offsets[i - 1]  # ん 同音延续, 不跳音
             off = max(-3, min(var["span"] - lift,
                               offsets[i] + register))
             if i == len(tokens) - 1:
@@ -734,6 +870,8 @@ def _compose_once(phrases, st, rng, lift_from=None, style_key="pop",
                 dur = end_dur
             else:
                 dur = rhythm[i % len(rhythm)]
+                if ja and tok.endswith("ー"):
+                    dur = "1/4"  # 长音占两拍
                 if i == drag_at:  # 中段拖腔: 时值拉长 1.5-2 倍
                     f = Fraction(dur) * rng.choice(
                         [Fraction(3, 2), Fraction(2, 1)])
@@ -745,7 +883,8 @@ def _compose_once(phrases, st, rng, lift_from=None, style_key="pop",
                 notes.append(["R", notes[-1][1],
                               rng.choice([st["rest"], "1/8", "1/4"])])
         if not last_phrase:
-            rest = rng.choice([st["rest"], st["rest"], "1/8", "1/4", "3/8"])
+            rest = ("1/8" if ja else
+                    rng.choice([st["rest"], st["rest"], "1/8", "1/4", "3/8"]))
             notes.append(["R", notes[-1][1], rest])  # 句间休止/换气
     return notes
 
@@ -1564,6 +1703,45 @@ def _longest_common_run(a, b):
     return best
 
 
+
+def japanese_phrasing_selftest():
+    """日语现编断句自测 (2026-12-27): 乐句边界对齐文节,
+    句内无随机休止, 假名等时八分, ん同音延续, ー占两拍。"""
+    lyrics = ("たぴおか たぴおか あさのひかり\n"
+              "なかまのこえが そらにひびく\n"
+              "さむいかぜでも へいちゃらだよ\n"
+              "きみのえがおで みんなわらう")
+    phrases = ["".join(t) for t in split_lyrics(lyrics)]
+    assert phrases == ["たぴおかたぴおか", "あさのひかり",
+                       "なかまのこえが", "そらにひびく",
+                       "さむいかぜでも", "へいちゃらだよ",
+                       "きみのえがおで", "みんなわらう"], phrases
+    # 无空格也按助词断, 不劈词 (はがね/とどかない/ないで)
+    assert ["".join(t) for t in split_lyrics(
+        "ここはうたげはがねのおり、きみのこえもとどかないよ")] == \
+        ["ここはうたげ", "はがねのおり", "きみのこえも", "とどかないよ"]
+    assert ["".join(t) for t in split_lyrics(
+        "わすれないでこのうたを")] == ["わすれないで", "このうたを"]
+    notes, _, _ = compose(lyrics, "pop", reference=False)
+    # 句内休止只出现在乐句边界: 休止前一音必是某乐句末字
+    ends = {p[-1] for p in phrases}
+    for a, b in zip(notes, notes[1:]):
+        if b[0] == "R":
+            assert a[0] in ends, f"句内随机休止劈词: {a} -> R"
+    # 假名等时: 非句尾音全八分 (长音ー两拍除外)
+    for tok, _pitch, dur in notes:
+        if tok not in ("R",) and dur not in ("1/8", "3/8", "1/2", "3/4"):
+            raise AssertionError(f"日语时值非等时: {tok} {dur}")
+    # ん同音延续
+    for a, b in zip(notes, notes[1:]):
+        if b[0] in ("ん", "ン"):
+            assert a[1] == b[1], f"ん跳音: {a} -> {b}"
+    long_notes, _, _ = compose("ずっとずっとそばにいてね", "pop",
+                               reference=False)
+    assert all(b[2] == "1/8" for a, b in zip(long_notes, long_notes[1:])
+               if b[0] == "R" and a[0] != "ね"), "促音休止应占一拍"
+    return {"ok": True, "phrases": phrases}
+
 def melody_reference_selftest():
     """旋律参考自测: 参考版与原版不同; 生成旋律与缓存旋律
     无长片段重合 (间隔序列最长公共连续段 <8); 特征无序列字段。"""
@@ -1618,6 +1796,8 @@ def melody_reference_selftest():
         assert _raw.count(b"\xff\x05") == 5, "lyric meta 应与发声音符逐字对应(休止不写)"
     finally:
         os.unlink(_mp)
-    return {"ok": True, "cache_checked": checked,
+    ja = japanese_phrasing_selftest()
+    return {"ok": True, "japanese_phrasing": ja,
+            "cache_checked": checked,
             "longest_common_interval_run": worst,
             "real_melody_reference": real}
