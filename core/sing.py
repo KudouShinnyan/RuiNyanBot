@@ -40,7 +40,7 @@ TEXTS = {
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏/伴奏」，比如「带伴奏 古风 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照谱唱；有工程/MIDI 文件也可以发我直接读，工程文件优先（VOCALOID/UTAU/Synthesizer V/CeVIO 等带词工程最好），MIDI 挑主旋律轨（带 mainline 的轨优先认）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；默认纯干声，说带伴奏才带（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
-                  "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI，要音频文件发 /唱歌 音频（带伴奏的会问你要干声/伴奏/混音）\n"
+                  "唱完拿文件：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音频 [歌名] [干声/伴奏/混音]，不带歌名拿最近一首，带歌名按名取（模糊匹配，撞名列候选加序号）；/唱歌 存档 列表 看存了哪些\n"
                   "· 找到的工程/MIDI 不满意不想复用：/唱歌 缓存 换一份 歌名（删旧份重新找）· /唱歌 缓存 删除|不用|恢复|列表 [歌名]（可加 工程/MIDI 只动一类）\n"
                   "· 做 PV：/唱歌 PV [歌名] [组合/律动/歌词MV/节拍/立绘/经典PV] [横屏/竖屏] [角色 名]，不写形态默认组合（律动+歌词），默认竖屏、不带歌名做最近一首，角色默认锐喵；点唱带 PV 唱完自动补发 PV\n"
                   "· 跨语种映射（特殊需求）加明确参数：比如「生日快乐 日语音源」「歌词:xxx 中文音源」；唱完拿映射工程发 /唱歌 工程 日语（或中文）\n"
@@ -69,7 +69,7 @@ TEXTS = {
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏/伴奏」，比如「帶伴奏 古風 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照譜唱；有工程/MIDI 檔案也可以發我直接讀，工程檔案優先（VOCALOID/UTAU/Synthesizer V/CeVIO 等帶詞工程最好），MIDI 挑主旋律軌（帶 mainline 的軌優先認）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；預設純乾聲，說帶伴奏才帶（原MIDI伴奏品質不行改現編、會明說）\n"
-                  "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI，要音頻檔案發 /唱歌 音頻（帶伴奏的會問你要乾聲/伴奏/混音）\n"
+                  "唱完拿檔案：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音頻 [歌名] [乾聲/伴奏/混音]，不帶歌名拿最近一首，帶歌名按名取（模糊匹配，撞名列候選加序號）；/唱歌 存檔 列表 看存了哪些\n"
                   "· 做 PV：/唱歌 PV [歌名] [組合/律動/歌詞MV/節拍/立繪/經典PV] [橫屏/豎屏] [角色 名]，不寫形態預設組合（律動+歌詞），預設豎屏、不帶歌名做最近一首，角色預設銳喵\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
                   "直接 @我喊唱歌也行，那我就隨意發揮啦"),
@@ -97,7 +97,7 @@ TEXTS = {
                   "· 音源切替可：绮萱Qixuan/CHiAKi/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
                   "· カバーは曲名を送ってくれればプロジェクト/MIDIを探して楽譜どおり歌うよ。プロジェクト/MIDIファイルがあれば送ってくれてもそのまま読んで歌うよ。プロジェクト優先（VOCALOID/UTAU/Synthesizer V/CeVIOなど歌詞付きが一番正確）、MIDIは主旋律トラックを選ぶ（mainlineトラックを優先して認める）；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、元のMIDI伴奏の質が悪ければ作り直してその旨伝えるよ）\n"
-                  "プロジェクトは /歌う 工程、MIDIは /歌う MIDI、音声ファイルは /歌う 音声ファイル（伴奏付きはボーカル/伴奏/ミックスを聞くよ）\n"
+                  "ファイル取得：/歌う 工程 [曲名]、/歌う MIDI [曲名]、/歌う 音声ファイル [曲名] [ボーカル/伴奏/ミックス]、曲名なしは直近の曲、曲名ありは名前で取得（あいまい一致、同名は候補に番号）；/歌う アーカイブ 一覧 で保存一覧\n"
                   "· PV作成：/歌う PV [曲名] [組合/律動/歌詞MV/ビート/立ち絵/クラシックPV] [横/縦] [キャラ 名]、形態を書かなければ組合（律動+歌詞）、既定は縦・直近の曲・キャラは銳喵\n"
                   "· クロス言語（特殊）は明示パラメータで：例「誕生日 中国語音源」「歌詞:〜 日本語音源」；出力は /歌う 工程 中国語（日本語も可）\n"
                   "そのまま@して頼んでもOK、そのときは自由に歌うよ"),
@@ -125,7 +125,7 @@ TEXTS = {
                   "· Optional voicebank: Qixuan/CHiAKi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
                   "· For covers, send a title and I'll find a project/MIDI and sing from the score; if you have a project/MIDI file you can also send it and I'll read it directly. Project files first (VOCALOID/UTAU/Synthesizer V/CeVIO etc. with per-note lyrics are best); for MIDI I pick the melody track (a mainline track is taken as the melody first). Send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for; poor original MIDI accompaniment is recomposed instead, and I will say so)\n"
-                  "Project file: /sing project, MIDI: /sing midi, audio file: /sing audio (with accompaniment I will ask vocal/instrumental/mix)\n"
+                  "Get files: /sing project [title], /sing midi [title], /sing audio [title] [vocal/instrumental/mix] — no title means the latest song, a title fetches by name (fuzzy match; duplicates list candidates, add the number); /sing archive list shows saved songs\n"
                   "· PV: /sing PV [title] [combo/visualizer/lyrics MV/beat cut/sprite/classic PV] [landscape/portrait] [character name]; form defaults to combo (visualizer+lyrics), default portrait, latest song, character RuiNyan\n"
                   "· Cross-language (special): add an explicit tag, e.g. \"birthday japanese voicebank\", \"lyrics:xxx chinese voicebank\"; mapped project: /sing project japanese (or chinese)\n"
                   "Or just @ me and ask — then I'll improvise freely"),
@@ -283,24 +283,161 @@ def parse_cross_lang(arg):
             return target, re.sub(r"\s+", " ", rest)
     return None, arg
 
+def _split_pick(rest):
+    """尾随序号: '歌名 2' -> (歌名, 2); 无序号 (rest, None)。"""
+    m = re.search(r"\s(\d{1,2})$", rest or "")
+    if m and rest[:m.start()].strip():
+        return rest[:m.start()].strip(), int(m.group(1))
+    return (rest or "").strip(), None
+
 def parse_archive_arg(arg):
-    """工程/MIDI 导出参数: (kind, target_lang|None) 或 None。
-    认 工程|プロジェクト|project|ustx|midi|mid, 可带语种词任意序:
-    工程 日语 / 日语工程 / 工程 ja / midi 中文 / 工程 日本語。"""
+    """工程/MIDI 索取: (kind, target_lang|None, title|None, pick|None) 或 None。
+    /唱歌 工程 [歌名] [序号] / mid 歌名 / 工程 日语 / 工程 歌名 日语。
+    不带歌名=最近一首; 带歌名按名取(模糊, 撞名列候选加序号选)。
+    种类词须在开头(可带语种/发前缀), 主题里带工程二字不劫持。"""
     a = (arg or "").strip()
     m = re.search(r"工程|プロジェクト|project|ustx|midi|mid", a, re.I)
     if not m:
         return None
     kind = "midi" if m.group(0).lower() in ("midi", "mid") else "ustx"
-    rest = (a[:m.start()] + " " + a[m.end():]).strip()
+    prefix = a[:m.start()].strip(" ，,、")
+    rest = a[m.end():].strip()
     rest = re.sub(r"^(?:发|發|send)\s*", "", rest, flags=re.I).strip()
-    if not rest:
-        return kind, None
-    for target, pat in _ARCHIVE_LANG_WORDS:
-        if re.fullmatch(pat, rest, re.I):
-            return kind, target
-    return None
+    target = None
+    if prefix:
+        hit = [t for t, pat in _ARCHIVE_LANG_WORDS
+               if re.fullmatch(pat, prefix, re.I)]
+        if not hit:
+            return None  # 种类词不在开头: 是点唱主题不是索取
+        target = hit[0]
+    # rest 里的语种词(独立成词)摘出来, 剩的是歌名
+    toks = rest.split()
+    kept = []
+    for tok in toks:
+        hit = [t for t, pat in _ARCHIVE_LANG_WORDS
+               if re.fullmatch(pat, tok, re.I)]
+        if hit and target is None and len(toks) > 1:
+            target = hit[0]
+        elif hit and target is None and len(toks) == 1:
+            target = hit[0]
+        else:
+            kept.append(tok)
+    title, pick = _split_pick(" ".join(kept).strip(" 《》"))
+    return kind, target, (title or None), pick
 
+def parse_archive_list_arg(arg):
+    """存档列表: /唱歌 存档 [列表] 四语。"""
+    return bool(re.fullmatch(
+        r"(?:存档|存檔|アーカイブ|archives?|保存一覧)"
+        r"\s*(?:列表|清單|清单|一覧|list)?", (arg or "").strip(), re.I))
+
+_ARCHIVE_TEXTS = {
+    "zh": {"empty": "还没有存档的歌，先 /唱歌 点一首。",
+           "head": "🎵 存档的歌（最近在前）：",
+           "acc": "带伴奏", "dry": "干声", "cover": "翻唱",
+           "hint": "拿文件：/唱歌 工程 歌名、/唱歌 MIDI 歌名、/唱歌 音频 歌名",
+           "notfound": "没找到《{q}》的存档，发 /唱歌 存档 列表 看看存了哪些。",
+           "dup": "《{q}》有几首，选哪首？直接回序号就行（10分钟内有效），或 {cmd} {q} 2："},
+    "zh-tw": {"empty": "還沒有存檔的歌，先 /唱歌 點一首。",
+           "head": "🎵 存檔的歌（最近在前）：",
+           "acc": "帶伴奏", "dry": "乾聲", "cover": "翻唱",
+           "hint": "拿檔案：/唱歌 工程 歌名、/唱歌 MIDI 歌名、/唱歌 音頻 歌名",
+           "notfound": "沒找到《{q}》的存檔，發 /唱歌 存檔 列表 看看存了哪些。",
+           "dup": "《{q}》有幾首，選哪首？直接回序號就行（10分鐘內有效），或 {cmd} {q} 2："},
+    "ja": {"empty": "まだ保存した曲がないよ。先に /歌う でリクエストしてね。",
+           "head": "🎵 保存した曲（新しい順）：",
+           "acc": "伴奏付き", "dry": "ボーカル", "cover": "カバー",
+           "hint": "取得：/歌う 工程 曲名、/歌う MIDI 曲名、/歌う 音声ファイル 曲名",
+           "notfound": "《{q}》の保存が見つからなかった。/歌う アーカイブ 一覧 で確認してね。",
+           "dup": "《{q}》が複数あるよ。番号だけ返信してね（10分以内有効）、または {cmd} {q} 2："},
+    "en": {"empty": "No saved songs yet — /sing one first.",
+           "head": "🎵 Saved songs (newest first):",
+           "acc": "with accompaniment", "dry": "vocal", "cover": "cover",
+           "hint": "Fetch: /sing project <title>, /sing midi <title>, /sing audio <title>",
+           "notfound": "No saved song matching \"{q}\". Try /sing archive list.",
+           "dup": "Several songs match \"{q}\" — just reply with the number (valid 10 min), or {cmd} {q} 2:"},
+}
+
+def _archive_line(meta, lang, idx=None):
+    T = _ARCHIVE_TEXTS.get(lang, _ARCHIVE_TEXTS["zh"])
+    at = meta.get("at") or 0
+    when = datetime.fromtimestamp(at, TZ).strftime("%m-%d %H:%M") if at else ""
+    acc = T["acc"] if meta.get("accompaniment") else T["dry"]
+    is_cover = meta.get("form") == "cover" or meta.get("style") == "custom" \
+        or meta.get("style_name") == "原旋律还原"
+    form = f"{T['cover']}·{acc}" if is_cover else acc
+    head = f"{idx}. " if idx else "· "
+    return f"{head}《{meta.get('title') or '?'}》{when} {form}".strip()
+
+def archive_list_text(lang, limit=15):
+    import local_sing
+    T = _ARCHIVE_TEXTS.get(lang, _ARCHIVE_TEXTS["zh"])
+    rows = local_sing.list_archives(limit)
+    if not rows:
+        return T["empty"]
+    lines = [T["head"]] + [_archive_line(m, lang) for m in rows]
+    lines.append(T["hint"])
+    return "\n".join(lines)
+
+def resolve_archive(ctx, title, pick, lang, cmd):
+    """按歌名解析存档: (meta|None, err_text|None)。
+    title 为空=最近一首(同人同群优先); 撞名回候选列表。"""
+    import local_sing
+    T = _ARCHIVE_TEXTS.get(lang, _ARCHIVE_TEXTS["zh"])
+    if not title:
+        uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
+        meta = local_sing.latest_archive(
+            uid, str(ctx.get("group_key") or ""),
+            str(ctx.get("platform") or "qq").lower())
+        return meta, (None if meta else T["empty"]), []
+    meta, cands = local_sing.find_archive_by_title(title, pick)
+    if meta:
+        return meta, None, cands
+    if not cands:
+        return None, T["notfound"].format(q=title), []
+    lines = [T["dup"].format(q=title, cmd=cmd)]
+    lines += [_archive_line(m, lang, i + 1) for i, m in enumerate(cands[:10])]
+    return None, "\n".join(lines), cands
+
+
+
+
+# 撞名选歌状态: 按人存 10 分钟, 回序号选 (2026-12-27 锐锐定)
+_PICK_PATH = os.path.join(DATA, "sing_archive_pick.json")
+def _pick_key(ctx):
+    raw = "|".join([str(ctx.get("platform") or "qq"),
+                    str(ctx.get("group_key") or ""),
+                    str(ctx.get("uid") or ctx.get("raw_id") or "anon")])
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+def _set_archive_pick(ctx, action):
+    try:
+        try:
+            st = json.load(open(_PICK_PATH, encoding="utf-8"))
+        except Exception:
+            st = {}
+        now = time.time()
+        st = {k: v for k, v in st.items() if v.get("expires", 0) > now}
+        st[_pick_key(ctx)] = dict(action, expires=now + 600)
+        with open(_PICK_PATH, "w", encoding="utf-8") as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.chmod(_PICK_PATH, 0o600)
+    except Exception:
+        pass
+def _pop_archive_pick(ctx):
+    try:
+        st = json.load(open(_PICK_PATH, encoding="utf-8"))
+    except Exception:
+        return None
+    v = st.pop(_pick_key(ctx), None)
+    try:
+        with open(_PICK_PATH, "w", encoding="utf-8") as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.chmod(_PICK_PATH, 0o600)
+    except Exception:
+        pass
+    if not v or v.get("expires", 0) < time.time():
+        return None
+    return v
 
 # ---------------- 音频文件索取 (2026-12-23 锐锐定) ----------------
 # 默认发语音条; 索取音频走工程/MIDI 那套: /唱歌 音频 [干声|伴奏|混音]。
@@ -315,21 +452,23 @@ _AUDIO_FORMS = [
 ]
 
 def parse_audio_request(arg):
-    """音频索取: 返回 (form, picked_voice, pick_invalid) 或 False。
-    picked_voice=索取时挑的回退音源(可商用才有效, 挑了非商用标
-    pick_invalid 后按配置/第一个可商用走, 不随机)。"""
+    """音频索取: (form, picked_voice, pick_invalid, title, pick) 或 False。
+    /唱歌 音频 [歌名] [干声|伴奏|混音] [序号], 不带歌名=最近一首。
+    音频词在开头才认歌名, 主题里带音频二字不劫持。"""
     a = (arg or "").strip()
-    if not re.search(_AUDIO_WORDS, a, re.I):
+    m = re.search(_AUDIO_WORDS, a, re.I)
+    if not m:
         return False
+    at_start = not a[:m.start()].strip(" ，,、发發要")
     rest = re.sub(_AUDIO_WORDS, " ", a, flags=re.I)
     import local_sing
     picked, invalid = None, False
     for key, v in local_sing.VOICES.items():
-        m = re.search(r"(?:用|换)?\s*(?:" + v["aliases"] + r")\s*(?:音源|唱|版)?",
+        mm = re.search(r"(?:用|换)?\s*(?:" + v["aliases"] + r")\s*(?:音源|唱|版)?",
                       rest, re.I)
-        if m:
+        if mm:
             picked, invalid = key, not v.get("commercial")
-            rest = (rest[:m.start()] + " " + rest[m.end():])
+            rest = (rest[:mm.start()] + " " + rest[mm.end():])
             break
     if picked is None and re.search(r"浅律|淺律|asaritsu", rest, re.I):
         picked, invalid = "asaritsu", True
@@ -337,12 +476,19 @@ def parse_audio_request(arg):
                       " ", rest, flags=re.I)
     rest = re.sub(r"^(?:发|發|给我|給我|要|send)\s*", "", rest.strip(), flags=re.I)
     rest = rest.strip(" ，,、的了啊呀吧版个来再")
-    if not rest:
-        return None, picked, invalid
-    for form, pat in _AUDIO_FORMS:
-        if re.fullmatch(pat, rest, re.I):
-            return form, picked, invalid
-    return False
+    form = None
+    toks = rest.split()
+    kept = []
+    for tok in toks:
+        hit = [f for f, pat in _AUDIO_FORMS if re.fullmatch(pat, tok, re.I)]
+        if hit and form is None:
+            form = hit[0]
+        else:
+            kept.append(tok)
+    title, pick = _split_pick(" ".join(kept).strip(" 《》"))
+    if title and not at_start:
+        return False
+    return form, picked, invalid, (title or None), pick
 
 def parse_audio_arg(arg):
     """音频索取参数: 返回 form(vocal/accompaniment/mix/None=没说形态)
@@ -483,19 +629,27 @@ def _set_pending(path, obj):
         json.dump(obj, f, ensure_ascii=False)
     os.chmod(path, 0o600)
 
-def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False):
-    """发最近一首的音频文件。form=None 且带伴奏 -> 追问三形态。"""
+def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False, title=None, pick=None, meta_override=None):
+    """发音频文件: 不带歌名最近一首, 带歌名按名取。form=None 且带伴奏 -> 追问三形态。"""
     import local_sing
     A = AUDIO_TEXTS.get(lang, AUDIO_TEXTS["zh"])
     uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
-    meta = local_sing.latest_archive(uid, group_key, platform)
+    if meta_override:
+        meta, _err, _cands = meta_override, None, []
+    else:
+        meta, _err, _cands = resolve_archive(ctx, title, pick, lang, "/唱歌 音频")
     if not meta:
-        return {"ok": True, "text": "还没有存档的歌，先 /唱歌 点一首，唱完再来拿音频。"}
+        if _cands:
+            _set_archive_pick(ctx, {"type": "audio", "form": form,
+                "picked_voice": picked_voice, "pick_invalid": pick_invalid,
+                "cand_ids": [m["id"] for m in _cands[:10]]})
+            return {"ok": True, "text": _err, "prompt_cmd": "唱歌 存档选"}
+        return {"ok": True, "text": _err}
     has_acc = bool(meta.get("accompaniment"))
     if form is None and has_acc:
-        return {"ok": True, "text": A["ask"], "prompt_cmd": "唱歌 音频"}
+        return {"ok": True, "text": A["ask"], "prompt_cmd": "唱歌 音频" + (f" {title}" if title else "") + (f" {pick}" if pick else "")}
     note = ""
     if not has_acc:
         if form == "accompaniment":
@@ -523,7 +677,7 @@ def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False):
             form_zh = {"vocal": "干声", "mix": "混音"}[form]
             if os.environ.get("SING_NO_SPAWN"):
                 return {"ok": True, "text": text,
-                        "prompt_cmd": f"唱歌 音频 {form_zh}",
+                        "prompt_cmd": f"唱歌 音频 {title + ' ' if title else ''}{form_zh}",
                         "audio_fallback_pick_pending": True, "form": form,
                         "meta_id": meta["id"], "pick_seconds": secs,
                         "config_voice": cfg_voice, "options": options}
@@ -541,7 +695,7 @@ def send_audio(ctx, form, lang, picked_voice=None, pick_invalid=False):
                              stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
                              start_new_session=True, cwd=BASE)
             return {"ok": True, "text": text,
-                    "prompt_cmd": f"唱歌 音频 {form_zh}"}
+                    "prompt_cmd": f"唱歌 音频 {title + ' ' if title else ''}{form_zh}"}
         # 已挑选(或只有一个可商用): 取消待挑选, 立刻按挑的/配置走
         ppath = _fallback_pending_path(ctx, meta, form)
         if os.path.exists(ppath):
@@ -1068,6 +1222,33 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         return {"ok": True, "text": format_list_text(_fmt_lang),
                 "prompt_cmd": "唱歌", "page": "sing_formats",
                 "lang": _fmt_lang}
+    # 撞名选歌回复: 回序号(或追问拼回 存档选 N)按状态选, 10分钟
+    _pick_m = re.fullmatch(r"(?:存档选|存檔選|archive pick)?\s*(\d{1,2})", arg, re.I) if not notes else None
+    if _pick_m:
+        _act = _pop_archive_pick(ctx)
+        if _act:
+            _n = int(_pick_m.group(1))
+            _ids = _act.get("cand_ids") or []
+            if 1 <= _n <= len(_ids):
+                import local_sing as _ls_pick
+                try:
+                    _meta = json.load(open(os.path.join(
+                        _ls_pick.ARCHIVE_DIR, _ids[_n - 1], "meta.json"),
+                        encoding="utf-8"))
+                except Exception:
+                    _meta = None
+                if _meta:
+                    if _act.get("type") == "audio":
+                        return send_audio(ctx, _act.get("form"), lang,
+                            picked_voice=_act.get("picked_voice"),
+                            pick_invalid=_act.get("pick_invalid"),
+                            meta_override=_meta)
+                    return send_archive(ctx, _act.get("kind") or "ustx", lang,
+                        target_lang=_act.get("target_lang"),
+                        meta_override=_meta)
+            return {"ok": True, "text": "序号不对，再发一次指令选吧。"}
+        if re.match(r"存档选|存檔選|archive pick", arg, re.I):
+            return {"ok": True, "text": "选歌状态过期了，再发一次指令吧。"}
     # 待选轨回复: 上次文件/翻唱拿不准问了第N轨, 回数字直接照那轨唱
     if not notes and parse_track_choice(arg) is not None:
         _pend = load_pending_file(ctx)
@@ -1117,14 +1298,18 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
             if (_starts_pv and not _new_song) or not _pvtitle or _d:
                 return send_pv(ctx, _pvtitle, pv_mode, pv_role, lang, pv_aspect, pv_form)
             arg = _pvtitle  # 点唱主题带 PV
+    if parse_archive_list_arg(arg):
+        return {"ok": True, "text": archive_list_text(lang)}
     _audio_req = parse_audio_request(arg)
     if _audio_req is not False:
         return send_audio(ctx, _audio_req[0], lang,
                           picked_voice=_audio_req[1],
-                          pick_invalid=_audio_req[2])
+                          pick_invalid=_audio_req[2],
+                          title=_audio_req[3], pick=_audio_req[4])
     _arch = parse_archive_arg(arg)
     if _arch:
-        return send_archive(ctx, _arch[0], lang, target_lang=_arch[1])
+        return send_archive(ctx, _arch[0], lang, target_lang=_arch[1],
+                            title=_arch[2], pick=_arch[3])
     # 引擎: 带 suno 走 Suno 档(指定的人), 其余本地档(所有人)
     engine = "local"
     if re.search(r"suno", arg, re.I):
@@ -1562,18 +1747,27 @@ def send_pv(ctx, title, mode, role, lang, aspect="portrait", form="combo"):
             "text": f"🎬 在做《{real_title}》的 PV 了（{form_label}，{'横屏16:9' if aspect == 'landscape' else '竖屏9:16'}，角色{role}），"
                     "合成要一会儿，好了发视频~"}
 
-def send_archive(ctx, kind, lang, target_lang=None):
-    """发最近一首的工程 .ustx / MIDI。QQ 走 send-*-file, TG/DC 走队列。
+def send_archive(ctx, kind, lang, target_lang=None, title=None, pick=None, meta_override=None):
+    """发工程 .ustx / MIDI: 不带歌名最近一首, 带歌名按名取。QQ 走 send-*-file, TG/DC 走队列。
     target_lang 指定语种时本地生成近音映射版工程再发 (已有映射文件
     直接用, 没有就按存档 score.json 原歌词现生成并回写 meta)。"""
     import local_sing
     uid = str(ctx.get("uid") or ctx.get("raw_id") or "anon")
     platform = str(ctx.get("platform") or "qq").lower()
     group_key = str(ctx.get("group_key") or "")
-    meta = local_sing.latest_archive(uid, group_key, platform)
+    _cmd = "/唱歌 MIDI" if kind == "midi" else "/唱歌 工程"
+    if meta_override:
+        meta, _err, _cands = meta_override, None, []
+    else:
+        meta, _err, _cands = resolve_archive(ctx, title, pick, lang, _cmd)
     label = "MIDI" if kind == "midi" else "工程文件(.ustx)"
     if not meta:
-        return {"ok": True, "text": "还没有存档的歌，先 /唱歌 点一首，唱完再来拿工程。"}
+        if _cands:
+            _set_archive_pick(ctx, {"type": "archive", "kind": kind,
+                "target_lang": target_lang,
+                "cand_ids": [m["id"] for m in _cands[:10]]})
+            return {"ok": True, "text": _err, "prompt_cmd": "唱歌 存档选"}
+        return {"ok": True, "text": _err}
     files = meta.get("files") or {}
     path = files.get(kind)
     lang_label = ""
@@ -3753,6 +3947,18 @@ def sing_file_rules_selftest():
     assert want_accompaniment("带伴奏 江南") and not want_accompaniment("江南") and want_accompaniment("", {"accompaniment_file": "x.mp3"}) and not want_accompaniment("带伴奏 纯干声")
     # 连发追加条件合并 (2026-12-27): 唱X紧跟要带伴奏只出一首带伴奏;
     # 排队未渲染并入任务, 已渲染记 amendment 投递前重渲
+    # 存档按歌名取 (2026-12-27): 列表/工程/mid/音频带歌名模糊匹配,
+    # 撞名列候选加序号, 不带歌名最近一首, 主题带工程/音频不劫持
+    assert parse_archive_arg("工程") == ("ustx", None, None, None)
+    assert parse_archive_arg("工程 若溪是太监")[2] == "若溪是太监"
+    assert parse_archive_arg("mid 江南 2") == ("midi", None, "江南", 2)
+    assert parse_archive_arg("工程 日语") == ("ustx", "ja", None, None)
+    assert parse_archive_arg("唱工程主题") is None
+    assert parse_archive_list_arg("存档 列表") and parse_archive_list_arg("archive list")
+    assert parse_audio_request("音频 江南 混音")[:1] == ("mix",)
+    assert parse_audio_request("音频 江南")[3] == "江南"
+    assert parse_audio_request("唱音频主题歌") is False
+    assert "存档 列表" in TEXTS["zh"]["usage"]
     assert _cond_only_theme("要") and _cond_only_theme("上一首")
     assert not _cond_only_theme("若溪是太监")
     import tempfile as _tf
@@ -3864,7 +4070,7 @@ def sing_file_rules_selftest():
     _u = TEXTS["zh"]["usage"]
     assert "工程文件优先" in _u and "带 mainline 的轨优先认" in _u  # 工程>MIDI, mainline 只是 MIDI 挑轨信号
     assert _u.index("直接 @我把想唱的说清楚效果最好") < _u.index("回主题")  # 开头先说@直说效果最好, 指令是快捷方式
-    assert _u.index("可带风格") < _u.index("翻唱回歌名") < _u.index("唱完想要工程")  # 翻唱发文件不放最前, 正常陈述不防御强调
+    assert _u.index("可带风格") < _u.index("翻唱回歌名") < _u.index("唱完拿文件")  # 翻唱发文件不放最前, 正常陈述不防御强调
     # 混音优化: 压伴奏为主, 人声自然响度不硬拉(增益封顶+3)
     import local_sing
     vg, ag = local_sing.mix_gains(-23.5, -6.8)

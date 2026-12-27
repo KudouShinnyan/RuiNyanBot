@@ -1277,6 +1277,7 @@ def render(job, notes=None):
             "style_name": (STYLES.get(style_key) or {}).get("name", "原旋律还原"),
             "bpm": bpm, "lang": lang, "target_lang": target_lang,
             "accompaniment": bool(job.get("accompaniment")),
+            "form": ("cover" if (notes and job.get("notes")) or str(job.get("wait_kind") or "").startswith(("cover", "file_")) else "compose"),
             "accompaniment_source": (locals().get("acc_source_actual") or job.get("accompaniment_source") or ""),
             "soundfont": locals().get("acc_soundfont") or "",
             "uid": job.get("uid") or "", "platform": job.get("platform") or "",
@@ -1325,6 +1326,52 @@ def latest_archive(uid=None, group_key=None, platform=None):
                     continue
     return None
 
+
+
+def _archive_rows():
+    idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
+    try:
+        rows = [json.loads(l) for l in open(idx, encoding="utf-8") if l.strip()]
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        try:
+            meta = json.load(open(os.path.join(
+                ARCHIVE_DIR, r["id"], "meta.json"), encoding="utf-8"))
+        except Exception:
+            continue
+        out.append(meta)
+    return out
+
+def list_archives(limit=20):
+    """存档列表(最近在前): meta 列表。"""
+    return list(reversed(_archive_rows()))[:limit]
+
+def _norm_title(t):
+    return re.sub(r'[\s《》「」『』"\'·・_-]+', '', str(t or '')).lower()
+
+def find_archive_by_title(query, pick=None):
+    """按歌名找存档: 精确>包含, 模糊匹配。
+    返回 (meta|None, candidates): 唯一命中 meta; 多个撞名 candidates
+    为 meta 列表(最近在前), pick=序号(1起)选定; 没找到 (None, [])。"""
+    rows = list(reversed(_archive_rows()))
+    q = _norm_title(query)
+    if not q:
+        return None, []
+    exact = [m for m in rows if _norm_title(m.get("title")) == q]
+    hits = exact or [m for m in rows if q in _norm_title(m.get("title"))]
+    if not hits:
+        # 反向包含: 查询比歌名长(带了多余词)时歌名在查询里也算
+        hits = [m for m in rows if _norm_title(m.get("title"))
+                and _norm_title(m.get("title")) in q]
+    if not hits:
+        return None, []
+    if pick and 1 <= pick <= len(hits):
+        return hits[pick - 1], hits
+    if len(hits) == 1:
+        return hits[0], hits
+    return None, hits
 
 def render_reuse(job, src_meta):
     """复用上一首人声做伴奏加减法 (2026-12-22 项目口径): 追加带伴奏版
