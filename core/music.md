@@ -214,7 +214,7 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   回完整列表，识别和索要共用同一份——列表明说这是支持识别、
   也会按需求向群友索要的格式（需要文件时从列表指定一种，
   如只要 vsqx 带歌词或 mainline 带伴奏），不另设索要格式表。
-  列表含（MIDI、vsqx/vpr/vprx、ust/ustx、Synthesizer V
+  列表含（MIDI、vsq/vsqx/vpr/vprx、ust/ustx、Synthesizer V
   svp/s5p、CeVIO ccs/ccst、DiffSinger ds、MusicXML/NEUTRINO
   musicxml/mxl/xml、ACE acep 试读、mp3 先认歌名找工程/MIDI、
   找不到再粗扒）；VoiSona

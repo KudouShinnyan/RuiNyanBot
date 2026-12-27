@@ -793,9 +793,9 @@ SUPPORTED_FORMATS = [
     # 可输出的排前面(2026-12-27锐锐定), 只读排后面
     ("MIDI", ".mid/.midi", "可输出", "自动挑主旋律轨（带 mainline 的轨优先认）, 带歌词 meta 照词唱"),
     ("UTAU/OpenUtau 工程", ".ust/.ustx", "可输出(.ustx)", "认音符+歌词, R 休止跳过"),
-    ("音频", ".mp3/.wav/.m4a", "可输出", "先认歌名找工程/MIDI 照谱唱, 找不到再粗扒音高走向 (节奏装饰音靠补, 不冒充原曲)"),
+    ("音频", ".mp3/.wav/.m4a/.flac/.ogg/.opus/.aac", "可输出", "先认歌名找工程/MIDI 照谱唱, 找不到再粗扒音高走向 (节奏装饰音靠补, 不冒充原曲)"),
     ("歌词文本", "直接发文字", "可输出", "回「歌词:xxx」照词唱, 唱完也能发歌词文本"),
-    ("VOCALOID 工程", ".vsqx/.vpr/.vprx", "只读", "认人声轨音符+歌词, -延音保留转音音高"),
+    ("VOCALOID 工程", ".vsq/.vsqx/.vpr/.vprx", "只读", "认人声轨音符+歌词, -延音保留转音音高"),
     ("Synthesizer V 工程", ".svp/.s5p", "只读", "认主轨音符+歌词 (blick 换算)"),
     ("CeVIO 工程", ".ccs/.ccst", "只读", "认 SingerSong 轨音符+歌词 (佐藤莎莎啦这类)"),
     ("DiffSinger", ".ds", "只读", "认 note_seq/note_dur+歌词, slur 当延音"),
