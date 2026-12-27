@@ -279,14 +279,16 @@ def sing_image_result(ctx, result):
     文字模式/渲染失败退文字; prompt_cmd 保留追问状态不断。"""
     try:
         if not isinstance(result, dict) or not result.get("ok") \
-                or result.get("page") != "sing_usage" \
+                or result.get("page") not in ("sing_usage", "sing_formats") \
                 or not result.get("text") or ctx.get("force_text"):
             return result
         import image_mode as _im
         if _im.load_config().get("menu") != "image":
             return result
         _ctx = dict(ctx, sing_lang=result.get("lang") or "zh")
-        r = run("image_mode.py", "render-sing-usage", _ctx,
+        r = run("image_mode.py",
+                "render-sing-formats" if result.get("page") == "sing_formats"
+                else "render-sing-usage", _ctx,
                 str(result["text"]), timeout=30)
         if r.get("image_path"):
             out = dict(result)

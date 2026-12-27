@@ -828,6 +828,24 @@ def render_sing_usage(ctx, text):
         title_override=titles[lang], subtitle_override=subtitle,
         footer_override=footers[lang], note_size=29)
 
+def render_sing_formats(ctx, text):
+    """/唱歌 格式 图片版(2026-12-27锐锐定): 跟随显示模式, 可输出
+    优先分区已在文本里; 扩展名短无复制需求, 底部不加文字子命令。"""
+    lang = ctx.get("sing_lang") or ctx.get("menu_lang") or "zh"
+    if lang not in ("zh", "zh-tw", "ja", "en"):
+        lang = "zh"
+    titles = {"zh": "/唱歌 格式", "zh-tw": "/唱歌 格式",
+              "ja": "/歌う 形式", "en": "/sing formats"}
+    footers = {"zh": "发文件 @我唱歌直接读", "zh-tw": "發檔案 @我唱歌直接讀",
+               "ja": "ファイルを送って@で頼んでね",
+               "en": "Send a file and @ me to sing"}
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    subtitle = lines[0] if lines else titles[lang]
+    return render_menu_page(
+        dict(ctx, menu_lang=lang), "\n".join([titles[lang]] + lines[1:]),
+        title_override=titles[lang], subtitle_override=subtitle,
+        footer_override=footers[lang], note_size=28)
+
 def render_panel(text, avatar_url="", avatar_candidates=None):
     """面板图片(2026-12-24): 全文折行排版不截断(旧版胶囊只取12行
     每行28字, 信息丢一半还附文字摘要成图文混合); 左上头像优先玩家
@@ -1137,7 +1155,7 @@ def main():
             emit({"ok": True, "image_path": "", "text": "",
                   "render_error": type(e).__name__})
     if a.cmd in ("render-menu", "render-menu-page", "render-panel",
-                 "render-sing-usage"):
+                 "render-sing-usage", "render-sing-formats"):
         try:
             if a.cmd == "render-panel":
                 # arg 可为纯文本(兼容)或 JSON {text, avatar_url}
@@ -1155,6 +1173,8 @@ def main():
                 path = render_menu(ctx) if a.cmd == "render-menu" else \
                     render_sing_usage(ctx, a.arg) \
                     if a.cmd == "render-sing-usage" else \
+                    render_sing_formats(ctx, a.arg) \
+                    if a.cmd == "render-sing-formats" else \
                     render_menu_page(ctx, a.arg)
             emit({"ok": True, "image_path": path, "text": ""})
         except Exception as e:  # 渲染不了退回文本, 不报错给群友

@@ -790,15 +790,17 @@ def _designated(ctx):
 # /唱歌 格式 回这张额外列表, 主菜单只留一行入口不挤。能认的都列,
 # 认不了的二进制工程明说导出 MIDI/MusicXML, 不冒充能读。
 SUPPORTED_FORMATS = [
+    # 可输出的排前面(2026-12-27锐锐定), 只读排后面
     ("MIDI", ".mid/.midi", "可输出", "自动挑主旋律轨（带 mainline 的轨优先认）, 带歌词 meta 照词唱"),
-    ("VOCALOID 工程", ".vsqx/.vpr/.vprx", "只读", "认人声轨音符+歌词, -延音保留转音音高"),
     ("UTAU/OpenUtau 工程", ".ust/.ustx", "可输出(.ustx)", "认音符+歌词, R 休止跳过"),
+    ("音频", ".mp3/.wav/.m4a", "可输出", "先认歌名找工程/MIDI 照谱唱, 找不到再粗扒音高走向 (节奏装饰音靠补, 不冒充原曲)"),
+    ("歌词文本", "直接发文字", "可输出", "回「歌词:xxx」照词唱, 唱完也能发歌词文本"),
+    ("VOCALOID 工程", ".vsqx/.vpr/.vprx", "只读", "认人声轨音符+歌词, -延音保留转音音高"),
     ("Synthesizer V 工程", ".svp/.s5p", "只读", "认主轨音符+歌词 (blick 换算)"),
     ("CeVIO 工程", ".ccs/.ccst", "只读", "认 SingerSong 轨音符+歌词 (佐藤莎莎啦这类)"),
     ("DiffSinger", ".ds", "只读", "认 note_seq/note_dur+歌词, slur 当延音"),
     ("MusicXML/NEUTRINO 谱", ".musicxml/.mxl/.xml", "只读", "挑音符歌词最多的一轨, NEUTRINO 的谱就是这个"),
     ("ACE Studio 工程", ".acep", "只读", "试读 zip/zstd 容器里的音符+歌词, 读不了明说"),
-    ("音频", ".mp3/.wav/.m4a", "可输出", "先认歌名找工程/MIDI 照谱唱, 找不到再粗扒音高走向 (节奏装饰音靠补, 不冒充原曲)"),
 ]
 UNSUPPORTED_FORMATS = "VoiSona .tssln/.tssprj、DeepVocal .dv 是二进制工程, 现在直读不了——在原软件导出 MIDI 或 MusicXML 发我就能唱。"
 
@@ -813,14 +815,22 @@ def is_format_list_arg(arg):
 def format_list_text(lang):
     lang = lang if lang in ("zh", "zh-tw", "ja", "en") else "zh"
     heads = {"zh": "🎤 唱歌格式列表（以下是我支持识别、也会按需求向你索要的格式；发文件 @我唱歌直接读, 默认纯干声）",
-             "zh-tw": "🎤 唱歌格式清單（以下是我支援識別、也會按需求向你索要的格式；發檔案 @我唱歌直接讀, 預設帶伴奏）",
+             "zh-tw": "🎤 唱歌格式清單（以下是我支援識別、也會按需求向你索要的格式；發檔案 @我唱歌直接讀, 預設純乾聲）",
              "ja": "🎤 歌唱フォーマット一覧（以下は対応していて、必要なとき依頼する形式だよ；ファイルを送って@で歌ってと言えば直接読むよ）",
              "en": "🎤 Singing file formats (these are the formats I can read and will ask for when needed; send a file and @ me to sing)"}
     tails = {"zh": "识别和索要共用这一份列表：我需要文件时会按需求从里面指定一种（比如只要 vsqx 带歌词、或 mainline 带伴奏），你照着发就行。先发文件再 @我唱歌也行, 明显要我唱不用 @ 也接。发 mp3 先认歌名找工程/MIDI 照谱唱, 找不到再粗扒。音符歌词对不齐会明说怎么对。标[只读]的我能读不能返原格式, 索要工程给 MIDI/.ustx/音频替代。\n" + UNSUPPORTED_FORMATS,
              "zh-tw": "識別和索要共用這一份清單：我需要檔案時會按需求從裡面指定一種，你照著發就行。先發檔案再 @我唱歌也行。\n" + UNSUPPORTED_FORMATS,
              "ja": "対応形式と依頼形式はこの一覧で共通だよ。必要なときはこの中から指定するね。先にファイルを送って後から頼んでもOK。\n" + UNSUPPORTED_FORMATS,
              "en": "Reading and requesting share this one list: when I need a file I will name one format from it. Send the file first and ask later also works.\n" + UNSUPPORTED_FORMATS}
-    lines = [f"· {n} {e} [{io}] — {d}" for n, e, io, d in SUPPORTED_FORMATS]
+    sect = {"zh": ("【可输出·优先】", "【只读】"),
+            "zh-tw": ("【可輸出·優先】", "【只讀】"),
+            "ja": ("【出力可・優先】", "【読み取り専用】"),
+            "en": ("[Output · preferred]", "[Read-only]")}[lang]
+    lines, seen_ro = [sect[0]], False
+    for n, e, io, d in SUPPORTED_FORMATS:
+        if io == "只读" and not seen_ro:
+            lines.append(sect[1]); seen_ro = True
+        lines.append(f"· {n} {e} [{io}] — {d}")
     return heads[lang] + "\n" + "\n".join(lines) + "\n" + tails[lang]
 
 # ---------------- 换音源列表 (2026-12-23 锐锐问 /唱歌 换音源 是否回列表) ----------------
@@ -970,7 +980,8 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         elif re.search(r"format", arg, re.I):
             _fmt_lang = "en"
         return {"ok": True, "text": format_list_text(_fmt_lang),
-                "prompt_cmd": "唱歌"}
+                "prompt_cmd": "唱歌", "page": "sing_formats",
+                "lang": _fmt_lang}
     # 待选轨回复: 上次文件/翻唱拿不准问了第N轨, 回数字直接照那轨唱
     if not notes and parse_track_choice(arg) is not None:
         _pend = load_pending_file(ctx)
