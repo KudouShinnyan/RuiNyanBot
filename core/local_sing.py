@@ -1275,6 +1275,125 @@ def _chunk_wav_ok(path, expected_sec):
     dur = _wav_duration(path)
     return bool(dur and dur >= max(0.5, expected_sec * 0.75))
 
+# Awata 中文 -n 韵尾上下文收尾 (2026-12-27 锐锐听感: 「晚风晚安
+# 温暖」修复后后三字变怪)。词典给 -n 韵尾加显式 zh/n 段救了
+# 「晚风」像 wa 风, 但 dur 模型在句尾长音符把 n 拉到 526ms
+# (暖字一半在哼鼻音)、温->暖 n 韵尾+n 声母连哼 269ms、
+# 晚安/安温连读也重。按上下文用 ustx phoneme_overrides offset
+# (单位 tick) 把尾 n 收短, 歌词保持汉字: 句尾/长音符收 90ms,
+# 下字鼻音声母 (n/m) 收 50ms, 下字元音/滑音声母收 75ms;
+# 下字阻塞音声母的短音符 (晚风) 不动, 别把晚修回去。
+def _nasal_cap_offsets(phon, bpm):
+    """phonemize 结果 -> {note序号: (音素序号, offset tick)}。"""
+    part = (phon.get("parts") or [{}])[0]
+    notes, phs = part.get("notes") or [], part.get("phonemes") or []
+    res = (phon.get("project") or {}).get("resolution") or 480
+    ms_tick = 60000.0 / max(1, bpm) / res
+    out = {}
+    for i, n in enumerate(notes):
+        idxs = n.get("phonemes") or []
+        if len(idxs) < 2:
+            continue
+        last = phs[idxs[-1]]
+        if last.get("phoneme") != "zh/n" or not last.get("duration_ms"):
+            continue
+        nxt = None
+        for m in notes[i + 1:]:
+            if m.get("lyric") in ("R", "SP", "AP"):
+                break
+            if m.get("phonemes"):
+                nxt = phs[m["phonemes"][0]].get("phoneme") or ""
+                break
+        note_ms = (n.get("end_ms") or 0) - (n.get("ms") or 0)
+        if nxt is None or note_ms >= 900:
+            target = 90
+        elif nxt in ("zh/n", "zh/m"):
+            target = 50
+        elif nxt in ("zh/y", "zh/w") or not nxt.startswith("zh/") or \
+                nxt[3:] not in ("b", "p", "m", "f", "d", "t", "n", "l",
+                                "g", "k", "h", "j", "q", "x", "zh",
+                                "ch", "sh", "r", "z", "c", "s"):
+            target = 75  # 下字元音/滑音起头 (晚安/安温)
+        else:
+            continue  # 晚风型: 短音符+阻塞音声母, 尾 n 本来就对
+        if last["duration_ms"] > target + 15:
+            out[i] = (len(idxs) - 1,
+                      int(round((last["duration_ms"] - target) / ms_tick)))
+    return out
+
+
+def _apply_nasal_cap(cli, voice, bpm, phonemizer, ustx):
+    """Awata 中文渲染前收尾 n; 失败静默不挡唱歌。"""
+    try:
+        if os.path.basename(voice.get("singer") or "") != "awata-weak" \
+                or "Chinese" not in (phonemizer or ""):
+            return False
+        r = subprocess.run(
+            [cli, "phonemize", ustx, "--singer", voice["singer"],
+             "--phonemizer", phonemizer],
+            capture_output=True, text=True, timeout=180)
+        phon = json.loads(r.stdout)
+        offsets = _nasal_cap_offsets(phon, bpm)
+        if not offsets:
+            return False
+        with open(ustx, encoding="utf-8-sig") as f:
+            text = f.read()
+        parts = text.split("phoneme_overrides: []")
+        n_notes = len((phon.get("parts") or [{}])[0].get("notes") or [])
+        if len(parts) - 1 != n_notes:
+            return False  # 音符数对不上就不乱改
+        out = parts[0]
+        for i in range(n_notes):
+            if i in offsets:
+                idx, off = offsets[i]
+                out += ("phoneme_overrides:\n"
+                        f"    - {{index: {idx}, phoneme: zh/n, "
+                        f"offset: {off}}}")
+            else:
+                out += "phoneme_overrides: []"
+            out += parts[i + 1]
+        tmp = ustx + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(out)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, ustx)
+        return True
+    except Exception:
+        return False
+
+
+def nasal_cap_selftest():
+    """上下文收 n 自测: 晚风不动, 晚安/安温/温暖/句尾长音收。"""
+    def note(lyric, ms, end, phs):
+        return {"lyric": lyric, "ms": ms, "end_ms": end,
+                "phonemes": phs}
+    phs = []
+    def add(name, dur):
+        phs.append({"phoneme": name, "duration_ms": dur})
+        return len(phs) - 1
+    notes = [
+        note("晚", 2400, 3000, [add("zh/w", 134), add("zh/an", 276),
+                                add("zh/n", 110)]),
+        note("风", 3000, 3600, [add("zh/f", 214), add("zh/eng", 410)]),
+        note("晚", 3600, 4200, [add("zh/w", 190), add("zh/an", 434),
+                                add("zh/n", 166)]),
+        note("安", 4200, 4800, [add("zh/an", 319), add("zh/n", 129)]),
+        note("温", 4800, 5400, [add("zh/w", 152), add("zh/un", 331),
+                                add("zh/n", 150)]),
+        note("暖", 5400, 6600, [add("zh/n", 119), add("zh/uan", 674),
+                                add("zh/n", 526)]),
+    ]
+    phon = {"project": {"resolution": 480},
+            "parts": [{"notes": notes, "phonemes": phs}]}
+    got = _nasal_cap_offsets(phon, 100)
+    assert 0 not in got, f"晚风不该动: {got}"
+    assert set(got) == {2, 3, 4, 5}, got
+    # offset tick 换算: bpm100 一 tick=1.25ms, 暖 (526-90)/1.25=349
+    assert got[5] == (2, 349), got
+    assert got[4][1] == 80, got  # 温 (150-50)/1.25
+    return {"ok": True, "offsets": {str(k): v for k, v in got.items()}}
+
+
 def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
     """渲染人声 wav。整首 >45 秒时按休止分段渲染再拼接:
     DiffSinger 整首推理内存随长度涨, 长歌整首推理会被 OOM 杀。
@@ -1312,6 +1431,7 @@ def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
         _run([cli, "ustx", cscore, "--out", custx + ".tmp"], timeout=120)
         os.replace(custx + ".tmp", custx)
         os.chmod(custx, 0o600)
+        _apply_nasal_cap(cli, voice, bpm, phonemizer, custx)
         tmp = cwav + ".tmp.wav"
         _run([cli, "render", custx, "--singer", voice["singer"],
               *voice["extra"], "--out", tmp])
@@ -1548,6 +1668,8 @@ def render(job, notes=None):
     else:
         _run([cli, "ustx", score_path, "--out", ustx], timeout=120)
         os.chmod(ustx, 0o600)
+    if not (mapped_ustx and os.path.exists(mapped_ustx)):
+        _apply_nasal_cap(cli, voice, bpm, phonemizer, ustx)
     vocal = os.path.join(adir, "vocal.wav")
     if mapped_ustx and os.path.exists(mapped_ustx):
         _run([cli, "render", ustx, "--singer", voice["singer"],
@@ -1867,6 +1989,7 @@ def render_fallback_audio(meta, form):
     ustx = os.path.join(adir, f"song-{voice_key}.ustx")
     _run([cli, "ustx", fb_score, "--out", ustx], timeout=120)
     os.chmod(ustx, 0o600)
+    _apply_nasal_cap(cli, voice, bpm, phonemizer, ustx)
     vocal = os.path.join(adir, f"vocal-{voice_key}.wav")
     trimmed = os.path.join(adir, f"vocal-{voice_key}-trim.wav")
     if not (os.path.exists(trimmed) and os.path.exists(
@@ -2011,7 +2134,8 @@ def melody_reference_selftest():
     finally:
         os.unlink(_mp)
     ja = japanese_phrasing_selftest()
-    return {"ok": True, "japanese_phrasing": ja,
+    nasal = nasal_cap_selftest()
+    return {"ok": True, "japanese_phrasing": ja, "nasal_cap": nasal,
             "cache_checked": checked,
             "longest_common_interval_run": worst,
             "real_melody_reference": real}

@@ -158,7 +158,12 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
     即可唱（2026-12-27 实测中文渲染通）。脚本还给 -n 韵尾
     （an/ian/uan/van/en/in/un/vn）追加显式 `zh/n` 段：模型
     内部鼻化弱、短音符尾巴又被下字声母吃掉，不加时「晚风」
-    听着像「wa 风」，加了 dur 模型给 80–150ms 鼻音段。
+    听着像「wa 风」，加了 dur 模型给 80–150ms 鼻音段。尾 n
+    还要按上下文收短（渲染层自动，`local_sing._apply_nasal_cap`）：
+    句尾/长音符 dur 会把 n 拉到 500ms+ 哼鼻音、温→暖这类
+    n 韵尾接 n 声母连哼、晚安/安温连读也重；用 ustx
+    phoneme_overrides offset 把尾 n 收 50–90ms，下字阻塞音
+    声母的短音符（晚风）不动。
   - **Hoshino Hanami ~AI❤dol~ v1.0（少女音，DiffSinger
     中/日/英）**：作者 Lotte V 官方站配布解到 `singers/hanami/`。
     授权：**商用可、无需事前许可、不要求标 AI，必须署名原
