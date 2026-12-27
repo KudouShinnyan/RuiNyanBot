@@ -1284,13 +1284,15 @@ def _chunk_wav_ok(path, expected_sec):
 # 下字鼻音声母收 25ms, 下字元音起头收 35ms 防串字 (晚 nan),
 # 下字阻塞音声母的短音符 (晚风) 不动, 别把晚修回去。
 def _nasal_split_targets(phon, bpm):
-    """un/uan 拆韵主元音目标时长 {note序号: ms}。
+    """拆韵主元音目标时长 {note序号: (段位置, ms)}。段位置 -1=
+    末段 (un/uan 拆出的 en/an), -2=倒数第二段 (uang/iang/iong
+    拆出的 ang/ong, 末段是 en/ng 鼻尾)。
 
     温像们/暖像满 (2026-12-27 锐锐听感): un 元音弱、uan 滑音弱,
     显式 zh/n 段又让鼻音占主导。拆成 u 滑音 + en/an 主元音
     (温 w+u+en、暖 n+u+an), 主元音给足音符四到五成, u 只作
-    过渡; 频谱实测拆后暖的 u->a 过渡明显、管线旧版 ua+an
-    渐变听不出滑音。dur 模型对 offset 响应非线性 (长短音符
+    过渡。窗像 chua 同理: 词典把 uang 拆 ua+ang+en/ng,
+    ang 给足四成半。dur 模型对 offset 响应非线性 (长短音符
     差很多), 初值只是猜, _apply_nasal_cap 再迭代校准。
     """
     part = (phon.get("parts") or [{}])[0]
@@ -1301,24 +1303,27 @@ def _nasal_split_targets(phon, bpm):
         names = [phs[j].get("phoneme") or "" for j in idxs]
         note_ms = (n.get("end_ms") or 0) - (n.get("ms") or 0)
         if len(names) >= 3 and names[-2:] == ["zh/un", "zh/n"]:
-            out[i] = min(340, max(140, 0.42 * note_ms))
+            out[i] = (-1, min(340, max(120, 0.32 * note_ms)))
         elif len(names) >= 3 and names[-2:] == ["zh/uan", "zh/n"]:
-            out[i] = min(700, max(160, 0.5 * note_ms))
+            out[i] = (-1, min(700, max(160, 0.5 * note_ms)))
+        elif len(names) >= 4 and names[-1] == "en/ng" and \
+                names[-3:-1] in (["zh/ua", "zh/ang"],
+                                 ["zh/ia", "zh/ang"],
+                                 ["zh/i", "zh/ong"]):
+            out[i] = (-2, min(700, max(160, 0.45 * note_ms)))
     return out
 
 
 def _nasal_overrides(phon, bpm):
     """phonemize 结果 -> {note序号: [(音素序号, 音素, offset tick)]}。
 
-    串字修复 (2026-12-27 锐锐听感「晚风晚 nan 嗯 nan」): 逐字音素
-    晚 w+an+n / 安 an+n / 温 w+un+n / 暖 n+uan+n 本身没串, 但
-    安是元音起头无声母, 前字尾 n 被听成安的声母 (wan.nan);
-    温尾 n 与暖 n 声母连成长鼻音、uan 滑音弱, 听成嗯 nan。
-    对策: 下字元音起头尾 n 强收 35ms, 下字鼻音声母收 25ms,
-    安类 (元音起头 an+n) 拆 zh/a+zh/n 让起音变口腔元音,
-    温类 (声母+un+n) 拆 zh/u+zh/en、暖类 (声母+uan+n) 拆
-    zh/u+zh/an, 主元音时长按 _nasal_split_targets 迭代校准,
-    防 un/uan 弱听成们/满。
+    串字修复 (2026-12-27 锐锐听感「晚风晚 nan 嗯 nan」+
+    「窗 chua」): 安是元音起头无声母, 前字尾 n 收短到 35ms
+    仍被听成安的声母 (wan.nan), 改尾 n 换 cl 喉塞间隔段
+    (45ms) 把两字切开; 温 w 弱+un 鼻化听成嗯, 拆 u+en 外
+    再拉长 w 段、en 收短; 后鼻音词典追加 en/ng 段 (uang
+    拆 ua+ang), 尾 en/ng 按上下文收短防哼, 下字元音起头
+    同样换 cl 防串 ng 声母。
     """
     part = (phon.get("parts") or [{}])[0]
     notes, phs = part.get("notes") or [], part.get("phonemes") or []
@@ -1336,19 +1341,6 @@ def _nasal_overrides(phon, bpm):
         ov = []
         if names[0] == "zh/an" and names[-1] == "zh/n":
             ov.append((0, "zh/a", 0))  # 安类: 元音起头拆口腔元音
-        if i in targets:
-            tail = phs[idxs[-1]].get("duration_ms") or 0
-            main = "zh/en" if names[-2] == "zh/un" else "zh/an"
-            ov.append((len(names) - 2, "zh/u", 0))
-            ov.append((len(names) - 1, main,
-                       int(round((tail - targets[i]) / ms_tick))))
-            out[i] = ov
-            continue
-        last = phs[idxs[-1]]
-        if last.get("phoneme") != "zh/n" or not last.get("duration_ms"):
-            if ov:
-                out[i] = ov
-            continue
         nxt = None
         for m in notes[i + 1:]:
             if m.get("lyric") in ("R", "SP", "AP"):
@@ -1357,20 +1349,50 @@ def _nasal_overrides(phon, bpm):
                 nxt = phs[m["phonemes"][0]].get("phoneme") or ""
                 break
         note_ms = (n.get("end_ms") or 0) - (n.get("ms") or 0)
+        vowel_next = nxt is not None and \
+            (not nxt.startswith("zh/") or nxt[3:] not in cons) and \
+            nxt not in ("zh/y", "zh/w")
+        if i in targets and targets[i][0] == -1:
+            tail = phs[idxs[-1]].get("duration_ms") or 0
+            main = "zh/en" if names[-2] == "zh/un" else "zh/an"
+            u_off = int(round(70 / ms_tick)) if \
+                names[0] == "zh/w" and main == "zh/en" else 0
+            ov.append((len(names) - 2, "zh/u", u_off))
+            ov.append((len(names) - 1, main,
+                       int(round((tail - targets[i][1]) / ms_tick))))
+            out[i] = ov
+            continue
+        last = phs[idxs[-1]]
+        if last.get("phoneme") not in ("zh/n", "en/ng") or \
+                not last.get("duration_ms"):
+            if ov:
+                out[i] = ov
+            continue
+        velar = last["phoneme"] == "en/ng"
+        if i in targets:  # uang 类: ang 段 offset 初值 0, 迭代校准
+            ov.append((len(names) - 2, names[-2], 0))
+        if vowel_next:
+            # 晚安型: 尾鼻音换 cl 间隔, 切开防串成下字声母
+            target = 45
+            ov.append((len(idxs) - 1, "cl",
+                       int(round((last["duration_ms"] - target)
+                                 / ms_tick))))
+            out[i] = ov
+            continue
         if nxt is None or note_ms >= 900:
-            target = 70
+            target = 90 if velar else 70
         elif nxt in ("zh/n", "zh/m"):
-            target = 25  # 尾 n+鼻音声母连哼, 强收
+            target = 40 if velar else 25
         elif nxt in ("zh/y", "zh/w"):
-            target = 60  # 下字滑音起头 (安温), 中收
-        elif not nxt.startswith("zh/") or nxt[3:] not in cons:
-            target = 35  # 晚安型: 下字元音起头, 尾 n 强收防串字
+            target = 70 if velar else 60
+        elif velar:
+            target = 90  # 后鼻音接阻塞音也收, 防哼过头
         else:
             if ov:
                 out[i] = ov
             continue  # 晚风型: 短音符+阻塞音声母, 尾 n 本来就对
         if last["duration_ms"] > target + 15:
-            ov.append((len(idxs) - 1, "zh/n",
+            ov.append((len(idxs) - 1, last["phoneme"],
                        int(round((last["duration_ms"] - target)
                                  / ms_tick))))
         if ov:
@@ -1379,9 +1401,9 @@ def _nasal_overrides(phon, bpm):
 
 
 def _nasal_cap_offsets(phon, bpm):
-    """兼容旧调用: 只取尾 n 收短项 {note序号: (音素序号, offset)}。"""
+    """兼容旧调用: 只取尾鼻音收短项 {note序号: (音素序号, offset)}。"""
     return {i: (a, c) for i, ov in _nasal_overrides(phon, bpm).items()
-            for a, b, c in ov if b == "zh/n"}
+            for a, b, c in ov if b in ("zh/n", "en/ng", "cl")}
 
 
 def _apply_nasal_cap(cli, voice, bpm, phonemizer, ustx):
@@ -1440,14 +1462,15 @@ def _apply_nasal_cap(cli, voice, bpm, phonemizer, ustx):
             part = (phonemize().get("parts") or [{}])[0]
             notes, phs = part.get("notes") or [], part.get("phonemes") or []
             changed = False
-            for i, target in targets.items():
+            for i, (pos, target) in targets.items():
                 if i >= len(notes) or not notes[i].get("phonemes"):
                     continue
-                actual = phs[notes[i]["phonemes"][-1]].get(
+                actual = phs[notes[i]["phonemes"][pos]].get(
                     "duration_ms") or 0
                 if abs(actual - target) > 40:
-                    a, b, c = offsets[i][-1]
-                    offsets[i][-1] = (a, b, c + int(round(
+                    k = -1 if pos == -1 else 0
+                    a, b, c = offsets[i][k]
+                    offsets[i][k] = (a, b, c + int(round(
                         (actual - target) / ms_tick)))
                     changed = True
             if not changed:
@@ -1459,7 +1482,8 @@ def _apply_nasal_cap(cli, voice, bpm, phonemizer, ustx):
 
 
 def nasal_cap_selftest():
-    """上下文收 n 自测: 晚风不动, 晚安/安温/温暖/句尾长音收。"""
+    """上下文收鼻音自测: 晚风不动, 晚安 cl 间隔, 安温/温暖收,
+    窗 uang 拆韵+en/ng 收尾, 风 eng+en/ng 接滑音收。"""
     def note(lyric, ms, end, phs):
         return {"lyric": lyric, "ms": ms, "end_ms": end,
                 "phonemes": phs}
@@ -1470,7 +1494,8 @@ def nasal_cap_selftest():
     notes = [
         note("晚", 2400, 3000, [add("zh/w", 134), add("zh/an", 276),
                                 add("zh/n", 110)]),
-        note("风", 3000, 3600, [add("zh/f", 214), add("zh/eng", 410)]),
+        note("风", 3000, 3600, [add("zh/f", 214), add("zh/eng", 410),
+                                add("en/ng", 200)]),
         note("晚", 3600, 4200, [add("zh/w", 190), add("zh/an", 434),
                                 add("zh/n", 166)]),
         note("安", 4200, 4800, [add("zh/an", 319), add("zh/n", 129)]),
@@ -1478,20 +1503,29 @@ def nasal_cap_selftest():
                                 add("zh/n", 150)]),
         note("暖", 5400, 6600, [add("zh/n", 119), add("zh/uan", 674),
                                 add("zh/n", 526)]),
+        note("窗", 6600, 7800, [add("zh/ch", 280), add("zh/ua", 500),
+                                add("zh/ang", 300), add("en/ng", 400)]),
     ]
     phon = {"project": {"resolution": 480},
             "parts": [{"notes": notes, "phonemes": phs}]}
     got = _nasal_cap_offsets(phon, 100)
     assert 0 not in got, f"晚风不该动: {got}"
-    assert set(got) == {2, 3}, got  # 温/暖走拆韵不走收 n
-    # 串字档位: 晚安强收35 (166-35)/1.25=105, 安温中收60 (129-60)/1.25=55
-    assert got[2][1] == 105 and got[3][1] == 55, got
+    assert set(got) == {1, 2, 3, 6}, got  # 温/暖走拆韵不走收 n
+    # 风接晚(w 滑音): en/ng 收 70, (200-70)/1.25=104
+    assert got[1][1] == 104, got
+    # 晚安 cl 间隔 45: (166-45)/1.25=97; 安温中收60: (129-60)/1.25=55
+    assert got[2][1] == 97 and got[3][1] == 55, got
     ov = _nasal_overrides(phon, 100)
+    assert (2, "cl", 97) in ov[2], ov  # 尾 n 换 cl 切开晚安
     assert (0, "zh/a", 0) in ov[3], ov  # 安拆 a+n
-    # 温拆 u+en: en 目标 0.42*600=252, offset (150-252)/1.25=-82
-    assert ov[4] == [(1, "zh/u", 0), (2, "zh/en", -82)], ov
+    # 温拆 u+en: w 拉长 u offset 70/1.25=56, en 目标 0.32*600=192,
+    # offset (150-192)/1.25=-34
+    assert ov[4] == [(1, "zh/u", 56), (2, "zh/en", -34)], ov
     # 暖拆 u+an: an 目标 0.5*1200=600, offset (526-600)/1.25=-59
     assert ov[5] == [(1, "zh/u", 0), (2, "zh/an", -59)], ov
+    # 窗: ang 段校准初值 0 + en/ng 句尾收 90: (400-90)/1.25=248
+    assert ov[6] == [(2, "zh/ang", 0), (3, "en/ng", 248)], ov
+    assert _nasal_split_targets(phon, 100)[6] == (-2, 540)
     return {"ok": True, "offsets": {str(k): v for k, v in got.items()}}
 
 

@@ -31,9 +31,17 @@ INITIALS = {"b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
 # 又被下字声母吃掉尾巴, 晚风听着像 wa 风(2026-12-27 锐锐
 # 听感, 频谱尾部低频占比 0.22); 显式追加 zh/n 段后 dur
 # 模型给 80-150ms 鼻音段, 尾部低频占比升到 0.5-0.75。
-# -ng 韵尾声库无 zh/ng 音素, 不处理。
+# -ng 韵尾 (ang/eng/ing/ong) 同样鼻化弱: 「窗」uang 滑音+ng
+# 双弱听成 chua (2026-12-27 锐锐听感)。声库无 zh/ng, 但有
+# en/ng (符号表自带), 追加显式 en/ng 段; uang/iang/iong 再
+# 拆 ua+ang / ia+ang / i+ong 让主元音和鼻尾都站得住。尾
+# en/ng 时长渲染层按上下文收 (local_sing._apply_nasal_cap)。
 NASAL_FINALS = {"zh/an", "zh/ian", "zh/uan", "zh/van",
                 "zh/en", "zh/in", "zh/un", "zh/vn"}
+VELAR_FINALS = {"zh/ang", "zh/eng", "zh/ing", "zh/ong"}
+VELAR_SPLIT = {"zh/uang": ["zh/ua", "zh/ang"],
+               "zh/iang": ["zh/ia", "zh/ang"],
+               "zh/iong": ["zh/i", "zh/ong"]}
 
 
 def split_pinyin(g):
@@ -42,6 +50,10 @@ def split_pinyin(g):
     phs = _split_pinyin(g)
     if phs[-1] in NASAL_FINALS:
         phs = phs + ["zh/n"]
+    elif phs[-1] in VELAR_SPLIT:
+        phs = phs[:-1] + VELAR_SPLIT[phs[-1]] + ["en/ng"]
+    elif phs[-1] in VELAR_FINALS:
+        phs = phs + ["en/ng"]
     return phs
 
 
@@ -93,7 +105,7 @@ def fix_dict(path, zh_phonemes):
     out += keep_ents
     for g in graphemes:
         phs = split_pinyin(g)
-        assert all(p in zh_phonemes for p in phs), (g, phs)
+        assert all(p in zh_phonemes or p == "en/ng" for p in phs), (g, phs)
         out.append('- {grapheme: "%s", phonemes: [%s]}'
                    % (g, ", ".join('"' + p + '"' for p in phs)))
     if not os.path.exists(path + ".orig"):

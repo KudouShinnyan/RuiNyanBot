@@ -166,9 +166,16 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
     下字鼻音声母 25ms、下字元音起头 35ms 防尾 n 串成下字声母
     如「晚安」听成「晚 nan」、下字滑音起头 60ms），下字阻塞音
     声母的短音符（晚风）不动；安类元音起头 an+n 拆 zh/a+zh/n、
-    温类声母+un+n 拆 zh/u+zh/en、暖类声母+uan+n 拆
-    zh/u+zh/an（主元音 en/an 给足音符四到五成、offset 迭代
-    校准时长）防 un/uan 元音滑音弱听成「们/满」。
+    温类声母+un+n 拆 zh/u+zh/en（w 拉长、en 收短）、暖类
+    声母+uan+n 拆 zh/u+zh/an（主元音 en/an 给足音符四到五成、
+    offset 迭代校准时长）防 un/uan 元音滑音弱听成「们/满」。
+    下字元音起头（晚安）尾 n 收短仍串成下字声母听成
+    「晚 nan」，改尾 n 换 cl 喉塞间隔段 45ms 切开两字。
+    后鼻音同理：词典给 ang/eng/ing/ong 追加显式 en/ng 段、
+    uang/iang/iong 拆 ua+ang / ia+ang / i+ong（不拆时「窗」
+    滑音+ng 双弱听成 chua），尾 en/ng 按上下文收短
+    （句尾 90ms、下字鼻音声母 40ms、滑音 70ms、元音起头
+    换 cl），ang/ong 段时长迭代校准。
   - **Hoshino Hanami ~AI❤dol~ v1.0（少女音，DiffSinger
     中/日/英）**：作者 Lotte V 官方站配布解到 `singers/hanami/`。
     授权：**商用可、无需事前许可、不要求标 AI，必须署名原
