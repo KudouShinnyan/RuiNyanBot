@@ -155,7 +155,10 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
     Unrecognized phoneme。解压后跑
     `python3 tools/awata_zh_dict_fix.py engines/singing-prototype/singers/awata-weak`
     把 601 条拼音条目改拆分（自动备份 `.orig`），中/日/英
-    即可唱（2026-12-27 实测中文渲染通）。
+    即可唱（2026-12-27 实测中文渲染通）。脚本还给 -n 韵尾
+    （an/ian/uan/van/en/in/un/vn）追加显式 `zh/n` 段：模型
+    内部鼻化弱、短音符尾巴又被下字声母吃掉，不加时「晚风」
+    听着像「wa 风」，加了 dur 模型给 80–150ms 鼻音段。
   - **Hoshino Hanami ~AI❤dol~ v1.0（少女音，DiffSinger
     中/日/英）**：作者 Lotte V 官方站配布解到 `singers/hanami/`。
     授权：**商用可、无需事前许可、不要求标 AI，必须署名原
@@ -554,7 +557,11 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   选中采样缺失顺位回退池内其他、全缺回退 GM。唱歌带中国风/古风
   伴奏时伴奏琶音轨同一套选择，唱歌默认无伴奏口径不变。真采样
   其余轨同样走默认音源
-  GeneralUser（选库定版见上古筝条）。
+  GeneralUser（选库定版见上古筝条）。摇滚伴奏降吵
+  （2026-12-27）：和弦池过载/失真吉他（GM29/30）降权到
+  合计 1/4（摇滚风琴/清音吉他为主），抽中失真再降力度
+  并单独过低通+中频挖坑渲染，不压人声中频；主旋律
+  lead 不降。
 - 参考学习（2026-12-27）：唱现有歌找的 MIDI 缓存（`data/midi_cache/`，
   不上仓）只提取聚合风格特征沉淀到 `data/arrange_reference.json`
   （0600，只统计量）：配器组合频次、伴奏/鼓密度、切分比例、速度

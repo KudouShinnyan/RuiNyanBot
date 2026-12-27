@@ -155,7 +155,7 @@ STYLES = {
     "rock": {"name": "摇滚", "bpm": 140, "root": 57,
              "scale": [0, 2, 3, 5, 7, 8, 10, 12],
              "prog": [(45, [0, 7, 12]), (41, [0, 7, 12]), (48, [0, 7, 12]), (43, [0, 7, 12])],
-             "lead": 30, "chord": 29, "bass": 33, "arp": 27, "drums": "rock",
+             "lead": 30, "chord": 18, "bass": 33, "arp": 27, "drums": "rock",
              "rhythm": [[0.5] * 8, [1, 0.5, 0.5, 1, 1], [0.5, 0.5, 1, 0.5, 0.5, 1], [2, 1, 1]]},
     "electronic": {"name": "电子", "bpm": 128, "root": 57,
                    "scale": [0, 2, 3, 5, 7, 8, 10, 12],
@@ -243,7 +243,7 @@ STYLE_PROGRAMS = {
                 "bass": [32, 43], "arp": [108, 46]},
     "ballad": {"lead": [0, 48, 73], "chord": [48, 0, 89],
                "bass": [32, 33], "arp": [0, 46, 8]},
-    "rock": {"lead": [30, 29, 27], "chord": [29, 30, 18],
+    "rock": {"lead": [30, 29, 27], "chord": [29, 30, 18, 27],
              "bass": [33, 34], "arp": [27, 29]},
     "electronic": {"lead": [81, 80, 82], "chord": [88, 89, 91],
                    "bass": [38, 39], "arp": [80, 81, 98]},
@@ -258,6 +258,39 @@ STYLE_PROGRAMS = {
     "pop": {"lead": [0, 48, 73], "chord": [48, 0],
             "bass": [33, 32], "arp": [0, 46]},
 }
+
+# 配器池权重 (2026-12-27 摇滚伴奏降吵): 过载/失真吉他
+# (GM29/30) 全频段谐波密、整小节长音最压人声中频, 和弦池
+# 降权到合计 1/4 (摇滚风琴18/清音吉他27 各 3 份), 琶音池
+# 同理; 主旋律 lead 不降 (编曲主奏要这个劲)。抽中 29/30
+# 时再降力度 + 渲染层低通/中频挖坑 (见 _tame_rock_chords
+# 与 render_tracks_wav 的 track filter), 不压人声中频。
+STYLE_PROGRAM_WEIGHTS = {
+    "rock": {"chord": {29: 1, 30: 1, 18: 3, 27: 3},
+             "arp": {27: 3, 29: 1}},
+}
+ROCK_DISTORTED = (29, 30)
+ROCK_CHORD_FILTER = ("lowpass=f=2800,"
+                     "equalizer=f=1200:width_type=o:width=1.5:g=-4")
+
+def _program_weights(style_key, kind, pool, hist=None):
+    """配器池抽选权重: 风格降权表 x 参考学习频次 (无表=等权)。"""
+    table = (STYLE_PROGRAM_WEIGHTS.get(style_key) or {}).get(kind) or {}
+    out = []
+    for p in pool:
+        w = float(table.get(p, 1))
+        if hist:
+            w *= 1 + hist.get(p, 0) / 200
+        out.append(w)
+    return out
+
+def _tame_rock_chords(style_key, program, notes):
+    """摇滚和弦抽中过载/失真吉他时降力度 (x0.8), 返回
+    (notes, filter_or_None); 非摇滚/非失真原样返回。"""
+    if style_key == "rock" and program in ROCK_DISTORTED:
+        return ([(s0, d0, p0, max(18, round(v0 * 0.8)))
+                 for (s0, d0, p0, v0) in notes], ROCK_CHORD_FILTER)
+    return notes, None
 
 STYLE_ALIASES = [
     # 全称(唱歌侧风格名)也在内, 解析时按最长别名优先摘, 避免
@@ -970,10 +1003,15 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
         for k, v in (STYLE_PROGRAMS.get(style_key) or {}).items():
             rng.choice(v)  # 保持主种子序列不变, 主旋律不受参考影响
             programs[k] = _ref_weighted_choice(
-                rng_ref, v, [1 + hist.get(p, 0) / 200 for p in v])
+                rng_ref, v, _program_weights(style_key, k, v, hist))
     else:
-        programs = {k: rng.choice(v) for k, v in
-                    (STYLE_PROGRAMS.get(style_key) or {}).items()}
+        # 降权池走独立种子加权抽, 主种子序列/主旋律不受影响
+        rng_w = random.Random(seed ^ 0xACE)
+        programs = {}
+        for k, v in (STYLE_PROGRAMS.get(style_key) or {}).items():
+            rng.choice(v)  # 保持主种子序列不变
+            programs[k] = _ref_weighted_choice(
+                rng_w, v, _program_weights(style_key, k, v))
     melody, chords, bass, arp, drums = [], [], [], [], []
 
     def scale_note(idx):
@@ -1179,6 +1217,8 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
         chords, bass, arp = _curve_vel(chords), _curve_vel(bass), _curve_vel(arp)
         if (ref.get("drum_density_median") or 0) >= 1:
             drums = _curve_vel(drums, 1.05)
+    chords, chord_filter = _tame_rock_chords(
+        style_key, programs.get("chord", st["chord"]), chords)
     if density == "light":
         # 伴奏清淡(2026-12-25 定版, 显式写才用; 默认丰富):
         # 通用伴奏太满会盖住主旋律, 减薄突出旋律——和弦只留每2拍
@@ -1204,7 +1244,7 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
          else programs.get("lead", st["lead"]),
          "name": "melody", "notes": melody},
         {"channel": 1, "program": programs.get("chord", st["chord"]),
-         "name": "chords", "notes": chords},
+         "name": "chords", "notes": chords, "filter": chord_filter},
         {"channel": 2, "program": programs.get("bass", st["bass"]),
          "name": "bass", "notes": bass},
         {"channel": 3, "program": programs.get("arp", st["arp"]),
@@ -1335,14 +1375,21 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
     if style_key in ("guofeng", "gufeng"):
         # 伴奏琶音轨主奏不限古筝: 与编曲主奏同一套按主题选
         programs["arp"] = pick_guofeng_lead(seed_text)[0]
-    if ref:
-        hist = {int(k): v for k, v in (ref.get("program_hist") or {}).items()}
-        for k, pool in (STYLE_PROGRAMS.get(style_key) or {}).items():
-            if k in programs and pool:
-                programs[k] = _ref_weighted_choice(
-                    rng_ref, pool, [1 + hist.get(p, 0) / 200 for p in pool])
+    # 配器池加权抽 (无参考特征也抽, 不再默认失真吉他 29;
+    # 摇滚和弦 29/30 降权见 STYLE_PROGRAM_WEIGHTS)
+    hist = {int(k): v for k, v in
+            ((ref or {}).get("program_hist") or {}).items()}
+    for k, pool in (STYLE_PROGRAMS.get(style_key) or {}).items():
+        if k in programs and pool and not (
+                k == "arp" and style_key in ("guofeng", "gufeng")):
+            # 中国风琶音主奏已按主题选定, 不被配器池覆盖
+            programs[k] = _ref_weighted_choice(
+                rng_ref, pool,
+                _program_weights(style_key, k, pool, hist or None))
+    chord_notes, chord_filter = _tame_rock_chords(
+        style_key, programs["chord"], chord_notes)
     return [
-        {"channel": 1, "program": programs["chord"], "name": "chords", "notes": chord_notes},
+        {"channel": 1, "program": programs["chord"], "name": "chords", "notes": chord_notes, "filter": chord_filter},
         {"channel": 2, "program": programs["bass"], "name": "bass", "notes": bass},
         {"channel": 3, "program": programs["arp"], "name": "arp", "notes": arp},
         {"channel": 9, "program": 0, "name": "drums", "notes": drums},
@@ -1431,7 +1478,7 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None,
         last = max((s0 + d for t in tracks for s0, d, p0, v in t["notes"]),
                    default=0)
         total_sec = last * 60.0 / bpm + 1.5
-    extra_wavs = []   # (wav路径, 是否加回声)
+    extra_wavs = []   # (wav路径, ffmpeg滤镜串或None)
     used = []
     tmp_files = []
     remaining = []
@@ -1447,7 +1494,7 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None,
                     w = os.path.join(adir, ".guzheng_tmp.wav")
                     _gz.render_notes_wav(tr["notes"], bpm, total_sec, w,
                                          ENGINE_DIR, gain=0.85)
-                    extra_wavs.append((w, True))
+                    extra_wavs.append((w, "aecho=0.8:0.7:60:0.22"))
                     tmp_files.append(w)
                     used.append("guzheng-sample")
                     done = True
@@ -1463,7 +1510,8 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None,
                     w = os.path.join(adir, f".extra_{name}_tmp.wav")
                     _ex.render_notes_wav(ENGINE_DIR, key, tr["notes"],
                                          bpm, total_sec, w)
-                    extra_wavs.append((w, name == "melody"))
+                    extra_wavs.append((w, "aecho=0.8:0.7:60:0.22"
+                                       if name == "melody" else None))
                     tmp_files.append(w)
                     used.append(f"{key}-sample")
                     done = True
@@ -1489,12 +1537,29 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None,
                         capture_output=True, text=True, timeout=300)
                     if r.returncode != 0 or not os.path.exists(pw):
                         raise RuntimeError("Salamander 渲染失败")
-                    extra_wavs.append((pw, name == "melody"))
+                    extra_wavs.append((pw, "aecho=0.8:0.7:60:0.22"
+                                       if name == "melody" else None))
                     tmp_files += [pm, pw]
                     used.append("salamander-piano")
                     done = True
                 except Exception as e:
                     print(f"[arrange] 钢琴采样回退GM ({e})",
+                          file=sys.stderr)
+            elif tr.get("filter") and tr["notes"]:
+                # 带滤镜的 GM 轨单独渲染过 ffmpeg (摇滚失真
+                # 和弦低通/中频挖坑降吵, 2026-12-27); 失败
+                # 回退整轨混音不丢轨
+                try:
+                    fm = os.path.join(adir, f".filt_{name}_tmp.mid")
+                    fw = os.path.join(adir, f".filt_{name}_tmp.wav")
+                    write_midi([tr], bpm, fm, title="filtered")
+                    sf_f = render_midi_wav(fm, fw, soundfont=soundfont)
+                    extra_wavs.append((fw, tr["filter"]))
+                    tmp_files += [fm, fw]
+                    used.append(f"{name}-filtered")
+                    done = True
+                except Exception as e:
+                    print(f"[arrange] {name}滤镜轨回退整轨混音 ({e})",
                           file=sys.stderr)
             if not done:
                 remaining.append(tr)
@@ -1504,7 +1569,7 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None,
         if remaining:
             write_midi(remaining, bpm, acc_midi, title="accompaniment")
             sf = render_midi_wav(acc_midi, acc_wav, soundfont=soundfont)
-            inputs = [(acc_wav, False)] + extra_wavs
+            inputs = [(acc_wav, None)] + extra_wavs
         else:
             sf = find_soundfont(soundfont) or ""
             inputs = extra_wavs
@@ -1515,9 +1580,9 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None,
             for w, _e in inputs:
                 cmd += ["-i", w]
             filt, labels = [], []
-            for i, (_w, echo) in enumerate(inputs):
-                if echo:
-                    filt.append(f"[{i}:a]aecho=0.8:0.7:60:0.22[e{i}]")
+            for i, (_w, afilter) in enumerate(inputs):
+                if afilter:
+                    filt.append(f"[{i}:a]{afilter}[e{i}]")
                     labels.append(f"[e{i}]")
                 else:
                     labels.append(f"[{i}:a]")
@@ -2293,6 +2358,37 @@ def reference_selftest():
     _gz_t, _st, _nm = guofeng_arp_sample("江湖侠客")
     assert _nm in ("古筝", "二胡", "琵琶", "竹笛")
     assert (_gz_t == "arp") == (_nm == "古筝")
+    # 摇滚伴奏降吵 (2026-12-27): 失真吉他 29/30 和弦池
+    # 降权 (合计权重 1/4), 抽中降力度+低通滤镜, 非失真不带
+    _w = _program_weights("rock", "chord",
+                          STYLE_PROGRAMS["rock"]["chord"])
+    _pool = STYLE_PROGRAMS["rock"]["chord"]
+    assert sum(w for p, w in zip(_pool, _w)
+               if p in ROCK_DISTORTED) * 3 == sum(
+                   w for p, w in zip(_pool, _w)
+                   if p not in ROCK_DISTORTED), (_pool, _w)
+    assert "lowpass" in ROCK_CHORD_FILTER
+    _rc = [(45, [57, 64, 69]), (41, [53, 60, 65])]
+    _dist = 0
+    for _i in range(200):
+        _t, _s, _b = compose_accompaniment(
+            "rock", _rc, 140, 32, seed_text=f"主题{_i}",
+            reference=False)
+        _tr = [x for x in _t if x["name"] == "chords"][0]
+        if _tr["program"] in ROCK_DISTORTED:
+            _dist += 1
+            assert _tr["filter"] == ROCK_CHORD_FILTER
+            assert max(n[3] for n in _tr["notes"]) <= 56
+        else:
+            assert _tr["filter"] is None
+    assert _dist < 70, _dist  # 期望约 50/200, 旧等权约 133
+    if shutil.which("ffmpeg"):
+        _r = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+             "-i", "sine=frequency=440:duration=0.2",
+             "-af", ROCK_CHORD_FILTER, "-f", "null", "-"],
+            capture_output=True, text=True, timeout=60)
+        assert _r.returncode == 0, _r.stderr[-200:]
     real = load_reference_profile()
     if real:
         banned = {"title", "titles", "notes", "sequence", "source_url", "file"}
