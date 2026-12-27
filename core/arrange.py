@@ -434,6 +434,78 @@ def _ref_median(vals, default=0):
     n = len(vals)
     return vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
 
+
+def _ref_melody_stats(notes):
+    """主旋律聚合特征 (2026-12-27 唱歌现编参考): 音程走向分布/
+    节奏型/乐句长度/音域/重复变奏结构。只出统计量, 音符序列
+    看完即弃; 重复判定只在内存里比对间隔元组, 不落盘。"""
+    notes = sorted([n for n in notes if n.get("ch") != 9],
+                   key=lambda n: n["start"])
+    if len(notes) < 16:
+        return None
+    ivs = [b["pitch"] - a["pitch"] for a, b in zip(notes, notes[1:])]
+    n_iv = len(ivs) or 1
+    iv_hist = {}
+    for iv in ivs:
+        k = max(-12, min(12, iv))
+        iv_hist[k] = iv_hist.get(k, 0) + 1
+    pitches = [n["pitch"] for n in notes]
+    mean_p = sum(pitches) / len(pitches)
+    # 乐句: 间隔>0.75拍断句
+    phrases, cur = [], [notes[0]]
+    for a, b in zip(notes, notes[1:]):
+        if b["start"] - (a["start"] + a["dur"]) > 0.75:
+            phrases.append(cur); cur = [b]
+        else:
+            cur.append(b)
+    phrases.append(cur)
+    phrases = [p for p in phrases if len(p) >= 3]
+    # 重复变奏: 间隔序列与前句全同=重复, 前3间隔同后不同=变奏
+    seqs = [tuple(b["pitch"] - a["pitch"] for a, b in zip(p, p[1:]))
+            for p in phrases]
+    rep = var = 0
+    for i, sq in enumerate(seqs):
+        if sq in seqs[:i]:
+            rep += 1
+        elif any(len(sq) >= 3 and len(o) >= 3 and sq[:3] == o[:3]
+                 for o in seqs[:i]):
+            var += 1
+    n_ph = len(seqs) or 1
+    dur_buckets = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
+    dur_hist = [0] * (len(dur_buckets) + 1)
+    for n in notes:
+        for i, cap in enumerate(dur_buckets):
+            if n["dur"] <= cap + 0.06:
+                dur_hist[i] += 1; break
+        else:
+            dur_hist[-1] += 1
+    signs = [1 if iv > 0 else -1 for iv in ivs if iv]
+    return {
+        "interval_hist": iv_hist,
+        "step_ratio": round(sum(1 for iv in ivs if 0 < abs(iv) <= 2)
+                            / n_iv, 3),
+        "leap_ratio": round(sum(1 for iv in ivs if abs(iv) >= 5)
+                            / n_iv, 3),
+        "repeat_note_ratio": round(sum(1 for iv in ivs if iv == 0)
+                                   / n_iv, 3),
+        "direction_change_ratio": round(
+            sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+            / max(1, len(signs) - 1), 3),
+        "range_semitones": max(pitches) - min(pitches),
+        "pitch_std": round((sum((p - mean_p) ** 2 for p in pitches)
+                            / len(pitches)) ** 0.5, 2),
+        "dur_hist": [round(c / len(notes), 3) for c in dur_hist],
+        "offbeat_ratio": round(sum(
+            1 for n in notes if abs(n["start"] % 1 - 0.5) < 0.06)
+            / len(notes), 3),
+        "phrase_notes_median": _ref_median([len(p) for p in phrases]),
+        "phrase_beats_median": round(_ref_median(
+            [p[-1]["start"] + p[-1]["dur"] - p[0]["start"]
+             for p in phrases]), 2),
+        "phrase_repeat_ratio": round(rep / n_ph, 3),
+        "phrase_variation_ratio": round(var / n_ph, 3),
+    }
+
 def _ref_file_stats(path):
     """单份 MIDI 聚合统计 + 质量门槛。返回 (stats|None, skip_reason)。
     stats 只含计数/中位数/直方图, 音符序列看完即弃不留存。"""
@@ -511,6 +583,9 @@ def _ref_file_stats(path):
         "acc_tracks": len(acc),
         "minor_lean": round(minor_share - major_share, 3),
         "strikes": quality["strikes"],
+        "melody": _ref_melody_stats(
+            tracks[mel_idx]["notes"]
+            if 0 <= mel_idx < len(tracks) else []),
     }, None
 
 def extract_reference_profile(cache_dir=None):
@@ -550,8 +625,31 @@ def extract_reference_profile(cache_dir=None):
     skip_reasons = {}
     for r in skipped:
         skip_reasons[r] = skip_reasons.get(r, 0) + 1
+    mels = [s["melody"] for s in stats_list if s.get("melody")]
+    melody = None
+    if len(mels) >= 2:
+        iv_hist = {}
+        for m in mels:
+            for k, c in m["interval_hist"].items():
+                iv_hist[k] = iv_hist.get(k, 0) + c
+        iv_total = sum(iv_hist.values()) or 1
+        melody = {
+            "samples": len(mels),
+            "interval_hist": {str(k): round(c / iv_total, 4)
+                              for k, c in sorted(iv_hist.items())},
+            **{key: round(_ref_median([m[key] for m in mels]), 3)
+               for key in ("step_ratio", "leap_ratio",
+                           "repeat_note_ratio",
+                           "direction_change_ratio", "range_semitones",
+                           "pitch_std", "offbeat_ratio",
+                           "phrase_notes_median", "phrase_beats_median",
+                           "phrase_repeat_ratio",
+                           "phrase_variation_ratio")},
+            "dur_hist": [round(_ref_median(
+                [m["dur_hist"][i] for m in mels]), 3) for i in range(7)],
+        }
     return {
-        "version": 1,
+        "version": 2,
         "samples_used": len(stats_list),
         "samples_skipped": len(skipped),
         "skip_reasons": skip_reasons,
@@ -576,7 +674,78 @@ def extract_reference_profile(cache_dir=None):
             for i in range(4)],
         "pc_hist": [round(_ref_median(
             [s["pc_hist"][i] for s in stats_list]), 4) for i in range(12)],
+        "melody": melody,
     }
+
+
+def _bundled_template_profile():
+    """上仓的聚合统计模板 (data/arrange_reference_template.json):
+    只统计量无音符序列/歌名/链接, 抄作业无缓存也能用;
+    本地有合格缓存时重提取覆盖它。"""
+    for cand in (os.path.join(DATA, "arrange_reference_template.json"),
+                 os.path.join(BASE, "data",
+                              "arrange_reference_template.json"),
+                 os.path.join(os.path.dirname(BASE), "data",
+                              "arrange_reference_template.json")):
+        try:
+            prof = json.load(open(cand, encoding="utf-8"))
+            if isinstance(prof, dict) and prof.get("version", 0) >= 2:
+                return prof
+        except Exception:
+            continue
+    return None
+
+
+def refresh_reference_profile():
+    """强制重提取参考特征 (每周插件数据更新流程调用, /更新 参考特征):
+    新缓存合格自动进特征、差的跳过; 无合格样本回退上仓模板。
+    返回版本/样本数摘要可查。"""
+    cache_dir = _ref_cache_dir()
+    profile = extract_reference_profile(cache_dir) if cache_dir else None
+    source = "local-cache" if profile else "bundled-template"
+    if profile is None:
+        profile = _bundled_template_profile()
+    if profile and source == "local-cache":
+        try:
+            files_dir = os.path.join(cache_dir, "files")
+            fingerprint = hashlib.sha256("|".join(
+                f"{n}:{os.path.getsize(os.path.join(files_dir, n))}:"
+                f"{int(os.path.getmtime(os.path.join(files_dir, n)))}"
+                for n in sorted(os.listdir(files_dir))).encode()).hexdigest()
+            os.makedirs(DATA, exist_ok=True)
+            path = os.path.join(DATA, "arrange_reference.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"fingerprint": fingerprint, "profile": profile},
+                          f, ensure_ascii=False)
+            os.chmod(path, 0o600)
+            _REF_PROFILE_CACHE.update(key=fingerprint, profile=profile)
+        except Exception:
+            pass
+    if not profile:
+        return {"ok": False, "error": "无合格缓存且无上仓模板"}
+    return {"ok": True, "source": source,
+            "version": profile.get("version"),
+            "samples_used": profile.get("samples_used"),
+            "samples_skipped": profile.get("samples_skipped"),
+            "skip_reasons": profile.get("skip_reasons"),
+            "melody_samples": (profile.get("melody") or {}).get("samples")}
+
+
+def export_reference_template(path=None):
+    """把当前聚合特征导出为上仓模板 (只统计量, 脱敏自查)。"""
+    profile = load_reference_profile()
+    if not profile:
+        return {"ok": False, "error": "无参考特征可导出"}
+    banned = {"title", "titles", "notes", "sequence", "source_url",
+              "file", "fingerprint"}
+    assert not (banned & set(profile))
+    assert not (banned & set(profile.get("melody") or {}))
+    path = path or os.path.join(DATA, "arrange_reference_template.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(profile, f, ensure_ascii=False, indent=1)
+    return {"ok": True, "path": path, "version": profile.get("version"),
+            "samples_used": profile.get("samples_used"),
+            "melody_samples": (profile.get("melody") or {}).get("samples")}
 
 _REF_PROFILE_CACHE = {"key": None, "profile": None}
 def load_reference_profile():
@@ -584,7 +753,7 @@ def load_reference_profile():
     缓存文件增减后按指纹自动重提取。无缓存返回 None。"""
     cache_dir = _ref_cache_dir()
     if not cache_dir:
-        return None
+        return _bundled_template_profile()
     files_dir = os.path.join(cache_dir, "files")
     try:
         fingerprint = hashlib.sha256("|".join(
@@ -592,14 +761,15 @@ def load_reference_profile():
             f"{int(os.path.getmtime(os.path.join(files_dir, n)))}"
             for n in sorted(os.listdir(files_dir))).encode()).hexdigest()
     except Exception:
-        return None
+        return _bundled_template_profile()
     if _REF_PROFILE_CACHE["key"] == fingerprint:
         return _REF_PROFILE_CACHE["profile"]
     profile_path = os.path.join(DATA, "arrange_reference.json")
     profile = None
     try:
         saved = json.load(open(profile_path, encoding="utf-8"))
-        if saved.get("fingerprint") == fingerprint:
+        if saved.get("fingerprint") == fingerprint and \
+                (saved.get("profile") or {}).get("version", 0) >= 2:
             profile = saved.get("profile")
     except Exception:
         pass
@@ -613,6 +783,8 @@ def load_reference_profile():
             os.chmod(profile_path, 0o600)
         except Exception:
             pass
+    if profile is None:
+        profile = _bundled_template_profile()
     _REF_PROFILE_CACHE.update(key=fingerprint, profile=profile)
     return profile
 
@@ -1766,8 +1938,15 @@ def reference_selftest():
         banned = {"title", "titles", "notes", "sequence", "source_url", "file"}
         assert not (banned & set(real)), real.keys()
         assert real["samples_used"] >= 2
+        if real.get("melody"):
+            assert not (banned & set(real["melody"]))
+    # 唱歌现编旋律参考: 借参数不照抄 (防长片段重合断言在
+    # local_sing.melody_reference_selftest)
+    import local_sing as _ls
+    mel_test = _ls.melody_reference_selftest()
     return {"ok": True, "acc_ref": acc(t_ref), "acc_old": acc(t_old),
             "sing_acc_ref": n_ref, "sing_acc_old": n_old,
+            "melody_reference": mel_test,
             "real_profile": real}
 
 
@@ -1783,6 +1962,14 @@ def main():
     a = p.parse_args()
     if a.sub == "reference-profile":
         print(json.dumps(load_reference_profile(), ensure_ascii=False))
+        return
+    if a.sub == "reference-refresh":
+        print(json.dumps(refresh_reference_profile(),
+                         ensure_ascii=False))
+        return
+    if a.sub == "reference-export-template":
+        print(json.dumps(export_reference_template(a.arg or None),
+                         ensure_ascii=False))
         return
     if a.sub == "reference-selftest":
         print(json.dumps(reference_selftest(), ensure_ascii=False))

@@ -432,8 +432,20 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   质量门槛：先过 `sing.accompaniment_quality`（strikes>=3 跳过），
   单轨无伴奏/点缀轨/机械重复/伴奏太稀也跳过，差劲的 MIDI 不进
   模板特征；合格样本<2 或无缓存时走原模板。唱歌现编伴奏
-  （`compose_accompaniment`）与编曲共用同一套特征一起变好。`arrange.py
-  reference-profile` 看特征，`reference-selftest` 自测。
+  （`compose_accompaniment`）与编曲共用同一套特征一起变好。唱歌
+  现编旋律同样参考不照抄：另提取主旋律聚合特征（音程走向分布/
+  节奏型时值分布/乐句长度/音域/重复变奏结构），整活现编时只借
+  参数（跳进/同音/音区跨度/换气/切分/乐句重复变奏概率，钳制
+  靠拢一半），不复制原旋律音符序列，自测断言生成旋律与缓存
+  旋律间隔序列最长公共连续段<8。聚合统计模板上仓
+  `data/arrange_reference_template.json`（只统计量无音符序列/
+  歌名/链接，缓存 MIDI 本体不上仓），抄作业无缓存也能用；
+  本地有合格缓存时重提取覆盖模板。定期重提取并入每周插件数据
+  更新：`/更新 参考特征`（`/更新 全部` 含此项）或 `arrange.py
+  reference-refresh`，新缓存合格自动进特征、差的跳过，返回
+  版本/样本数/跳过原因可查；`reference-export-template` 导出
+  上仓模板，`reference-profile` 看特征，`reference-selftest`
+  自测。以后翻唱存新 MIDI、每周更新风格，特征越攒越准。
 - 选音源（2026-12-27）：`/编曲 音源 GeneralUser 主题`（默认）/
   `/编曲 音源 FluidR3 主题`，大小写/别名宽松（generaluser、
   fluid 也认，裸 generaluser/fluidr3 也认），不写走默认

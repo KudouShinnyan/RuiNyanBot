@@ -579,10 +579,47 @@ def _phrase_offsets(tokens, contour, arc, var, rng):
     return offsets
 
 
-def _compose_once(phrases, st, rng, lift_from=None, style_key="pop"):
+def _melody_reference(profile=None):
+    """合格 MIDI 缓存的旋律聚合特征 (arrange 参考 profile 的
+    melody 段); 无缓存/样本不足返回 None, 现编走原模板。
+    只借参数 (跳进/同音/音区/换气/切分/重复变奏), 不借音符。"""
+    if profile is not None:
+        return profile.get("melody") if isinstance(profile, dict) else profile
+    try:
+        import arrange as _arr
+        prof = _arr.load_reference_profile()
+    except Exception:
+        return None
+    return (prof or {}).get("melody")
+
+
+def _apply_melody_reference(var, mel):
+    """风格性格向参考特征靠拢一半 (钳制防唱飞/防失风格)。"""
+    if not mel:
+        return var
+    var = dict(var)
+    def blend(cur, target, lo, hi):
+        return max(lo, min(hi, cur + (target - cur) * 0.5))
+    var["leap"] = blend(var["leap"], mel.get("leap_ratio", 0.15) * 1.6,
+                        0.05, 0.45)
+    var["repeat"] = blend(
+        var["repeat"],
+        mel.get("repeat_note_ratio", 0.1)
+        + mel.get("phrase_repeat_ratio", 0) * 0.3, 0.05, 0.35)
+    var["span"] = int(round(blend(
+        var["span"], mel.get("range_semitones", 16) / 4, 3, 7)))
+    var["rest_in"] = blend(
+        var["rest_in"],
+        (min(mel.get("phrase_notes_median", 8), 14) - 6) / 12, 0.1, 0.7)
+    return var
+
+
+def _compose_once(phrases, st, rng, lift_from=None, style_key="pop",
+                  mel_ref=None):
     """一遍乐句 -> notes。lift_from 之后的乐句整体抬升(副歌感),
     抬升幅度逐句种子变化; 每句组合弧线/节奏变体/音区/休止/拖腔。"""
-    var = VAR_PROFILES.get(style_key, VAR_PROFILES["pop"])
+    var = _apply_melody_reference(
+        VAR_PROFILES.get(style_key, VAR_PROFILES["pop"]), mel_ref)
     notes = []
     # 本遍的弧线排布先抽好: 相邻句尽量不同弧线, 段落有起伏
     arcs, last_arc = [], None
@@ -592,10 +629,20 @@ def _compose_once(phrases, st, rng, lift_from=None, style_key="pop"):
         weights = [3 if a in var.get("arcs", []) else 1 for a in pool]
         last_arc = rng.choices(pool, weights=weights)[0]
         arcs.append(last_arc)
+    prev_contour = None
     for pi, tokens in enumerate(phrases):
         contour = st["contours"][rng.randrange(len(st["contours"]))]
+        # 重复变奏结构参考: 参考里乐句重复/变奏多时, 本句沿用
+        # 上句走向曲线再变奏 (弧线/节奏/种子音仍不同, 不复制音符)
+        if mel_ref and prev_contour is not None and rng.random() < min(
+                0.45, (mel_ref.get("phrase_repeat_ratio", 0)
+                       + mel_ref.get("phrase_variation_ratio", 0)) * 0.6):
+            contour = prev_contour
+        prev_contour = contour
         rhythm = _vary_rhythm(
             st["rhythms"][rng.randrange(len(st["rhythms"]))], rng)
+        if mel_ref and rng.random() < mel_ref.get("offbeat_ratio", 0):
+            rhythm = _vary_rhythm(rhythm, rng)  # 切分感再变一层
         # 音区: 主歌句间 -1/0/+1 漂移; 副歌抬升幅度 lift-1..lift+1 变化
         register = rng.choice(var.get("register", [-1, 0, 0, 1]))
         if lift_from is not None and pi >= lift_from:
@@ -649,7 +696,8 @@ def _compose_once(phrases, st, rng, lift_from=None, style_key="pop"):
     return notes
 
 
-def compose(lyrics, style_key=None):
+def compose(lyrics, style_key=None, reference=True,
+            reference_profile=None):
     """歌词 -> (notes, style_key, bpm)。同词同风格可复现。
     短歌词自动主歌+副歌复唱变奏, 保证一段完整结构约20-40秒;
     长歌词照唱不截断。"""
@@ -663,16 +711,18 @@ def compose(lyrics, style_key=None):
         f"{style_key}|{lyrics}".encode()).hexdigest(), 16)
     rng = random.Random(seed)
     # 段落结构: 乐句后半段抬升当副歌; 只有一两句时复唱一遍当副歌
+    mel_ref = (_melody_reference(reference_profile)
+               if reference else None)
     notes = _compose_once(phrases, st, rng,
                           lift_from=max(1, len(phrases) // 2)
                           if len(phrases) >= 4 else None,
-                          style_key=style_key)
+                          style_key=style_key, mel_ref=mel_ref)
     # 时长不够一段完整结构就复唱变奏(最多3遍), 长歌不重复
     passes = 1
     while notes_duration(notes, st["bpm"]) < 20 and passes < 6:
         notes.append(["R", notes[-1][1], "1/4"])
         notes += _compose_once(phrases, st, rng, lift_from=0,
-                               style_key=style_key)
+                               style_key=style_key, mel_ref=mel_ref)
         passes += 1
     return notes, style_key, st["bpm"]
 
@@ -1383,3 +1433,70 @@ def render_fallback_audio(meta, form):
     mix_vocal_accompaniment(trimmed, acc, mp3, delay_ms=bar_ms)
     os.chmod(mix, 0o600)
     return mix
+
+
+def _note_midi(name):
+    base = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+    m = re.fullmatch(r"([A-G])([#b]?)(-?\d+)", name or "")
+    if not m:
+        return None
+    return (base[m.group(1)] + (1 if m.group(2) == "#" else
+            -1 if m.group(2) == "b" else 0)
+            + (int(m.group(3)) + 1) * 12)
+
+
+def _longest_common_run(a, b):
+    best, prev = 0, [0] * (len(b) + 1)
+    for x in a:
+        cur = [0] * (len(b) + 1)
+        for j, y in enumerate(b):
+            if x == y:
+                cur[j + 1] = prev[j] + 1
+                best = max(best, cur[j + 1])
+        prev = cur
+    return best
+
+
+def melody_reference_selftest():
+    """旋律参考自测: 参考版与原版不同; 生成旋律与缓存旋律
+    无长片段重合 (间隔序列最长公共连续段 <8); 特征无序列字段。"""
+    lyrics = "若溪是太监，阪本先生笑开颜。群里整活天天有，唱完这首再来一遍。"
+    fake = {"melody": {"leap_ratio": 0.3, "repeat_note_ratio": 0.2,
+                       "range_semitones": 24, "phrase_notes_median": 12,
+                       "offbeat_ratio": 0.4, "phrase_repeat_ratio": 0.3,
+                       "phrase_variation_ratio": 0.2}}
+    ref_notes, _, _ = compose(lyrics, "pop", reference_profile=fake)
+    old_notes, _, _ = compose(lyrics, "pop", reference=False)
+    assert ref_notes != old_notes, "旋律参考应改变现编参数"
+    # 防照抄: 真缓存旋律间隔序列 vs 生成间隔序列
+    gen = [_note_midi(n[1]) for n in ref_notes if n[0] != "R"]
+    gen_iv = [b - a for a, b in zip(gen, gen[1:])]
+    worst, checked = 0, 0
+    try:
+        import arrange as _arr
+        import sing as _sing
+        cache = _arr._ref_cache_dir()
+        files = os.path.join(cache, "files") if cache else ""
+        for name in sorted(os.listdir(files)) if files else []:
+            if not name.lower().endswith((".mid", ".midi")):
+                continue
+            parsed = _sing.parse_midi(os.path.join(files, name))
+            got = _sing.pick_melody_track(parsed["tracks"], name)
+            if not got:
+                continue
+            mel = sorted(parsed["tracks"][got[0]]["notes"],
+                         key=lambda n: n["start"])
+            iv = [b["pitch"] - a["pitch"]
+                  for a, b in zip(mel, mel[1:])]
+            worst = max(worst, _longest_common_run(gen_iv, iv))
+            checked += 1
+    except Exception:
+        pass
+    assert worst < 8, f"生成旋律与缓存重合过长: {worst}"
+    real = _melody_reference()
+    if real:
+        banned = {"title", "notes", "sequence", "source_url", "file"}
+        assert not (banned & set(real))
+    return {"ok": True, "cache_checked": checked,
+            "longest_common_interval_run": worst,
+            "real_melody_reference": real}

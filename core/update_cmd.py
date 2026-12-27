@@ -11,10 +11,12 @@ ITEMS = {
  "插件数据": ("plugin", ["data/plugin"], [sys.executable, "guide.py", "sync", "all"], 900),
  "图库": ("gallery", ["data/gallery"], [sys.executable, "gallery.py", "sync", "--quick"], 1800),
  "模板": ("template", ["data/template_lib.json"], [sys.executable, "template_lib.py", "replenish"], 300),
+ "参考特征": ("reference", ["data/arrange_reference.json"], [sys.executable, "arrange.py", "reference-refresh"], 300),
 }
 ALIASES = {"插件": "插件数据", "数据": "插件数据", "plugin": "插件数据",
  "gallery": "图库", "图片": "图库", "template": "模板", "模板库": "模板",
  "微信": "微信", "agentwechat": "微信", "agent-wechat": "微信", "wx": "微信",
+ "参考": "参考特征", "reference": "参考特征",
  "全部": "全部", "all": "全部"}
 def designated(ctx):
     return bool(ctx.get("is_owner") or ctx.get("rule_break") or ctx.get("from_owner"))
@@ -53,6 +55,11 @@ def _run_item(label):
                 detail = "、".join(f"{x.get('game')} {x.get('count','?')}个" for x in d["results"] if x.get("ok"))
             elif label == "模板":
                 detail = "本周已补过" if "already" in out or "'arrange_style': 0" in out else "已补库"
+            elif label == "参考特征":
+                detail = (f"v{d.get('version')} 用{d.get('samples_used')}份"
+                          f"跳过{d.get('samples_skipped')}份"
+                          f"旋律{d.get('melody_samples')}份"
+                          f"({d.get('source')})")
             elif label == "图库":
                 detail = f"新增{d.get('yunzai_downloaded_new',0)+d.get('lolicon_new',0)+d.get('npc_new',0)}张"
             if not ok: detail = str(d.get("error") or d)[:160]
