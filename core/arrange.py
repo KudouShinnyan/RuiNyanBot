@@ -421,8 +421,11 @@ def _extract_earliest(arg, aliases, suffix):
 # 丰富=满编。带「伴奏」前缀的写法任何位置都认(含粘连); 裸别名
 # (清淡/丰富等)只在参数开头/结尾摘, 主题中间的同名词作意境保留。
 _DENSITY_PREFIXED = [
-    (r"伴奏\s*(?:清淡|淡一点|淡一點|淡|light)", "light"),
-    (r"伴奏\s*(?:丰富|豐富|满编|滿編|满|滿|rich|full)", "rich"),
+    (r"伴奏\s*(?:很|更|再)?(?:清淡|淡一点|淡一點|淡|light)", "light"),
+    (r"伴奏\s*(?:丰富|豐富|饱满|飽滿|满编|滿編|厚实|厚實|满|滿|rich|full)", "rich"),
+    # 倒装自然说法(2026-12-27): 饱满点的伴奏/清淡一点的伴奏/厚实的伴奏
+    (r"(?:清淡|淡一点|淡一點|轻柔|輕柔|简单|簡單)(?:点|一點|一点)?的?伴奏", "light"),
+    (r"(?:饱满|飽滿|丰富|豐富|满编|滿編|厚实|厚實|大气|大氣)(?:点|一點|一点)?的?伴奏", "rich"),
     (r"(?:light|rich|full)\s+accompaniment", None),  # 英文占位, 下方单独判
 ]
 _DENSITY_BARE = [
@@ -442,7 +445,7 @@ def extract_density(arg):
                 re.sub(r"\s+", " ", rest))
     # 带伴奏前缀: 任何位置, 粘连也认; 同位置取最早出现
     best = None
-    for pat, val in _DENSITY_PREFIXED[:2]:
+    for pat, val in _DENSITY_PREFIXED[:4]:
         m = re.search(pat, arg, re.I)
         if m and (best is None or m.start() < best[0].start()):
             best = (m, val)

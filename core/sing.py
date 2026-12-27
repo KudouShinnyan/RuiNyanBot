@@ -1565,8 +1565,8 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         engine = "local"
     # 结合模式(2026-12-22锐锐定): 带伴奏显式选项, 默认纯干声。
     # /唱歌 带伴奏 主题 或自然语言「带伴奏唱」; Suno档本身完整编曲不叠。
-    accompaniment = bool(ctx.get("accompaniment_file"))  # 默认纯干声(2026-12-27定版取代文件/PV默认带): 明确说带伴奏或发了伴奏文件才带
-    accompaniment_density = None
+    accompaniment = bool(ctx.get("accompaniment_file") or ctx.get("accompaniment"))  # 默认纯干声(2026-12-27定版取代文件/PV默认带): 明确说带伴奏或发了伴奏文件才带
+    accompaniment_density = ctx.get("accompaniment_density")
     accompaniment_soundfont = None
     if engine == "local":
         # 选伴奏音源(2026-12-27): 「音源 FluidR3/GeneralUser」认
@@ -1584,13 +1584,14 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         import arrange as _arr_density
         # 只认带「伴奏」前缀/英文写法, 裸「清淡/丰富」可能是歌名主题不摘
         _density, _arg_density = (None, arg)
-        if re.search(r"伴奏\s*(?:清淡|淡|丰富|豐富|满|滿)"
+        if re.search(r"伴奏\s*(?:很|更|再)?(?:清淡|淡|丰富|豐富|饱满|飽滿|厚实|厚實|满|滿)"
+                     r"|(?:饱满|飽滿|丰富|豐富|厚实|厚實|清淡|轻柔|輕柔)(?:点|一點|一点)?的?伴奏"
                      r"|\b(?:light|rich|full)\s+accompaniment\b", arg, re.I):
             _density, _arg_density = _arr_density.extract_density(arg)
         if _density:
             accompaniment_density = _density
             accompaniment = True
-            arg = _arg_density
+            arg = re.sub(r"[，,、]?\s*(?:要|想|请)?(?:用上?|来点?|加上?)\s*$", "", _arg_density).strip(" ，,、")
     if engine == "local" and re.search(
             r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|(?:^|\s)伴奏(?=\s|$)", arg, re.I):
         accompaniment = True
@@ -3761,7 +3762,7 @@ def cmd_sing_cache(ctx, arg):
         return r
     return {"ok": True, "text": _CACHE_USAGE, "prompt_cmd": "唱歌"}
 
-_WANT_ACC_RE = re.compile(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|伴奏\s*(?:清淡|淡|丰富|豐富|满|滿)|\b(?:light|rich|full)\s+accompaniment\b|(?:^|\s)伴奏(?=\s|$)", re.I)  # 裸「伴奏」只认独立参数词, 歌名含伴奏不误摘
+_WANT_ACC_RE = re.compile(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|伴奏\s*(?:很|更|再)?(?:清淡|淡|丰富|豐富|饱满|飽滿|厚实|厚實|满|滿)|(?:饱满|飽滿|丰富|豐富|厚实|厚實|清淡|轻柔|輕柔)(?:点|一點|一点)?的?伴奏|\b(?:light|rich|full)\s+accompaniment\b|(?:^|\s)伴奏(?=\s|$)", re.I)  # 裸「伴奏」只认独立参数词, 歌名含伴奏不误摘
 _DRY_RE = re.compile(r"纯干声|干声版|不要伴奏|伴奏なし|伴奏無し|no accompaniment", re.I)
 def want_accompaniment(arg, ctx=None):
     """伴奏默认不带(2026-12-27定版): 明确说带伴奏/密度、或明确发了
@@ -4381,6 +4382,10 @@ def sing_file_rules_selftest():
     assert _align_note(None, 3) == ""
     src = open(__file__, encoding="utf-8").read()
     assert "默认纯干声" in src  # 伴奏默认不带(2026-12-27定版)
+    assert want_accompaniment("给大叔唱首歌，要用饱满点的伴奏")  # 倒装密度(2026-12-27)
+    import arrange as _arr_st
+    assert _arr_st.extract_density("给大叔唱首歌，要用饱满点的伴奏")[0] == "rich"
+    assert _arr_st.extract_density("清淡一点的伴奏")[0] == "light"
     assert want_accompaniment("带伴奏 江南") and not want_accompaniment("江南") and want_accompaniment("", {"accompaniment_file": "x.mp3"}) and not want_accompaniment("带伴奏 纯干声")
     # 连发追加条件合并 (2026-12-27): 唱X紧跟要带伴奏只出一首带伴奏;
     # 排队未渲染并入任务, 已渲染记 amendment 投递前重渲
@@ -4756,6 +4761,8 @@ def main():
         notes = json.loads(a.notes) if a.notes else None
         pron_map = json.loads(a.pron_map) if a.pron_map else None
         arg = f"歌词:{a.lyrics}" if a.lyrics else a.arg
+        if a.lyrics and a.arg and want_accompaniment(a.arg):
+            arg = a.arg + " " + arg  # AI传的带伴奏丰富等条件不被歌词顶掉
         print(json.dumps(cmd_sing(ctx, arg, notes=notes, pron_map=pron_map,
                                   display_lyrics=a.display_lyrics or None),
                          ensure_ascii=False))
