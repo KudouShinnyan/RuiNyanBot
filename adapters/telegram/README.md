@@ -29,6 +29,10 @@
   语音条（ogg/opus）、`sendDocument` 文件，multipart 上传
   纯标准库实现。核心回 `image_paths`/`voice_path`/
   `file_path` 时自动走对应发送。
+- 长图降分辨率：菜单图等长图（高宽比 ≥1.6、宽 >720）发
+  photo 前等比压到 720 宽 JPEG，免得被 TG 按长边强行压小
+  字糊，也不分段；普通图、GIF、`sendDocument` 原文件不动。
+  Pillow 可选，缺了退原图。
 - 按钮回调 `callback_query`：data 当指令转发核心。
 - 慢任务等待提示、投递日志（message_id、不重不丢）、
   B站链接默认不自动解析（`/B站解析 链接` 显式解析，

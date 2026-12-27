@@ -32,6 +32,7 @@ sendMessage / sendPhoto / sendMediaGroup / sendVoice / sendDocument
   python3 forward_telegram.py --selftest   # 离线自测
 """
 import argparse
+import hashlib
 import json
 import mimetypes
 import os
@@ -269,6 +270,55 @@ def api_multipart(cfg, method, fields, files, timeout=120):
     return d.get("result")
 
 
+
+# TG 长图降分辨率 (2026-12-27): 菜单图等长图原图直发会被 TG 按长边
+# 强行压小、字糊; 发 photo 前先等比压到 720 宽 JPEG (约气泡显示宽
+# 2 倍), 不分段。只动 photo 项; document 原文件、普通比例图、GIF
+# 不动。Pillow 可选依赖, 缺失/失败退原图 (纯标准库也能跑)。
+TG_PHOTO_MAX_WIDTH = 720
+TG_PHOTO_LONG_RATIO = 1.6
+
+
+def tg_photo_path(path):
+    """长图返回 720 宽缓存 JPEG 路径, 其余原样返回。"""
+    try:
+        if os.path.splitext(path)[1].lower() not in \
+                {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+            return path
+        from PIL import Image
+        with Image.open(path) as im:
+            w, h = im.size
+            if w <= TG_PHOTO_MAX_WIDTH or h < w * TG_PHOTO_LONG_RATIO:
+                return path
+            st = os.stat(path)
+            key = hashlib.sha256(
+                f"{os.path.abspath(path)}:{st.st_mtime_ns}:{st.st_size}:"
+                f"{TG_PHOTO_MAX_WIDTH}".encode()).hexdigest()[:16]
+            cache = os.path.join(HERE, "data", "tg_photo_cache")
+            os.makedirs(cache, exist_ok=True)
+            stem = os.path.splitext(os.path.basename(path))[0]
+            out = os.path.join(cache, f"{stem}-{key}.jpg")
+            if os.path.isfile(out) and os.path.getsize(out) > 0:
+                return out
+            nh = max(1, round(h * TG_PHOTO_MAX_WIDTH / w))
+            img = im.convert("RGB").resize(
+                (TG_PHOTO_MAX_WIDTH, nh), Image.LANCZOS)
+            tmp = out + ".tmp.jpg"
+            img.save(tmp, "JPEG", quality=88, optimize=True)
+            os.replace(tmp, out)
+            files = sorted((os.path.join(cache, f) for f in os.listdir(cache)
+                            if f.endswith(".jpg")),
+                           key=os.path.getmtime)
+            for old in files[:-200]:
+                try:
+                    os.unlink(old)
+                except OSError:
+                    pass
+            return out
+    except Exception:
+        return path
+
+
 def _file_tuple(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -314,7 +364,7 @@ def send_images(cfg, log, chat_id, image_paths, caption=""):
             fields = {"chat_id": str(chat_id)}
             if caption:
                 fields["caption"] = caption[:1024]
-            files = {"photo": _file_tuple(batch[0])}
+            files = {"photo": _file_tuple(tg_photo_path(batch[0]))}
             key = f"tg-photo:{chat_id}:{batch[0]}"
             out.append(_send(cfg, log, key, lambda f=fields, fl=files:
                              api_multipart(cfg, "sendPhoto", f, fl)))
@@ -325,7 +375,7 @@ def send_images(cfg, log, chat_id, image_paths, caption=""):
                 if i == 0 and caption:
                     item["caption"] = caption[:1024]
                 media.append(item)
-                files[f"file{i}"] = _file_tuple(p)
+                files[f"file{i}"] = _file_tuple(tg_photo_path(p))
             fields = {"chat_id": str(chat_id),
                       "media": json.dumps(media, ensure_ascii=False)}
             key = f"tg-album:{chat_id}:{'|'.join(batch)}"
@@ -620,6 +670,22 @@ def selftest():
           classify_send_error(RuntimeError("ok=false sendMessage: x"))
           == "not_delivered"
           and classify_send_error(TimeoutError()) == "unknown")
+    # TG 长图降分辨率: 无 Pillow 时退原图也算过 (可选依赖)
+    try:
+        from PIL import Image as _Im
+        import tempfile as _tf
+        with _tf.TemporaryDirectory() as _d:
+            _long = os.path.join(_d, "menu.png")
+            _Im.new("RGB", (1080, 3168), (38, 32, 84)).save(_long)
+            _out = tg_photo_path(_long)
+            _sq = os.path.join(_d, "sq.png")
+            _Im.new("RGB", (1200, 1200)).save(_sq)
+            check("TG长图压720宽/普通图不动",
+                  _Im.open(_out).size == (720, 2112)
+                  and tg_photo_path(_sq) == _sq)
+    except ImportError:
+        check("TG长图压720宽/普通图不动（无Pillow退原图）",
+              tg_photo_path("menu.png") == "menu.png")
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 
