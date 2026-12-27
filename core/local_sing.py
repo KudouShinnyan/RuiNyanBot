@@ -11,7 +11,7 @@ OpenUtau CLI + 本地音源: 默认绮萱 Qixuan(DiffSinger 中/日/英,
 (SINGING_ENGINE_DIR 可改; 获取方式与授权见 core/music.md,
 不打包音源本体)。
 
-编曲: 6 套风格模板(中国风小调/欢快儿歌/抒情慢歌/摇滚快歌/古风/
+编曲: 9 套风格模板与编曲同名同义(中国风/古风/儿歌/抒情/摇滚/流行/电子/爵士/8bit;
 流行副歌), 各自音阶/BPM/节奏型/乐句走向/段落起伏(后半段副歌抬升、
 句间休止 R、句尾拖腔), 按主题情绪自动选或指定风格; 每句再由种子
 组合弧线类型(爬升/下落/波浪/跳进回旋/平台/锯齿等)、节奏变体
@@ -346,6 +346,48 @@ STYLES = {
         "acc": "popbeat",
         "auto": r"青春|夏天|梦想|夢想|舞台|闪耀|閃耀|心跳|恋|戀|少女|偶像|唱歌|歌声|歌聲",
     },
+    # 与编曲同名同义补齐 (2026-12-27 风格体系对齐 9 套)
+    "electronic": {  # 电子: A 小调, 中快, 密集切分
+        "name": "电子", "aliases": r"电子|電子|electronic|edm|エレクトロ|電音|电音",
+        "bpm": 128, "scale": [57, 60, 62, 64, 67, 69, 72], "base": 2, "lift": 2,
+        "rest": "1/8", "end_dur": "1/2",
+        "contours": [[0, 0, 2, 0, 3, 2, 0], [3, 2, 0, 2, 3, 4, 3],
+                     [0, 2, 3, 2, 0, 2, 0], [4, 3, 2, 3, 4, 3, 2]],
+        "rhythms": [["1/8", "1/8", "1/4", "1/8", "1/8", "1/4"],
+                    ["1/4", "1/8", "1/8", "1/4", "1/4"],
+                    ["3/8", "1/8", "1/4", "1/8", "1/8"]],
+        "chords": [(45, [57, 60, 64]), (41, [53, 57, 60]),
+                   (48, [60, 64, 67]), (43, [55, 59, 62])],
+        "acc": "popbeat",
+        "auto": r"夜店|派对|派對|蹦迪|舞池|club|party|电音|電音",
+    },
+    "jazz": {  # 爵士: D 大调, 切分摇摆
+        "name": "爵士", "aliases": r"爵士|jazz|ジャズ",
+        "bpm": 112, "scale": [62, 64, 66, 67, 69, 71, 73], "base": 1, "lift": 1,
+        "rest": "1/8", "end_dur": "3/4",
+        "contours": [[0, 2, 1, 3, 2, 1, 0], [3, 2, 4, 3, 2, 1, 2],
+                     [0, 1, 3, 2, 1, 0, -1], [2, 3, 2, 4, 3, 2, 1]],
+        "rhythms": [["3/8", "1/8", "1/4", "3/8", "1/8"],
+                    ["1/4", "3/8", "1/8", "1/2"],
+                    ["3/8", "1/8", "3/8", "1/8", "1/4"]],
+        "chords": [(50, [62, 65, 69, 72]), (43, [55, 59, 62, 65]),
+                   (48, [60, 64, 67, 71]), (45, [57, 60, 64, 67])],
+        "acc": "pad",
+        "auto": r"咖啡|酒吧|慵懒|慵懶|爵士|cafe|coffee|カフェ",
+    },
+    "chiptune": {  # 8bit: C 大调, 快, 跳跃琶音感
+        "name": "8bit", "aliases": r"8bit|8-bit|chiptune|芯片|晶片|像素|ピクセル",
+        "bpm": 150, "scale": [60, 62, 64, 65, 67, 69, 71], "base": 2, "lift": 2,
+        "rest": "1/8", "end_dur": "3/8",
+        "contours": [[0, 2, 4, 2, 0, 2, 4], [4, 2, 0, 2, 4, 5, 4],
+                     [0, 4, 2, 4, 0, 2, 0], [2, 4, 5, 4, 2, 0, 2]],
+        "rhythms": [["1/8"] * 6, ["1/8", "1/8", "1/4", "1/8", "1/8", "1/4"],
+                    ["1/4", "1/8", "1/8", "1/4", "1/4"]],
+        "chords": [(48, [60, 64, 67]), (43, [55, 59, 62]),
+                   (45, [57, 60, 64]), (41, [53, 57, 60])],
+        "acc": "oompah",
+        "auto": r"游戏|遊戲|像素|街机|街機|复古|復古|game|retro|ゲーム",
+    },
 }
 STYLE_KEYS = list(STYLES)
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -484,6 +526,18 @@ VAR_PROFILES = {
                 "arcs": ["climb", "arch", "plateau", "wave", "call_response"],
                 "register": [0, 0, 1, 1], "ends": ["1/2", "3/4", "1/2"],
                 "drag": 0.35},
+    "electronic": {"leap": 0.32, "repeat": 0.28, "span": 5, "rest_in": 0.20,
+                "arcs": ["zigzag", "plateau", "climb", "wave"],
+                "register": [0, 0, 1, 1], "ends": ["1/2", "1/2", "3/4"],
+                "drag": 0.20},
+    "jazz":    {"leap": 0.22, "repeat": 0.10, "span": 5, "rest_in": 0.40,
+                "arcs": ["wave", "call_response", "arch", "valley"],
+                "register": [-1, 0, 0, 1], "ends": ["3/4", "1/2", "1/1"],
+                "drag": 0.55},
+    "chiptune": {"leap": 0.34, "repeat": 0.20, "span": 6, "rest_in": 0.15,
+                "arcs": ["zigzag", "leap_return", "plateau", "climb"],
+                "register": [0, 1, 1, 2], "ends": ["3/8", "1/2"],
+                "drag": 0.15},
 }
 ARC_TYPES = ["climb", "fall", "arch", "valley", "wave", "zigzag",
              "leap_return", "plateau", "call_response"]
@@ -1023,7 +1077,8 @@ def _make_accompaniment(job, adir, notes, bpm, style_key, dur):
     复用, 见 sing.accompaniment_quality) > 现编 (2026-12-26/27)。
     返回 (acc_wav, acc_midi|None, vocal_delay_ms, source, soundfont名)。
     GM 渲染默认 GeneralUser GS 缺失回退 FluidR3; 中国风伴奏
-    琶音走真古筝时其余轨同样走默认候选序, 不搞特殊。
+    琶音主奏不限古筝 (古筝/二胡/琵琶/竹笛按主题选, 见
+    arrange.pick_guofeng_lead), 其余轨走默认候选序不搞特殊。
     混音平衡走 mix_vocal_accompaniment (量响度/温和ducking)。
     任一档失败自动降下一档, 不让整首没伴奏。"""
     acc = os.path.join(adir, "accompaniment.wav")
@@ -1064,10 +1119,15 @@ def _make_accompaniment(job, adir, notes, bpm, style_key, dur):
         _arr.write_midi(tracks2, bpm, acc_midi,
                         title=f"{job.get('title') or ''} 伴奏")
         os.chmod(acc_midi, 0o600)
-        # 中国风伴奏琶音轨走真古筝采样 (缺采样回退 GM, 见 arrange)
-        _gz = "arp" if style_key in ("guofeng", "gufeng") else None
+        # 中国风伴奏琶音轨主奏不限古筝: 古筝/二胡/琵琶/竹笛
+        # 按主题选真采样, 缺采样顺位回退再回退 GM (见 arrange)
+        _gz, _sample_tracks = None, None
+        if style_key in ("guofeng", "gufeng"):
+            _gz, _sample_tracks, _arp_lead = _arr.guofeng_arp_sample(
+                job.get("lyrics") or job.get("title") or "")
         _sf, _lead = _arr.render_tracks_wav(
             tracks2, bpm, acc, guzheng_track=_gz,
+            sample_tracks=_sample_tracks,
             total_sec=(total_beats + 4) * 60.0 / bpm + 1.5,
             soundfont=job.get("accompaniment_soundfont"))
         return acc, acc_midi, bar_ms, "compose", os.path.basename(_sf)

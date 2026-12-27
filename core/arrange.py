@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """编曲 (2026-12-22 项目口径): 现编纯音乐, FluidSynth+SoundFont 本地渲染。
 
-/编曲 [伴奏清淡|伴奏丰富] [风格] [主音色] 主题: 6 套风格模板(中国风/抒情/摇滚/电子/
-爵士/8bit), 各自和弦进行/节奏型/音轨配置(主旋律/和弦/贝斯/鼓/琶音),
-主音色可选古筝/钢琴/弦乐/吉他/合成器(中国风默认古筝: MIDI写GM107日本筝编号兼容传站, 本地渲染换真古筝采样, 缺采样回退GM), 伴奏密度清淡(减薄突出旋律, 显式写才用)/丰富(满编, 默认), 按主题情绪自动选风格, 种子=主题+风格
+/编曲 [伴奏清淡|伴奏丰富] [风格] [主音色] 主题: 9 套风格模板(中国风/古风/儿歌/抒情/摇滚/流行/电子/爵士/8bit,
+与唱歌同名同义同一套), 各自和弦进行/节奏型/音轨配置(主旋律/和弦/贝斯/鼓/琶音),
+主音色可选古筝/二胡/琵琶/竹笛/钢琴/弦乐/吉他/合成器等(中国风不写主音色时在古筝/二胡/琵琶/竹笛真采样里按主题情绪选或轮换, 显式指定优先, 缺采样顺位回退再回退GM; 古筝MIDI写GM107日本筝编号兼容传站), 伴奏密度清淡(减薄突出旋律, 显式写才用)/丰富(满编, 默认), 按主题情绪自动选风格, 种子=主题+风格
 哈希可复现。时长一段完整约30-60秒。所有人可用, 每人冷却3分钟
 (指定的人不受限), 独立单渲队列(等待满3首婉拒)不堵唱歌。
 产出语音条 + MIDI 存档 data/arrange_archive/<job>/ (0600),
@@ -39,8 +39,8 @@ TEXTS = {
     "zh": {
         "usage": ("想编什么风格的？直接回我就行（10分钟内有效）：\n"
                   "· 回主题或情绪，比如「雨夜」「怼人战歌」「生日」\n"
-                  "· 可带风格：中国风/抒情/摇滚/电子/爵士/8bit，比如「电子 夜店」\n"
-                  "· 可选主音色：古筝/二胡/竹笛/钢琴/小提琴/大提琴/弦乐/木吉他/电吉他/竖琴/合唱/三味线/太鼓/合成器等，不写中国风默认古筝、其他按风格配\n"
+                  "· 可带风格：中国风/古风/儿歌/抒情/摇滚/流行/电子/爵士/8bit，比如「电子 夜店」\n"
+                  "· 可选主音色：古筝/二胡/竹笛/钢琴/小提琴/大提琴/弦乐/木吉他/电吉他/竖琴/合唱/三味线/太鼓/合成器等，不写中国风按主题在古筝/二胡/琵琶/竹笛里选、其他按风格配\n"
                   "· 伴奏密度可选：伴奏清淡（旋律突出）/伴奏丰富（满编），比如「伴奏清淡 8bit 雨夜」；点名原曲和现编都默认丰富，清淡需显式写\n"
                   "· 音源可选：音源 GeneralUser（默认）/音源 FluidR3，比如「音源 FluidR3 中国风 江南」\n"
                   "编完发语音条，想要 MIDI 工程发 /编曲 MIDI\n"
@@ -57,8 +57,8 @@ TEXTS = {
     "zh-tw": {
         "usage": ("想編什麼風格的？直接回我就行（10分鐘內有效）：\n"
                   "· 回主題或情緒，比如「雨夜」「生日」\n"
-                  "· 可帶風格：中國風/抒情/搖滾/電子/爵士/8bit，比如「電子 夜店」\n"
-                  "· 可選主音色：古箏/二胡/竹笛/鋼琴/小提琴/大提琴/弦樂/木吉他/電吉他/豎琴/合唱/三味線/太鼓/合成器等，不寫中國風預設古箏、其他按風格配\n"
+                  "· 可帶風格：中國風/古風/兒歌/抒情/搖滾/流行/電子/爵士/8bit，比如「電子 夜店」\n"
+                  "· 可選主音色：古箏/二胡/竹笛/鋼琴/小提琴/大提琴/弦樂/木吉他/電吉他/豎琴/合唱/三味線/太鼓/合成器等，不寫中國風按主題在古箏/二胡/琵琶/竹笛裡選、其他按風格配\n"
                   "· 伴奏密度可選：伴奏清淡（旋律突出）/伴奏豐富（滿編），比如「伴奏清淡 8bit 雨夜」；點名原曲和現編都預設豐富，清淡需顯式寫\n"
                   "· 音源可選：音源 GeneralUser（預設）/音源 FluidR3，比如「音源 FluidR3 中國風 江南」\n"
                   "編完發語音條，想要 MIDI 工程發 /編曲 MIDI\n"
@@ -75,8 +75,8 @@ TEXTS = {
     "ja": {
         "usage": ("どんな曲を作ってほしい？そのまま返信してね（10分以内有効）：\n"
                   "· テーマや気分を送ってね、例「雨の夜」「誕生日」\n"
-                  "· スタイル指定可：中国風/バラード/ロック/エレクトロ/ジャズ/8bit、例「エレクトロ クラブ」\n"
-                  "· 主音色も選べるよ：古箏/二胡/竹笛/ピアノ/バイオリン/チェロ/ストリングス/ギター/ハープ/コーラス/三味線/太鼓/シンセなど、書かなければ中国風は古箏、他はスタイルに合わせるね\n"
+                  "· スタイル指定可：中国風/古風/童謡/バラード/ロック/ポップ/エレクトロ/ジャズ/8bit、例「エレクトロ クラブ」\n"
+                  "· 主音色も選べるよ：古箏/二胡/竹笛/ピアノ/バイオリン/チェロ/ストリングス/ギター/ハープ/コーラス/三味線/太鼓/シンセなど、書かなければ中国風はテーマで古箏/二胡/琵琶/竹笛から選ぶよ、他はスタイルに合わせるね\n"
                   "· 伴奏の濃さも選べるよ：伴奏清淡（メロディ重視）/伴奏丰富（フル編成）、例「伴奏清淡 8bit 雨の夜」\n"
                   "· 音源も選べるよ：音源 GeneralUser（デフォルト）/音源 FluidR3、例「音源 FluidR3 中国風 江南」\n"
                   "できたらボイスで送るよ、MIDIがほしいときは /編曲 MIDI\n"
@@ -93,8 +93,8 @@ TEXTS = {
     "en": {
         "usage": ("What style should I compose? Just reply (valid for 10 min):\n"
                   "· A theme or mood, e.g. \"rainy night\", \"birthday\"\n"
-                  "· Optional style: chinese/ballad/rock/electronic/jazz/8bit, e.g. \"electronic club\"\n"
-                  "· Optional lead: guzheng/erhu/dizi/piano/violin/cello/strings/guitar/harp/choir/shamisen/taiko/synth — omit and Chinese style defaults to guzheng, others match the style\n"
+                  "· Optional style: chinese/gufeng/kids/ballad/rock/pop/electronic/jazz/8bit, e.g. \"electronic club\"\n"
+                  "· Optional lead: guzheng/erhu/dizi/piano/violin/cello/strings/guitar/harp/choir/shamisen/taiko/synth — omit and Chinese style picks guzheng/erhu/pipa/dizi by theme, others match the style\n"
                   "· Optional density: light accompaniment (melody forward) / rich accompaniment (full band), e.g. \"light accompaniment 8bit rainy night\"\n"
                   "· Optional soundfont: soundfont GeneralUser (default) / soundfont FluidR3, e.g. \"soundfont FluidR3 chinese jiangnan\"\n"
                   "I'll send a voice message when done; for the MIDI file send /arrange midi\n"
@@ -118,13 +118,17 @@ def lang_of(ctx):
 DEFAULT_TITLE = {"zh": "即兴小曲", "zh-tw": "即興小曲",
                  "ja": "即興の小曲", "en": "Impromptu"}
 STYLE_NAMES = {
-    "zh": {"guofeng": "中国风", "ballad": "抒情", "rock": "摇滚",
+    "zh": {"guofeng": "中国风", "gufeng": "古风", "erge": "儿歌",
+           "ballad": "抒情", "rock": "摇滚", "pop": "流行",
            "electronic": "电子", "jazz": "爵士", "chiptune": "8bit"},
-    "zh-tw": {"guofeng": "中國風", "ballad": "抒情", "rock": "搖滾",
+    "zh-tw": {"guofeng": "中國風", "gufeng": "古風", "erge": "兒歌",
+              "ballad": "抒情", "rock": "搖滾", "pop": "流行",
               "electronic": "電子", "jazz": "爵士", "chiptune": "8bit"},
-    "ja": {"guofeng": "中国風", "ballad": "バラード", "rock": "ロック",
+    "ja": {"guofeng": "中国風", "gufeng": "古風", "erge": "童謡",
+           "ballad": "バラード", "rock": "ロック", "pop": "ポップ",
            "electronic": "エレクトロ", "jazz": "ジャズ", "chiptune": "8bit"},
-    "en": {"guofeng": "Chinese", "ballad": "Ballad", "rock": "Rock",
+    "en": {"guofeng": "Chinese", "gufeng": "Gufeng", "erge": "Kids",
+           "ballad": "Ballad", "rock": "Rock", "pop": "Pop",
            "electronic": "Electronic", "jazz": "Jazz", "chiptune": "8bit"},
 }
 STYLE_SUFFIX = {"zh": "风格", "zh-tw": "風格", "ja": "スタイル", "en": " style"}
@@ -168,6 +172,23 @@ STYLES = {
                  "prog": [(48, [0, 4, 7]), (43, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7])],
                  "lead": 80, "chord": 80, "bass": 38, "arp": 80, "drums": "chip",
                  "rhythm": [[0.5] * 8, [0.25] * 16, [1, 0.5, 0.5, 1, 1], [0.5, 0.5, 0.5, 0.5, 2]]},
+    # 与唱歌同名同义补齐 (2026-12-27 风格体系对齐): 古风=五声慢
+    # 疏朗(区别中国风小调中速), 儿歌=明亮跳跃, 流行=副歌抬升
+    "gufeng": {"name": "古风", "bpm": 76, "root": 59,
+               "scale": [0, 3, 5, 8, 10, 12, 15, 17],
+               "prog": [(52, [0, 3, 7]), (48, [0, 4, 7]), (55, [0, 4, 7]), (50, [0, 4, 7])],
+               "lead": 107, "chord": 46, "bass": 43, "arp": 108, "drums": "soft",
+               "rhythm": [[2, 1, 1], [1, 1, 2], [3, 1], [1.5, 0.5, 2]]},
+    "erge": {"name": "儿歌", "bpm": 132, "root": 60,
+             "scale": [0, 2, 4, 5, 7, 9, 11, 12],
+             "prog": [(48, [0, 4, 7]), (43, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7])],
+             "lead": 73, "chord": 0, "bass": 32, "arp": 8, "drums": "soft",
+             "rhythm": [[0.5] * 8, [1, 1, 0.5, 0.5, 1], [0.5, 0.5, 1, 1, 1]]},
+    "pop": {"name": "流行", "bpm": 118, "root": 62,
+            "scale": [0, 2, 4, 5, 7, 9, 11, 12],
+            "prog": [(43, [0, 4, 7]), (50, [0, 4, 7]), (52, [0, 3, 7]), (48, [0, 4, 7])],
+            "lead": 0, "chord": 48, "bass": 33, "arp": 0, "drums": "dance",
+            "rhythm": [[1, 0.5, 0.5, 1, 1], [0.5] * 8, [1, 1, 2], [1.5, 0.5, 1, 1]]},
 }
 # 每风格多套和弦进行(种子抽选+段落轮换)与配器组合池(2026-12-22
 # 即兴丰富: 同风格不同主题进行/配器都不同, 风格特征保留)。
@@ -203,10 +224,22 @@ STYLE_PROGS = {
         [(48, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7]), (43, [0, 4, 7])],
         [(45, [0, 3, 7]), (41, [0, 4, 7]), (48, [0, 4, 7]), (43, [0, 4, 7])],
     ],
+    "gufeng": [
+        [(52, [0, 3, 7]), (48, [0, 4, 7]), (55, [0, 4, 7]), (50, [0, 4, 7])],
+        [(45, [0, 3, 7]), (48, [0, 4, 7]), (50, [0, 3, 7]), (43, [0, 4, 7])],
+    ],
+    "erge": [
+        [(48, [0, 4, 7]), (43, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7])],
+        [(41, [0, 4, 7]), (48, [0, 4, 7]), (43, [0, 4, 7]), (48, [0, 4, 7])],
+    ],
+    "pop": [
+        [(43, [0, 4, 7]), (50, [0, 4, 7]), (52, [0, 3, 7]), (48, [0, 4, 7])],
+        [(48, [0, 4, 7]), (43, [0, 4, 7]), (45, [0, 3, 7]), (41, [0, 4, 7])],
+    ],
 }
 # 配器池: lead/chord/bass/arp 的 GM program 候选(种子抽组合)
 STYLE_PROGRAMS = {
-    "guofeng": {"lead": [107], "chord": [46, 48],
+    "guofeng": {"lead": [107, 110, 106, 73], "chord": [46, 48],
                 "bass": [32, 43], "arp": [108, 46]},
     "ballad": {"lead": [0, 48, 73], "chord": [48, 0, 89],
                "bass": [32, 33], "arp": [0, 46, 8]},
@@ -218,18 +251,27 @@ STYLE_PROGRAMS = {
              "bass": [32, 43], "arp": [11, 12, 0]},
     "chiptune": {"lead": [80, 81], "chord": [80, 81],
                  "bass": [38, 80], "arp": [80, 81]},
+    "gufeng": {"lead": [107, 110, 106, 73], "chord": [46, 48],
+               "bass": [43, 32], "arp": [108, 46]},
+    "erge": {"lead": [73, 0, 8], "chord": [0, 48],
+             "bass": [32, 33], "arp": [8, 0]},
+    "pop": {"lead": [0, 48, 73], "chord": [48, 0],
+            "bass": [33, 32], "arp": [0, 46]},
 }
 
 STYLE_ALIASES = [
     # 全称(唱歌侧风格名)也在内, 解析时按最长别名优先摘, 避免
     # 「中国风小调」只摘「中国风」剩「小调」污染主题。
-    # 欢快儿歌/流行副歌按 SING_STYLE_MAP 对应 chiptune/electronic。
-    (r"中国风小调|中國風小調|中国风|中國風|古风|古風|国风|國風|chinese|中華風|中国風", "guofeng"),
+    # 与唱歌同一套 9 风格同名同义 (2026-12-27 对齐), 别名两边一致。
+    (r"中国风小调|中國風小調|中国风|中國風|国风|國風|chinese|中華風|中国風", "guofeng"),
+    (r"古风|古風|古装|古裝|仙侠|仙俠|gufeng", "gufeng"),
     (r"抒情慢歌|抒情|慢歌|ballad|バラード|抒情版", "ballad"),
     (r"摇滚快歌|搖滾快歌|摇滚|搖滾|rock|ロック", "rock"),
-    (r"流行副歌|流行|副歌|电子|電子|electronic|edm|エレクトロ|電音|电音", "electronic"),
+    (r"流行副歌|流行|副歌|pop|ポップ|偶像|idol", "pop"),
+    (r"电子|電子|electronic|edm|エレクトロ|電音|电音", "electronic"),
     (r"爵士|jazz|ジャズ", "jazz"),
-    (r"欢快儿歌|歡快兒歌|儿歌|兒歌|童谣|童謠|8bit|8-bit|chiptune|芯片|晶片|像素|ピクセル", "chiptune"),
+    (r"欢快儿歌|歡快兒歌|儿歌|兒歌|童谣|童謠|kids", "erge"),
+    (r"8bit|8-bit|chiptune|芯片|晶片|像素|ピクセル", "chiptune"),
 ]
 LEAD_ALIASES = [
     (r"古筝|古箏|guzheng|中国筝|中國箏", (107, "古筝")),
@@ -264,6 +306,59 @@ LEAD_EXTRA = {"二胡": "erhu", "竹笛": "dizi", "琵琶": "pipa",
               "小提琴": "violin", "大提琴": "cello", "弦乐": "strings",
               "木吉他": "guitar", "电吉他": "eguitar",
               "吉他": "eguitar", "太鼓": "taiko"}
+
+# 中国风主奏池 (2026-12-27 锐锐定): 不限古筝, 不写主音色时在
+# 古筝/二胡/琵琶/竹笛真采样里按主题情绪选, 无情绪词按主题种子
+# 轮换; 显式指定优先; 选中的采样缺失顺位回退池内其他, 全缺
+# 回退 GM program。唱歌中国风伴奏琶音轨共用同一套选择。
+GUOFENG_LEADS = [("古筝", 107), ("二胡", 110), ("琵琶", 106),
+                 ("竹笛", 73)]
+_GUOFENG_MOOD = [
+    (r"思念|想念|离别|離別|伤感|傷感|孤独|孤獨|寂寞|眼泪|眼淚|哭|夜雨|雨夜|故乡|故鄉|归乡|歸鄉", "二胡"),
+    (r"江湖|侠|俠|剑|劍|战|戰|燃|热血|熱血|冲锋|衝鋒|十面|埋伏|豪情", "琵琶"),
+    (r"山水|桃花|春风|春風|清风|清風|竹林|溪|泉|牧|田园|田園|清晨|晨光", "竹笛"),
+    (r"江南|烟雨|煙雨|水乡|水鄉|琴|长安|長安|月下|荷塘|乌篷|烏篷", "古筝"),
+]
+
+def _guofeng_lead_available(name):
+    try:
+        if name == "古筝":
+            return _import_sibling("guzheng").available(ENGINE_DIR)
+        return _import_sibling("extra_samples").available(
+            ENGINE_DIR, LEAD_EXTRA[name])
+    except Exception:
+        return False
+
+def pick_guofeng_lead(theme="", check_available=True):
+    """返回 (GM program, 主音色名)。情绪词命中按情绪选, 否则
+    主题种子在池内轮换 (同主题可复现、不同主题有变化)。"""
+    text = theme or ""
+    picked = None
+    for pat, name in _GUOFENG_MOOD:
+        if re.search(pat, text):
+            picked = name
+            break
+    names = [n for n, _ in GUOFENG_LEADS]
+    if picked is None:
+        seed = int(hashlib.sha256(
+            f"guofeng-lead|{text}".encode()).hexdigest()[:12], 16)
+        picked = names[seed % len(names)]
+    order = names[names.index(picked):] + names[:names.index(picked)]
+    if check_available:
+        for name in order:
+            if _guofeng_lead_available(name):
+                picked = name
+                break
+    return dict(GUOFENG_LEADS)[picked], picked
+
+def guofeng_arp_sample(seed_text=""):
+    """唱歌中国风伴奏琶音轨采样映射: 返回 (guzheng_track,
+    sample_tracks, 主音色名), 与编曲主奏同一套选择/回退。"""
+    _prog, name = pick_guofeng_lead(seed_text)
+    if name == "古筝":
+        return "arp", {}, name
+    return None, {"arp": LEAD_EXTRA[name]}, name
+
 AUTO_RULES = [
     (r"雨|夜|月|思念|伤感|傷感|离别|離別|温柔|溫柔|安静|安靜|睡|梦|夢|rain|night|雨の", "ballad"),
     (r"战歌|戰歌|怼|戰|燃|热血|熱血|冲|衝|battle|fight", "rock"),
@@ -273,6 +368,9 @@ AUTO_RULES = [
     (r"江南|江湖|山水|古|侠|俠|桃花|明月|长安|長安", "guofeng"),
     (r"生日|快乐|快樂|birthday|誕生日", "ballad"),
     (r"江南|水乡|水鄉|烟雨|煙雨|江湖|桃花|长安|長安|琴|箫|簫", "guofeng"),
+    (r"仙侠|仙俠|剑客|劍客|古装|古裝|长安|長安|桃花", "gufeng"),
+    (r"生日|蛋糕|可爱|可愛|萌|糖果", "erge"),
+    (r"青春|夏天|舞台|闪耀|閃耀|偶像|心跳", "pop"),
     (r"怼|骂|罵|嘴硬|战斗|戰鬥|来战|來戰", "rock"),
     (r"思念|想念|离别|離別|孤独|孤獨|寂寞|眼泪|眼淚", "ballad"),
     (r"蹦迪|舞池|派对|派對", "electronic"),
@@ -890,6 +988,9 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
         "jazz": [-2, -1, -1, 0, 1, 2, 3],
         "ballad": [-1, -1, 0, 1, 1, 2],
         "guofeng": [-1, -1, 0, 1, 1, 2, -2],
+        "gufeng": [-1, -1, 0, 1, 1, -2],
+        "erge": [-2, -1, 0, 1, 2, 2, -1],
+        "pop": [-2, -1, 0, 1, 1, 2, 2],
     }.get(style_key, [-2, -1, -1, 0, 1, 1, 2])
     for bar in range(2):
         rhythm = rng.choice(st["rhythm"])
@@ -1023,8 +1124,8 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
                 bass.append((bar * 4 + 1.5, 0.45, croot + 7, 66))
                 bass.append((bar * 4 + 3.5, 0.45, croot + 12, 62))
         # 琶音
-        if style_key in ("guofeng", "ballad", "electronic", "chiptune"):
-            steps = 8 if style_key != "ballad" else 4
+        if style_key in ("guofeng", "gufeng", "ballad", "electronic", "chiptune", "pop", "erge"):
+            steps = 8 if style_key not in ("ballad", "gufeng") else 4
             if ref and ref_density >= 4:
                 steps = 16 if style_key != "ballad" else 8
             elif ref and ref_density >= 2.5 and style_key == "ballad":
@@ -1110,8 +1211,12 @@ def compose(style_key, theme, lead_program=None, ai_notes=None, bpm_delta=0,
     return tracks, bpm, bars
 
 # 唱歌风格 -> 编曲风格(结合模式伴奏用)
-SING_STYLE_MAP = {"guofeng": "guofeng", "erge": "chiptune", "shuqing": "ballad",
-                  "rock": "rock", "gufeng": "guofeng", "pop": "electronic",
+# 唱歌风格 -> 编曲风格: 同一套 9 风格同名同义 (2026-12-27 对齐),
+# 仅唱歌内部键 shuqing 对应编曲 ballad (显示名同为抒情)
+SING_STYLE_MAP = {"guofeng": "guofeng", "gufeng": "gufeng",
+                  "erge": "erge", "shuqing": "ballad", "rock": "rock",
+                  "pop": "pop", "electronic": "electronic",
+                  "jazz": "jazz", "chiptune": "chiptune",
                   "custom": "ballad"}
 
 def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
@@ -1165,7 +1270,7 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
         else:
             for n in cnotes:
                 chord_notes.append((bar * 4, 3.9, n, 52))
-        if style_key in ("electronic", "chiptune", "rock"):
+        if style_key in ("electronic", "chiptune", "rock", "pop", "erge"):
             for beat in [x * 0.5 for x in range(8)]:
                 bass.append((bar * 4 + beat, 0.42, croot, 86))
         elif style_key == "jazz":
@@ -1177,8 +1282,8 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
             if ref and ref_density >= 3:
                 bass.append((bar * 4 + 1.5, 0.45, croot + 7, 62))
                 bass.append((bar * 4 + 3.5, 0.45, croot + 12, 58))
-        if style_key in ("guofeng", "ballad", "electronic", "chiptune"):
-            steps = 8 if style_key != "ballad" else 4
+        if style_key in ("guofeng", "gufeng", "ballad", "electronic", "chiptune", "pop", "erge"):
+            steps = 8 if style_key not in ("ballad", "gufeng") else 4
             if ref and ref_density >= 4:
                 steps = 16 if style_key != "ballad" else 8
             elif ref and ref_density >= 2.5 and style_key == "ballad":
@@ -1224,6 +1329,9 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
         drums = [(s, d, p, max(18, int(v * 0.6))) for (s, d, p, v) in drums
                  if abs(s % 1) < 1e-6]
     programs = {"chord": st["chord"], "bass": st["bass"], "arp": st["arp"]}
+    if style_key in ("guofeng", "gufeng"):
+        # 伴奏琶音轨主奏不限古筝: 与编曲主奏同一套按主题选
+        programs["arp"] = pick_guofeng_lead(seed_text)[0]
     if ref:
         hist = {int(k): v for k, v in (ref.get("program_hist") or {}).items()}
         for k, pool in (STYLE_PROGRAMS.get(style_key) or {}).items():
@@ -1704,6 +1812,12 @@ def render(job):
     style_key = job["style_key"]
     if job.get("source_midi") and os.path.exists(job["source_midi"]):
         return _render_source_midi(job)
+    # 中国风不写主音色: 古筝/二胡/琵琶/竹笛按主题情绪选或轮换
+    # (2026-12-27 锐锐定, 不限古筝); 显式指定优先不强换
+    if style_key in ("guofeng", "gufeng") and job.get("lead_program") is None:
+        _prog, _name = pick_guofeng_lead(
+            job.get("theme") or job.get("title") or "")
+        job = dict(job, lead_program=_prog, lead_name=_name)
     tracks, bpm, bars = compose(style_key, job["theme"],
                                 lead_program=job.get("lead_program"),
                                 ai_notes=job.get("ai_notes"),
@@ -1716,10 +1830,7 @@ def render(job):
     write_midi(tracks, bpm, midi_path, title=job["title"])
     wav_path = os.path.join(adir, "song.wav")
     duration = bars * 4 * 60 / bpm
-    # 中国风默认/显式古筝主音色走真古筝采样; 显式其他主音色不强换
     _lead_name = job.get("lead_name")
-    if style_key == "guofeng" and job.get("lead_program") is None:
-        _lead_name = _lead_name or "古筝"
     _gz_track, sample_tracks, piano_tracks = _sample_map(
         tracks, lead_name=_lead_name, style_key=style_key)
     sf, lead_render = render_tracks_wav(tracks, bpm, wav_path,
@@ -2162,6 +2273,17 @@ def reference_selftest():
     n_ref = sum(len(t["notes"]) for t in acc_ref)
     n_old = sum(len(t["notes"]) for t in acc_old)
     assert n_ref > n_old, (n_ref, n_old)
+    # 中国风主奏不限古筝: 情绪选/种子轮换/显式优先在 render 层
+    assert pick_guofeng_lead("思念故乡", check_available=False)[1] == "二胡"
+    assert pick_guofeng_lead("江湖侠客", check_available=False)[1] == "琵琶"
+    assert pick_guofeng_lead("山水桃花", check_available=False)[1] == "竹笛"
+    assert pick_guofeng_lead("江南烟雨", check_available=False)[1] == "古筝"
+    _rot = {pick_guofeng_lead(f"主题{i}", check_available=False)[1]
+            for i in range(24)}
+    assert len(_rot) >= 3, _rot  # 无情绪词轮换不只一种
+    _gz_t, _st, _nm = guofeng_arp_sample("江湖侠客")
+    assert _nm in ("古筝", "二胡", "琵琶", "竹笛")
+    assert (_gz_t == "arp") == (_nm == "古筝")
     real = load_reference_profile()
     if real:
         banned = {"title", "titles", "notes", "sequence", "source_url", "file"}
