@@ -785,6 +785,92 @@ def _designated(ctx):
     import generation_gate as gg
     return gg.is_designated(ctx.get("uid"), ctx)
 
+# ---------------- 连发追加条件合并 (2026-12-27 锐锐定) ----------------
+# 「@锐喵 唱若溪是太监」紧跟「@锐喵 要带伴奏」应合并成一首带伴奏,
+# 不是发两首。现状根因: 首条入队即 spawn worker 渲染, 追加条件到时
+# 存档还没生成, 伴奏复用查不到上一首 -> 被当新主题另编一首(主题还
+# 剩个「要」字)。修法: 只追加条件(带伴奏/纯干声/换风格/换音源/
+# 伴奏密度/伴奏音源库)没给新主题歌词时, 先并入同人同群未开始的
+# 排队任务; 已开始渲染的记 amendment, 投递前按新条件重渲只发一首。
+_COND_FILLER_RE = re.compile(
+    r"^(?:[\s，,、的了啊呀吧版个来再要想给我请帮上一首刚才这首歌"
+    r"换成改成用就还是也please]+)$", re.I)
+
+def _cond_only_theme(theme):
+    return not (theme or "").strip() or bool(
+        _COND_FILLER_RE.fullmatch((theme or "").strip()))
+
+def _job_matches(job, uid, platform, group_key):
+    return (str(job.get("uid") or "") == str(uid)
+            and str(job.get("platform") or "qq").lower() == platform
+            and str(job.get("group_key") or "") == str(group_key or "")
+            and job.get("engine", "local") == "local"
+            and not job.get("internal"))
+
+def _merge_amendment(uid, platform, group_key, changes):
+    """追加条件并入未完成任务。返回 (where, job_brief) 或 None。
+    where=queued 已改排队任务字段; running 已记 amendment 待投递前
+    重渲。changes 只含显式给的条件, 不覆盖没提的。"""
+    if not changes:
+        return None
+    def fn(state):
+        t = time.time()
+        q = state.get("queue") or []
+        for job in reversed(q):
+            if (_job_matches(job, uid, platform, group_key)
+                    and t - float(job.get("at") or 0) < 1800):
+                job.update(changes)
+                return ("queued", {"id": job["id"],
+                                   "title": job.get("title") or ""})
+        running = state.get("running") or {}
+        rid = running.get("job")
+        if rid and t - float(running.get("at") or 0) < 1200:
+            brief = {"id": rid, "title": running.get("title") or "",
+                     "uid": running.get("uid"), "platform": running.get("platform"),
+                     "group_key": running.get("group_key"),
+                     "engine": running.get("engine", "local"),
+                     "internal": running.get("internal")}
+            if brief["uid"] is None:  # 旧 running 没带归属, 读 job 文件
+                try:
+                    brief = json.load(open(
+                        os.path.join(JOBS_DIR, f"{rid}.json"),
+                        encoding="utf-8"))
+                except Exception:
+                    brief = {}
+            if brief and _job_matches(brief, uid, platform, group_key):
+                amends = state.setdefault("amendments", {})
+                cur = amends.get(rid) or {}
+                cur.update(changes)
+                amends[rid] = cur
+                return ("running", {"id": rid,
+                                    "title": brief.get("title") or ""})
+        return None
+    got = with_state(fn)
+    if got and got[0] == "queued":
+        # 同步 job 文件, 其他读文件的路径看到新条件
+        try:
+            jp = os.path.join(JOBS_DIR, f"{got[1]['id']}.json")
+            job = json.load(open(jp, encoding="utf-8"))
+            job.update(changes)
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump(job, f, ensure_ascii=False)
+            os.chmod(jp, 0o600)
+        except Exception:
+            pass
+    return got
+
+def _pop_amendment(job_id):
+    def fn(state):
+        amends = state.get("amendments") or {}
+        got = amends.pop(job_id, None)
+        if got is not None:
+            state["amendments"] = amends
+        return got
+    try:
+        return with_state(fn)
+    except Exception:
+        return None
+
 
 # ---------------- 支持格式列表子页 (2026-12-26 锐锐: 菜单弄个额外的列表) ----------------
 # /唱歌 格式 回这张额外列表, 主菜单只留一行入口不挤。能认的都列,
@@ -1116,6 +1202,49 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         lyrics = "".join(n[0] for n in notes)
     if display_lyrics:
         lyrics = display_lyrics  # 展示版人名原样; notes 里是演唱发音
+    # 连发追加条件合并 (2026-12-27): 只追加条件没给新主题/歌词,
+    # 同人同群有未完成任务就并入, 不另起一首、不吃冷却。
+    if (engine == "local" and not notes and not lyrics
+            and _cond_only_theme(theme)):
+        _changes = {}
+        if accompaniment or dry_request:
+            _changes["accompaniment"] = bool(accompaniment)
+        if accompaniment_density:
+            _changes["accompaniment_density"] = accompaniment_density
+        if accompaniment_soundfont:
+            _changes["accompaniment_soundfont"] = accompaniment_soundfont
+        if _voice_explicit:
+            _changes["voice"] = voice
+            _changes["voice_explicit"] = True
+        if _style_explicit:
+            _changes["local_style"] = local_style
+        _merged = _merge_amendment(uid, platform, group_key, _changes)
+        if _merged:
+            _where, _brief = _merged
+            _bits = []
+            if "accompaniment" in _changes:
+                _bits.append("带伴奏" if _changes["accompaniment"]
+                             else "纯干声")
+            if _voice_explicit:
+                _bits.append("换音源")
+            if _style_explicit:
+                _bits.append("换风格")
+            _bit = "、".join(_bits) or "新条件"
+            if lang == "ja":
+                _txt = f"🎤 了解、さっきの曲に{_bit}を反映して1曲で送るね~"
+            elif lang == "en":
+                _txt = ("🎤 Got it — folding that into the song "
+                        "already in progress, one song only~")
+            elif lang == "zh-tw":
+                _txt = f"🎤 好，並到剛才那首，{_bit}，只發一首~"
+            else:
+                _txt = (f"🎤 好，并到刚才那首《{_brief.get('title') or '这首'}》，"
+                        f"{_bit}，只发一首~"
+                        if _where == "queued" else
+                        f"🎤 已经在唱《{_brief.get('title') or '这首'}》了，"
+                        f"按{_bit}重渲，只发这一首~")
+            return {"ok": True, "text": _txt,
+                    "sing_job": _brief.get("id"), "merged": _where}
     # 伴奏加减法复用 (2026-12-22 锐锐定): 没给新主题/歌词、只追加
     # 带伴奏版或纯干声版, 且上一首配置不同 -> 复用上一首人声叠/去
     # 伴奏, 不重编词曲不重渲人声, 等待提示不重发歌词。同配置重唱
@@ -1124,8 +1253,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     _no_reuse = bool(re.search(r"不复用|不要复用|别复用|重新唱|重唱|没还原|没有还原|重新来一首|全新", arg or ""))
     if (engine == "local" and not notes and not lyrics and not _no_reuse
             and (accompaniment or dry_request)
-            and re.fullmatch(r"[\s，,、的了啊呀吧版个来再上一首刚才这首歌]*",
-                             theme or "")):
+            and _cond_only_theme(theme)):
         _meta = local_sing.latest_archive(uid, group_key, platform)
         if _meta and bool(_meta.get("accompaniment")) != accompaniment:
             reuse_meta = _meta
@@ -1789,6 +1917,7 @@ def finish_job(job, delivered):
             del groups[gkey]
         if (state.get("running") or {}).get("job") == job["id"]:
             state["running"] = {}
+        (state.get("amendments") or {}).pop(job["id"], None)
         if not delivered:  # 没唱成不扣次数(冷却保留防连点)
             u = (state.get("users") or {}).get(job["uid"]) or {}
             if u.get("day") == today() and int(u.get("count") or 0) > 0:
@@ -1831,6 +1960,25 @@ def run_job(job):
             time.sleep(10)
         else:
             dest, meta = local_sing.render(job, notes=job.get("notes"))
+        # 连发追加条件 (2026-12-27): 渲染期间追加的带伴奏/换风格/
+        # 换音源在投递前生效, 重渲只发一首, 不发旧版再发新版。
+        for _round in range(2):
+            _amend = _pop_amendment(job["id"])
+            if not _amend:
+                break
+            _acc_only = set(_amend) <= {
+                "accompaniment", "accompaniment_density",
+                "accompaniment_soundfont"}
+            job.update(_amend)
+            log(job["id"], "amendment applied", sorted(_amend))
+            if _acc_only and meta.get("id"):
+                # 只改伴奏: 复用刚渲的人声叠/去伴奏, 不重渲人声。
+                # render_reuse 用 job id 建存档目录, 与源存档同 id 会
+                # SameFileError, 换个 id 存新版。
+                _job2 = dict(job, id=job["id"] + "a" + str(_round))
+                dest, meta = local_sing.render_reuse(_job2, meta)
+            else:
+                dest, meta = local_sing.render(job, notes=job.get("notes"))
         job["credit"] = meta["credit"]
         log(job["id"], "local rendered", meta["voice"], meta["duration"], "s")
         ok = deliver(job, dest, job["lyrics"])
@@ -1870,7 +2018,14 @@ def queue_worker():
                 return None
             job = q.pop(0)
             state["queue"] = q
-            state["running"] = {"job": job["id"], "at": now}
+            # running 带归属, 连发追加条件才能认出是同人同群的任务
+            state["running"] = {
+                "job": job["id"], "at": now, "uid": job.get("uid"),
+                "platform": job.get("platform"),
+                "group_key": job.get("group_key"),
+                "title": job.get("title") or "",
+                "engine": job.get("engine", "local"),
+                "internal": bool(job.get("internal"))}
             return job
         job = with_state(claim)
         if not job:
@@ -3591,6 +3746,50 @@ def sing_file_rules_selftest():
     src = open(__file__, encoding="utf-8").read()
     assert "默认纯干声" in src  # 伴奏默认不带(2026-12-27定版)
     assert want_accompaniment("带伴奏 江南") and not want_accompaniment("江南") and want_accompaniment("", {"accompaniment_file": "x.mp3"}) and not want_accompaniment("带伴奏 纯干声")
+    # 连发追加条件合并 (2026-12-27): 唱X紧跟要带伴奏只出一首带伴奏;
+    # 排队未渲染并入任务, 已渲染记 amendment 投递前重渲
+    assert _cond_only_theme("要") and _cond_only_theme("上一首")
+    assert not _cond_only_theme("若溪是太监")
+    import tempfile as _tf
+    _g = globals()
+    _old_state, _old_jobs = _g["STATE_PATH"], _g["JOBS_DIR"]
+    _old_spawn = os.environ.get("SING_NO_SPAWN")
+    try:
+        with _tf.TemporaryDirectory() as _td:
+            _g["STATE_PATH"] = os.path.join(_td, "state.json")
+            _g["JOBS_DIR"] = os.path.join(_td, "jobs")
+            os.environ["SING_NO_SPAWN"] = "1"
+            _ctx = {"uid": "u1", "platform": "qq", "group_key": "g1",
+                    "group_kind": "group", "is_owner": True,
+                    "msg_id": "m1", "proactive": "ok"}
+            _r1 = cmd_sing(_ctx, "若溪是太监")
+            _r2 = cmd_sing(dict(_ctx, msg_id="m2"), "要带伴奏")
+            _st = json.load(open(_g["STATE_PATH"], encoding="utf-8"))
+            assert _r2.get("merged") == "queued", _r2
+            assert _r2["sing_job"] == _r1["sing_job"]
+            assert len(_st["queue"]) == 1
+            assert _st["queue"][0]["accompaniment"] is True
+            assert "只发一首" in _r2["text"]
+            # 已开始渲染: 移到 running 后追加换风格记 amendment
+            _job = _st["queue"].pop(0)
+            _st["running"] = {"job": _job["id"], "at": time.time(),
+                              "uid": "u1", "platform": "qq",
+                              "group_key": "g1", "title": _job["title"],
+                              "engine": "local", "internal": False}
+            json.dump(_st, open(_g["STATE_PATH"], "w", encoding="utf-8"))
+            _r3 = cmd_sing(dict(_ctx, msg_id="m3"), "换古风")
+            assert _r3.get("merged") == "running", _r3
+            _am = _pop_amendment(_job["id"])
+            assert _am and _am.get("local_style"), _am
+            # 别人追加不并入
+            assert _merge_amendment("u2", "qq", "g1",
+                                    {"accompaniment": True}) is None
+    finally:
+        _g["STATE_PATH"], _g["JOBS_DIR"] = _old_state, _old_jobs
+        if _old_spawn is None:
+            os.environ.pop("SING_NO_SPAWN", None)
+        else:
+            os.environ["SING_NO_SPAWN"] = _old_spawn
     assert "mp3粗扒" in src and "直接读文件唱" in src
     _w = sing_wait_text("zh", "千本樱", "词", 0, {"wait_kind": "cover_channel", "accompaniment_source": "midi_tracks"}, accompaniment=True, notes=[("词", "E4", "1/4")])
     assert "照谱唱" in _w and "带伴奏" in _w and "轮询" not in _w and "在唱了" not in _w
