@@ -34,8 +34,9 @@ engines/
   singing-prototype/        # SINGING_ENGINE_DIR（旧名 SING_ENGINE_DIR 兼容）
     ou/OpenUtau.Cli         # OpenUtau CLI
     ou/Singers/Chiaki/      # CHiAKi 音源（CLI 包内含）
-    singers/qixuan/         # 绮萱 Qixuan（候选音源）
-    singers/awata-weak/     # Awata Weak DiffSinger（默认音源，少女音可商用免许可）
+    singers/qixuan/         # 绮萱 Qixuan（默认音源，少女音须署名+标AI）
+    singers/awata-weak/     # Awata Weak DiffSinger（候选，少女音可商用免许可）
+    singers/kumi/           # 笔音クミ DiffSinger（候选，少女音可商用免许可；Hitsune_Kumi+0_CORE）
     singers/hanami/         # Hoshino Hanami DiffSinger（候选少女音，可商用须署名）
     singers/ritsu-ds/       # 波音リツ DiffSinger（候选，可商用免署名）
     singers/ritsu-utau/     # 波音リツ UTAU 连续音（候选，非AI快档）
@@ -78,7 +79,7 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 
 ## 音源/音色库获取与授权
 
-- **绮萱 Qixuan v2.7.0（候选音源，DiffSinger 中/日/英）**：
+- **绮萱 Qixuan v2.7.0（默认音源，DiffSinger 中/日/英）**：
   GitHub `yqzhishen/qixuan-diffsinger` releases 下
   `Qixuan_v2.7.0_DiffSinger_OpenUtau.zip`，解到
   `engines/singing-prototype/singers/qixuan/`。
@@ -97,7 +98,7 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   不要再分发。原默认浅律 Asaritsu 非商用已移除，点名浅律自动
   用当前默认音源；默认/回退音源在专属私聊 `/音源设置` 维护
   （`core/voice_settings.py` + `data/sing_config.json`，出厂默认
-  Awata Weak、回退 CHiAKi，示例 `examples/sing_config.example.json`）：
+  绮萱、回退 CHiAKi，示例 `examples/sing_config.example.json`）：
   指定的人可看、只有主人能改，私聊自然语言改（「默认音源改成
   CHiAKi」「回退音源设为绮萱」）。默认可设非商用（没点名唱的歌
   索取音频/工程走回退），回退只能选可商用、设非商用拒绝不落盘；
@@ -121,9 +122,10 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   授权：**免费非商用**；作品公开时尽量在易确认处标音源名（脚本
   自动标）；音源文件不可无联系再分发/贩售；商业活动相关用途须
   事前联系作者；禁止改音源做新角色、政治/宗教/诽谤用途。
-  三色家只有中文 phonemizer，日英歌词请用 Awata Weak/绮萱/CHiAKi。
-- **候选声源（2026-12-27 定：UTAU 听感差一截不设默认，Awata Weak
-  少女音设默认、绮萱保留候选；以下保留候选可切换，`/唱歌 换音源` 列表标注商用/署名）**：
+  三色家只有中文 phonemizer，日英歌词请用绮萱/Awata Weak/笔音クミ/CHiAKi。
+- **候选声源（2026-12-27 定：UTAU 听感差一截不设默认，默认回绮萱
+  （少女音中文稳，须署名+标AI）；Awata Weak/笔音クミ/CHiAKi稚嫩
+  保留候选，以下均可切换，`/唱歌 换音源` 列表标注商用/署名）**：
   - **波音リツ DiffSinger（日文）**：官方配布下载解到
     `singers/ritsu-ds/`。授权：**商用可、署名不要**（官方规约
     「商用利用可です。クレジット表記不要」），无 AI 标注要求；
@@ -143,7 +145,19 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   - 以上四款只有日文 phonemizer：点名唱中/英歌词时脚本自动近音
     映射到日语演唱，不换音源不失败。UTAU 三款拼接合成约 5 秒
     出歌（非 AI 生成），DiffSinger 约 40 秒。
-  - **Awata Weak v3（默认音源，少女音，DiffSinger 中/日/英）**：官方
+  - **笔音クミ Hitsune Kumi（候选，少女音，DiffSinger 多语含普通话）**：
+    官方站 `cubialpha.wixsite.com/kumivoice` 配布解到
+    `singers/kumi/`（`Hitsune_Kumi/` 与同级 `0_CORE/` 保持相对
+    结构，dsconfig 以 `../0_CORE` 引共享模型）。授权：**商用免
+    许可、未要求署名、未要求标 AI**（官方规约原文；本身是
+    DiffSinger AI，平台口径另算）；再配布须署名 Cubialpha+附
+    官网链接。中文词典上游缺 an/en 独立条目，本地副本
+    `Hitsune_Kumi/dsdur/dsdict-zh.yaml` 补
+    `an:[zh/a, zh/N]`、`en:[zh/e, zh/N]` 后中/日/英可唱。
+  - **CHiAKi稚嫩（候选）**：同 CHiAKi 声库，渲染加
+    `--curve genc=-40` 调稚嫩少女向（原版偏御姐）；授权同
+    CHiAKi（可商用须标 credit），点名「CHiAKi稚嫩」切换。
+  - **Awata Weak v3（候选，少女音，DiffSinger 中/日/英）**：官方
     GitHub `hhskt/Awata_Weak` 配布解到 `singers/awata-weak/`。
     授权：**商用可、无需许可、正常使用不要求署名、不要求标
     AI**（包内 readme 原文；转其他引擎须 credit HHS_kt，禁止
@@ -308,8 +322,8 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 
 ### /唱歌
 
-- 本地档**对所有人开放**，默认 Awata Weak **纯干声**（不用伴奏）；
-  可切 CHiAKi/Awata Weak/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌
+- 本地档**对所有人开放**，默认绮萱 **纯干声**（不用伴奏）；
+  可切 Awata Weak/笔音クミ/CHiAKi稚嫩/CHiAKi/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌
   （`/唱歌 CHiAKi 主题` 等，候选列表与商用/署名标注见上「候选声源」）；6 套旋律风格（中国风小调/欢快儿歌/
   抒情慢歌/摇滚快歌/古风/流行副歌）按主题情绪自动选或指定，
   同风格内弧线/节奏/拖腔由种子组合，不套同一条旋律。
@@ -348,7 +362,7 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   角色默认锐喵立绘差分，`角色 名` 查存档生图参考/图库立绘/
   头像库存（徽章降级），无库存明说降级回锐喵。文件名
   《歌名》（PV）.mp4。PV 完成后附投稿文案（抖音/B站标题/简介/
-  标签，含实际音源署名（默认 Awata Weak），可复制单独成行，
+  标签，含实际音源署名（默认绮萱，须署名+标AI合成），可复制单独成行，
   存档 pv_post.txt）。
   四类模式下 PV 差异：智能体可生图补 3-6 张关键图存 pv_assets
   复用、按歌词现编分镜意象；半智能体（官方 API/cookie）靠催眠

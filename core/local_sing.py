@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """本地唱歌渲染 (2026-12-22 项目口径对所有人开放; 同日旋律多样化改造)。
 
-OpenUtau CLI + 本地音源: 默认 Awata Weak(2026-12-27 锐锐定,
-DiffSinger 中/日/英少女音, 可商用免许可、授权不要求标AI;
-绮萱 Qixuan 保留候选, 须署名「绮萱」+「DiffSinger」并标注AI合成;
+OpenUtau CLI + 本地音源: 默认绮萱 Qixuan(2026-12-27 锐锐定回绮萱,
+DiffSinger 中/日/英少女音中文稳, 须署名「绮萱」+「DiffSinger」并标注AI合成;
+Awata Weak/笔音クミ/CHiAKi稚嫩保留候选, 均可商用、授权不要求标AI(CHiAKi须标credit);
 官方社区声码器非商用, 改用 CHiAKi Apache-2.0 声码器走干净链;
 未装时自动退 CHiAKi; 原默认浅律非商用已移除), 可切换 CHiAKi
 (DiffSinger 免费可商用须标 Vocal: CHiAKi (DiffSinger))/三色零歌/
@@ -64,6 +64,28 @@ VOICES = {
                  "ja": "DiffSinger 中/日/英 · 商用可・クレジット+AI表記要",
                  "en": "DiffSinger zh/ja/en · commercial, credit + AI label required"},
         "rest_lyric": "SP",  # DiffSinger 全局休止 SP, 引擎乐谱里换 SP
+    },
+    # CHiAKi 稚嫩版 (2026-12-27 锐锐定保留候选): 同 CHiAKi 声库,
+    # GENC 曲线 -40 调稚嫩少女向(原版偏御姐); 授权同 CHiAKi。
+    # 必须排在 chiaki 前面, 否则「CHiAKi稚嫩」先被 chiaki 别名吃掉。
+    "chiaki_young": {
+        "name": "CHiAKi稚嫩", "commercial": True, "credit": "Vocal: CHiAKi (DiffSinger)",
+        "singer": os.path.join(ENGINE_DIR, "ou", "Singers", "Chiaki"),
+        "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+        "phonemizers": {
+            "zh": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+            "ja": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer",
+            "en": "OpenUtau.Core.DiffSinger.DiffSingerEnglishPhonemizer",
+        },
+        "extra": ["--load-pitch", "untuned", "--steps", "20",
+                  "--steps-variance", "40", "--steps-pitch", "10",
+                  "--seed", "1", "--curve", "genc=-40"],
+        "aliases": r"chiaki\s*(?:稚嫩|幼|少女)|稚嫩\s*chiaki|千[亚亞][纪紀]稚嫩",
+        "langs": ["zh", "ja", "en"], "kind": "DiffSinger",
+        "note": {"zh": "DiffSinger 中/日/英 · 可商用，须标 credit · 稚嫩少女向",
+                 "zh-tw": "DiffSinger 中/日/英 · 可商用，須標 credit · 稚嫩少女向",
+                 "ja": "DiffSinger 中/日/英 · 商用可・クレジット要 · 幼い少女寄り",
+                 "en": "DiffSinger zh/ja/en · commercial, credit required · younger girlish tone"},
     },
     "chiaki": {
         "name": "CHiAKi", "commercial": True, "credit": "Vocal: CHiAKi (DiffSinger)",
@@ -174,7 +196,7 @@ VOICES = {
     },
     # 少女音候选 (2026-12-27 锐锐定保留备用): Awata Weak/Hoshino
     # Hanami 均 DiffSinger 可商用、授权不要求标 AI (本身是 AI,
-    # 平台口径另算); 2026-12-27 锐锐定 Awata 设默认、绮萱保留候选。Awata 中文词典上游整音节与
+    # 平台口径另算); 2026-12-27 锐锐定默认回绮萱、Awata 保留候选。Awata 中文词典上游整音节与
     # 主模型拆分音素对不上, 本地副本 dsdict(-zh).yaml 已改拆分
     # (601 拼音条目声母+韵母, 见 core/music.md), 中/日/英可唱。
     "awata": {
@@ -219,8 +241,34 @@ VOICES = {
                  "ja": "DiffSinger 中/日/英 · 商用可・クレジット要、AI表記要求なし",
                  "en": "DiffSinger zh/ja/en · commercial, credit required, no AI label required by license"},
     },
+    # 笔音クミ Hitsune Kumi (2026-12-27 锐锐定保留候选): DiffSinger
+    # 少女音多语含普通话, 官方规约商用免许可、未要求署名/标 AI
+    # (本身是 AI, 平台口径另算)。声库结构 singers/kumi/Hitsune_Kumi
+    # + 同级 0_CORE(dsconfig 相对路径 ../0_CORE), 中文词典本地副本
+    # 已补 an/en 独立条目(zh/a+zh/N、zh/e+zh/N)。
+    "kumi": {
+        "name": "笔音クミ", "commercial": True,
+        "credit": "音源：笔音クミ Hitsune Kumi (DiffSinger)",
+        "singer": os.path.join(ENGINE_DIR, "singers", "kumi", "Hitsune_Kumi"),
+        "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+        "phonemizers": {
+            "zh": "OpenUtau.Core.DiffSinger.DiffSingerChinesePhonemizer",
+            "ja": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer",
+            "en": "OpenUtau.Core.DiffSinger.DiffSingerEnglishPhonemizer",
+        },
+        "langs": ["zh", "ja", "en"], "kind": "DiffSinger",
+        "extra": ["--load-pitch", "untuned", "--steps", "20",
+                  "--steps-variance", "40", "--steps-pitch", "10",
+                  "--seed", "1"],
+        "aliases": r"笔音クミ|筆音クミ|クミ|hitsune\s*kumi|kumi",
+        "rest_lyric": "SP",
+        "note": {"zh": "DiffSinger 中/日/英 · 可商用免许可，授权不要求标AI",
+                 "zh-tw": "DiffSinger 中/日/英 · 可商用免許可，授權不要求標AI",
+                 "ja": "DiffSinger 中/日/英 · 商用可・許可不要、AI表記要求なし",
+                 "en": "DiffSinger zh/ja/en · commercial, no permission or AI label required by license"},
+    },
 }
-DEFAULT_VOICE = "awata"  # 出厂默认(2026-12-27 锐锐定 Awata Weak, 可商用免许可); 主人可在专属 /音源设置 改
+DEFAULT_VOICE = "qixuan"  # 出厂默认(2026-12-27 锐锐定回绮萱, 少女音中文稳; Awata/笔音クミ/CHiAKi稚嫩保留候选); 主人可在专属 /音源设置 改
 FALLBACK_VOICE = "chiaki"  # 出厂默认回退(可商用); 主人可在专属 /音源设置 改
 SING_CONFIG_PATH = os.environ.get("SING_CONFIG_PATH") or os.path.join(
     DATA, "sing_config.json")
@@ -265,7 +313,7 @@ def normalize_voice(value):
 
 
 def default_voice():
-    """当前默认音源: 配置 default_voice 优先, 无效/没设用出厂 Awata Weak。
+    """当前默认音源: 配置 default_voice 优先, 无效/没设用出厂绮萱。
     默认允许设非商用(主人拍板); 那样没点名唱的歌索取音频/工程会走回退。"""
     return normalize_voice(sing_config().get("default_voice")) or DEFAULT_VOICE
 
@@ -1743,7 +1791,7 @@ def render(job, notes=None):
     os.chmod(adir, 0o700)
     # 按语言选 phonemizer: 歌词有假名=日文, 纯英文为主=英文,
     # 否则用 job lang(Discord 日文频道现编日语歌词走 ja), 默认中文。
-    # 三色家只有中文 phonemizer, 日英歌词用默认 Awata/绮萱/CHiAKi(均多语言)。
+    # 三色家只有中文 phonemizer, 日英歌词用默认绮萱/Awata/笔音クミ/CHiAKi(均多语言)。
     lyric_text = "".join(n[0] for n in notes)
     if re.search(r"[\u3040-\u30ff]", lyric_text):
         lang = "ja"

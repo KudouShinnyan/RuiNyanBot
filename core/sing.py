@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """唱歌: 本地音源档(2026-12-22 锐锐批准对所有人开放) + Suno 档(指定的人)。
 
-本地档 local_sing.py: OpenUtau+本地音源(默认/回退在专属 /音源设置, 出厂 Awata Weak/CHiAKi),
+本地档 local_sing.py: OpenUtau+本地音源(默认/回退在专属 /音源设置, 出厂绮萱/CHiAKi),
 确定性编曲+简单伴奏, 工程 .ustx/MIDI 存档按需发(/唱歌 工程|MIDI)。
 Suno 档: 参数带 suno 才走 sunoai.cn 协议(积分有限, 默认只对指定的人,
 生成设置 sing_suno 可改; 普通人婉拒并引导本地档)。AI 路径现编: sing.py ai --ctx --lyrics --notes。
@@ -37,7 +37,7 @@ TEXTS = {
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
                   "· 可带风格：中国风/古风/儿歌/抒情/摇滚/流行/电子/爵士/8bit，比如「古风 江南」；中国风带伴奏时民乐主奏按主题在古筝/二胡/琵琶/竹笛里选\n"
-                  "· 可换音源：Awata Weak/绮萱/CHiAKi/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
+                  "· 可换音源：绮萱/Awata Weak/笔音クミ/CHiAKi稚嫩/CHiAKi/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏/伴奏」，比如「带伴奏 古风 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照谱唱；有工程/MIDI 文件也可以发我直接读，工程文件优先（VOCALOID/UTAU/Synthesizer V/CeVIO 等带词工程最好），MIDI 挑主旋律轨（带 mainline 的轨优先认）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；默认纯干声，说带伴奏才带（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "唱完拿文件：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音频 [歌名] [干声/伴奏/混音]，不带歌名拿最近一首，带歌名按名取（模糊匹配，撞名列候选加序号）；存档各拿各的，只看自己点唱的，/唱歌 存档 列表 看自己的\n"
@@ -66,7 +66,7 @@ TEXTS = {
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
                   "· 可帶風格：中國風/古風/兒歌/抒情/搖滾/流行/電子/爵士/8bit；中國風帶伴奏時民樂主奏按主題在古箏/二胡/琵琶/竹笛裡選\n"
-                  "· 可換音源：Awata Weak/綺萱/CHiAKi/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
+                  "· 可換音源：綺萱/Awata Weak/筆音クミ/CHiAKi稚嫩/CHiAKi/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏/伴奏」，比如「帶伴奏 古風 江南」\n"
                   "· 翻唱回歌名，我找工程/MIDI 照譜唱；有工程/MIDI 檔案也可以發我直接讀，工程檔案優先（VOCALOID/UTAU/Synthesizer V/CeVIO 等帶詞工程最好），MIDI 挑主旋律軌（帶 mainline 的軌優先認）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；預設純乾聲，說帶伴奏才帶（原MIDI伴奏品質不行改現編、會明說）\n"
                   "唱完拿檔案：/唱歌 工程 [歌名]、/唱歌 MIDI [歌名]、/唱歌 音頻 [歌名] [乾聲/伴奏/混音]，不帶歌名拿最近一首，帶歌名按名取（模糊匹配，撞名列候選加序號）；存檔各拿各的，只看自己點唱的，/唱歌 存檔 列表 看自己的\n"
@@ -94,7 +94,7 @@ TEXTS = {
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
                   "· スタイル指定可：中国風/古風/童謡/バラード/ロック/ポップ/エレクトロ/ジャズ/8bit；中国風の伴奏はテーマで古箏/二胡/琵琶/竹笛から選ぶよ\n"
-                  "· 音源切替可：Awata Weak/绮萱Qixuan/CHiAKi/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
+                  "· 音源切替可：绮萱Qixuan/Awata Weak/筆音クミ/CHiAKi稚嫩/CHiAKi/Hoshino Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌、書かなければ{default_voice}（/歌う 音源切替 で一覧）\n"
                   "· 伴奏付きがよければ「伴奏付き」って言ってね、例「伴奏付き 古風」\n"
                   "· カバーは曲名を送ってくれればプロジェクト/MIDIを探して楽譜どおり歌うよ。プロジェクト/MIDIファイルがあれば送ってくれてもそのまま読んで歌うよ。プロジェクト優先（VOCALOID/UTAU/Synthesizer V/CeVIOなど歌詞付きが一番正確）、MIDIは主旋律トラックを選ぶ（mainlineトラックを優先して認める）；mp3は先に曲名を当ててプロジェクト/MIDIを探して楽譜どおり歌い、見つからなければ音高をざっくり拾うよ（/歌う 形式 で対応・依頼フォーマット一覧、元のMIDI伴奏の質が悪ければ作り直してその旨伝えるよ）\n"
                   "ファイル取得：/歌う 工程 [曲名]、/歌う MIDI [曲名]、/歌う 音声ファイル [曲名] [ボーカル/伴奏/ミックス]、曲名なしは直近の曲、曲名ありは名前で取得（あいまい一致、同名は候補に番号）；保存は自分のリクエスト分だけ、/歌う アーカイブ 一覧 で確認\n"
@@ -122,7 +122,7 @@ TEXTS = {
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
                   "· Optional style: chinese/gufeng/kids/ballad/rock/pop/electronic/jazz/8bit; chinese accompaniment lead picks guzheng/erhu/pipa/dizi by theme\n"
-                  "· Optional voicebank: Awata Weak/Qixuan/CHiAKi/Hoshino Hanami/Ritsu/Teto/Tsukuyomi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
+                  "· Optional voicebank: Qixuan/Awata Weak/Kumi/CHiAKi Young/CHiAKi/Hoshino Hanami/Ritsu/Teto/Tsukuyomi/Reika/Ayaka — omit for {default_voice} (/sing voicebank for the list)\n"
                   "· Want accompaniment? Say \"with accompaniment\", e.g. \"with accompaniment gufeng\"\n"
                   "· For covers, send a title and I'll find a project/MIDI and sing from the score; if you have a project/MIDI file you can also send it and I'll read it directly. Project files first (VOCALOID/UTAU/Synthesizer V/CeVIO etc. with per-note lyrics are best); for MIDI I pick the melody track (a mainline track is taken as the melody first). Send an mp3 and I first identify the song and look for a project/MIDI to sing from the score, falling back to rough pitch transcription only if none is found (/sing formats for the list of formats I can read / will ask for; poor original MIDI accompaniment is recomposed instead, and I will say so)\n"
                   "Get files: /sing project [title], /sing midi [title], /sing audio [title] [vocal/instrumental/mix] — no title means the latest song, a title fetches by name (fuzzy match; duplicates list candidates, add the number); archives are per-requester (only your own), /sing archive list shows yours\n"
@@ -1327,9 +1327,11 @@ def voice_list_text(lang):
     (专属 /音源设置 改过默认就标改后的, 不写死默认音源)。"""
     import local_sing
     default = local_sing.default_voice()
-    names = {"zh": {}, "zh-tw": {"qixuan": "綺萱 Qixuan"},
-             "ja": {"qixuan": "绮萱Qixuan"},
-             "en": {"qixuan": "Qixuan", "reika": "Reika", "ayaka": "Ayaka"}}
+    names = {"zh": {}, "zh-tw": {"qixuan": "綺萱 Qixuan", "kumi": "筆音クミ"},
+             "ja": {"qixuan": "绮萱Qixuan", "kumi": "筆音クミ",
+                    "chiaki_young": "CHiAKi稚嫩"},
+             "en": {"qixuan": "Qixuan", "reika": "Reika", "ayaka": "Ayaka",
+                    "kumi": "Hitsune Kumi", "chiaki_young": "CHiAKi Young"}}
     marks = {
         "zh": ("当前默认", "可商用，须署名", "非商用"),
         "zh-tw": ("目前預設", "可商用，須署名", "非商用"),
@@ -1338,7 +1340,8 @@ def voice_list_text(lang):
                "non-commercial"),
     }[lang if lang in ("zh", "zh-tw", "ja", "en") else "zh"]
     lines = []
-    _order = ["awata", "qixuan", "chiaki", "hanami", "ritsu_ds",
+    _order = ["qixuan", "awata", "kumi", "chiaki_young", "chiaki",
+              "hanami", "ritsu_ds",
               "ritsu_utau", "teto", "tsukuyomi", "reika", "ayaka"]
     _keys = [k for k in _order if k in local_sing.VOICES] + \
         [k for k in local_sing.VOICES if k not in _order]
