@@ -11,7 +11,10 @@ import json, os, re, shutil, sys
 
 MANUAL = {"yu": ["zh/y", "zh/v"], "yuan": ["zh/y", "zh/van"],
           "yue": ["zh/y", "zh/ve"], "yun": ["zh/y", "zh/vn"],
-          "weng": ["zh/w", "zh/eng"], "yo": ["zh/y", "zh/o"],
+          "weng": ["zh/w", "zh/eng"],
+          # wan: w+uan 双滑音吃时长、n 韵尾弱(晚风像 wa 风, 2026-12-27
+          # 锐锐听感), 改 w+an 让 an 韵尾占满
+          "wan": ["zh/w", "zh/an"], "yo": ["zh/y", "zh/o"],
           "ywu": ["zh/y", "zh/u"]}
 Y = {"i": "i", "a": "ia", "e": "ie", "ao": "iao", "ou": "iu",
      "an": "ian", "in": "in", "ang": "iang", "ing": "ing",

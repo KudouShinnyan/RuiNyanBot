@@ -749,7 +749,7 @@ _IMAGERY = ["夜幕", "旌旗", "星火", "长夜", "山河", "乾坤", "穹苍"
 
 def post_copy(meta, role="锐喵", aspect="portrait"):
     """投稿文案: 抖音/B站标题/简介/标签, 歌名+歌词意象生成,
-    含音源署名 (绮萱+DiffSinger+AI合成), 可复制项单独成行。"""
+    含实际音源署名 (默认 Awata Weak), 可复制项单独成行。"""
     title = meta.get("title") or "无题"
     lyrics = (meta.get("lyrics") or "").replace(" ", "")
     imagery = [w for w in _IMAGERY if w in lyrics or w in title][:4]
@@ -776,7 +776,7 @@ def post_copy(meta, role="锐喵", aspect="portrait"):
                 hook = hit[-1]; break
     if not hook and lines:
         hook = max(lines, key=len)
-    credit = meta.get("credit") or "音源：绮萱 (DiffSinger)，AI合成"
+    credit = meta.get("credit") or "音源：Awata Weak (DiffSinger)"
     if "绮萱" in credit and "DiffSinger" not in credit:
         credit += " (DiffSinger)"
     if "AI" not in credit:

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """本地唱歌渲染 (2026-12-22 项目口径对所有人开放; 同日旋律多样化改造)。
 
-OpenUtau CLI + 本地音源: 默认绮萱 Qixuan(DiffSinger 中/日/英,
-声库可商用不限额度, 须署名「绮萱」+「DiffSinger」并标注AI合成;
+OpenUtau CLI + 本地音源: 默认 Awata Weak(2026-12-27 锐锐定,
+DiffSinger 中/日/英少女音, 可商用免许可、授权不要求标AI;
+绮萱 Qixuan 保留候选, 须署名「绮萱」+「DiffSinger」并标注AI合成;
 官方社区声码器非商用, 改用 CHiAKi Apache-2.0 声码器走干净链;
 未装时自动退 CHiAKi; 原默认浅律非商用已移除), 可切换 CHiAKi
 (DiffSinger 免费可商用须标 Vocal: CHiAKi (DiffSinger))/三色零歌/
@@ -107,8 +108,7 @@ VOICES = {
                  "ja": "UTAU 中国語 · 非商用 · 非AI高速",
                  "en": "UTAU Chinese · non-commercial · non-AI fast"},
     },
-    # 候选声源 (2026-12-27 锐锐定): UTAU 听感差一截不设默认, 绮萱
-    # 少女声保持默认; 可商用 DiffSinger(波音リツ/CHiAKi)与 UTAU
+    # 候选声源 (2026-12-27 锐锐定): UTAU 听感差一截不设默认; 可商用 DiffSinger(波音リツ/CHiAKi)与 UTAU
     # 三款(波音リツ/重音テト/つくよみちゃん)保留候选可切换, UTAU
     # 标非AI快档(拼接合成约5秒出歌)。日文专用音源唱中/英歌词时
     # 自动近音映射到日语演唱(见 render langs 处理)。
@@ -174,7 +174,7 @@ VOICES = {
     },
     # 少女音候选 (2026-12-27 锐锐定保留备用): Awata Weak/Hoshino
     # Hanami 均 DiffSinger 可商用、授权不要求标 AI (本身是 AI,
-    # 平台口径另算); 绮萱保持默认。Awata 中文词典上游整音节与
+    # 平台口径另算); 2026-12-27 锐锐定 Awata 设默认、绮萱保留候选。Awata 中文词典上游整音节与
     # 主模型拆分音素对不上, 本地副本 dsdict(-zh).yaml 已改拆分
     # (601 拼音条目声母+韵母, 见 core/music.md), 中/日/英可唱。
     "awata": {
@@ -220,7 +220,7 @@ VOICES = {
                  "en": "DiffSinger zh/ja/en · commercial, credit required, no AI label required by license"},
     },
 }
-DEFAULT_VOICE = "qixuan"  # 出厂默认(可商用); 主人可在专属 /音源设置 改默认音源
+DEFAULT_VOICE = "awata"  # 出厂默认(2026-12-27 锐锐定 Awata Weak, 可商用免许可); 主人可在专属 /音源设置 改
 FALLBACK_VOICE = "chiaki"  # 出厂默认回退(可商用); 主人可在专属 /音源设置 改
 SING_CONFIG_PATH = os.environ.get("SING_CONFIG_PATH") or os.path.join(
     DATA, "sing_config.json")
@@ -265,7 +265,7 @@ def normalize_voice(value):
 
 
 def default_voice():
-    """当前默认音源: 配置 default_voice 优先, 无效/没设用出厂绮萱。
+    """当前默认音源: 配置 default_voice 优先, 无效/没设用出厂 Awata Weak。
     默认允许设非商用(主人拍板); 那样没点名唱的歌索取音频/工程会走回退。"""
     return normalize_voice(sing_config().get("default_voice")) or DEFAULT_VOICE
 
@@ -1488,7 +1488,7 @@ def render(job, notes=None):
     os.chmod(adir, 0o700)
     # 按语言选 phonemizer: 歌词有假名=日文, 纯英文为主=英文,
     # 否则用 job lang(Discord 日文频道现编日语歌词走 ja), 默认中文。
-    # 三色家只有中文 phonemizer, 日英歌词用默认绮萱或 CHiAKi(均多语言)。
+    # 三色家只有中文 phonemizer, 日英歌词用默认 Awata/绮萱/CHiAKi(均多语言)。
     lyric_text = "".join(n[0] for n in notes)
     if re.search(r"[\u3040-\u30ff]", lyric_text):
         lang = "ja"
