@@ -46,8 +46,8 @@ INSTRUMENTS = {
     "shamisen": ("三味线", ["shamisen"], ["shamisen"], "decay", 0.9),
     "shakuhachi": ("尺八", ["shakuhachi"], ["shakuhachi"],
                    "sustain", 0.85),
-    # 太鼓: SCC 版 CC BY-SA 要署名已停用 (2026-12-27), 只认
-    # 无需署名的 taiko-cc0 目录, 没有就回退 GM program 116
+    # 太鼓: Pianobook Low Explosive Taiko 优先 (find_dir 自动),
+    # SCC 版 CC BY-SA 要署名已停用不用, 旧备选 taiko-cc0, 再缺 GM 116
     "taiko": ("太鼓", ["taiko-cc0"], ["taiko"], "drums", 0.95),
     "shinobue": ("篠笛", ["shinobue"], ["shinobue"], "sustain", 0.8),
     "suona": ("唢呐", ["suona"], ["suona"], "sustain", 0.85),
@@ -138,7 +138,7 @@ def find_sfz(engine_dir, key):
 
 # 只有原料不够格当音源的 (尺八 CC0 单音/古琴开放弦一遍),
 # 目录保留作素材, 渲染回退 GM, 不拿单音移调冒充逐音库。
-NOT_USABLE = {"shakuhachi", "guqin"}
+NOT_USABLE = {"guqin"}  # 尺八 Pianobook 包接入后可用 (2026-12-27)
 
 
 def available(engine_dir, key):
@@ -152,6 +152,8 @@ def available(engine_dir, key):
     except Exception:
         return False
     if find_sfz(engine_dir, key) or _note_files(engine_dir, key):
+        return True
+    if key in ("pipa", "taiko") and _special_regions(engine_dir, key):
         return True
     if key == "folkperc":  # 无 SFZ, 文件名映射
         d = find_dir(engine_dir, key)
@@ -322,8 +324,8 @@ def _load_audio(path):
 
 
 def _regions_for(engine_dir, key, articulation=None):
-    if key in ("choir", "folkperc") and not articulation:
-        regs = _special_regions(engine_dir, key)
+    if key in ("choir", "folkperc", "pipa", "taiko"):
+        regs = _special_regions(engine_dir, key, articulation)
         if regs:
             return regs
     sfz = None
@@ -358,7 +360,7 @@ def _regions_for(engine_dir, key, articulation=None):
     return regs
 
 
-def _special_regions(engine_dir, key):
+def _special_regions(engine_dir, key, articulation=None):
     if key == "choir":
         # 四声部 ah 元音合并 (单 SFZ 只有一个声部音域);
         # p/mf/f 三层靠 CC1 交叉淡化, 渲染层按 vel 选层
@@ -394,6 +396,65 @@ def _special_regions(engine_dir, key):
                                  "pitch_keycenter": (lo + hi) // 2})
         if regs:
             return regs
+    if key == "pipa":
+        # Pianobook Pipa (Eamon, Kontakt 包自有 WAV): 文件名
+        # pipa pluck/tremolo low|med|high velocity NN <音名> RR.wav
+        # tremolo=轮指长音奏法, pluck=弹拨; 三力度层
+        d = find_dir(engine_dir, key)
+        regs = []
+        if d:
+            vel_rng = {"low": (1, 63), "med": (64, 95),
+                       "high": (96, 127)}
+            for root, _dd, files in os.walk(d):
+                for f in files:
+                    m = re.match(r"pipa (pluck|tremolo) (low|med|high)"
+                                 r" velocity \d+ ([a-g]#?\d) \d+\.wav$",
+                                 f, re.I)
+                    if not m:
+                        continue
+                    if articulation and m.group(1).lower() != articulation:
+                        continue
+                    pitch = _keynum(m.group(3), None)
+                    lo_v, hi_v = vel_rng[m.group(2).lower()]
+                    regs.append({"_path": os.path.join(root, f),
+                                 "lokey": pitch, "hikey": pitch,
+                                 "pitch_keycenter": pitch,
+                                 "lovel": lo_v, "hivel": hi_v,
+                                 "_articulation": m.group(1).lower()})
+        if regs:
+            return regs
+    if key == "taiko":
+        # Pianobook Low Explosive Taiko (Kontakt 包自有 WAV):
+        # <鼓>_..._Vel1-5_RR.wav; 音高段分鼓: 低 Odaiko/中 Okedo/
+        # 高 Shime, 长音 articulation=buzz 走 Odaiko Buzz 滚奏
+        d = find_dir(engine_dir, key)
+        regs = []
+        if d:
+            for root, _dd, files in os.walk(d):
+                for f in files:
+                    m = re.match(r"(Odaiko|Okedo|Shime)_(.+?)_Vel(\d)"
+                                 r"_[A-Z]\.wav$", f)
+                    if not m:
+                        continue
+                    drum, hit, vel = m.group(1), m.group(2), int(m.group(3))
+                    if articulation == "buzz":
+                        if "Buzz" not in hit:
+                            continue
+                        lo_k, hi_k = 0, 127
+                    else:
+                        if "CenterHit" not in hit or "Flam" in hit:
+                            continue
+                        lo_k, hi_k = {"Odaiko": (0, 54),
+                                      "Okedo": (55, 67),
+                                      "Shime": (68, 127)}[drum]
+                    regs.append({"_path": os.path.join(root, f),
+                                 "lokey": lo_k, "hikey": hi_k,
+                                 "pitch_keycenter": (lo_k + hi_k) // 2,
+                                 "lovel": (vel - 1) * 25 + 1,
+                                 "hivel": min(127, vel * 25 + 2),
+                                 "pitch_keytrack": "0"})
+        if regs:
+            return regs
     return []
 
     regs = []
@@ -417,6 +478,14 @@ def render_notes_wav(engine_dir, key, notes, bpm, total_sec, out_wav,
     # 短音演奏法: 包里有 short/staccato SFZ 时短音走它 (二胡短弓/
     # 弦乐跳弓), 没有就用主奏法, 不硬凑
     short_regs = None
+    long_regs = None
+    if key == "pipa":  # 长音轮指 tremolo, 短音弹拨 pluck
+        long_regs = _regions_for(engine_dir, key, articulation="tremolo")
+        pluck = _regions_for(engine_dir, key, articulation="pluck")
+        if pluck:
+            regs = pluck
+    if key == "taiko":  # 长音滚奏 Buzz
+        long_regs = _regions_for(engine_dir, key, articulation="buzz")
     if kind == "sustain":
         for art in ("short", "staccato", "spiccato"):
             cand = _regions_for(engine_dir, key, articulation=art)
@@ -440,7 +509,9 @@ def render_notes_wav(engine_dir, key, notes, bpm, total_sec, out_wav,
                      42: 52, 44: 52, 46: 53, 49: 58, 57: 59,
                      51: 54, 53: 55, 59: 56, 52: 60, 48: 61,
                      47: 62, 45: 63, 43: 64, 41: 64}.get(pitch, pitch)
-        use_regs = short_regs if (short_regs and dur_b < 0.4) else regs
+        use_regs = (long_regs if (long_regs and dur_b >= 1.5)
+                    else short_regs if (short_regs and dur_b < 0.4)
+                    else regs)
         cands = []
         for r in use_regs:
             lo = _keynum(r.get("lokey", r.get("key")), 0)
@@ -496,7 +567,9 @@ def render_notes_wav(engine_dir, key, notes, bpm, total_sec, out_wav,
         center = _keynum(r.get("pitch_keycenter"),
                          (_keynum(r.get("lokey"), pitch) +
                           _keynum(r.get("hikey"), pitch)) // 2)
-        semis = pitch - center + int(_f(r, "transpose", 0))
+        semis = (0 if str(r.get("pitch_keytrack", "1")) == "0"
+                 and key == "taiko" else
+                 pitch - center + int(_f(r, "transpose", 0)))
         skey = (r["_path"], semis)
         if skey not in shifted:
             x = _load_audio(r["_path"])

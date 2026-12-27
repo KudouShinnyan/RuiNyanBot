@@ -185,13 +185,19 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   （2026-12-27 定，无合格真太鼓 CC0 包，回退 GM program 116，
   以后有无需署名的放 soundfonts/taiko-cc0/ 自动接上）；合唱 epic-choir
   **CC BY 4.0**（署名 VocalSet+thepok，SATB ah 元音 p/mf/f）；
-  民族打击 VCSL CC0（锣/木鱼/镲按音高段映射，世界打击近似）。
-  **没有合格免费逐音包、继续 GM 的**：琵琶（Pianobook 有真包但
-  下载需登录）、尺八（同 Pianobook 需登录，本地只有 CC0 单音素材
-  不当音源）、篠笛、唢呐、扬琴、古琴（只有开放弦一遍原料不够格）、
-  太鼓（真太鼓 CC0 包未找到，AI 生成音效/VCSL 近似鼓不算合格）。
-  主音色名照样可点（琵琶/尺八/篠笛/唢呐/古琴/扬琴/太鼓），本地没采样
-  就回退 GM 对应 program，不冒充真采样。
+  民族打击 VCSL CC0（锣/木鱼/镲按音高段映射，世界打击近似）；
+  Pianobook 包（2026-12-27 注册下载接入，社区授权免版税商用免署名、
+  禁再分发采样，只存本地不入仓）：琵琶 Pipa by Eamon（Kontakt 包
+  自有 WAV，弹拨 pluck+轮指 tremolo 三力度层，长音走轮指）、
+  尺八 MDM Shakuhachi SFZ（A3–D5 逐半音，Eamon 版 Kontakt 包备选）、
+  太鼓 LOW Explosive Taiko（Kontakt 包自有 WAV，Odaiko/Okedo/Shime
+  按音高段分鼓、Vel1–5 力度层、长音 Buzz 滚奏）、竹笛 MDM Dizi
+  SFZ（E4 起逐半音，HZ Dizi G legato 包备选，优先于旧 Freesound）。
+  **没有合格免费逐音包、继续 GM 的**：篠笛、唢呐、扬琴、古琴
+  （只有开放弦一遍原料不够格；Pianobook 也无包）。
+  主音色名照样可点（篠笛/唢呐/古琴/扬琴），本地没采样
+  就回退 GM 对应 program，不冒充真采样。钢琴 Yamaha S6 Pianobook
+  包 5.6GB 未下载不接，仍 Salamander。
   **逐样下载与放置**（解压到引擎 `soundfonts/<目录>/`，目录名
   带后缀也能认，`EXTRA_SAMPLE_<KEY>_DIR` 可改指；采样不入仓）：
   | 乐器 | 目录 | 来源下载 | 授权/署名 |
@@ -208,7 +214,10 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   | 三味线 | `shamisen-yukinisuzume/` | yukinisuzume.seesaa.net/article/36973394.html 原始采样 rar | 乐曲自由可商用，采样包不可再分发 |
   | 合唱 | `choir-epic-choir/` | github.com/thepok/epic-choir Release | CC BY 4.0，署名 VocalSet + epic-choir by thepok |
   | 民族打击 | `folkperc-vcsl/` | github.com/sgossner/VCSL（锣/木鱼/镲子集） | CC0 |
-  | 太鼓 | `taiko-cc0/`（暂无） | 无合格免署名包，SCC 版 CC BY-SA 已停用 | 回退 GM 116 |
+  | 琵琶 | `pianobook-pipa/` | pianobook.co.uk/packs/pipa（免费注册下载） | Pianobook 社区授权：成品免版税商用免署名，禁再分发采样 |
+  | 尺八 | `pianobook-shakuhachi/`（mdm/ 主用、eamon/ 备选） | Pianobook 搜 MDM Shakuhachi / Shakuhachi Eamon | 同上 |
+  | 太鼓 | `pianobook-taiko/`（旧备选 `taiko-cc0/`，SCC CC BY-SA 版不用） | Pianobook 搜 LOW Explosive Taiko | 同上 |
+  | 竹笛（Pianobook 优先） | `pianobook-dizi/`（mdm/ 主用、hz/ 备选），旧 `dizi-freesound/` 备选保留 | Pianobook 搜 MDM Dizi / HZ Dizi G | 同上；旧包 CC0 |
   缺任一样不影响其他乐器：该轨回退 GM program，其余照常真采样。
   **音色回退链（2026-12-27 定）**：Pianobook 包若取代上面某样，
   放引擎 `soundfonts/pianobook-<key>/`（钢琴 `pianobook-piano/`），
