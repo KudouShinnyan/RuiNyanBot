@@ -12,7 +12,7 @@ dispatch 同步调用只校验/入队立刻回「在唱了」; 全局同时只�
 投递: QQ 群 send-group-voice / 私聊 send-owner-voice;
 TG/DC 写 data/sing_queue.jsonl 各桥消费。Suno 凭证技能包自管不读不打印。
 """
-import argparse, fcntl, hashlib, json, os, re, subprocess, sys, time, urllib.request, uuid
+import argparse, fcntl, hashlib, json, os, re, subprocess, sys, threading, time, urllib.request, uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -982,6 +982,7 @@ def _merge_amendment(uid, platform, group_key, changes):
         return None
     def fn(state):
         t = time.time()
+        _recover_in_state(state, t)  # worker 已死先重新入队再合并
         q = state.get("queue") or []
         for job in reversed(q):
             if (_job_matches(job, uid, platform, group_key)
@@ -991,7 +992,7 @@ def _merge_amendment(uid, platform, group_key, changes):
                                    "title": job.get("title") or ""})
         running = state.get("running") or {}
         rid = running.get("job")
-        if rid and t - float(running.get("at") or 0) < 1200:
+        if rid:  # stale 的已被 _recover_in_state 清掉/重新入队
             brief = {"id": rid, "title": running.get("title") or "",
                      "uid": running.get("uid"), "platform": running.get("platform"),
                      "group_key": running.get("group_key"),
@@ -1035,6 +1036,222 @@ def _pop_amendment(job_id):
         return got
     try:
         return with_state(fn)
+    except Exception:
+        return None
+
+
+# ---------------- 唱歌队列恢复 (2026-12-27) ----------------
+# 桥接/VM 重启或 worker 被杀时, running 任务不能等 20 分钟才清掉
+# 还把歌丢了: running 带 worker pid+心跳+阶段, pid 已死(或旧格式
+# 无 pid 且扫不到任何 queue-worker 进程)立即重新入队队首重渲;
+# 已投递(delivered 标记/TG·DC 队列已有条目/QQ 送达记录)只清
+# running 不重发成品; 恢复次数封顶防坏任务无限循环。
+RUNNING_STALE_SECS = 1200  # 心跳停滞上限(worker 还活着但挂死)
+RECOVER_MAX = 3
+
+def _proc_cmdline(pid):
+    try:
+        raw = open(f"/proc/{int(pid)}/cmdline", "rb").read()
+        return raw.replace(b"\x00", b" ").decode("utf-8", "ignore")
+    except Exception:
+        return ""
+
+def _is_sing_worker_cmd(cmd):
+    return "sing.py" in cmd and ("queue-worker" in cmd
+                                 or cmd.rstrip().endswith(" worker"))
+
+def _any_worker_alive():
+    """旧格式 running 没 pid: 扫 /proc 有没有别的 queue-worker 在跑
+    (排除自己, 新 worker 启动时旧 worker 已死就能立刻接管)。"""
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit() or int(name) == os.getpid():
+                continue
+            if _is_sing_worker_cmd(_proc_cmdline(int(name))):
+                return True
+    except Exception:
+        pass
+    return False
+
+def _worker_alive(running):
+    pid = (running or {}).get("pid")
+    if pid:
+        # pid 复用防护: 进程还在但 cmdline 不是唱歌 worker 算已死
+        return _is_sing_worker_cmd(_proc_cmdline(pid))
+    return _any_worker_alive()
+
+def _load_job(job_id, running=None):
+    job = (running or {}).get("job_data")
+    if isinstance(job, dict) and job.get("id") == job_id:
+        return dict(job)
+    try:
+        return json.load(open(os.path.join(JOBS_DIR, f"{job_id}.json"),
+                              encoding="utf-8"))
+    except Exception:
+        return None
+
+def _queue_entry_exists(job_id):
+    """TG/DC 成品已写进 sing_queue.jsonl 就算已投递, 不重发。"""
+    try:
+        lines = open(QUEUE_PATH, encoding="utf-8").read().splitlines()[-1000:]
+    except Exception:
+        return False
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except Exception:
+            continue
+        if e.get("id") == job_id and e.get("kind") == "sing" \
+                and e.get("audio_path"):
+            return True
+    return False
+
+def _already_delivered(job, running):
+    if (running or {}).get("delivered_at") or \
+            (running or {}).get("phase") in ("delivered", "failed"):
+        return True
+    if job and job.get("delivered_at"):
+        return True
+    if job and job.get("platform") != "qq" and _queue_entry_exists(job["id"]):
+        return True
+    if job and (running or {}).get("phase") == "delivering" \
+            and job.get("platform") == "qq" and job.get("group_key"):
+        return _qq_verify_voice_sent(
+            job["group_key"], float(running.get("phase_at") or 0))
+    return False
+
+def _recover_in_state(state, now=None):
+    """在 with_state 锁内判定 stale running 并重新入队。返回信息
+    dict 或 None(无 running / worker 还活着心跳正常)。"""
+    now = now or time.time()
+    running = state.get("running") or {}
+    job_id = running.get("job")
+    if not job_id:
+        return None
+    job = _load_job(job_id, running)
+    if _already_delivered(job, running):
+        state["running"] = {}
+        return {"action": "delivered_cleared", "job_id": job_id}
+    heartbeat = float(running.get("heartbeat") or running.get("at") or 0)
+    alive = _worker_alive(running)
+    if alive and now - heartbeat <= RUNNING_STALE_SECS:
+        return None
+    # worker 已死立即恢复(不等 20 分钟); 还活着但心跳停滞超上限
+    # 视为挂死, 恢复后由外层杀掉旧进程防双渲。
+    kill_pid = int(running["pid"]) if alive and running.get("pid") else None
+    state["running"] = {}
+    if not job:
+        return {"action": "lost_no_job", "job_id": job_id,
+                "kill_pid": kill_pid}
+    q = state.get("queue") or []
+    if any(j.get("id") == job_id for j in q):
+        return {"action": "deduped", "job_id": job_id,
+                "kill_pid": kill_pid}
+    rec = int(job.get("recoveries") or running.get("recoveries") or 0) + 1
+    job["recoveries"] = rec
+    job["recovered_at"] = now
+    if rec > RECOVER_MAX:
+        return {"action": "dropped", "job_id": job_id, "job": job,
+                "recoveries": rec, "kill_pid": kill_pid}
+    q.insert(0, job)
+    state["queue"] = q
+    return {"action": "requeued", "job_id": job_id, "job": job,
+            "recoveries": rec, "kill_pid": kill_pid}
+
+def recover_stale_running(spawn=False):
+    """桥接重启/入队/worker 启动时调用: stale running 立即重新
+    入队; spawn=True 且队列有活就拉起 worker 接力。"""
+    try:
+        info = with_state(lambda st: _recover_in_state(st))
+    except Exception as e:
+        log("recover fail", type(e).__name__)
+        info = None
+    if info:
+        log("recover", info.get("action"), info.get("job_id"),
+            "recoveries=", info.get("recoveries"))
+        kill_pid = info.get("kill_pid")
+        if kill_pid:
+            try:
+                os.killpg(kill_pid, 15)
+            except Exception:
+                try:
+                    os.kill(kill_pid, 15)
+                except Exception:
+                    pass
+        job = info.get("job")
+        if job and info.get("action") == "requeued":
+            try:
+                os.makedirs(JOBS_DIR, exist_ok=True)
+                jp = os.path.join(JOBS_DIR, f"{job['id']}.json")
+                with open(jp, "w", encoding="utf-8") as f:
+                    json.dump(job, f, ensure_ascii=False)
+                os.chmod(jp, 0o600)
+            except Exception:
+                pass
+        if job and info.get("action") == "dropped":
+            try:
+                deliver_fail(job, "fail")
+            except Exception:
+                pass
+            try:
+                finish_job(job, False)
+            except Exception:
+                pass
+    if spawn:
+        try:
+            st = json.load(open(STATE_PATH, encoding="utf-8"))
+        except Exception:
+            st = {}
+        if (st.get("queue") or []) and not (st.get("running") or {}).get("job"):
+            spawn_worker()
+    return info
+
+def _set_running_phase(job_id, phase=None, **extra):
+    def fn(state):
+        r = state.get("running") or {}
+        if r.get("job") != job_id:
+            return
+        now = time.time()
+        if phase:
+            r["phase"] = phase
+            r["phase_at"] = now
+        r["heartbeat"] = now
+        r.update(extra)
+        state["running"] = r
+    try:
+        with_state(fn)
+    except Exception:
+        pass
+
+def _deliver_tracked(job, audio_path, lyrics):
+    _set_running_phase(job["id"], "delivering")
+    ok = deliver(job, audio_path, lyrics)
+    if ok:
+        _set_running_phase(job["id"], "delivered",
+                           delivered_at=time.time())
+    return ok
+
+def _deliver_fail_tracked(job, kind):
+    deliver_fail(job, kind)
+    _set_running_phase(job["id"], "failed", delivered_at=time.time())
+
+def _existing_render(job):
+    """上次 attempt 已渲完存档但没投递: 直接用成品投递,
+    不重渲也不重复发。条件对不上(歌词/伴奏变了)返回 None 重渲。"""
+    try:
+        import local_sing
+        adir = os.path.join(local_sing.ARCHIVE_DIR, job["id"])
+        meta = json.load(open(os.path.join(adir, "meta.json"),
+                              encoding="utf-8"))
+        mp3 = (meta.get("files") or {}).get("mp3") or \
+            os.path.join(adir, "song.mp3")
+        if os.path.getsize(mp3) < 10240:
+            return None
+        if (meta.get("lyrics") or "") != (job.get("lyrics") or ""):
+            return None
+        if bool(meta.get("accompaniment")) != bool(job.get("accompaniment")):
+            return None
+        return mp3, meta
     except Exception:
         return None
 
@@ -1584,13 +1801,18 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
            "pv_form": pv_form,
            "internal": bool(ctx.get("internal"))}
 
+    # job 文件先落盘再入队: worker 被杀后恢复靠它重新入队,
+    # 不能等入队后才写(已有 worker 可能先 claim 到)
+    os.makedirs(JOBS_DIR, exist_ok=True)
+    job_path = os.path.join(JOBS_DIR, f"{job_id}.json")
+    with open(job_path, "w", encoding="utf-8") as f:
+        json.dump(job, f, ensure_ascii=False)
+    os.chmod(job_path, 0o600)
+
     def enqueue(state):
+        _recover_in_state(state, now)  # stale running 重新入队不丢歌
         q = state.setdefault("queue", [])
         running = state.get("running") or {}
-        # 清掉死掉的 running(>20分钟没动静视为 worker 已死)
-        if running.get("job") and now - float(running.get("at") or 0) > 1200:
-            state["running"] = {}
-            running = {}
         waiting = [j for j in q if j.get("id") != job_id]
         if not ctx.get("internal") and not designated and len(waiting) >= QUEUE_MAX_WAITING:
             return ("full", len(waiting))
@@ -1605,15 +1827,14 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
 
     verdict, ahead = with_state(enqueue)
     if verdict == "full":
+        try:
+            os.unlink(job_path)
+        except Exception:
+            pass
         return {"ok": True, "text": T["busy"]}
     if gate_res is not None:
         import generation_gate as gg
         gg.record_only(gate_type, uid, group_key, platform, designated)
-    os.makedirs(JOBS_DIR, exist_ok=True)
-    job_path = os.path.join(JOBS_DIR, f"{job_id}.json")
-    with open(job_path, "w", encoding="utf-8") as f:
-        json.dump(job, f, ensure_ascii=False)
-    os.chmod(job_path, 0o600)
     if reuse_meta is not None:
         # 复用版不重发歌词, 只说一句在做加减法
         if lang == "ja":
@@ -1648,7 +1869,10 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     return {"ok": True, "text": accepted, "sing_job": job_id, "ahead": ahead}
 
 def spawn_worker():
-    """拉起队列 worker(已在跑的会自己发现 running 退出/接力)。"""
+    """拉起队列 worker(已在跑的会自己发现 running 退出/接力)。
+    拉起前先恢复 stale running: worker 已死立即重新入队,
+    不等 20 分钟(桥接重启后第一首点唱/恢复指令都会走到这)。"""
+    recover_stale_running()
     logf = open(os.path.join(DATA, "sing_worker.log"), "a", encoding="utf-8")
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "queue-worker"],
                      stdin=subprocess.DEVNULL, stdout=logf, stderr=logf,
@@ -2151,6 +2375,13 @@ def run_job(job):
     try:
         if job.get("engine") == "suno":
             lyrics = job["lyrics"][:200]
+            _done_mp3 = os.path.join(VOICE_DIR, f"sing-{job['id']}.mp3")
+            if os.path.exists(_done_mp3) and \
+                    os.path.getsize(_done_mp3) >= 10240:
+                # 上次已生成下载完但没投递就被杀: 直接发成品,
+                # 不重新生成扣积分/发两首
+                log(job["id"], "suno reuse downloaded")
+                return _deliver_tracked(job, _done_mp3, lyrics)
             got, kind = generate_once(job, lyrics)
             if not got and kind == "sensitive":
                 lyrics2 = desensitize(lyrics)
@@ -2159,7 +2390,7 @@ def run_job(job):
                     lyrics = lyrics2
                     got, kind = generate_once(job, lyrics)
             if not got:
-                deliver_fail(job, kind or "fail")
+                _deliver_fail_tracked(job, kind or "fail")
                 return False
             url, duration = got
             os.makedirs(VOICE_DIR, exist_ok=True)
@@ -2167,12 +2398,16 @@ def run_job(job):
             size = download(url, dest)
             log(job["id"], "downloaded", size, "duration", duration)
             if size < 10240:
-                deliver_fail(job, "fail")
+                _deliver_fail_tracked(job, "fail")
                 return False
-            return deliver(job, dest, lyrics)
+            return _deliver_tracked(job, dest, lyrics)
         # 本地档
         import local_sing
-        if job.get("reuse_from"):
+        _exist = None if job.get("reuse_from") else _existing_render(job)
+        if _exist:
+            dest, meta = _exist
+            log(job["id"], "reuse rendered archive")
+        elif job.get("reuse_from"):
             _src = json.load(open(os.path.join(
                 local_sing.ARCHIVE_DIR, job["reuse_from"], "meta.json"),
                 encoding="utf-8"))
@@ -2203,7 +2438,7 @@ def run_job(job):
                 dest, meta = local_sing.render(job, notes=job.get("notes"))
         job["credit"] = meta["credit"]
         log(job["id"], "local rendered", meta["voice"], meta["duration"], "s")
-        ok = deliver(job, dest, job["lyrics"])
+        ok = _deliver_tracked(job, dest, job["lyrics"])
         if job.get("pv_mode"):
             # 音频先发, PV 补发: 用刚唱完的存档合成
             try:
@@ -2222,7 +2457,7 @@ def run_job(job):
     except Exception as e:
         log(job["id"], "worker exception", type(e).__name__, str(e)[:200])
         try:
-            deliver_fail(job, "fail")
+            _deliver_fail_tracked(job, "fail")
         except Exception:
             pass
         return False
@@ -2231,10 +2466,11 @@ def queue_worker():
     """全局单渲队列: 抢 running 标记, 逐首处理; 抢不到就退出(已有人在跑)。"""
     while True:
         def claim(state):
-            running = state.get("running") or {}
             now = time.time()
-            if running.get("job") and now - float(running.get("at") or 0) < 1200:
-                return None
+            _recover_in_state(state, now)
+            running = state.get("running") or {}
+            if running.get("job"):
+                return None  # 还活着的 worker 在渲, 不抢
             q = state.get("queue") or []
             if not q:
                 state["running"] = {}
@@ -2248,13 +2484,26 @@ def queue_worker():
                 "group_key": job.get("group_key"),
                 "title": job.get("title") or "",
                 "engine": job.get("engine", "local"),
-                "internal": bool(job.get("internal"))}
+                "internal": bool(job.get("internal")),
+                "pid": os.getpid(), "heartbeat": now,
+                "phase": "rendering", "phase_at": now,
+                "recoveries": int(job.get("recoveries") or 0),
+                "job_data": job}
             return job
         job = with_state(claim)
         if not job:
             return
-        log(job["id"], "start", job.get("engine"), job.get("voice"))
-        delivered = run_job(job)
+        log(job["id"], "start", job.get("engine"), job.get("voice"),
+            "recoveries=", job.get("recoveries") or 0)
+        _stop_hb = threading.Event()
+        def _hb():
+            while not _stop_hb.wait(30):
+                _set_running_phase(job["id"])
+        threading.Thread(target=_hb, daemon=True).start()
+        try:
+            delivered = run_job(job)
+        finally:
+            _stop_hb.set()
         finish_job(job, delivered)
         log(job["id"], "done delivered=", delivered)
 
@@ -3961,7 +4210,162 @@ def cmd_sing_file(ctx, arg):
     return r
 
 
+
+def queue_recovery_selftest():
+    """唱歌队列恢复 (2026-12-27): worker 被杀/桥接重启 stale
+    running 立即重新入队不等 20 分钟; 已投递不重发; chunk
+    未完成只重渲未完成段。"""
+    import tempfile as _tf
+    _g = globals()
+    _old = {k: _g[k] for k in ("STATE_PATH", "JOBS_DIR", "QUEUE_PATH",
+                               "_worker_alive", "_any_worker_alive")}
+    try:
+        with _tf.TemporaryDirectory() as _td:
+            _g["STATE_PATH"] = os.path.join(_td, "state.json")
+            _g["JOBS_DIR"] = os.path.join(_td, "jobs")
+            _g["QUEUE_PATH"] = os.path.join(_td, "queue.jsonl")
+            os.makedirs(_g["JOBS_DIR"])
+            _dead = subprocess.Popen(["true"]); _dead.wait()
+            def _job(jid="job1", **kw):
+                j = {"id": jid, "uid": "u1", "platform": "qq",
+                     "group_key": "g1", "group_kind": "group",
+                     "lang": "zh", "title": "测试", "lyrics": "啦",
+                     "engine": "local", "at": time.time()}
+                j.update(kw)
+                json.dump(j, open(os.path.join(
+                    _g["JOBS_DIR"], f"{jid}.json"), "w", encoding="utf-8"))
+                return j
+            def _state(running, queue=None):
+                json.dump({"queue": queue or [], "running": running},
+                          open(_g["STATE_PATH"], "w", encoding="utf-8"))
+            def _read():
+                return json.load(open(_g["STATE_PATH"], encoding="utf-8"))
+            # worker 已死 + running 还新鲜: 立即重新入队队首
+            _j = _job()
+            _other = _job("job2")
+            _state({"job": "job1", "at": time.time(),
+                    "heartbeat": time.time(), "pid": _dead.pid,
+                    "phase": "rendering", "job_data": _j}, [_other])
+            _info = recover_stale_running()
+            assert _info["action"] == "requeued", _info
+            _st = _read()
+            assert [j["id"] for j in _st["queue"]] == ["job1", "job2"]
+            assert _st["queue"][0]["recoveries"] == 1
+            assert _st["running"] == {}
+            # worker 还活着心跳正常: 不抢不恢复
+            _g["_worker_alive"] = lambda r: True
+            _state({"job": "job1", "at": time.time(),
+                    "heartbeat": time.time(), "pid": 424242,
+                    "phase": "rendering", "job_data": _j})
+            assert recover_stale_running() is None
+            assert _read()["running"]["job"] == "job1"
+            # 活着但心跳停滞超上限: 挂死恢复
+            _state({"job": "job1", "at": time.time() - 2000,
+                    "heartbeat": time.time() - 2000, "pid": 424242,
+                    "phase": "rendering", "job_data": _j})
+            _info = recover_stale_running()
+            assert _info["action"] == "requeued", _info
+            _g["_worker_alive"] = _old["_worker_alive"]
+            # 已投递: 只清 running, 不重新入队不重发
+            _state({"job": "job1", "at": time.time(), "pid": _dead.pid,
+                    "phase": "delivered", "delivered_at": time.time(),
+                    "job_data": _j})
+            _info = recover_stale_running()
+            assert _info["action"] == "delivered_cleared", _info
+            assert _read()["queue"] == []
+            # TG/DC 成品已进投递队列: 同样不重发
+            _jt = _job("jobtg", platform="tg")
+            with open(_g["QUEUE_PATH"], "w", encoding="utf-8") as f:
+                f.write(json.dumps({"id": "jobtg", "kind": "sing",
+                                    "audio_path": "/tmp/x.mp3"}) + "\n")
+            _state({"job": "jobtg", "at": time.time(), "pid": _dead.pid,
+                    "phase": "delivering", "job_data": _jt})
+            assert recover_stale_running()["action"] == "delivered_cleared"
+            # 已在队列: 去重不插第二份
+            _state({"job": "job1", "at": time.time(), "pid": _dead.pid,
+                    "phase": "rendering", "job_data": _j}, [_j])
+            assert recover_stale_running()["action"] == "deduped"
+            assert len(_read()["queue"]) == 1
+            # 旧格式无 pid: 扫不到 worker 立即恢复, 有 worker 不动
+            _g["_any_worker_alive"] = lambda: False
+            _state({"job": "job1", "at": time.time(),
+                    "phase": "rendering", "job_data": _j})
+            assert recover_stale_running()["action"] == "requeued"
+            _g["_any_worker_alive"] = lambda: True
+            _state({"job": "job1", "at": time.time(),
+                    "phase": "rendering", "job_data": _j})
+            assert recover_stale_running() is None
+            _g["_any_worker_alive"] = _old["_any_worker_alive"]
+            # 恢复次数封顶: 不无限循环
+            _jc = _job("jobcap", recoveries=RECOVER_MAX)
+            _st = {"queue": [], "running": {
+                "job": "jobcap", "at": time.time(), "pid": _dead.pid,
+                "phase": "rendering", "job_data": _jc}}
+            _info = _recover_in_state(_st)
+            assert _info["action"] == "dropped" and _st["queue"] == []
+            # 已渲完存档复用: 条件对上直接投递, 伴奏变了重渲
+            import local_sing as _ls
+            _old_arch = _ls.ARCHIVE_DIR
+            try:
+                _ls.ARCHIVE_DIR = os.path.join(_td, "archive")
+                _adir = os.path.join(_ls.ARCHIVE_DIR, "job1")
+                os.makedirs(_adir)
+                _mp3 = os.path.join(_adir, "song.mp3")
+                open(_mp3, "wb").write(b"x" * 20480)
+                json.dump({"id": "job1", "lyrics": "啦",
+                           "accompaniment": False,
+                           "files": {"mp3": _mp3}},
+                          open(os.path.join(_adir, "meta.json"), "w"))
+                assert _existing_render(_j)[0] == _mp3
+                assert _existing_render(dict(_j, accompaniment=True)) is None
+            finally:
+                _ls.ARCHIVE_DIR = _old_arch
+            # chunk 恢复: 完整段复用, 半截段重渲, 旧多余段清理
+            _adir2 = os.path.join(_td, "chunks"); os.makedirs(_adir2)
+            def _sine(path, secs):
+                subprocess.run(["ffmpeg", "-y", "-v", "quiet", "-f", "lavfi",
+                                "-i", f"sine=frequency=440:duration={secs}",
+                                "-ar", "44100", path], check=True)
+            _c0 = os.path.join(_adir2, "vocal-chunk0.wav")
+            _sine(_c0, 32); _mt0 = os.path.getmtime(_c0)
+            _sine(os.path.join(_adir2, "vocal-chunk1.wav"), 2)  # 半截
+            _sine(os.path.join(_adir2, "vocal-chunk5.wav"), 3)  # 旧段
+            _cli = os.path.join(_td, "fake_cli.py")
+            with open(_cli, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\n"
+                        "import json,os,subprocess,sys\n"
+                        "out=sys.argv[sys.argv.index('--out')+1]\n"
+                        "if sys.argv[1]=='ustx':\n"
+                        " open(out,'w').write('x')\n"
+                        "else:\n"
+                        " d=os.path.dirname(out)\n"
+                        " i=''.join(c for c in os.path.basename(out)"
+                        " if c.isdigit())\n"
+                        " n=len(json.load(open(os.path.join(d,"
+                        "f'score-chunk{i}.json')))['notes'])\n"
+                        " subprocess.run(['ffmpeg','-y','-v','quiet',"
+                        "'-f','lavfi','-i',f'sine=frequency=440:"
+                        "duration={n}','-ar','44100',out],check=True)\n")
+            os.chmod(_cli, 0o755)
+            _notes = ([("啦", "E4", "1/4")] * 31 + [("R", "E4", "1/4")]
+                      + [("啦", "E4", "1/4")] * 31)
+            _vocal = os.path.join(_adir2, "vocal.wav")
+            _ls._render_vocal(_cli, {"singer": "x", "extra": []},
+                              _notes, 60, "p", _adir2,
+                              os.path.join(_adir2, "song.ustx"), _vocal)
+            assert os.path.getmtime(_c0) == _mt0  # 完整段没重渲
+            assert _ls._wav_duration(
+                os.path.join(_adir2, "vocal-chunk1.wav")) >= 29
+            assert not os.path.exists(
+                os.path.join(_adir2, "vocal-chunk5.wav"))
+            assert _ls._wav_duration(_vocal) >= 60
+    finally:
+        for k, v in _old.items():
+            _g[k] = v
+    print("sing queue recovery selftest ok")
+
 def sing_file_rules_selftest():
+    queue_recovery_selftest()
     assert _align_note(list("abc"), 3).endswith("一一对齐。")
     assert "多的音符" in _align_note(list("ab"), 5)
     assert "没硬塞" in _align_note(list("abcdef"), 3)
@@ -4016,7 +4420,12 @@ def sing_file_rules_selftest():
                               "group_key": "g1", "title": _job["title"],
                               "engine": "local", "internal": False}
             json.dump(_st, open(_g["STATE_PATH"], "w", encoding="utf-8"))
-            _r3 = cmd_sing(dict(_ctx, msg_id="m3"), "换古风")
+            _alive = _g["_worker_alive"]
+            _g["_worker_alive"] = lambda r: True  # 模拟 worker 在渲
+            try:
+                _r3 = cmd_sing(dict(_ctx, msg_id="m3"), "换古风")
+            finally:
+                _g["_worker_alive"] = _alive
             assert _r3.get("merged") == "running", _r3
             _am = _pop_amendment(_job["id"])
             assert _am and _am.get("local_style"), _am
@@ -4306,6 +4715,15 @@ def main():
         return
     if a.sub == "queue-worker":
         queue_worker()
+        return
+    if a.sub == "recover":
+        # 桥接重启时调用: stale running 立即重新入队并拉 worker 接力
+        info = recover_stale_running(spawn=True) or {}
+        print(json.dumps({"ok": True,
+                          "action": info.get("action"),
+                          "job_id": info.get("job_id"),
+                          "recoveries": info.get("recoveries")},
+                         ensure_ascii=False))
         return
     if a.sub == "pv-worker":
         pv_worker(a.job)

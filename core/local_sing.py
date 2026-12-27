@@ -1115,14 +1115,37 @@ def export_mapped(notes, bpm, adir, src_lang, dst_lang, voice=None,
     return out
 
 
+def _wav_duration(path):
+    try:
+        r = subprocess.run(["ffprobe", "-v", "quiet", "-show_entries",
+                            "format=duration", "-of", "csv=p=0", path],
+                           capture_output=True, text=True, timeout=30)
+        return float(r.stdout.strip())
+    except Exception:
+        return None
+
+def _chunk_wav_ok(path, expected_sec):
+    """已渲 chunk 是否完整可复用: worker 被杀留下的半截 wav
+    时长明显短于乐段预期, 判未完成重渲这一段。"""
+    try:
+        if os.path.getsize(path) < 4096:
+            return False
+    except Exception:
+        return False
+    dur = _wav_duration(path)
+    return bool(dur and dur >= max(0.5, expected_sec * 0.75))
+
 def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
     """渲染人声 wav。整首 >45 秒时按休止分段渲染再拼接:
-    DiffSinger 整首推理内存随长度涨, 135 秒慢歌实测 OOM 被杀
-    (rc=137 无报错, 2026-12-22 chen群 nop尿出心形)。分段每段
-    约30秒, 内存封顶。"""
+    DiffSinger 整首推理内存随长度涨, 长歌整首推理会被 OOM 杀。
+    分段每段约30秒, 内存封顶。worker 被杀后恢复重渲 (2026-12-27):
+    每段先渲 tmp 再原子替换, 已完整的 chunk 直接复用, 只重渲
+    未完成的那段, 不整首重来也不拼半截 wav。"""
     if notes_duration(notes, bpm) <= 45:
+        tmp = vocal + ".tmp.wav"
         _run([cli, "render", ustx, "--singer", voice["singer"],
-              *voice["extra"], "--out", vocal])
+              *voice["extra"], "--out", tmp])
+        os.replace(tmp, vocal)
         return
     chunks, cur, cur_dur = [], [], 0.0
     for n in notes:
@@ -1134,6 +1157,10 @@ def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
         chunks.append(cur)
     wavs = []
     for i, chunk in enumerate(chunks):
+        cwav = os.path.join(adir, f"vocal-chunk{i}.wav")
+        if _chunk_wav_ok(cwav, notes_duration(chunk, bpm)):
+            wavs.append(cwav)  # 上次已渲完的段复用
+            continue
         cscore = os.path.join(adir, f"score-chunk{i}.json")
         with open(cscore, "w", encoding="utf-8") as f:
             json.dump({"bpm": bpm, "singer": voice["singer"],
@@ -1142,20 +1169,31 @@ def _render_vocal(cli, voice, notes, bpm, phonemizer, adir, ustx, vocal):
                       ensure_ascii=False)
         os.chmod(cscore, 0o600)
         custx = os.path.join(adir, f"song-chunk{i}.ustx")
-        _run([cli, "ustx", cscore, "--out", custx], timeout=120)
+        _run([cli, "ustx", cscore, "--out", custx + ".tmp"], timeout=120)
+        os.replace(custx + ".tmp", custx)
         os.chmod(custx, 0o600)
-        cwav = os.path.join(adir, f"vocal-chunk{i}.wav")
+        tmp = cwav + ".tmp.wav"
         _run([cli, "render", custx, "--singer", voice["singer"],
-              *voice["extra"], "--out", cwav])
+              *voice["extra"], "--out", tmp])
+        os.replace(tmp, cwav)
         os.chmod(cwav, 0o600)
         wavs.append(cwav)
+    # 清掉上次 attempt 多出来的旧 chunk, 免得下次误复用错位段
+    for name in os.listdir(adir):
+        m = re.fullmatch(r"vocal-chunk(\d+)\.wav", name)
+        if m and int(m.group(1)) >= len(chunks):
+            try:
+                os.unlink(os.path.join(adir, name))
+            except Exception:
+                pass
     lst = os.path.join(adir, "chunks.txt")
     with open(lst, "w", encoding="utf-8") as f:
         for w in wavs:
             f.write(f"file '{w}'\n")
     os.chmod(lst, 0o600)
     _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst,
-          "-c", "copy", vocal], timeout=120)
+          "-c", "copy", vocal + ".tmp.wav"], timeout=120)
+    os.replace(vocal + ".tmp.wav", vocal)
 
 
 
@@ -1434,11 +1472,18 @@ def render(job, notes=None):
         json.dump(meta, f, ensure_ascii=False)
     os.chmod(meta_path, 0o600)
     idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
-    with open(idx, "a", encoding="utf-8") as f:
-        f.write(json.dumps({k: meta[k] for k in
-                            ("id", "title", "voice", "uid", "platform",
-                             "group_key", "at")}, ensure_ascii=False) + "\n")
-    os.chmod(idx, 0o600)
+    _seen = False
+    try:
+        _seen = any(json.loads(l).get("id") == meta["id"]
+                    for l in open(idx, encoding="utf-8") if l.strip())
+    except Exception:
+        pass
+    if not _seen:  # 恢复重渲不重复登记存档
+        with open(idx, "a", encoding="utf-8") as f:
+            f.write(json.dumps({k: meta[k] for k in
+                                ("id", "title", "voice", "uid", "platform",
+                                 "group_key", "at")}, ensure_ascii=False) + "\n")
+        os.chmod(idx, 0o600)
     return mp3, meta
 
 
@@ -1585,11 +1630,18 @@ def render_reuse(job, src_meta):
         json.dump(meta, f, ensure_ascii=False)
     os.chmod(os.path.join(adir, "meta.json"), 0o600)
     idx = os.path.join(ARCHIVE_DIR, "index.jsonl")
-    with open(idx, "a", encoding="utf-8") as f:
-        f.write(json.dumps({k: meta[k] for k in
-                            ("id", "title", "voice", "uid", "platform",
-                             "group_key", "at")}, ensure_ascii=False) + "\n")
-    os.chmod(idx, 0o600)
+    _seen = False
+    try:
+        _seen = any(json.loads(l).get("id") == meta["id"]
+                    for l in open(idx, encoding="utf-8") if l.strip())
+    except Exception:
+        pass
+    if not _seen:  # 恢复重渲不重复登记存档
+        with open(idx, "a", encoding="utf-8") as f:
+            f.write(json.dumps({k: meta[k] for k in
+                                ("id", "title", "voice", "uid", "platform",
+                                 "group_key", "at")}, ensure_ascii=False) + "\n")
+        os.chmod(idx, 0o600)
     return mp3, meta
 
 
