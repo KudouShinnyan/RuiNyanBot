@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_ROOT = ROOT if os.path.isdir(os.path.join(ROOT, "data", "plugin")) else os.path.dirname(ROOT)
 GALLERY = os.path.join(DATA_ROOT, "data", "gallery")
 INDEX_F = os.path.join(GALLERY, "index.json")
+RECENT_F = os.path.join(DATA_ROOT, "data", "gallery_recent.json")
 ALIASES_F = os.path.join(DATA_ROOT, "data", "plugin", "aliases.json")
 # 存储键 = IP·角色名(如 绝区零·蕾米埃尔); 旧目录无前缀=原神/星铁历史图库, 按数据集推断IP。
 # 同名不同IP不合并: 姬子(星铁) 与 崩坏三·姬子 分开存、分开查。
@@ -441,7 +442,40 @@ def supplement(char, want=5, ip=None):
     return added
 
 
-def pick(name):
+def _pick_no_repeat(imgs, scope, pool_key):
+    """同群(scope哈希)最近N张不重复, N=min(10,池-1); 真随机SystemRandom不按天/小时固定种子。
+    池只有1张时只能发它(调用方明说)。记录0600本地文件, scope只存哈希不存群标识原文。"""
+    imgs = sorted(set(imgs))
+    if len(imgs) == 1:
+        return imgs[0]
+    key = hashlib.sha256(f"{scope or 'global'}|{pool_key}".encode()).hexdigest()[:24]
+    rel = lambda p: os.path.relpath(p, GALLERY)
+    recent = []
+    try:
+        import fcntl
+        os.makedirs(os.path.dirname(RECENT_F), exist_ok=True)
+        with open(RECENT_F + ".lock", "a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                data = json.load(open(RECENT_F, encoding="utf-8"))
+            except Exception:
+                data = {}
+            recent = data.get(key, [])
+            n = min(10, len(imgs) - 1)
+            banned = set(recent[-n:]) if n else set()
+            cands = [p for p in imgs if rel(p) not in banned] or [p for p in imgs if rel(p) != (recent[-1] if recent else None)] or imgs
+            p = random.SystemRandom().choice(cands)
+            data[key] = (recent + [rel(p)])[-50:]
+            tmp = RECENT_F + f".tmp.{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.chmod(tmp, 0o600); os.replace(tmp, RECENT_F)
+            return p
+    except Exception:
+        return random.SystemRandom().choice(imgs)
+
+
+def pick(name, scope=""):
     ip, rest = parse_ip_arg(name)
     cands = resolve_candidates(rest, ip)
     if len(cands) > 1:
@@ -470,7 +504,7 @@ def pick(name):
         scope = f"{ip}BWIKI和同人图源" if ip else "米哈游四款BWIKI和同人图源"
         return {"ok": False, "char": char, "ip": effective_ip,
                 "error": f"查过了，本地图库、{scope}都没找到「{rest}」的图，换个角色名试试，比如 /图片 芙宁娜"}
-    p = random.choice(imgs)
+    p = _pick_no_repeat(imgs, scope, f"{effective_ip or ''}·{char}")
     src = ""
     try:
         idx = load_index()
@@ -485,7 +519,8 @@ def pick(name):
               "lolicon": "（图源：Pixiv同人）"}.get(src, "")
     label = f"{effective_ip}·{char}" if effective_ip and char != "涩图" else char
     return {"ok": True, "char": char, "ip": effective_ip, "image_path": p,
-            "text": f"{label}图片来啦" + credit + ("（刚补齐的）" if supplemented else "")}
+            "text": f"{label}图片来啦" + credit + ("（刚补齐的）" if supplemented else "")
+                    + ("（图库里暂时只有这一张）" if len(set(imgs)) == 1 else "")}
 
 
 def gh_tree(repo, branch):
@@ -625,12 +660,12 @@ def selftest():
     assert len(moyu) > 1, moyu
     assert resolve_candidates("摸鱼", "原神") == [("原神", "温迪", "alias")]
     # 同名不同IP模拟: 临时图库 星铁·姬子 + 崩坏三·姬子
-    global GALLERY, INDEX_F
+    global GALLERY, INDEX_F, RECENT_F
     import tempfile
-    old_gallery, old_index = GALLERY, INDEX_F
+    old_gallery, old_index, old_recent = GALLERY, INDEX_F, RECENT_F
     try:
         with tempfile.TemporaryDirectory() as td:
-            GALLERY = td; INDEX_F = os.path.join(td, "index.json")
+            GALLERY = td; INDEX_F = os.path.join(td, "index.json"); RECENT_F = os.path.join(td, "recent.json")
             for key in ("星铁·姬子", "崩坏三·姬子"):
                 os.makedirs(os.path.join(td, key))
                 open(os.path.join(td, key, "a.jpg"), "wb").write(b"x")
@@ -641,9 +676,15 @@ def selftest():
             assert bh3["ok"] and bh3["ip"] == "崩坏三" and "崩坏三·姬子" in bh3["image_path"], bh3
             sr = pick("星铁·姬子")
             assert sr["ok"] and sr["ip"] == "星铁", sr
+            os.makedirs(os.path.join(td, "涩图"))
+            for i in range(16):
+                open(os.path.join(td, "涩图", f"{i}.jpg"), "wb").write(b"x")
+            drawn = [pick("涩图", scope="test-group")["image_path"] for _ in range(20)]
+            assert all(drawn[i] != drawn[i-1] for i in range(1, 20)), drawn
+            assert all(len(set(drawn[i:i+11])) == 11 for i in range(10)), drawn
     finally:
-        GALLERY, INDEX_F = old_gallery, old_index
-    return {"ok": True, "cases": len(cases) + 8}
+        GALLERY, INDEX_F, RECENT_F = old_gallery, old_index, old_recent
+    return {"ok": True, "cases": len(cases) + 10}
 
 
 if __name__ == "__main__":
@@ -651,7 +692,10 @@ if __name__ == "__main__":
     if args and args[0] == "--selftest":
         print(json.dumps(selftest(), ensure_ascii=False)); raise SystemExit(0)
     if args and args[0] == "pick":
-        print(json.dumps(pick(" ".join(args[1:]) or "涩图"), ensure_ascii=False))
+        scope = ""
+        if "--scope" in args:
+            i = args.index("--scope"); scope = args[i+1] if i+1 < len(args) else ""; args = args[:i] + args[i+2:]
+        print(json.dumps(pick(" ".join(args[1:]) or "涩图", scope=scope), ensure_ascii=False))
     elif args and args[0] == "sync":
         print(json.dumps(sync("--quick" in args), ensure_ascii=False))
     elif args and args[0] == "stats":

@@ -49,6 +49,7 @@ data/genshin/
 data/starrail/
 data/fun/
 data/gallery/index.json
+data/gallery_recent.json*
 data/generated/
 data/media/
 data/sing_archive/

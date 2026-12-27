@@ -1076,7 +1076,8 @@ def existing_fast(cmd, ctx, arg):
                 return r
             if gk == "wos":
                 return r  # 寒霜群查不到明说, 不串原神示例
-        return run_args("gallery.py", ["pick", who])
+        scope = f"{ctx.get('platform','')}:{ctx.get('group_key') or ctx.get('uid','')}"
+        return run_args("gallery.py", ["pick", who, "--scope", scope])
     return None
 
 # ------------------------------------------------------------ 原生指令(三桥共用)
