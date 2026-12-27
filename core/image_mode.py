@@ -817,7 +817,7 @@ def render_sing_usage(ctx, text):
     subtitle = lines[0].rstrip("：:") if lines else titles[lang]
     body = lines[1:]
     out = [titles[lang]]
-    starts = {0: 0, 3: 1, 6: 2, 7: 3}  # body 行号 -> 分区序号(怎么点3行/风格音源伴奏3行/翻唱1行/唱完之后)
+    starts = {1: 0, 4: 1, 7: 2, 8: 3}  # body 行号 -> 分区序号(body0=@直说说明, 怎么点3行/风格音源伴奏3行/翻唱1行/唱完之后)
     for i, ln in enumerate(body):
         if i in starts and starts[i] < len(sections):
             _br = ("[", "]") if lang == "en" else ("【", "】")
