@@ -12,8 +12,8 @@ import json, os, re, shutil, sys
 MANUAL = {"yu": ["zh/y", "zh/v"], "yuan": ["zh/y", "zh/van"],
           "yue": ["zh/y", "zh/ve"], "yun": ["zh/y", "zh/vn"],
           "weng": ["zh/w", "zh/eng"],
-          # wan: w+uan 双滑音吃时长、n 韵尾弱(晚风像 wa 风, 2026-12-27
-          # 锐锐听感), 改 w+an 让 an 韵尾占满
+          # wan: w+uan 双滑音吃时长, 改 w+an; -n 韵尾另加显式
+          # zh/n 段(见 NASAL_FINALS, 晚风像 wa 风的根因)
           "wan": ["zh/w", "zh/an"], "yo": ["zh/y", "zh/o"],
           "ywu": ["zh/y", "zh/u"]}
 Y = {"i": "i", "a": "ia", "e": "ie", "ao": "iao", "ou": "iu",
@@ -27,10 +27,27 @@ INITIALS = {"b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
             "y", "w"}
 
 
+# -n 韵尾(an/ian/uan/van/en/in/un/vn)模型内部鼻化弱, 短音符
+# 又被下字声母吃掉尾巴, 晚风听着像 wa 风(2026-12-27 锐锐
+# 听感, 频谱尾部低频占比 0.22); 显式追加 zh/n 段后 dur
+# 模型给 80-150ms 鼻音段, 尾部低频占比升到 0.5-0.75。
+# -ng 韵尾声库无 zh/ng 音素, 不处理。
+NASAL_FINALS = {"zh/an", "zh/ian", "zh/uan", "zh/van",
+                "zh/en", "zh/in", "zh/un", "zh/vn"}
+
+
 def split_pinyin(g):
-    """拼音音节 -> [zh/声母, zh/韵母] (无声母只有韵母)。"""
+    """拼音音节 -> [zh/声母, zh/韵母] (无声母只有韵母),
+    -n 韵尾再加显式 zh/n 段。"""
+    phs = _split_pinyin(g)
+    if phs[-1] in NASAL_FINALS:
+        phs = phs + ["zh/n"]
+    return phs
+
+
+def _split_pinyin(g):
     if g in MANUAL:
-        return MANUAL[g]
+        return list(MANUAL[g])
     if g[0] in "aoe":
         return ["zh/" + g]
     if g[0] == "y":
