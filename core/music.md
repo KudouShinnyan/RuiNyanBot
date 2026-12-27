@@ -192,6 +192,24 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   太鼓（真太鼓 CC0 包未找到，AI 生成音效/VCSL 近似鼓不算合格）。
   主音色名照样可点（琵琶/尺八/篠笛/唢呐/古琴/扬琴/太鼓），本地没采样
   就回退 GM 对应 program，不冒充真采样。
+  **逐样下载与放置**（解压到引擎 `soundfonts/<目录>/`，目录名
+  带后缀也能认，`EXTRA_SAMPLE_<KEY>_DIR` 可改指；采样不入仓）：
+  | 乐器 | 目录 | 来源下载 | 授权/署名 |
+  |---|---|---|---|
+  | 古筝 | `guzheng-osaka-sunset/` | osaka-sunset.de/html/guzheng.html 的 `guzheng_by_Osaka-Sunset.zip` | 私人/商业可用，不得出售采样本身 |
+  | 二胡 | `erhu-aliexpress/` | github.com/sfzinstruments/aliexpress-erhu Release | CC0 |
+  | 竹笛 | `dizi-freesound/` | freesound.org/people/Hypnotriod/packs/21613 逐音（原 WAV 需登录，hq 预览 MP3 可用） | CC0 |
+  | 钢琴 | `salamander-grand/` | freepats.zenvoid.org/Piano/acoustic-grand-piano.html 的 SalamanderGrandPiano-SF2 包 | CC BY 3.0，署名 Alexander Holm |
+  | 小提琴/大提琴/弦乐组/竖琴 | `vsco2-strings/` | github.com/sgossner/VSCO-2-CE（SFZ 分支，弦乐子集即可） | CC0 |
+  | 木吉他 | `guitar-acoustic-spanish-classical-freepats/` | github.com/freepats/spanish-classical-guitar Release | CC0 |
+  | 电吉他 | `guitar-electric-emilyguitar-karoryfer/` | github.com/sfzinstruments/karoryfer.emilyguitar Release（2022-11-04 后版） | CC0 |
+  | 电贝斯 | `bass-electric-growlybass-karoryfer/` | github.com/sfzinstruments（Karoryfer Growlybass，2022-11-04 后版） | CC0 |
+  | 鼓组 | `drums-acoustic-muldjordkit-freepats/` | FreePats MuldjordKit 版（freepats.zenvoid.org） | CC BY 4.0，credits 写 Drum samples provided by DrumGizmo.org |
+  | 三味线 | `shamisen-yukinisuzume/` | yukinisuzume.seesaa.net/article/36973394.html 原始采样 rar | 乐曲自由可商用，采样包不可再分发 |
+  | 合唱 | `choir-epic-choir/` | github.com/thepok/epic-choir Release | CC BY 4.0，署名 VocalSet + epic-choir by thepok |
+  | 民族打击 | `folkperc-vcsl/` | github.com/sgossner/VCSL（锣/木鱼/镲子集） | CC0 |
+  | 太鼓 | `taiko-cc0/`（暂无） | 无合格免署名包，SCC 版 CC BY-SA 已停用 | 回退 GM 116 |
+  缺任一样不影响其他乐器：该轨回退 GM program，其余照常真采样。
 - **pilk（QQ 语音条 silk 编码）**：在仓库根执行
   `pip install --target vendor pilk`。`voice_silk.py` 启动自检：
   pilk/ffmpeg 缺失时输出 JSON 如实报错并指明装法，
