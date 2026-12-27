@@ -1285,16 +1285,18 @@ def _import_sibling(name):
 
 
 def find_piano_sf2():
-    """Salamander Grand SF2 (CC BY 3.0, 采样不入仓)。"""
+    """钢琴 SF2: Pianobook 优先, 回退 Salamander Grand (CC BY 3.0)。"""
     env = os.environ.get("PIANO_SF2")
     if env and os.path.exists(env):
         return env
-    d = os.path.join(ENGINE_DIR, "soundfonts", "salamander-grand")
-    if os.path.isdir(d):
-        for root, _dirs, files in os.walk(d):
-            for f in sorted(files):
-                if f.lower().endswith(".sf2"):
-                    return os.path.join(root, f)
+    # 回退链: Pianobook 钢琴优先, 缺失回退 Salamander, 再缺回退 GM
+    for dirname in ("pianobook-piano", "salamander-grand"):
+        d = os.path.join(ENGINE_DIR, "soundfonts", dirname)
+        if os.path.isdir(d):
+            for root, _dirs, files in os.walk(d):
+                for f in sorted(files):
+                    if f.lower().endswith(".sf2"):
+                        return os.path.join(root, f)
     return None
 
 

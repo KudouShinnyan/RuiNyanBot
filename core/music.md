@@ -210,6 +210,13 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   | 民族打击 | `folkperc-vcsl/` | github.com/sgossner/VCSL（锣/木鱼/镲子集） | CC0 |
   | 太鼓 | `taiko-cc0/`（暂无） | 无合格免署名包，SCC 版 CC BY-SA 已停用 | 回退 GM 116 |
   缺任一样不影响其他乐器：该轨回退 GM program，其余照常真采样。
+  **音色回退链（2026-12-27 定）**：Pianobook 包若取代上面某样，
+  放引擎 `soundfonts/pianobook-<key>/`（钢琴 `pianobook-piano/`），
+  代码映射优先 Pianobook 目录、缺失回退旧采样目录、再缺回退 GM。
+  上表旧来源保留作备选不删：没 Pianobook 账号也能照旧来源抄，
+  效果以旧包为准；有账号下到更好的 Pianobook 包放优先目录即自动
+  取代，不用改代码。Pianobook 采样同样只存本地不入仓，授权按各包
+  页面与 Pianobook 社区授权（成品可用、采样不可再分发）。
 - **pilk（QQ 语音条 silk 编码）**：在仓库根执行
   `pip install --target vendor pilk`。`voice_silk.py` 启动自检：
   pilk/ffmpeg 缺失时输出 JSON 如实报错并指明装法，

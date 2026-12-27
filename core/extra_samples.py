@@ -3,7 +3,9 @@
 
 像古筝 (guzheng.py) 一样单独映射: 编曲对应乐器轨本地换真采样,
 其余轨走默认 GM 音源, MIDI 本体仍写 GM program 兼容传站;
-采样缺失/解析失败回退 GM, 不中断。采样只存本地
+回退链 (2026-12-27 定): Pianobook 目录 pianobook-<key>/ 优先,
+缺失回退旧采样目录, 再缺回退 GM, 不中断; 文档保留旧来源作备选,
+没 Pianobook 账号也能抄旧的。采样只存本地
 <ARRANGE_ENGINE_DIR>/soundfonts/<乐器目录>/, 不入仓, 获取方式与
 授权见 core/music.md。格式认 SFZ (region 映射) 与逐音 WAV/MP3
 目录 (文件名带 MIDI 音高)。SF2 整库 (如 Salamander SF2) 由
@@ -79,15 +81,18 @@ def find_dir(engine_dir, key):
     if env and os.path.isdir(env):
         return env
     sf_root = os.path.join(engine_dir, "soundfonts")
-    for name in spec[1]:
+    # Pianobook 包优先于旧采样 (回退链见模块头)
+    candidates = [f"pianobook-{key}"] + list(spec[1])
+    # 逐候选精确+带后缀一起判, 保证 Pianobook 带后缀目录也优先于旧采样
+    for name in candidates:
         d = os.path.join(sf_root, name)
         if os.path.isdir(d):
             return d
-    if os.path.isdir(sf_root):
-        for name in spec[1]:
+        if os.path.isdir(sf_root):
             for cand in sorted(os.listdir(sf_root)):
                 if cand.startswith(name + "-") and \
                         "none-found" not in cand and \
+                        "disabled" not in cand and \
                         os.path.isdir(os.path.join(sf_root, cand)):
                     return os.path.join(sf_root, cand)
     return None
