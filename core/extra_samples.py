@@ -44,7 +44,9 @@ INSTRUMENTS = {
     "shamisen": ("三味线", ["shamisen"], ["shamisen"], "decay", 0.9),
     "shakuhachi": ("尺八", ["shakuhachi"], ["shakuhachi"],
                    "sustain", 0.85),
-    "taiko": ("太鼓", ["taiko"], ["taiko"], "drums", 0.95),
+    # 太鼓: SCC 版 CC BY-SA 要署名已停用 (2026-12-27), 只认
+    # 无需署名的 taiko-cc0 目录, 没有就回退 GM program 116
+    "taiko": ("太鼓", ["taiko-cc0"], ["taiko"], "drums", 0.95),
     "shinobue": ("篠笛", ["shinobue"], ["shinobue"], "sustain", 0.8),
     "suona": ("唢呐", ["suona"], ["suona"], "sustain", 0.85),
     "guqin": ("古琴", ["guqin-rafaelcaro-freesound", "guqin"],

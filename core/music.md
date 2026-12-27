@@ -181,14 +181,16 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   FreePats 版 **CC BY 4.0**（credits 写 Drum samples provided by
   DrumGizmo.org，键位非 GM 已映射）；三味线 yukinisuzume 原始采样
   （乐曲使用自由可商用，采样包本身不可再分发，5 奏法×23 自然音，
-  attack 静音头渲染层自动裁）；太鼓 SCC Taiko Drums **CC BY-SA 4.0**
-  （须署名，ShareAlike 是否波及成品自行判断）；合唱 epic-choir
+  attack 静音头渲染层自动裁）；太鼓 SCC 版 CC BY-SA 要署名已停用
+  （2026-12-27 定，无合格真太鼓 CC0 包，回退 GM program 116，
+  以后有无需署名的放 soundfonts/taiko-cc0/ 自动接上）；合唱 epic-choir
   **CC BY 4.0**（署名 VocalSet+thepok，SATB ah 元音 p/mf/f）；
   民族打击 VCSL CC0（锣/木鱼/镲按音高段映射，世界打击近似）。
   **没有合格免费逐音包、继续 GM 的**：琵琶（Pianobook 有真包但
   下载需登录）、尺八（同 Pianobook 需登录，本地只有 CC0 单音素材
-  不当音源）、篠笛、唢呐、扬琴、古琴（只有开放弦一遍原料不够格）。
-  主音色名照样可点（琵琶/尺八/篠笛/唢呐/古琴/扬琴），本地没采样
+  不当音源）、篠笛、唢呐、扬琴、古琴（只有开放弦一遍原料不够格）、
+  太鼓（真太鼓 CC0 包未找到，AI 生成音效/VCSL 近似鼓不算合格）。
+  主音色名照样可点（琵琶/尺八/篠笛/唢呐/古琴/扬琴/太鼓），本地没采样
   就回退 GM 对应 program，不冒充真采样。
 - **pilk（QQ 语音条 silk 编码）**：在仓库根执行
   `pip install --target vendor pilk`。`voice_silk.py` 启动自检：
