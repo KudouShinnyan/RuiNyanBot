@@ -35,8 +35,12 @@ engines/
     ou/OpenUtau.Cli         # OpenUtau CLI
     ou/Singers/Chiaki/      # CHiAKi 音源（CLI 包内含）
     singers/qixuan/         # 绮萱 Qixuan（默认音源）
-    singers/reika/          # 三色零歌（可选）
-    singers/ayaka/          # 三色彩歌（可选）
+    singers/ritsu-ds/       # 波音リツ DiffSinger（候选，可商用免署名）
+    singers/ritsu-utau/     # 波音リツ UTAU 连续音（候选，非AI快档）
+    singers/teto/           # 重音テト UTAU（候选，非AI快档）
+    singers/tsukuyomi/      # つくよみちゃん UTAU（候选，非AI快档）
+    singers/reika/          # 三色零歌（可选，非商用）
+    singers/ayaka/          # 三色彩歌（可选，非商用）
   music-arrange/            # ARRANGE_ENGINE_DIR
     soundfonts/generaluser-gs/GeneralUser-GS.sf2  # 默认库(真古筝其余轨也走它)
     soundfonts/FluidR3_GM.sf2           # 回退库
@@ -116,6 +120,27 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   自动标）；音源文件不可无联系再分发/贩售；商业活动相关用途须
   事前联系作者；禁止改音源做新角色、政治/宗教/诽谤用途。
   三色家只有中文 phonemizer，日英歌词请用绮萱或 CHiAKi。
+- **候选声源（2026-12-27 定：UTAU 听感差一截不设默认，绮萱少女声
+  保持默认；以下保留候选可切换，`/唱歌 换音源` 列表标注商用/署名）**：
+  - **波音リツ DiffSinger（日文）**：官方配布下载解到
+    `singers/ritsu-ds/`。授权：**商用可、署名不要**（官方规约
+    「商用利用可です。クレジット表記不要」），无 AI 标注要求；
+    DiffSinger 本身是 AI，平台投稿口径另算。休止音符用 `br`
+    （SP/R 都不认，脚本已处理）。
+  - **波音リツ UTAU 连续音 Ver1.5.1（日文，非AI快档）**：解到
+    `singers/ritsu-utau/`，授权同上商用可免署名。库里没有 `R`
+    的 oto，脚本用真休止音符。点名「波音リツ」走 DiffSinger 版，
+    「波音リツUTAU」走 UTAU 版。
+  - **重音テト UTAU（日文，非AI快档）**：官方站
+    `kasaneteto.jp` 下载解到 `singers/teto/`。授权：个人投稿/
+    广告收益/同人贩售/付费配信不算商用、免许可免署名，企业主导
+    商用需另行许可（Crypton 窗口）；音源不可再分发。
+  - **つくよみちゃん UTAU（日文，非AI快档）**：官方配布解到
+    `singers/tsukuyomi/`。授权：个人/法人营利非营利大抵可用，
+    主唱须署名「つくよみちゃんUTAU音源」（脚本完成文案自动带）。
+  - 以上四款只有日文 phonemizer：点名唱中/英歌词时脚本自动近音
+    映射到日语演唱，不换音源不失败。UTAU 三款拼接合成约 5 秒
+    出歌（非 AI 生成），DiffSinger 约 40 秒。
 - **GeneralUser GS（默认 GM 音色库，2026-12-27 换默认）**：
   作者 S. Christian Collins，官网
   https://www.schristiancollins.com/generaluser ，下
@@ -243,7 +268,8 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 ### /唱歌
 
 - 本地档**对所有人开放**，默认绮萱 Qixuan **纯干声**（不用伴奏）；
-  可切 CHiAKi/三色零歌/三色彩歌（`/唱歌 CHiAKi 主题` 等）；6 套旋律风格（中国风小调/欢快儿歌/
+  可切 CHiAKi/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌
+  （`/唱歌 CHiAKi 主题` 等，候选列表与商用/署名标注见上「候选声源」）；6 套旋律风格（中国风小调/欢快儿歌/
   抒情慢歌/摇滚快歌/古风/流行副歌）按主题情绪自动选或指定，
   同风格内弧线/节奏/拖腔由种子组合，不套同一条旋律。
 - 每人冷却 3 分钟（生成设置可配）、全局单渲、等待队列满 3 首

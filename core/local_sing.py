@@ -57,6 +57,11 @@ VOICES = {
                   "--steps-variance", "40", "--steps-pitch", "10",
                   "--seed", "1"],
         "aliases": r"绮萱|綺萱|qixuan",
+        "langs": ["zh", "ja", "en"], "kind": "DiffSinger",
+        "note": {"zh": "DiffSinger 中/日/英 · 可商用，须署名+标AI合成",
+                 "zh-tw": "DiffSinger 中/日/英 · 可商用，須署名+標AI合成",
+                 "ja": "DiffSinger 中/日/英 · 商用可・クレジット+AI表記要",
+                 "en": "DiffSinger zh/ja/en · commercial, credit + AI label required"},
         "rest_lyric": "SP",  # DiffSinger 全局休止 SP, 引擎乐谱里换 SP
     },
     "chiaki": {
@@ -72,6 +77,11 @@ VOICES = {
                   "--steps-variance", "40", "--steps-pitch", "10",
                   "--seed", "1"],
         "aliases": r"chiaki|千[亚亞]纪|千[亚亞]紀",
+        "langs": ["zh", "ja", "en"], "kind": "DiffSinger",
+        "note": {"zh": "DiffSinger 中/日/英 · 可商用，须标 credit",
+                 "zh-tw": "DiffSinger 中/日/英 · 可商用，須標 credit",
+                 "ja": "DiffSinger 中/日/英 · 商用可・クレジット要",
+                 "en": "DiffSinger zh/ja/en · commercial, credit required"},
     },
     "reika": {
         "name": "三色零歌", "commercial": False, "credit": "音源：三色零歌",
@@ -79,6 +89,11 @@ VOICES = {
         "phonemizer": "OpenUtau.Plugin.Builtin.ChineseCVVCPhonemizer",
         "extra": [],
         "aliases": r"三色零歌|零歌|reika|れいか",
+        "langs": ["zh"], "kind": "UTAU",
+        "note": {"zh": "UTAU 中文 · 非商用 · 非AI快档",
+                 "zh-tw": "UTAU 中文 · 非商用 · 非AI快檔",
+                 "ja": "UTAU 中国語 · 非商用 · 非AI高速",
+                 "en": "UTAU Chinese · non-commercial · non-AI fast"},
     },
     "ayaka": {
         "name": "三色彩歌", "commercial": False, "credit": "音源：三色彩歌",
@@ -86,6 +101,76 @@ VOICES = {
         "phonemizer": "OpenUtau.Plugin.Builtin.ChineseCVVCPhonemizer",
         "extra": [],
         "aliases": r"三色彩歌|彩歌|ayaka|あやか",
+        "langs": ["zh"], "kind": "UTAU",
+        "note": {"zh": "UTAU 中文 · 非商用 · 非AI快档",
+                 "zh-tw": "UTAU 中文 · 非商用 · 非AI快檔",
+                 "ja": "UTAU 中国語 · 非商用 · 非AI高速",
+                 "en": "UTAU Chinese · non-commercial · non-AI fast"},
+    },
+    # 候选声源 (2026-12-27 锐锐定): UTAU 听感差一截不设默认, 绮萱
+    # 少女声保持默认; 可商用 DiffSinger(波音リツ/CHiAKi)与 UTAU
+    # 三款(波音リツ/重音テト/つくよみちゃん)保留候选可切换, UTAU
+    # 标非AI快档(拼接合成约5秒出歌)。日文专用音源唱中/英歌词时
+    # 自动近音映射到日语演唱(见 render langs 处理)。
+    "ritsu_utau": {
+        "name": "波音リツ UTAU", "commercial": True,
+        "credit": "音源：波音リツ (UTAU)",
+        "singer": os.path.join(ENGINE_DIR, "singers", "ritsu-utau"),
+        "phonemizer": "OpenUtau.Plugin.Builtin.JapaneseVCVPhonemizer",
+        "phonemizers": {"ja": "OpenUtau.Plugin.Builtin.JapaneseVCVPhonemizer"},
+        "langs": ["ja"], "kind": "UTAU",
+        "extra": [],
+        "aliases": r"(?:波音)?リツ\s*utau|ritsu\s*utau|波音律\s*utau",
+        "rest_lyric": "",  # 库里没有 R 的 oto, 用真休止音符
+        "note": {"zh": "UTAU 日文 · 可商用免署名 · 非AI快档",
+                 "zh-tw": "UTAU 日文 · 可商用免署名 · 非AI快檔",
+                 "ja": "UTAU 日本語 · 商用可・クレジット不要 · 非AI高速",
+                 "en": "UTAU Japanese · commercial, no credit · non-AI fast"},
+    },
+    "ritsu_ds": {
+        "name": "波音リツ DiffSinger", "commercial": True,
+        "credit": "音源：波音リツ (DiffSinger)",
+        "singer": os.path.join(ENGINE_DIR, "singers", "ritsu-ds"),
+        "phonemizer": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer",
+        "phonemizers": {"ja": "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer"},
+        "langs": ["ja"], "kind": "DiffSinger",
+        "extra": ["--load-pitch", "untuned", "--steps", "20",
+                  "--steps-variance", "40", "--steps-pitch", "10",
+                  "--seed", "1"],
+        "aliases": r"波音リツ|リツ|ritsu|波音律",
+        "rest_lyric": "br",  # 波音リツ DiffSinger 休止 br(SP/R 都不认)
+        "note": {"zh": "DiffSinger 日文 · 可商用免署名",
+                 "zh-tw": "DiffSinger 日文 · 可商用免署名",
+                 "ja": "DiffSinger 日本語 · 商用可・クレジット不要",
+                 "en": "DiffSinger Japanese · commercial, no credit"},
+    },
+    "teto": {
+        "name": "重音テト UTAU", "commercial": True,
+        "credit": "音源：重音テト (UTAU)",
+        "singer": os.path.join(ENGINE_DIR, "singers", "teto"),
+        "phonemizer": "OpenUtau.Plugin.Builtin.JapanesePresampPhonemizer",
+        "phonemizers": {"ja": "OpenUtau.Plugin.Builtin.JapanesePresampPhonemizer"},
+        "langs": ["ja"], "kind": "UTAU",
+        "extra": [],
+        "aliases": r"重音テト|テト|teto|重音",
+        "note": {"zh": "UTAU 日文 · 个人收益可（企业商用需许可）· 非AI快档",
+                 "zh-tw": "UTAU 日文 · 個人收益可（企業商用需許可）· 非AI快檔",
+                 "ja": "UTAU 日本語 · 個人の収益可（企業商用は要許可）· 非AI高速",
+                 "en": "UTAU Japanese · personal revenue OK (company use needs permission) · non-AI fast"},
+    },
+    "tsukuyomi": {
+        "name": "つくよみちゃん UTAU", "commercial": True,
+        "credit": "つくよみちゃんUTAU音源",
+        "singer": os.path.join(ENGINE_DIR, "singers", "tsukuyomi"),
+        "phonemizer": "OpenUtau.Plugin.Builtin.JapaneseVCVPhonemizer",
+        "phonemizers": {"ja": "OpenUtau.Plugin.Builtin.JapaneseVCVPhonemizer"},
+        "langs": ["ja"], "kind": "UTAU",
+        "extra": [],
+        "aliases": r"つくよみちゃん|つくよみ|tsukuyomi|筑读|筑讀",
+        "note": {"zh": "UTAU 日文 · 可商用须署名 · 非AI快档",
+                 "zh-tw": "UTAU 日文 · 可商用須署名 · 非AI快檔",
+                 "ja": "UTAU 日本語 · 商用可・クレジット要 · 非AI高速",
+                 "en": "UTAU Japanese · commercial, credit required · non-AI fast"},
     },
 }
 DEFAULT_VOICE = "qixuan"  # 出厂默认(可商用); 主人可在专属 /音源设置 改默认音源
@@ -1072,8 +1157,15 @@ def _engine_notes(notes, voice):
                     break
             return keep
         return t
-    return [[rest if (rest and n[0] == "R") else _lyr(n[0]), n[1], _d(n[2])]
-            for n in notes]
+    out = []
+    for n in notes:
+        if n[0] in ("R", "っ", "ッ") and rest == "":
+            out.append({"rest": _d(n[2])})  # 真休止音符(库无 R oto)
+        elif rest and n[0] == "R":
+            out.append([rest, n[1], _d(n[2])])
+        else:
+            out.append([_lyr(n[0]), n[1], _d(n[2])])
+    return out
 
 
 def export_mapped(notes, bpm, adir, src_lang, dst_lang, voice=None,
@@ -1093,7 +1185,8 @@ def export_mapped(notes, bpm, adir, src_lang, dst_lang, voice=None,
     }
     score = {"bpm": bpm,
              "singer": (voice or {}).get("singer", ""),
-             "phonemizer": phonemizers.get(dst_lang, phonemizers["zh"]),
+             "phonemizer": ((voice or {}).get("phonemizers") or {}).get(dst_lang)
+             or phonemizers.get(dst_lang, phonemizers["zh"]),
              "notes": _engine_notes(mapped, voice)}
     score_path = os.path.join(adir, f"score-{dst_lang}.json")
     with open(score_path, "w", encoding="utf-8") as f:
@@ -1367,6 +1460,10 @@ def render(job, notes=None):
     target_lang = job.get("target_lang")
     if target_lang not in ("zh", "ja", "en") or target_lang == lang:
         target_lang = None
+    if not target_lang and voice.get("langs") and lang not in voice["langs"]:
+        # 日文专用候选音源(波音リツ/重音テト/つくよみちゃん)点名唱
+        # 中/英歌词: 自动近音映射到日语演唱, 不换音源不失败
+        target_lang = voice["langs"][0]
     if target_lang and not (voice.get("phonemizers") or {}).get(target_lang):
         cands = [default_voice()] + commercial_voices() + list(VOICES)
         voice_key = next((k for k in cands
