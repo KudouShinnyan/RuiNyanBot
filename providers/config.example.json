@@ -13,7 +13,7 @@
     "preferred": "agent"
   },
   "brain": "agent",
-  "display": "text",
+  "display": "image",
   "fallback_order": [
     "agent",
     "api",

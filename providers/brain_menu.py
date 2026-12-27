@@ -378,7 +378,7 @@ def ensure_state_config(config_path, providers_dir):
         "fallback_order": order,
         "upload_enabled": bool(cfg.get("upload_enabled")
                                or chat.get("upload_enabled")),
-        "display": cfg.get("display") or chat.get("display") or "text",
+        "display": cfg.get("display") or chat.get("display") or "image",
     }
     # 保留非凭证的 capabilities 其他段（image/video/voice），chat 段去掉
     caps = {k: v for k, v in (cfg.get("capabilities") or {}).items()

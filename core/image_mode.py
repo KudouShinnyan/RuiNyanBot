@@ -4,7 +4,9 @@
 主指令 /显示模式，旧名 /图片模式 保留别名（内部文件名 image_mode.py 不变）。
 
 专属切换: 指定的人(is_owner/rule_break)私聊可看, 只有主人能改;
-群里/普通人不露。默认文本, 图片显示本地 Pillow 模板渲染秒出,
+群里/普通人不露。菜单默认图片(2026-12-27锐锐定, 主菜单图底有/菜单 文字提示保底),
+面板独立默认文本不跟随菜单; 已手动改过的配置不被默认值覆盖。
+图片显示本地 Pillow 模板渲染秒出,
 纯本地可兼容(只需 Pillow, 缺了自动退回文本不报错)。
 头像用 2D 定妆图方形裁切(ImageOps.fit 只裁不拉伸), 不用三视图
 母版(有参考虚线)。配置 data/display_mode.json(0600):
@@ -65,8 +67,9 @@ def load_config():
             data = json.load(f)
     except Exception:
         data = {}
-    return {k: (data.get(k) if data.get(k) in ("text", "image") else "text")
-            for k in ("menu", "panel")}
+    defaults = {"menu": "image", "panel": "text"}
+    return {k: (data.get(k) if data.get(k) in ("text", "image")
+                else defaults[k]) for k in ("menu", "panel")}
 
 
 def save_config(cfg):

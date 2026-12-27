@@ -2851,7 +2851,7 @@ def main():
                     "fallback_order": ["agent", "api", "cookie:deepseek",
                                        "cookie:kimi", "cookie:doubao",
                                        "local"],
-                    "upload_enabled": False, "display": "text"}, _f,
+                    "upload_enabled": False, "display": "image"}, _f,
                     ensure_ascii=False, indent=2)
             os.chmod(_cfgp, 0o600)
         _att_text = None
