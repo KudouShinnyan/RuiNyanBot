@@ -2012,7 +2012,7 @@ def score_melody_tracks(tracks, filename=""):
         score, reasons = 0.0, []
         if _is_mainline_name(tr["name"]):
             score += 60; reasons.append("mainline轨")
-        elif re.search(r"melody|vocal|lead|主旋律|旋律|人声|歌声",
+        elif re.search(r"melody|vocal|vioce|lead|主旋律|旋律|人声|歌声|歌手",
                        tr["name"] or "", re.I):
             score += 30; reasons.append("旋律轨名")
         if re.search(r"bass|贝斯|低音|drum|鼓|chord|和弦|伴奏|accomp|pad|弦乐|strings",
