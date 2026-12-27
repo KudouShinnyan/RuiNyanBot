@@ -211,14 +211,16 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
 ### 带文件唱歌（2026-12-26 翻车总结落规则）
 
 - 支持格式额外列表子页：主菜单只留一行入口，`/唱歌 格式`
-  回完整列表，识别和索要共用同一份——列表明说这是支持识别、
+  回完整列表（跟随显示模式出图片/文字版，可输出的排前面、
+  只读排后面，分区标题只写可输出/只读不强调优先；扩展名
+  与解析器实际支持一一对应，含旧 VOCALOID2 .vsq），识别和索要共用同一份——列表明说这是支持识别、
   也会按需求向群友索要的格式（需要文件时从列表指定一种，
   如只要 vsqx 带歌词或 mainline 带伴奏），不另设索要格式表。
   列表含（MIDI、vsq/vsqx/vpr/vprx、ust/ustx、Synthesizer V
   svp/s5p、CeVIO ccs/ccst、DiffSinger ds、MusicXML/NEUTRINO
   musicxml/mxl/xml、ACE acep 试读、mp3 先认歌名找工程/MIDI、
   找不到再粗扒）；VoiSona
-  tssln/旧 vsq/DeepVocal dv 二进制直读不了，列表里明说导出
+  tssln/DeepVocal dv 二进制直读不了，列表里明说导出
   MIDI/MusicXML。每项标 [可输出]/[只读]：可输出 MIDI、
   .ustx、音频；VSQX/CeVIO/Synthesizer V/DiffSinger/
   MusicXML/ACE 只读，索要工程给 MIDI/.ustx/音频替代，
