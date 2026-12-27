@@ -886,7 +886,7 @@ def selftest():
           and task_trigger("今天天气不错") is None
           and should_forward("唱这个", cfg))
     check("异步指令名单（唱歌/说/编曲）",
-          is_async_command("/唱歌 主题") and is_async_command("/说 你好")
+          is_async_command("/唱歌 主题") and is_async_command("/ 唱歌") and is_async_command("/ 唱歌 江南") and is_async_command("/说 你好")
           and is_async_command("/编曲") and not is_async_command("/菜单"))
     check("等待提示：不确定主动发言多一句窗口说明、不写一小时",
           "再 @ 我一下" in wait_hint_text(None)

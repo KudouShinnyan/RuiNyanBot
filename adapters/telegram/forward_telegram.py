@@ -94,6 +94,7 @@ def strip_bot_suffix(text, bot_username=""):
     t = (text or "").strip()
     if not t:
         return t
+    t = re.sub(r"^/\s+", "/", t)  # / 唱歌 斜杠后带空格也认
     first, _, rest = t.partition(" ")
     if "@" in first:
         cmd, _, who = first.partition("@")
@@ -579,7 +580,7 @@ def selftest():
     check("指令识别", should_forward("/菜单", cfg)
           and should_forward("运势", cfg)
           and not should_forward("闲聊一句", cfg))
-    check("异步指令名单", is_async_command("/唱歌 主题")
+    check("异步指令名单", is_async_command("/唱歌 主题") and is_async_command("/ 唱歌 江南") and strip_bot_suffix("/ 唱歌@YourBot 江南", "YourBot") == "/唱歌 江南"
           and is_async_command("/语音回 你好")
           and not is_async_command("/菜单"))
     check("等待提示无回复窗口句（TG 能主动发言）",

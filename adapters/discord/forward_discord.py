@@ -507,7 +507,7 @@ def selftest():
           and not should_forward("闲聊", cfg)
           and should_forward("你好呀", cfg, mentioned_bot=True))
     check("异步指令名单（含日文别名）",
-          is_async_command("/歌う テーマ") and is_async_command("/唱歌")
+          is_async_command("/歌う テーマ") and is_async_command("/唱歌") and is_async_command("/ 唱歌 江南")
           and not is_async_command("/菜单"))
     check("多图计划上限 10 不拼图",
           [len(b) for b in plan_attachments([str(i) for i in range(23)])]

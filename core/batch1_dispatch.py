@@ -153,12 +153,19 @@ _SLASH_EXTRA = ["大脑","大脑帮助","自动切换","上传Cookie","上传API
                 "code-push","codechannel","code-channel","wxlogin","wechat-login",
                 "groupmigrate","group-migrate","genshin","starrail","mihoyo",
                 "zzz","zenless","bh3","hi3","honkai3"]
+def normalize_slash_cmd(cmd, arg):
+    """斜杠后带空格归一(2026-12-27): / 唱歌、/ 唱歌 江南 同 /唱歌。"""
+    nc = re.sub(r"^\s*/\s*", "", cmd or "")
+    if " " in nc.strip() and not (arg or "").strip():
+        nc, arg = nc.strip().split(None, 1)
+    return nc.strip(), arg
+
 def split_slash_attach(cmd, arg):
     """斜杠粘连参数中央兜底(2026-12-25): 桥侧已拆的不会到这里;
     任何入口传来 /面板123456789、/订阅列表、/Panel123 这类cURL,
     按已知指令名最长前缀拆, 英文别名大小写不敏感。精确命中不拆
     (/兑换码巡检 不拆成兑换码+巡检), 拆不出原样(不存在指令安静吞)。"""
-    raw = (cmd or "").strip().lstrip("/")
+    raw = (cmd or "").strip().lstrip("/").strip()  # / 唱歌 斜杠后带空格也认
     if not raw:
         return cmd, arg
     names = set(_SLASH_EXTRA)
@@ -2727,6 +2734,7 @@ def main():
     except Exception:
         emit({"ok": False, "error": "ctx 不是合法 JSON"})
     CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
+    a.cmd, a.arg = normalize_slash_cmd(a.cmd, a.arg)
     a.cmd, a.arg = split_slash_attach(a.cmd, a.arg)
     if a.cmd.strip().lstrip("/") in ("群开关","群開關","グループスイッチ","groupswitch","group-switch"):
         import group_switch as _gs

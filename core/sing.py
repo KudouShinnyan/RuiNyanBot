@@ -39,7 +39,7 @@ TEXTS = {
                   "· 可带风格：中国风/儿歌/抒情/摇滚/古风/流行，比如「古风 江南」\n"
                   "· 可换音源：绮萱/CHiAKi/三色零歌/三色彩歌，不写默认{default_voice}（发 /唱歌 换音源 看列表挑）\n"
                   "· 想带伴奏就说「带伴奏」，比如「带伴奏 古风 江南」\n"
-                  "· 翻唱回歌名，我找工程/MIDI 照谱唱；有工程/MIDI 文件也可以发我直接读，工程文件优先（VOCALOID/UTAU/Synthesizer V/CeVIO 等带词工程最好），MIDI 挑主旋律轨（带 mainline 的轨优先认）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；翻唱没歌词配原歌词、不唱无词版，默认带伴奏（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
+                  "· 翻唱回歌名，我找工程/MIDI 照谱唱；有工程/MIDI 文件也可以发我直接读，工程文件优先（VOCALOID/UTAU/Synthesizer V/CeVIO 等带词工程最好），MIDI 挑主旋律轨（带 mainline 的轨优先认）；发 mp3 先认歌名找工程/MIDI 照谱唱（更准），找不到再粗扒音高（发 /唱歌 格式 看支持识别/索要的格式列表）；默认纯干声，说带伴奏才带（原MIDI伴奏质量不行改现编、会明说），音符歌词对不齐会明说怎么对（先发文件再 @我唱歌也行，明显要我唱不用 @ 也接）\n"
                   "唱完想要工程发 /唱歌 工程，要 MIDI 发 /唱歌 MIDI，要音频文件发 /唱歌 音频（带伴奏的会问你要干声/伴奏/混音）\n"
                   "· 找到的工程/MIDI 不满意不想复用：/唱歌 缓存 换一份 歌名（删旧份重新找）· /唱歌 缓存 删除|不用|恢复|列表 [歌名]（可加 工程/MIDI 只动一类）\n"
                   "· 做 PV：/唱歌 PV [歌名] [PV字幕/卡拉OK/普通字幕/无字幕] [横屏/竖屏] [角色 名]，默认竖屏、不带歌名做最近一首，角色默认锐喵，横竖屏素材复用只重合成；点唱带 PV 唱完自动补发 PV\n"
@@ -68,7 +68,7 @@ TEXTS = {
                   "· 可帶風格：中國風/兒歌/抒情/搖滾/古風/流行\n"
                   "· 可換音源：綺萱/CHiAKi/三色零歌/三色彩歌，不寫預設{default_voice}（發 /唱歌 換音源 看清單挑）\n"
                   "· 想帶伴奏就說「帶伴奏」，比如「帶伴奏 古風 江南」\n"
-                  "· 翻唱回歌名，我找工程/MIDI 照譜唱；有工程/MIDI 檔案也可以發我直接讀，工程檔案優先（VOCALOID/UTAU/Synthesizer V/CeVIO 等帶詞工程最好），MIDI 挑主旋律軌（帶 mainline 的軌優先認）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；翻唱沒歌詞配原歌詞、不唱無詞版，預設帶伴奏（原MIDI伴奏品質不行改現編、會明說）\n"
+                  "· 翻唱回歌名，我找工程/MIDI 照譜唱；有工程/MIDI 檔案也可以發我直接讀，工程檔案優先（VOCALOID/UTAU/Synthesizer V/CeVIO 等帶詞工程最好），MIDI 挑主旋律軌（帶 mainline 的軌優先認）；發 mp3 先認歌名找工程/MIDI 照譜唱，找不到再粗扒音高（發 /唱歌 格式 看支援識別/索要的格式清單）；預設純乾聲，說帶伴奏才帶（原MIDI伴奏品質不行改現編、會明說）\n"
                   "唱完想要工程發 /唱歌 工程，要 MIDI 發 /唱歌 MIDI，要音頻檔案發 /唱歌 音頻（帶伴奏的會問你要乾聲/伴奏/混音）\n"
                   "· 做 PV：/唱歌 PV [歌名] [PV字幕/卡拉OK/普通字幕/無字幕] [橫屏/豎屏] [角色 名]，預設豎屏、不帶歌名做最近一首，角色預設銳喵\n"
                   "· 跨語種映射（特殊需求）加明確參數：比如「生日快樂 日語音源」「歌詞:xxx 中文音源」；唱完拿映射工程發 /唱歌 工程 日語（或中文）\n"
@@ -812,7 +812,7 @@ def is_format_list_arg(arg):
 
 def format_list_text(lang):
     lang = lang if lang in ("zh", "zh-tw", "ja", "en") else "zh"
-    heads = {"zh": "🎤 唱歌格式列表（以下是我支持识别、也会按需求向你索要的格式；发文件 @我唱歌直接读, 默认带伴奏）",
+    heads = {"zh": "🎤 唱歌格式列表（以下是我支持识别、也会按需求向你索要的格式；发文件 @我唱歌直接读, 默认纯干声）",
              "zh-tw": "🎤 唱歌格式清單（以下是我支援識別、也會按需求向你索要的格式；發檔案 @我唱歌直接讀, 預設帶伴奏）",
              "ja": "🎤 歌唱フォーマット一覧（以下は対応していて、必要なとき依頼する形式だよ；ファイルを送って@で歌ってと言えば直接読むよ）",
              "en": "🎤 Singing file formats (these are the formats I can read and will ask for when needed; send a file and @ me to sing)"}
@@ -1040,7 +1040,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         engine = "local"
     # 结合模式(2026-12-22锐锐定): 带伴奏显式选项, 默认纯干声。
     # /唱歌 带伴奏 主题 或自然语言「带伴奏唱」; Suno档本身完整编曲不叠。
-    accompaniment = bool(pv_mode) or bool(ctx.get("file_sing"))  # 点唱带 PV/带文件唱默认带伴奏(2026-12-26: 文件唱伴奏丢了的教训; 说纯干声仍可关)
+    accompaniment = bool(ctx.get("accompaniment_file"))  # 默认纯干声(2026-12-27定版取代文件/PV默认带): 明确说带伴奏或发了伴奏文件才带
     accompaniment_density = None
     if engine == "local":
         # 伴奏密度(2026-12-25): 带伴奏清淡/伴奏丰富 等写法先摘密度,
@@ -3101,6 +3101,18 @@ def cmd_sing_cache(ctx, arg):
         return r
     return {"ok": True, "text": _CACHE_USAGE, "prompt_cmd": "唱歌"}
 
+_WANT_ACC_RE = re.compile(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|伴奏\s*(?:清淡|淡|丰富|豐富|满|滿)|\b(?:light|rich|full)\s+accompaniment\b", re.I)
+_DRY_RE = re.compile(r"纯干声|干声版|不要伴奏|伴奏なし|伴奏無し|no accompaniment", re.I)
+def want_accompaniment(arg, ctx=None):
+    """伴奏默认不带(2026-12-27定版): 明确说带伴奏/密度、或明确发了
+    伴奏文件, 才带; 整活/翻唱/文件唱/PV点唱默认都纯干声。"""
+    if _DRY_RE.search(arg or ""):
+        return False
+    return bool(_WANT_ACC_RE.search(arg or "")
+                or (ctx or {}).get("accompaniment_file")
+                or (ctx or {}).get("force_midi_accompaniment")
+                or _FORCE_MIDI_ACC_RE.search(arg or ""))
+
 def parse_cover_arg(arg):
     """翻唱入口: /唱歌 翻唱 歌名 [歌手-歌名] [歌词:xxx] / 照原曲唱 歌名。
     只认显式翻唱词, 普通主题不劫持。返回 (title, artist, lyric_chars)|None"""
@@ -3142,7 +3154,7 @@ def _sing_project_entry(ctx, arg, title, proj, bpm, label, raw, voice,
                 wait_kind="file_project",
                 accompaniment_tracks=plan["tracks"],
                 accompaniment_source=plan["source"])
-    keep = "" if re.search(r"纯干声|不要伴奏", arg or "") else "带伴奏 "
+    keep = "带伴奏 " if want_accompaniment(arg, ctx) else ""
     lyrics = display or "".join(n[0] for n in notes if n[0] not in ("R", "+"))
     r = cmd_sing(ctx2, keep + "歌词:" + lyrics, notes=notes,
                  display_lyrics=lyrics)
@@ -3289,13 +3301,14 @@ def cmd_sing_cover(ctx, arg, mp3_fallback=False, refresh=False):
         mid["tracks"], idx, ctx.get("accompaniment_file"), mid["bpm"],
         force_midi=bool(ctx.get("force_midi_accompaniment"))
         or bool(_FORCE_MIDI_ACC_RE.search(arg or "")))
-    info += plan["note"] + "。"
+    if want_accompaniment(arg, ctx):
+        info += plan["note"] + "。"
     ctx2 = dict(ctx, bpm=mid["bpm"], title=title[:29], cover_done=True,
                 wait_kind="cover_cache" if found.get("from_cache") else "cover_channel",
                 accompaniment_tracks=plan["tracks"],
                 accompaniment_source=plan["source"],
                 accompaniment_note=plan["note"])
-    keep = "" if re.search(r"纯干声|不要伴奏", arg or "") else "带伴奏 "
+    keep = "带伴奏 " if want_accompaniment(arg, ctx) else ""
     lyrics = "".join(n[0] for n in notes if n[0] != "R")
     r = cmd_sing(ctx2, keep + "歌词:" + lyrics, notes=notes,
                  display_lyrics=lyrics)
@@ -3409,7 +3422,7 @@ def cmd_sing_file(ctx, arg):
     stem = re.sub(r"[\s_-]*main[\s_-]?line$", "", stem, flags=re.I) or stem  # 歌名不带 mainline 后缀
     title = (ctx.get("title") or stem or "文件点唱")[:29]
     arg = (arg or "").strip()
-    ctx = dict(ctx, file_sing=True)  # 文件直读不追问+默认带伴奏
+    ctx = dict(ctx, file_sing=True)  # 文件直读不追问; 伴奏默认不带, 说带伴奏/发伴奏文件才带
     lyric_chars = None
     m = re.search(r"歌词[:：]\s*(.+)", arg, re.S)
     if m:
@@ -3479,7 +3492,7 @@ def cmd_sing_file(ctx, arg):
                        accompaniment_tracks=plan["tracks"],
                        accompaniment_source=plan["source"],
                        accompaniment_note=plan["note"])
-            acc_note = "；" + plan["note"]
+            acc_note = ("；" + plan["note"]) if want_accompaniment(arg, ctx) else ""
             if _is_mainline_name(name):
                 info = f"收到 {name}，认出是 mainline 主旋律文件，共{len(mid['tracks'])}轨（{track_list}），读第{idx+1}轨主旋律照着唱（没 vsqx 也行）"
             elif _is_mainline_name(tr["name"]):
@@ -3506,6 +3519,8 @@ def cmd_sing_file(ctx, arg):
                     _cover_arg += " 歌词:" + "".join(lyric_chars)
                 if re.search(r"纯干声|不要伴奏", arg or ""):
                     _cover_arg += " 纯干声"
+                elif want_accompaniment(arg, ctx):
+                    _cover_arg += " 带伴奏"
                 _ctx_cover = dict(ctx, title=_ident["title"])
                 if _ident["is_accompaniment"] and \
                         not ctx.get("accompaniment_file"):
@@ -3536,10 +3551,9 @@ def cmd_sing_file(ctx, arg):
             info += "。" if lyric_chars else "，没歌词先用「啦」哼唱——这首叫什么名？告诉我歌名下次先找工程/MIDI 照谱唱。"
     except Exception as e:
         return {"ok": True, "text": f"这个文件没读成（{e}），换个能认的格式再发我试试（发 /唱歌 格式 看列表）。"}
-    if not re.search(r"纯干声|干声版|不要伴奏|no accompaniment", arg, re.I):
-        info += "默认带伴奏唱（要纯干声说一声）。"
     lyrics = "".join(n[0] for n in notes if n[0] != "R")
-    r = cmd_sing(ctx, (arg + " " if re.search(r"纯干声|干声版|不要伴奏|no accompaniment", arg, re.I) else "") + f"歌词:{display_lyrics or lyrics}", notes=notes, display_lyrics=display_lyrics or lyrics)
+    _pre = "带伴奏 " if want_accompaniment(arg, ctx) else ""
+    r = cmd_sing(ctx, _pre + f"歌词:{display_lyrics or lyrics}", notes=notes, display_lyrics=display_lyrics or lyrics)
     if r.get("text"):
         r["text"] = info + "\n" + r["text"]
     return r
@@ -3551,7 +3565,8 @@ def sing_file_rules_selftest():
     assert "没硬塞" in _align_note(list("abcdef"), 3)
     assert _align_note(None, 3) == ""
     src = open(__file__, encoding="utf-8").read()
-    assert 'ctx.get("file_sing")' in src and "默认带伴奏唱" in src
+    assert "默认纯干声" in src  # 伴奏默认不带(2026-12-27定版)
+    assert want_accompaniment("带伴奏 江南") and not want_accompaniment("江南") and want_accompaniment("", {"accompaniment_file": "x.mp3"}) and not want_accompaniment("带伴奏 纯干声")
     assert "mp3粗扒" in src and "直接读文件唱" in src
     _w = sing_wait_text("zh", "千本樱", "词", 0, {"wait_kind": "cover_channel", "accompaniment_source": "midi_tracks"}, accompaniment=True, notes=[("词", "E4", "1/4")])
     assert "照谱唱" in _w and "带伴奏" in _w and "轮询" not in _w and "在唱了" not in _w
@@ -3744,7 +3759,7 @@ def sing_file_rules_selftest():
     # mp3 先认歌名找工程/MIDI, 找不到再粗扒 (2026-12-27)
     assert "先认歌名找工程/MIDI" in TEXTS["zh"]["usage"]
     # 菜单/usage 口径对齐: 没歌词配原词不哼唱, 不留旧说法
-    assert "没歌词配原歌词" in TEXTS["zh"]["usage"]
+    assert "没歌词配原歌词" not in TEXTS["zh"]["usage"] and "默认纯干声，说带伴奏才带" in TEXTS["zh"]["usage"]  # 页面不强调无词、伴奏默认不带
     assert "没歌词先用" not in TEXTS["zh"]["usage"]
     assert "找不到再粗扒" in format_list_text("zh")
     # /音乐菜单唱歌行精简, 细则只在/唱歌追问 (2026-12-27)
