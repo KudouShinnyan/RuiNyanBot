@@ -266,6 +266,31 @@ def page_image_result(ctx, result):
         pass
     return result
 
+def sing_image_result(ctx, result):
+    """唱歌无参追问页跟随显示模式(2026-12-27锐锐定): 菜单图片
+    模式出图片版(底部不加文字子命令提示, 这一页无复制需求),
+    文字模式/渲染失败退文字; prompt_cmd 保留追问状态不断。"""
+    try:
+        if not isinstance(result, dict) or not result.get("ok") \
+                or result.get("page") != "sing_usage" \
+                or not result.get("text") or ctx.get("force_text"):
+            return result
+        import image_mode as _im
+        if _im.load_config().get("menu") != "image":
+            return result
+        _ctx = dict(ctx, sing_lang=result.get("lang") or "zh")
+        r = run("image_mode.py", "render-sing-usage", _ctx,
+                str(result["text"]), timeout=30)
+        if r.get("image_path"):
+            out = dict(result)
+            out["image_path"] = r["image_path"]
+            out["text_fallback"] = str(result["text"])
+            out["text"] = ""
+            return out
+    except Exception:
+        pass
+    return result
+
 def run_args(script, args):
     try:
         out = subprocess.run(["python3", os.path.join(BASE, script)] + args,
@@ -3342,7 +3367,7 @@ def main():
         _vs = run("voice_settings.py", "show", ctx, arg)
         emit(_vs if arg else page_image_result(ctx, _vs))
     if cmd == "唱歌":
-        emit(run("sing.py", "cmd", ctx, arg))
+        emit(sing_image_result(ctx, run("sing.py", "cmd", ctx, arg)))
     if cmd == "__sing_file":
         # 带 MIDI/mp3 文件 @唱歌: 直接读文件唱(2026-12-26)
         emit(run("sing.py", "file", ctx, arg, timeout=90))

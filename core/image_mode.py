@@ -537,7 +537,7 @@ def _parse_menu_page(text):
             title = clean.rstrip("：:")
             continue
         if re.match(r"^【[^】]{1,12}】$", clean) or \
-                re.match(r"^\[[A-Za-z ]{1,16}\]$", clean):
+                re.match(r"^\[[^\]]{1,48}\]$", clean):
             rows.append(("subhead", clean, ""))  # 【加源】式小标题
             continue
         if raw.startswith("\U0001F4C1"):  # 📁 子分类行
@@ -589,10 +589,14 @@ def _wrap(draw, text, font, max_w):
     return lines or [""]
 
 
-def render_menu_page(ctx, text):
+def render_menu_page(ctx, text, title_override=None,
+                     subtitle_override=None, footer_override=None,
+                     note_size=27):
     """子菜单分类页图片: 按文本菜单内容排版(指令列+说明列, 分类分色)。"""
     from PIL import Image, ImageDraw
     title, rows = _parse_menu_page(text)
+    if title_override:
+        title = title_override
     if not rows:
         rows = [("note", "", title)]
         title = "菜单"
@@ -618,6 +622,10 @@ def render_menu_page(ctx, text):
         if title.startswith(("订阅", "訂閱", "購読")):
             _hint = "复制链接/命令：/订阅 文字"
         footer = footer + "　" + _hint
+    if subtitle_override:
+        subtitle = subtitle_override
+    if footer_override is not None:
+        footer = footer_override
     W, pad = 1080, 44
     inner_x, inner_w = pad + 28, W - 2 * pad - 56
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
@@ -656,8 +664,9 @@ def render_menu_page(ctx, text):
             laid.append((kind, head, [], 56, "subhead", [head]))
             continue
         if kind == "note":
-            body_lines = _wrap(probe, body, _font(27), inner_w)
-            laid.append((kind, "", body_lines, len(body_lines) * 42 + 16,
+            body_lines = _wrap(probe, body, _font(note_size), inner_w)
+            laid.append((kind, "", body_lines,
+                         len(body_lines) * (note_size + 15) + 16,
                          "note", []))
             continue
         head_px = probe.textlength(head, font=_head_font)
@@ -738,7 +747,8 @@ def render_menu_page(ctx, text):
                    fill=color)
         elif kind == "note":
             for j, ln in enumerate(body_lines):
-                d.text((inner_x, y + j * 42), ln, font=_font(27),
+                d.text((inner_x, y + j * (note_size + 15)), ln,
+                       font=_font(note_size),
                        fill=(100, 116, 139))
         else:
             head_color = (148, 163, 184) if kind == "reserved" else color
@@ -771,11 +781,52 @@ def render_menu_page(ctx, text):
            fill=(226, 232, 240), anchor="mm")
     os.makedirs(OUT_DIR, exist_ok=True)
     digest = hashlib.sha256(
-        ("fontlang1\n" + lang + "\n" + (text or "")).encode()).hexdigest()[:12]
+        ("fontlang1\n" + lang + "\n" + (text or "") + "\n" +
+         str(title_override) + str(subtitle_override) +
+         str(footer_override) + str(note_size)).encode()).hexdigest()[:12]
     out = os.path.join(OUT_DIR, f"menu-page-{digest}.png")
     img.save(out, "PNG")
     return out
 
+
+def render_sing_usage(ctx, text):
+    """唱歌无参追问页图片版(2026-12-27锐锐定): 跟随显示模式菜单
+    图片设置; 这一页基本不需要复制, 底部不加文字子命令提示(例外)。
+    按 usage 文本真实内容分区渲染, 四语同结构(首行副标题, 其后
+    怎么点/风格音源伴奏/翻唱/唱完之后四段(翻唱发文件不放最前, 免得以为只能这样)), 不另维护一份文案。"""
+    lang = ctx.get("sing_lang") or ctx.get("menu_lang") or \
+        ctx.get("trigger_lang") or "zh"
+    if lang not in ("zh", "zh-tw", "ja", "en"):
+        lang = "zh"
+    titles = {"zh": "/唱歌", "zh-tw": "/唱歌", "ja": "/歌う", "en": "/sing"}
+    sections = {
+        "zh": ["怎么点", "风格·音源·伴奏", "翻唱", "唱完之后"],
+        "zh-tw": ["怎麼點", "風格·音源·伴奏", "翻唱", "唱完之後"],
+        "ja": ["リクエスト方法", "スタイル・音源・伴奏",
+               "カバー", "歌ったあと"],
+        "en": ["How to request", "Style · voicebank · accompaniment",
+               "Covers", "After the song"],
+    }[lang]
+    footers = {
+        "zh": "回复主题/歌名/歌词就行",
+        "zh-tw": "回覆主題/歌名/歌詞就行",
+        "ja": "テーマ・曲名・歌詞を返信してね",
+        "en": "Reply with a theme, title or lyrics",
+    }
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    subtitle = lines[0].rstrip("：:") if lines else titles[lang]
+    body = lines[1:]
+    out = [titles[lang]]
+    starts = {0: 0, 3: 1, 6: 2, 7: 3}  # body 行号 -> 分区序号(怎么点3行/风格音源伴奏3行/翻唱1行/唱完之后)
+    for i, ln in enumerate(body):
+        if i in starts and starts[i] < len(sections):
+            _br = ("[", "]") if lang == "en" else ("【", "】")
+            out.append(f"{_br[0]}{sections[starts[i]]}{_br[1]}")
+        out.append(ln)
+    return render_menu_page(
+        dict(ctx, menu_lang=lang), "\n".join(out),
+        title_override=titles[lang], subtitle_override=subtitle,
+        footer_override=footers[lang], note_size=29)
 
 def render_panel(text, avatar_url="", avatar_candidates=None):
     """面板图片(2026-12-24): 全文折行排版不截断(旧版胶囊只取12行
@@ -1085,7 +1136,8 @@ def main():
         except Exception as e:
             emit({"ok": True, "image_path": "", "text": "",
                   "render_error": type(e).__name__})
-    if a.cmd in ("render-menu", "render-menu-page", "render-panel"):
+    if a.cmd in ("render-menu", "render-menu-page", "render-panel",
+                 "render-sing-usage"):
         try:
             if a.cmd == "render-panel":
                 # arg 可为纯文本(兼容)或 JSON {text, avatar_url}
@@ -1100,8 +1152,10 @@ def main():
                     pass
                 path = render_panel(_text, _avatar_url, _cands)
             else:
-                path = render_menu(ctx) if a.cmd == "render-menu" \
-                    else render_menu_page(ctx, a.arg)
+                path = render_menu(ctx) if a.cmd == "render-menu" else \
+                    render_sing_usage(ctx, a.arg) \
+                    if a.cmd == "render-sing-usage" else \
+                    render_menu_page(ctx, a.arg)
             emit({"ok": True, "image_path": path, "text": ""})
         except Exception as e:  # 渲染不了退回文本, 不报错给群友
             emit({"ok": True, "image_path": "", "text": "",
