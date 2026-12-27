@@ -1497,6 +1497,20 @@ def melody_reference_selftest():
     if real:
         banned = {"title", "notes", "sequence", "source_url", "file"}
         assert not (banned & set(real))
+    # MIDI 默认带歌词: lyric meta (FF 05) 逐字与音符同 tick 对齐
+    import tempfile
+    _notes = [("若", "C5", "1/2"), ("溪", "D5", "1/2"), ("R", "C5", "1/2"),
+              ("是", "E5", "1"), ("太", "G5", "1/2"), ("监", "A5", "1/2")]
+    with tempfile.NamedTemporaryFile(suffix=".mid", delete=False) as _tf:
+        _mp = _tf.name
+    try:
+        write_midi(_notes, _mp, bpm=120)
+        _raw = open(_mp, "rb").read()
+        for _ch in "若溪是太监":
+            assert b"\xff\x05" + bytes([len(_ch.encode())]) + _ch.encode() in _raw, f"MIDI 缺歌词 {_ch}"
+        assert _raw.count(b"\xff\x05") == 5, "lyric meta 应与发声音符逐字对应(休止不写)"
+    finally:
+        os.unlink(_mp)
     return {"ok": True, "cache_checked": checked,
             "longest_common_interval_run": worst,
             "real_melody_reference": real}
