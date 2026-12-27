@@ -13,8 +13,10 @@
   character 角色律动: 立绘大画面整图律动, 表情/姿势差分按句轮换 +
             轻晃/点头/弹跳/反向倾动作四式轮换 + 歌词高亮 (不贴嘴,
             2026-12-27 锐锐定口型贴嘴移除改此名)
-  (舞台名留给真小组件版, 尚未作为形态开放; 下方拆件/嘴形函数保留
-   供其接入, music_video.py components <立绘> <目录> 可导出组件 PNG)
+  stage     舞台真组件: 立绘切成头/马尾/双臂/躯干/裙/双腿独立
+            透明小组件, 隐藏部扩边补绘, 关节层级大摆幅舞蹈+弹簧
+            滞后过冲+眨眼 (不贴嘴), 差分按句轮换;
+            music_video.py components <立绘> <目录> 可导出组件 PNG
   pv        经典 PV (关键图镜头版, 在 pv.py 里, 不走本模块)
 
 唱歌存档经 pv.render_pv(form=...) 转发; 编曲/任意音频成品可直接:
@@ -29,8 +31,10 @@ FPS = 24
 ASPECTS = {"portrait": (720, 1280), "landscape": (1280, 720)}
 FORMS = {"combo": "律动+歌词组合", "visualizer": "律动可视化",
          "lyrics": "歌词MV", "beatcut": "节拍剪辑",
-         "sprite": "立绘律动", "character": "角色律动", "pv": "经典PV"}
+         "sprite": "立绘律动", "character": "角色律动",
+         "stage": "舞台真组件", "pv": "经典PV"}
 _FORM_WORDS = [
+    ("stage", r"舞台版?|拆件版?|ステージ|stage"),
     ("character", r"角色律[动動]版?|キャラ律動|character\s*(?:groove|dance)"),
     ("combo", r"律动\s*\+\s*歌词|组合版?|律动歌词|combo"),
     ("visualizer", r"律动版?|可视化|频谱版?|visualizer|spectrum"),
@@ -1119,7 +1123,7 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
         notes.append("没有歌词时间轴，歌词层为空，只剩律动与歌名卡")
     ov = {x.strip() for x in str(overlay or "").split(",") if x.strip()}
     want_bg = form == "beatcut" or "background" in ov
-    want_char = form in ("sprite", "character") or "character" in ov
+    want_char = form in ("sprite", "character", "stage") or "character" in ov
     if form in ("combo", "visualizer", "lyrics"):
         notes.append("纯视觉" + ("+歌词" if form != "visualizer" else "")
                      + ("" if ov else "，不叠角色/背景"))
@@ -1154,6 +1158,8 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
     if form == "character" and spr:
         notes.append("差分按句轮换+动作四式轮换"
                      + ("+歌词高亮" if lines else "，无歌词时间轴只律动"))
+    if form == "stage" and spr:
+        notes.append("真组件拆件大摆幅舞蹈+眨眼，不贴嘴")
     rng = random.Random(20261227)
     points = [(rng.random(), rng.random(), rng.uniform(0.02, 0.06),
                rng.uniform(0.8, 2.0)) for _ in range(160)]
@@ -1168,6 +1174,27 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                           max(1, int(im.height * s))), Image.LANCZOS)
 
     _spr_cache = {}
+    _parts_cache = {}
+    _springs = {}
+
+    def stage_sprite(idx, scale_h, seg, t, pulse):
+        """舞台真组件组装 (不贴嘴, 只眨眼), 件按 (差分,高度) 缓存。"""
+        key = (idx % len(spr), int(scale_h))
+        if key not in _spr_cache:
+            _spr_cache[key] = sprite_frame(idx, scale_h)
+        im = _spr_cache[key]
+        name = spr_names[idx % len(spr)] if spr_names else None
+        m = detect_mouth(im, name)
+        if key not in _parts_cache:
+            _parts_cache[key] = split_parts(im, m, name)
+        base = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        drive = max(-1.0, min(1.0, math.sin(t * 2.4)
+                              * (0.35 + 0.65 * pulse) + (pulse - 0.45) * 0.7))
+        return compose_parts(base, _parts_cache[key], _springs, drive,
+                             1.0 / FPS, mouth=m, openness=0.0,
+                             eyes=EYE_CALIB.get(name),
+                             blink=blink_amount(t), t=t, seg=seg,
+                             pulse=pulse)
 
     def character_sprite(idx, scale_h):
         """角色律动整图 (不贴嘴), 按 (差分,高度) 缓存缩放。"""
@@ -1224,7 +1251,7 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                 _draw_bars(d, bands, w, h, h - 14, h * 0.10)
                 if not _draw_lyrics(d, lines, t, w, h, big=True):
                     _title_card(d, title, w, h, FORMS[form])
-            elif form == "character":
+            elif form in ("character", "stage"):
                 frame = _bg_frame(bgs[0], w, h, pulse * 0.6).convert("RGBA")
                 _darken(frame, 80)
                 d = ImageDraw.Draw(frame, "RGBA")
@@ -1252,9 +1279,13 @@ def render(audio, out_path, form="combo", aspect="portrait", title="无题",
                     else:              # 轻晃
                         bob = int(10 * math.sin(t * 4.8) * (0.3 + pulse))
                         ang = 2.2 * math.sin(t * 2.4) * (0.4 + pulse)
-                    im = character_sprite(seg, sh)
-                    im = im.rotate(ang, expand=True,
-                                   resample=Image.BICUBIC)
+                    if form == "stage":  # 编排在组件里, 外层不 bob 不转
+                        im = stage_sprite(seg, sh, seg, t, pulse)
+                        bob = 0
+                    else:
+                        im = character_sprite(seg, sh)
+                        im = im.rotate(ang, expand=True,
+                                       resample=Image.BICUBIC)
                     frame.alpha_composite(
                         im, (cx - im.width // 2, cy - im.height // 2 + bob))
                     d = ImageDraw.Draw(frame, "RGBA")
@@ -1338,9 +1369,10 @@ def selftest():
     assert parse_form("PV 角色律動")[0] == "character"
     assert parse_form("PV キャラ律動")[0] == "character"
     assert parse_form("PV character groove")[0] == "character"
-    assert "lipsync" not in FORMS and "stage" not in FORMS  # 口型/舞台形态已移除, 舞台名留真组件版
+    assert "lipsync" not in FORMS  # 口型贴嘴已移除
     assert parse_form("PV 口型")[0] is None
-    assert parse_form("PV 舞台")[0] is None
+    assert parse_form("PV 舞台")[0] == "stage"
+    assert parse_form("PV ステージ")[0] == "stage"
     assert parse_form("PV 经典PV")[0] == "pv"
     assert parse_form("PV 江南")[0] is None
     assert beat_pulse([1.0], 1.0) == 1.0 and beat_pulse([1.0], 0.5) == 0.0
