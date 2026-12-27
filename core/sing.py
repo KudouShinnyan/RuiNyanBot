@@ -32,7 +32,7 @@ GROUP_STALE_SECS = 900
 TEXTS = {
     "zh": {
         "usage": ("想听我唱什么？直接回我就行（10分钟内有效）：\n"
-                  "直接 @我把想唱的说清楚效果最好，表达更自由；/唱歌 是快捷方式，回得快、走本地模板，唱的音源一样。\n"
+                  "直接 @我把想唱的说清楚效果最好；/唱歌 是快捷方式，回得快，走本地模板。\n"
                   "· 回主题，比如「怼飛龍」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
@@ -61,7 +61,7 @@ TEXTS = {
     },
     "zh-tw": {
         "usage": ("想聽我唱什麼？直接回我就行（10分鐘內有效）：\n"
-                  "直接 @我把想唱的說清楚效果最好，表達更自由；/唱歌 是快捷方式，回得快、走本地模板，唱的音源一樣。\n"
+                  "直接 @我把想唱的說清楚效果最好；/唱歌 是快捷方式，回得快，走本地模板。\n"
                   "· 回主題，比如「生日快樂」\n"
                   "· 回歌名，我用原旋律唱標誌性段落\n"
                   "· 回「歌詞:xxx」唱你給的詞\n"
@@ -89,7 +89,7 @@ TEXTS = {
     },
     "ja": {
         "usage": ("何を歌ってほしい？そのまま返信してね（10分以内有効）：\n"
-                  "@して歌ってほしい内容をそのまま伝えてくれるのが一番伝わるよ。/歌う は近道で、返事が速い代わりにローカルテンプレート、歌う音源は同じだよ。\n"
+                  "@して歌ってほしい内容をそのまま伝えてくれるのが一番伝わるよ。/歌う は近道で、返事が速くローカルテンプレートだよ。\n"
                   "· テーマを送ってね、例「誕生日」\n"
                   "· 曲名を送ってくれたら原曲のメロディでサビを歌うよ\n"
                   "· 「歌詞:〜」で送ってくれた歌詞でも歌えるよ\n"
@@ -117,7 +117,7 @@ TEXTS = {
     },
     "en": {
         "usage": ("What should I sing? Just reply (valid for 10 min):\n"
-                  "@ me and describe what you want — that works best and is freer; /sing is a shortcut: faster replies via local templates, same voicebank.\n"
+                  "@ me and describe what you want — that works best; /sing is a shortcut: faster replies via local templates.\n"
                   "· A theme, e.g. \"birthday\"\n"
                   "· A song title — I'll sing the signature part with the original melody\n"
                   "· \"lyrics:xxx\" and I'll sing your words\n"
