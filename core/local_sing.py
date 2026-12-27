@@ -973,7 +973,7 @@ def _make_accompaniment(job, adir, notes, bpm, style_key, dur):
     复用, 见 sing.accompaniment_quality) > 现编 (2026-12-26/27)。
     返回 (acc_wav, acc_midi|None, vocal_delay_ms, source, soundfont名)。
     GM 渲染默认 GeneralUser GS 缺失回退 FluidR3; 中国风伴奏
-    琶音走真古筝时其余轨优先 FluidR3 (听感定版, arrange 候选序)。
+    琶音走真古筝时其余轨同样走默认候选序, 不搞特殊。
     混音平衡走 mix_vocal_accompaniment (量响度/温和ducking)。
     任一档失败自动降下一档, 不让整首没伴奏。"""
     acc = os.path.join(adir, "accompaniment.wav")
@@ -996,7 +996,9 @@ def _make_accompaniment(job, adir, notes, bpm, style_key, dur):
             _arr.write_midi(tracks, bpm, acc_midi,
                             title=f"{job.get('title') or ''} 伴奏")
             os.chmod(acc_midi, 0o600)
-            _sf = _arr.render_midi_wav(acc_midi, acc)
+            _sf = _arr.render_midi_wav(
+                acc_midi, acc,
+                soundfont=job.get("accompaniment_soundfont"))
             return acc, acc_midi, bar_ms, "midi_tracks", os.path.basename(_sf)
         except Exception:
             pass
@@ -1016,7 +1018,8 @@ def _make_accompaniment(job, adir, notes, bpm, style_key, dur):
         _gz = "arp" if style_key in ("guofeng", "gufeng") else None
         _sf, _lead = _arr.render_tracks_wav(
             tracks2, bpm, acc, guzheng_track=_gz,
-            total_sec=(total_beats + 4) * 60.0 / bpm + 1.5)
+            total_sec=(total_beats + 4) * 60.0 / bpm + 1.5,
+            soundfont=job.get("accompaniment_soundfont"))
         return acc, acc_midi, bar_ms, "compose", os.path.basename(_sf)
     except Exception:
         synth_accompaniment(dur + 4 * 60 / bpm + 0.4, acc, bpm=bpm,

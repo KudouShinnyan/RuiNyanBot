@@ -1053,6 +1053,17 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     # /唱歌 带伴奏 主题 或自然语言「带伴奏唱」; Suno档本身完整编曲不叠。
     accompaniment = bool(ctx.get("accompaniment_file"))  # 默认纯干声(2026-12-27定版取代文件/PV默认带): 明确说带伴奏或发了伴奏文件才带
     accompaniment_density = None
+    accompaniment_soundfont = None
+    if engine == "local":
+        # 选伴奏音源(2026-12-27): 「音源 FluidR3/GeneralUser」认
+        # GM 库名, 与换歌唱音源(绮萱等)靠值区分不冲突; 选了即
+        # 视为要带伴奏。默认 GeneralUser。
+        import arrange as _arr_sf
+        _sf_choice, _arg_sf = _arr_sf.extract_soundfont(arg)
+        if _sf_choice:
+            accompaniment_soundfont = _sf_choice
+            accompaniment = True
+            arg = _arg_sf
     if engine == "local":
         # 伴奏密度(2026-12-25): 带伴奏清淡/伴奏丰富 等写法先摘密度,
         # 摘到密度即视为要伴奏; 再走原带伴奏开关解析。
@@ -1229,6 +1240,8 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
            "accompaniment": accompaniment or bool(ctx.get("accompaniment")),
            "accompaniment_density": accompaniment_density
            or ctx.get("accompaniment_density"),
+           "accompaniment_soundfont": accompaniment_soundfont
+           or ctx.get("accompaniment_soundfont"),
            "accompaniment_file": ctx.get("accompaniment_file") or "",
            "accompaniment_tracks": ctx.get("accompaniment_tracks") or [],
            "accompaniment_source": ctx.get("accompaniment_source") or "",

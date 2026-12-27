@@ -42,6 +42,7 @@ TEXTS = {
                   "· 可带风格：中国风/抒情/摇滚/电子/爵士/8bit，比如「电子 夜店」\n"
                   "· 可选主音色：古筝/钢琴/弦乐/吉他/合成器，不写中国风默认古筝、其他按风格配\n"
                   "· 伴奏密度可选：伴奏清淡（旋律突出）/伴奏丰富（满编），比如「伴奏清淡 8bit 雨夜」；点名原曲和现编都默认丰富，清淡需显式写\n"
+                  "· 音源可选：音源 GeneralUser（默认）/音源 FluidR3，比如「音源 FluidR3 中国风 江南」\n"
                   "编完发语音条，想要 MIDI 工程发 /编曲 MIDI\n"
                   "直接 @我喊编曲也行，那我就随意发挥啦"),
         "accepted": "🎹 在编了，稍等一下，好了发语音条~",
@@ -59,6 +60,7 @@ TEXTS = {
                   "· 可帶風格：中國風/抒情/搖滾/電子/爵士/8bit，比如「電子 夜店」\n"
                   "· 可選主音色：古箏/鋼琴/弦樂/吉他/合成器，不寫中國風預設古箏、其他按風格配\n"
                   "· 伴奏密度可選：伴奏清淡（旋律突出）/伴奏豐富（滿編），比如「伴奏清淡 8bit 雨夜」；點名原曲和現編都預設豐富，清淡需顯式寫\n"
+                  "· 音源可選：音源 GeneralUser（預設）/音源 FluidR3，比如「音源 FluidR3 中國風 江南」\n"
                   "編完發語音條，想要 MIDI 工程發 /編曲 MIDI\n"
                   "直接 @我喊編曲也行，那我就隨意發揮啦"),
         "accepted": "🎹 在編了，稍等一下，好了發語音條~",
@@ -76,6 +78,7 @@ TEXTS = {
                   "· スタイル指定可：中国風/バラード/ロック/エレクトロ/ジャズ/8bit、例「エレクトロ クラブ」\n"
                   "· 主音色も選べるよ：古箏/ピアノ/ストリングス/ギター/シンセ、書かなければ中国風は古箏、他はスタイルに合わせるね\n"
                   "· 伴奏の濃さも選べるよ：伴奏清淡（メロディ重視）/伴奏丰富（フル編成）、例「伴奏清淡 8bit 雨の夜」\n"
+                  "· 音源も選べるよ：音源 GeneralUser（デフォルト）/音源 FluidR3、例「音源 FluidR3 中国風 江南」\n"
                   "できたらボイスで送るよ、MIDIがほしいときは /編曲 MIDI\n"
                   "そのまま@して頼んでもOK、そのときは自由に作るよ"),
         "accepted": "🎹 作ってるよ、少し待ってね。できたらボイスで送る~",
@@ -93,6 +96,7 @@ TEXTS = {
                   "· Optional style: chinese/ballad/rock/electronic/jazz/8bit, e.g. \"electronic club\"\n"
                   "· Optional lead: guzheng/piano/strings/guitar/synth — omit and Chinese style defaults to guzheng, others match the style\n"
                   "· Optional density: light accompaniment (melody forward) / rich accompaniment (full band), e.g. \"light accompaniment 8bit rainy night\"\n"
+                  "· Optional soundfont: soundfont GeneralUser (default) / soundfont FluidR3, e.g. \"soundfont FluidR3 chinese jiangnan\"\n"
                   "I'll send a voice message when done; for the MIDI file send /arrange midi\n"
                   "Or just @ me and ask — then I'll improvise freely"),
         "accepted": "🎹 Composing now, hang on — voice message when ready~",
@@ -335,14 +339,44 @@ def extract_density(arg):
             return val, ""
     return None, arg
 
+# 选音源(2026-12-27 锐锐批准): /编曲 认「音源 GeneralUser」
+# 「音源 FluidR3」, 大小写/别名宽松(generaluser/fluid 等);
+# 不写走默认 GeneralUser。唱歌带伴奏同样认(见 sing.py)。
+# 裸 generaluser/fluidr3 也认; 裸 fluid 可能是主题词, 须带
+# 「音源/soundfont」前缀才摘。
+_SOUNDFONT_ALIASES = [
+    (r"general\s*user(?:\s*gs)?|generaluser", "generaluser"),
+    (r"fluid\s*r3|fluidr3", "fluidr3"),
+    (r"fluid", "fluidr3"),
+]
+
+def extract_soundfont(arg):
+    """摘选音源选项, 返回 ('generaluser'|'fluidr3'|None, 剩余参数)。"""
+    arg = (arg or "").strip()
+    # 带前缀: 音源/音色库/soundfont + 别名, 任何位置
+    for pat, val in _SOUNDFONT_ALIASES:
+        m = re.search(rf"(?:音源|音色库|音色庫|soundfont)\s*[:：]?\s*(?:{pat})\b",
+                      arg, re.I)
+        if m:
+            rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
+            return val, re.sub(r"\s+", " ", rest)
+    # 裸别名: 只认 distinctive 的 generaluser/fluidr3 整词
+    for pat, val in _SOUNDFONT_ALIASES[:2]:
+        m = re.search(rf"(?<![A-Za-z])(?:{pat})(?![A-Za-z])", arg, re.I)
+        if m:
+            rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
+            return val, re.sub(r"\s+", " ", rest)
+    return None, arg
+
 def parse_arg(arg):
     """返回 (style_key_or_None, lead_(program,name)_or_None, theme)"""
-    style, lead, theme, _density = parse_arg_full(arg)
+    style, lead, theme, _density, _sf = parse_arg_full(arg)
     return style, lead, theme
 
 def parse_arg_full(arg):
-    """返回 (style, lead, theme, density_or_None)"""
+    """返回 (style, lead, theme, density_or_None, soundfont_or_None)"""
     arg = (arg or "").strip()
+    soundfont, arg = extract_soundfont(arg)
     density, arg = extract_density(arg)
     style, arg = _extract_earliest(arg, STYLE_ALIASES, "风格|風格|版|风|風")
     lead, arg = _extract_earliest(arg, LEAD_ALIASES, "主音色|版")
@@ -350,7 +384,7 @@ def parse_arg_full(arg):
     # 密度在中间靠风格词后), 再摘一次首尾裸词
     if density is None:
         density, arg = extract_density(arg.strip(" ，,、"))
-    return style, lead, arg.strip(" ，,、"), density
+    return style, lead, arg.strip(" ，,、"), density, soundfont
 
 def auto_style(theme):
     # 加权打分: 弱规则每命中+1, 强题材加权, 多线索不被先命中带偏
@@ -688,14 +722,15 @@ def compose_accompaniment(sing_style, chords, bpm, total_beats, seed_text="",
         {"channel": 9, "program": 0, "name": "drums", "notes": drums},
     ], style_key, bars
 
-def render_midi_wav(midi_path, wav_path, prefer=None):
+def render_midi_wav(midi_path, wav_path, soundfont=None):
     """FluidSynth 渲染 MIDI -> wav。默认 GeneralUser GS, 缺失/损坏
-    自动回退 FluidR3 等候选库不中断; prefer="fluidr3" 时其余轨
-    优先 FluidR3 (真古筝采样路径听感定版, 见 find_soundfonts)。
-    ARRANGE_SOUNDFONT 显式指定永远优先, 不被 prefer 覆盖。
+    自动回退 FluidR3 等候选库不中断; 真古筝采样时其余轨同样走
+    默认候选序, 不搞特殊 (2026-12-27 定版, 见 find_soundfonts)。
+    soundfont='generaluser'|'fluidr3' 为用户选的音源, 排候选序
+    前面; ARRANGE_SOUNDFONT 显式指定永远优先。
     实际用的库打 stderr 日志并返回路径 (meta 记 soundfont 名)。
     全候选失败才抛 RuntimeError。"""
-    candidates = find_soundfonts(prefer)
+    candidates = find_soundfonts(soundfont)
     if not candidates:
         raise RuntimeError("音色库没找到")
     # 优先引擎目录持久版 bin/fluidsynth(wrapper+解压的 deb 库):
@@ -722,7 +757,7 @@ def render_midi_wav(midi_path, wav_path, prefer=None):
             os.remove(wav_path)
     raise RuntimeError(f"fluidsynth 渲染失败 {last_err}")
 
-def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None):
+def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None, soundfont=None):
     """渲染 tracks -> wav, 返回 (soundfont名, lead_render档位)。
 
     guzheng_track 指定轨名时该轨走真古筝采样 (guzheng.py)、其余轨
@@ -754,10 +789,10 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None)
             gz_wav = os.path.join(adir, ".guzheng_tmp.wav")
             try:
                 write_midi(acc_tracks, bpm, acc_midi, title="accompaniment")
-                # 听感定版 (2026-12-27 四版对比): 真古筝搭 FluidR3,
-                # GeneralUser 伴奏满与真古筝抢位置有点违和, FluidR3
-                # 薄退后让位置; 缺失回退 GeneralUser。显式指定优先。
-                sf = render_midi_wav(acc_midi, acc_wav, prefer="fluidr3")
+                # 选库定版 (2026-12-27): 真古筝直接搭默认音源,
+                # 其余轨走默认候选序 (GeneralUser 优先), 不搞特殊;
+                # 用户选了音源就按选的排前面。
+                sf = render_midi_wav(acc_midi, acc_wav, soundfont=soundfont)
                 _gz.render_notes_wav(lead["notes"], bpm, total_sec, gz_wav,
                                      ENGINE_DIR, gain=0.85)
                 r = subprocess.run(
@@ -782,7 +817,7 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None)
             tmp_midi = os.path.join(adir, ".full_tmp.mid")
             try:
                 write_midi(tracks, bpm, tmp_midi, title="arrange")
-                sf = render_midi_wav(tmp_midi, wav_path)
+                sf = render_midi_wav(tmp_midi, wav_path, soundfont=soundfont)
             finally:
                 if os.path.exists(tmp_midi):
                     os.remove(tmp_midi)
@@ -790,7 +825,7 @@ def render_tracks_wav(tracks, bpm, wav_path, guzheng_track=None, total_sec=None)
     tmp_midi = os.path.join(adir, ".full_tmp.mid")
     try:
         write_midi(tracks, bpm, tmp_midi, title="arrange")
-        sf = render_midi_wav(tmp_midi, wav_path)
+        sf = render_midi_wav(tmp_midi, wav_path, soundfont=soundfont)
     finally:
         if os.path.exists(tmp_midi):
             os.remove(tmp_midi)
@@ -834,16 +869,17 @@ def write_midi(tracks, bpm, path, title=""):
     mid.save(path)
     return path
 
-def find_soundfonts(prefer=None):
-    """GM 音色库候选序 (2026-12-27 听感定版): ARRANGE_SOUNDFONT
-    显式指定永远第一, 不被 prefer 覆盖。prefer="fluidr3" (走真
-    古筝采样时其余轨): FluidR3 > GeneralUser GS > 其他;
-    默认/纯 GM: GeneralUser GS (32MB, 做音乐私用商用无限制,
-    部分采样来源作者明说不能100%确定, 见 core/music.md)
-    > FluidR3_GM > soundfonts/ 下其他 .sf2/.sf3 > 系统库。
-    理由: 四版同曲对比, GeneralUser 伴奏满暖与真古筝抢位置
-    有点违和, FluidR3 薄退后给古筝让位置违和弱; 纯 GM 时
-    GeneralUser 全员统一不违和。采样不入仓, 缺失回退不中断。"""
+def find_soundfonts(choice=None):
+    """GM 音色库候选序 (2026-12-27 定版): ARRANGE_SOUNDFONT
+    显式指定永远第一。默认 GeneralUser GS (32MB, 做音乐私用
+    商用无限制, 部分采样来源作者明说不能100%确定, 见
+    core/music.md) > FluidR3_GM > soundfonts/ 下其他
+    .sf2/.sf3 > 系统库。真古筝采样时其余轨同样走这套默认
+    候选序, 不搞特殊: 弯音/刮奏接上后古筝搭 GeneralUser
+    饱满不违和 (同曲对比试听定版)。choice='generaluser'|
+    'fluidr3' 是用户选的音源 (/编曲 音源 FluidR3), 排到
+    默认序前面, 选的库缺失/损坏自动回退另一库不中断。
+    采样不入仓, 缺失回退不中断。"""
     out, seen = [], set()
     def _add(p):
         # 损坏库校验: fluidsynth 对坏 sf2 也可能 exit 0 出静音 wav,
@@ -873,7 +909,7 @@ def find_soundfonts(prefer=None):
         _add(os.path.join(sf_dir, "FluidR3_GM.sf2"))
         _add("/usr/share/sounds/sf2/FluidR3_GM.sf2")
     _add(os.environ.get("ARRANGE_SOUNDFONT"))
-    if prefer == "fluidr3":
+    if choice == "fluidr3":
         _add_fluidr3(); _add_generaluser()
     else:
         _add_generaluser(); _add_fluidr3()
@@ -884,8 +920,8 @@ def find_soundfonts(prefer=None):
     _add("/usr/share/sounds/sf2/default-GM.sf2")
     return out
 
-def find_soundfont(prefer=None):
-    cands = find_soundfonts(prefer)
+def find_soundfont(choice=None):
+    cands = find_soundfonts(choice)
     return cands[0] if cands else None
 
 def _render_source_midi(job):
@@ -915,7 +951,8 @@ def _render_source_midi(job):
     os.makedirs(adir, exist_ok=True); os.chmod(ARCHIVE_DIR, 0o700)
     midi_path = os.path.join(adir, "song.mid"); mid.save(midi_path)
     wav_path = os.path.join(adir, "song.wav")
-    sf = render_midi_wav(midi_path, wav_path)
+    sf = render_midi_wav(midi_path, wav_path,
+                         soundfont=job.get("soundfont"))
     mp3_path = os.path.join(adir, "song.mp3")
     r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", wav_path,
                         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=2.5dB,alimiter=limit=0.95",
@@ -937,7 +974,9 @@ def _render_source_midi(job):
             "bars": max(1, round(mid.length * bpm / 240)),
             "duration": round(mid.length, 1), "uid": job["uid"],
             "platform": job["platform"], "group_key": job["group_key"],
-            "soundfont": os.path.basename(sf), "at": time.time(),
+            "soundfont": os.path.basename(sf),
+            "soundfont_choice": job.get("soundfont") or "generaluser",
+            "at": time.time(),
             "files": {"midi": midi_path, "mp3": mp3_path}}
     with open(os.path.join(adir, "meta.json"), "w", encoding="utf-8") as fh:
         json.dump(meta, fh, ensure_ascii=False)
@@ -968,7 +1007,8 @@ def render(job):
                              (style_key == "guofeng" and _lead is None)) else None
     sf, lead_render = render_tracks_wav(tracks, bpm, wav_path,
                                         guzheng_track=_gz_track,
-                                        total_sec=duration + 1.5)
+                                        total_sec=duration + 1.5,
+                                        soundfont=job.get("soundfont"))
     mp3_path = os.path.join(adir, "song.mp3")
     r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", wav_path,
                         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,volume=2.5dB,alimiter=limit=0.95",
@@ -986,6 +1026,7 @@ def render(job):
             "duration": round(duration, 1), "uid": job["uid"],
             "platform": job["platform"], "group_key": job["group_key"],
             "soundfont": os.path.basename(sf), "lead_render": lead_render,
+            "soundfont_choice": job.get("soundfont") or "generaluser",
             "at": time.time(),
             "files": {"midi": midi_path, "mp3": mp3_path}}
     with open(os.path.join(adir, "meta.json"), "w", encoding="utf-8") as f:
@@ -1085,7 +1126,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     group_key = str(ctx.get("group_key") or "")
     if re.fullmatch(r"(?:发)?(midi|mid|工程|プロジェクト|project)", arg, re.I):
         return send_midi(ctx, lang)
-    style_key, lead, desc, density = parse_arg_full(arg)
+    style_key, lead, desc, density, soundfont = parse_arg_full(arg)
     if style_override:
         style_key = style_override
     if lead_override:
@@ -1094,7 +1135,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
         density = density_override
     # 只给风格/音色没给主题(/编曲 8bit、追问只回「钢琴」): 按该风格/
     # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 项目口径)。
-    if not desc and not ai_notes and not (style_key or lead or density):
+    if not desc and not ai_notes and not (style_key or lead or density or soundfont):
         return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲"}
     source_midi = source_label = None
     explicit_style = style_key
@@ -1166,7 +1207,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
            "bpm_delta": bpm_delta, "moods": moods, "style_key": style_key,
            "lead_program": lead[0] if lead else None,
            "lead_name": lead[1] if lead else None,
-           "density": density,
+           "density": density, "soundfont": soundfont,
            "ai_notes": ai_notes, "name": ctx.get("name") or "", "at": now,
            "source_midi": source_midi, "source_label": source_label,
            "explicit_style": explicit_style}
