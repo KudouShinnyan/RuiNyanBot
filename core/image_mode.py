@@ -846,6 +846,67 @@ def render_sing_formats(ctx, text):
         title_override=titles[lang], subtitle_override=subtitle,
         footer_override=footers[lang], note_size=28)
 
+def render_arrange_usage(ctx, text):
+    """编曲无参追问页图片版(2026-12-27锐锐定): 跟随显示模式菜单
+    图片设置; 无复制需求, 底部不加文字子命令。按 usage 真实内容
+    分区: 怎么点/风格·音色·伴奏·音源/编完之后, 四语同结构。"""
+    lang = ctx.get("sing_lang") or ctx.get("menu_lang") or \
+        ctx.get("trigger_lang") or "zh"
+    if lang not in ("zh", "zh-tw", "ja", "en"):
+        lang = "zh"
+    titles = {"zh": "/编曲", "zh-tw": "/編曲", "ja": "/編曲",
+              "en": "/arrange"}
+    sections = {
+        "zh": ["怎么点", "风格·音色·伴奏·音源", "编完之后"],
+        "zh-tw": ["怎麼點", "風格·音色·伴奏·音源", "編完之後"],
+        "ja": ["リクエスト方法", "スタイル・音色・伴奏・音源",
+               "作ったあと"],
+        "en": ["How to request", "Style · lead · accompaniment · soundfont",
+               "After composing"],
+    }[lang]
+    footers = {
+        "zh": "回复主题或情绪就行",
+        "zh-tw": "回覆主題或情緒就行",
+        "ja": "テーマや気分を返信してね",
+        "en": "Reply with a theme or mood",
+    }
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    subtitle = lines[0].rstrip("：:") if lines else titles[lang]
+    body = lines[1:]
+    out = [titles[lang]]
+    starts = {0: 0, 1: 1, 5: 2}  # body: 主题1行/风格音色伴奏音源4行/编完之后2行
+    for i, ln in enumerate(body):
+        if i in starts:
+            _br = ("[", "]") if lang == "en" else ("【", "】")
+            out.append(f"{_br[0]}{sections[starts[i]]}{_br[1]}")
+        out.append(ln)
+    return render_menu_page(
+        dict(ctx, menu_lang=lang), "\n".join(out),
+        title_override=titles[lang], subtitle_override=subtitle,
+        footer_override=footers[lang], note_size=29)
+
+def render_usage_page(ctx, text):
+    """通用无参介绍/追问页图片版(2026-12-27审计补齐): 成页介绍
+    跟随显示模式, 标题用指令名(ctx.usage_title), 首行作副标题,
+    其余按原文排; 无复制需求不加文字子命令提示。"""
+    lang = ctx.get("menu_lang") or ctx.get("trigger_lang") or "zh"
+    if lang not in ("zh", "zh-tw", "ja", "en"):
+        lang = "zh"
+    title = ctx.get("usage_title") or "/菜单"
+    footers = {
+        "zh": "直接回复就行", "zh-tw": "直接回覆就行",
+        "ja": "そのまま返信してね", "en": "Just reply",
+    }
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    subtitle = lines[0].rstrip("：:") if lines else title
+    if len(subtitle) > 42:
+        subtitle = subtitle[:42] + "…"
+    body = lines[1:] if len(lines) > 1 else lines
+    return render_menu_page(
+        dict(ctx, menu_lang=lang), "\n".join([title] + body),
+        title_override=title, subtitle_override=subtitle,
+        footer_override=footers[lang], note_size=29)
+
 def render_panel(text, avatar_url="", avatar_candidates=None):
     """面板图片(2026-12-24): 全文折行排版不截断(旧版胶囊只取12行
     每行28字, 信息丢一半还附文字摘要成图文混合); 左上头像优先玩家
@@ -1155,7 +1216,8 @@ def main():
             emit({"ok": True, "image_path": "", "text": "",
                   "render_error": type(e).__name__})
     if a.cmd in ("render-menu", "render-menu-page", "render-panel",
-                 "render-sing-usage", "render-sing-formats"):
+                 "render-sing-usage", "render-sing-formats",
+                 "render-arrange-usage", "render-usage-page"):
         try:
             if a.cmd == "render-panel":
                 # arg 可为纯文本(兼容)或 JSON {text, avatar_url}
@@ -1175,6 +1237,10 @@ def main():
                     if a.cmd == "render-sing-usage" else \
                     render_sing_formats(ctx, a.arg) \
                     if a.cmd == "render-sing-formats" else \
+                    render_arrange_usage(ctx, a.arg) \
+                    if a.cmd == "render-arrange-usage" else \
+                    render_usage_page(ctx, a.arg) \
+                    if a.cmd == "render-usage-page" else \
                     render_menu_page(ctx, a.arg)
             emit({"ok": True, "image_path": path, "text": ""})
         except Exception as e:  # 渲染不了退回文本, 不报错给群友

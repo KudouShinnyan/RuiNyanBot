@@ -1454,7 +1454,8 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     # 只给风格/音色没给主题(/编曲 8bit、追问只回「钢琴」): 按该风格/
     # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 项目口径)。
     if not desc and not ai_notes and not (style_key or lead or density or soundfont):
-        return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲"}
+        return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲",
+                "page": "arrange_usage", "lang": lang}
     source_midi = source_label = None
     explicit_style = style_key
     if desc and not ai_notes and looks_like_existing_song(desc):

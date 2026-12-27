@@ -99,6 +99,7 @@ def _bidi_close(text):
 
 def emit(obj):
     obj = _inject_no_arg_prompt(obj)
+    obj = _usage_image_result(obj)
     if isinstance(obj, dict):
         obj = dict(obj)
         if obj.get("private_text") and CURRENT_CTX.get("group_kind") not in (None, "c2c"):
@@ -273,13 +274,78 @@ def page_image_result(ctx, result):
         pass
     return result
 
+
+_USAGE_IMAGE_EXCLUDE = {
+    "菜单", "订阅", "B站订阅", "GitHub订阅", "专属功能", "专属菜单",
+    "怼人设置", "夺舍", "生成设置", "音源设置", "显示模式", "图片模式",
+    "生图", "生视频", "编曲", "面板", "深渊", "全部角色", "自动兑换",
+    "无尽自动兑换", "寒霜自动兑换", "大脑", "大脑帮助",
+    # 操作行含长指令示例/模板占位, 保留文字方便复制(不算漏图片页)
+    "群管", "欢迎",
+}
+def _usage_image_result(obj):
+    """无参介绍/追问页图片兜底(2026-12-27审计补齐): 成页介绍
+    (prompt_cmd追问页>=3行)跟随显示模式出图, 短追问仍文字;
+    含链接/绑定码等复制内容的页不转图。已专用图片页的指令
+    在排除表里(唱歌缓存/换音源子页除外)。"""
+    try:
+        if not isinstance(obj, dict) or not obj.get("ok") \
+                or obj.get("needs_ai") or obj.get("image_path") \
+                or obj.get("private_text") or obj.get("action") \
+                or not obj.get("text") or CURRENT_CTX.get("force_text"):
+            return obj
+        cmd, arg = CURRENT_CMD, (CURRENT_ARG or "").strip()
+        head = arg.split(None, 1)[0].lower() if arg else ""
+        sing_sub = cmd == "唱歌" and head in (
+            "缓存", "換音源", "换音源", "voice", "cache")
+        if cmd in _USAGE_IMAGE_EXCLUDE or (cmd == "唱歌" and not sing_sub):
+            return obj
+        if arg and not sing_sub and head not in (
+                "帮助", "說明", "说明", "help", "ヘルプ", "菜单", "選單"):
+            return obj
+        if not obj.get("prompt_cmd") and cmd not in ("巡检",):
+            return obj
+        text = str(obj["text"]).strip()
+        if text.count("\n") < 2:  # <3行短追问文字
+            return obj
+        if re.search(r"https?://|allow pasting|copy\(|绑定码|cookie",
+                     text, re.I):
+            return obj  # 复制需求页保留文字
+        import image_mode as _im
+        if _im.load_config().get("menu") != "image":
+            return obj
+        lang = CURRENT_CTX.get("menu_lang") or \
+            CURRENT_CTX.get("trigger_lang") or "zh"
+        if lang not in ("zh", "zh-tw", "ja", "en"):
+            lang = "zh"
+        name = cmd
+        for e in load_catalog():
+            if e.get("cmd") == cmd:
+                name = {"ja": e.get("ja"), "en": e.get("en"),
+                        "zh-tw": e.get("tw")}.get(lang) or cmd
+                break
+        _ctx = dict(CURRENT_CTX, menu_lang=lang,
+                    usage_title="/" + name)
+        r = run("image_mode.py", "render-usage-page", _ctx, text,
+                timeout=30)
+        if r.get("image_path"):
+            out = dict(obj)
+            out["image_path"] = r["image_path"]
+            out["text_fallback"] = text
+            out["text"] = ""
+            return out
+    except Exception:
+        pass
+    return obj
+
 def sing_image_result(ctx, result):
-    """唱歌无参追问页跟随显示模式(2026-12-27锐锐定): 菜单图片
-    模式出图片版(底部不加文字子命令提示, 这一页无复制需求),
+    """唱歌/编曲无参追问页跟随显示模式(2026-12-27锐锐定): 菜单
+    图片模式出图片版(底部不加文字子命令提示, 无复制需求),
     文字模式/渲染失败退文字; prompt_cmd 保留追问状态不断。"""
     try:
         if not isinstance(result, dict) or not result.get("ok") \
-                or result.get("page") not in ("sing_usage", "sing_formats") \
+                or result.get("page") not in (
+                    "sing_usage", "sing_formats", "arrange_usage") \
                 or not result.get("text") or ctx.get("force_text"):
             return result
         import image_mode as _im
@@ -287,8 +353,9 @@ def sing_image_result(ctx, result):
             return result
         _ctx = dict(ctx, sing_lang=result.get("lang") or "zh")
         r = run("image_mode.py",
-                "render-sing-formats" if result.get("page") == "sing_formats"
-                else "render-sing-usage", _ctx,
+                {"sing_formats": "render-sing-formats",
+                 "arrange_usage": "render-arrange-usage"}.get(
+                     result.get("page"), "render-sing-usage"), _ctx,
                 str(result["text"]), timeout=30)
         if r.get("image_path"):
             out = dict(result)
@@ -3382,7 +3449,7 @@ def main():
         # 带 MIDI/mp3 文件 @唱歌: 直接读文件唱(2026-12-26)
         emit(run("sing.py", "file", ctx, arg, timeout=90))
     if cmd == "编曲":
-        emit(run("arrange.py", "cmd", ctx, arg))
+        emit(sing_image_result(ctx, run("arrange.py", "cmd", ctx, arg)))
     if cmd == "音效":
         emit(run("sfx.py", "sfx", ctx, arg))
     if cmd == "环境音":
@@ -3459,11 +3526,13 @@ def main():
         _m = re.match(r"^(?:唱歌|唱首歌|点歌|歌う|sing)\s*[:：]?\s*(.*)$",
                       _sm_arg, re.I | re.S)
         if _m:
-            emit(run("sing.py", "cmd", ctx, _m.group(1).strip()))
+            emit(sing_image_result(
+                ctx, run("sing.py", "cmd", ctx, _m.group(1).strip())))
         _m = re.match(r"^(?:编曲|編曲|作曲|arrange)\s*[:：]?\s*(.*)$",
                       _sm_arg, re.I | re.S)
         if _m:
-            emit(run("arrange.py", "cmd", ctx, _m.group(1).strip()))
+            emit(sing_image_result(
+                ctx, run("arrange.py", "cmd", ctx, _m.group(1).strip())))
         # 工程/MIDI 导出 (可带语种: 工程 日语/中文) 本地生成映射工程;
         # 带日语音源/中文音源等明确参数的点歌落到下面默认唱歌,
         # sing.py 本地解析 target_lang, 都不走 needs_ai。
@@ -3477,8 +3546,9 @@ def main():
                      _sm_arg, re.I) and not re.search(
                      r"带伴奏|帶伴奏|伴奏付き|歌词|歌詞|lyrics|音源|三色|"
                      r"chiaki|唱", _sm_arg, re.I):
-            emit(run("arrange.py", "cmd", ctx, _sm_arg))
-        emit(run("sing.py", "cmd", ctx, _sm_arg))
+            emit(sing_image_result(
+                ctx, run("arrange.py", "cmd", ctx, _sm_arg)))
+        emit(sing_image_result(ctx, run("sing.py", "cmd", ctx, _sm_arg)))
     if cmd in ("说", "说话"):  # /说 主名, /说话 别名(2026-12-19改名)
         emit(run("voice_cmd.py", "say", ctx, arg))
     if cmd == "语音回":
