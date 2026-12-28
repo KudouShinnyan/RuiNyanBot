@@ -4,7 +4,8 @@
 能走接口的走本地接口, 不走网页点击; 没官方接口的平台只留浏览器
 自动化骨架并标风险。全部平台默认关、空配置, 抄作业拉下来不会自己动;
 默认只有主人私信能用; 主人可 /投稿 开 放给所有人、/投稿 关 关闭开放(默认关),
-开放后每人独立配置/登录态/记录, 首次使用先确认风险, 群里只引导私信。
+开放后每人独立配置/登录态/记录, 首次使用先确认风险; 私信不一定通,
+开放后群里也能全流程用(状态只显示本人配置, 主人专属仍只私信)。
 
 平台分档:
   B站   接口(biliup 社区工具, 扫码登录 cookie 本地存) 风险低-中:
@@ -503,7 +504,7 @@ def start_bili_login(key="owner", wait_qr=25, channel="private", who=""):
     LOGIN_OUT, LOGIN_DONE = _login_paths(key)
     if os.path.exists(cookies):
         if _pending_bind(key):
-            return {"ok": True, "text": _bind_prompt(key)}
+            return {"ok": True, "text": ("B站扫码待确认绑定: 是本人扫的发 /投稿 确认绑定, 不是发 /投稿 取消绑定(账号昵称只私信显示)。" if channel == "group" else _bind_prompt(key))}
         if os.path.exists(_pending_bind_path(key)):
             pass  # 已超时清态, 继续拉新码
         else:
@@ -802,7 +803,7 @@ RISK_CONFIRM_TEXT = (
     "不接受就别发, 不启用没有任何影响。")
 
 
-def status_text(key="owner", owner=False):
+def status_text(key="owner", owner=False, group=False):
     cfg = load_config(key)
     records = load_records(key)
     g = load_global()
@@ -821,7 +822,9 @@ def status_text(key="owner", owner=False):
     lines.append(f"B站 biliup: {'已装' if biliup_bin() else '未装(开B站自动装)'} · "
                  f"你的登录: {'待确认绑定' if _pending_bind(key) else '已登录' if os.path.exists(cookies) else '未登录(开B站扫码)'}")
     if _pending_bind(key):
-        lines.append(_bind_prompt(key))
+        lines.append("B站扫码待确认绑定: 是本人扫的发 /投稿 确认绑定, "
+                     "不是发 /投稿 取消绑定(账号昵称只私信显示)。"
+                     if group else _bind_prompt(key))
     elif os.path.exists(login_done) and not os.path.exists(cookies):
         lines.append("上次扫码: " + open(login_done, encoding="utf-8").read())
     if not owner:
@@ -943,82 +946,32 @@ def resolve_media(key, token, targets=None):
 def cmd(ctx, arg):
     arg = (arg or "").strip()
     g = load_global()
-    owner = is_owner_private(ctx)
-    if ctx and ctx.get("group_kind") not in (None, "c2c"):
-        # 群里: 引导优先私信; 私信不通二维码发群(确认防串); 没开放不露。
-        # 例外: 扫码确认通知私信发不了时群里 @ 本人提醒(不露昵称),
-        # 确认/取消绑定群里 @ 发也认, 只认本人账号哈希。
-        gkey = user_key(ctx)
-        mention = f"<@{ctx['raw_id']}> " if ctx.get("raw_id") else ""
-        if arg in ("确认绑定", "取消绑定") and gkey and (g["open"] or ctx.get("is_owner") or ctx.get("from_owner")):
-            pend = _pending_bind(gkey)
-            if not pend:
-                return {"ok": True, "text": mention + "你没有待确认的B站绑定。"}
-            if arg == "取消绑定":
-                _clear_bili_login(gkey)
-                return {"ok": True, "text": mention + "已取消绑定并清掉登录态。"}
-            try:
-                os.remove(_pending_bind_path(gkey))
-            except OSError:
-                pass
-            return {"ok": True, "text": mention + "B站绑定已确认生效, 可以投稿了。"}
-        if not g["open"] and not (ctx.get("is_owner") or ctx.get("from_owner")):
-            return {"ok": True, "text": ""}
-        if not g["open"] and not arg.startswith("开关"):
-            return {"ok": True, "text": ""}  # 没开放群里不露, 主人扫码除外
-        if gkey and gkey in g["banned"]:
-            return {"ok": True, "text": mention + "你的投稿功能已被主人封禁, 不能用。"}
-        # 私信不通只能发群: 群里发 /投稿 开关 B站 开 就把二维码发群里,
-        # 别人扫了不要紧, 扫完待本人确认, 对不上清除。
-        if gkey and arg == "确认风险":
-            cfg = load_config(gkey)
-            cfg["risk_confirmed"] = True
-            _save(upath(gkey, "config.json"), cfg)
-            return {"ok": True, "text": mention + "已确认风险, 你的投稿已启用。"
-                    "私信不通的话群里发 /投稿 开关 B站 开, 二维码发群里扫。"}
-        if gkey and arg.startswith("开关"):
-            m = re.match(r"开关\s*(\S+)\s*(开|关|on|off)$", arg, re.I)
-            if m and _ALIAS.get(m.group(1).lower()) == "bilibili" \
-                    and m.group(2).lower() in ("开", "on"):
-                cfg = load_config(gkey)
-                if not (ctx.get("is_owner") or ctx.get("from_owner")) \
-                        and not cfg.get("risk_confirmed"):
-                    return {"ok": True, "text": mention + RISK_CONFIRM_TEXT}
-                cfg["enabled"]["bilibili"] = True
-                _save(upath(gkey, "config.json"), cfg)
-                inst = install_biliup()
-                text = mention + "你的B站投稿已开。\n" + inst["text"]
-                if inst["ok"]:
-                    who = mention.strip() or ctx.get("name") or "你"
-                    text += "\n" + start_bili_login(
-                        gkey, channel="group", who=who)["text"]
-                return {"ok": True, "text": text}
-        text = ("投稿请私聊我发 /投稿 使用(各投各的账号, 配置按人隔离); "
-                "私信不通群里发 /投稿 开关 B站 开, 二维码发群里扫, "
-                "扫完本人确认才绑定、别人扫对不上清除。"
-                "提醒: 非官方接口/浏览器自动化有风控封号风险, 首次会先弹风险确认。")
-        if gkey and _pending_bind(gkey):
-            text = (mention + "你刚扫码的B站登录待确认: 是本人扫的发 "
-                    "/投稿 确认绑定, 不是发 /投稿 取消绑定。"
-                    "(账号昵称只私信显示)")
-        return {"ok": True, "text": text}
+    owner = is_owner_private(ctx)  # 主人专属只认私信
+    in_group = bool(ctx and ctx.get("group_kind") not in (None, "c2c"))
+    owner_person = bool(ctx and (ctx.get("is_owner") or ctx.get("from_owner")))
+    mention = f"<@{ctx['raw_id']}> " if in_group and ctx.get("raw_id") else ""
+    if in_group and not g["open"]:
+        return {"ok": True, "text": ""}  # 没开放群里不露, 主人也一样(去私信开)
+    if in_group and (arg.lower() in ("开", "关", "on", "off")
+                     or arg.startswith(("上限", "封禁", "解封")) or arg == "汇总"):
+        return {"ok": True, "text": ""}  # 主人专属群里不露不生效
     key = user_key(ctx)
     if not key:
         return {"ok": True, "text": ""}
-    if owner:
+    if owner_person:
         migrate_owner(key)
     elif not g["open"]:
         return {"ok": True, "text": ""}  # 没开放: 只有主人能用
     if key in g["banned"]:
-        return {"ok": True, "text": "你的投稿功能已被主人封禁, 不能用。"}
+        return {"ok": True, "text": mention + "你的投稿功能已被主人封禁, 不能用。"}
     cfg = load_config(key)
-    if not owner and not cfg.get("risk_confirmed"):
+    if not owner_person and not cfg.get("risk_confirmed") and arg not in ("确认绑定", "取消绑定"):
         if arg == "确认风险":
             cfg["risk_confirmed"] = True
             _save(upath(key, "config.json"), cfg)
-            return {"ok": True, "text": "已确认风险, 你的投稿已启用(默认全关, 逐个开)。"
+            return {"ok": True, "text": mention + "已确认风险, 你的投稿已启用(默认全关, 逐个开)。"
                     "发 /投稿 状态 看各平台与风险。"}
-        return {"ok": True, "text": RISK_CONFIRM_TEXT}
+        return {"ok": True, "text": mention + RISK_CONFIRM_TEXT}
     # 主人管理指令
     # 开放开关: /投稿 开|关(裸开/关无子命令占用, 开关须带平台不撞)。
     # 仅主人, 非主人落状态页不生效。
@@ -1027,7 +980,7 @@ def cmd(ctx, arg):
         g["open"] = m.group(1).lower() in ("开", "on")
         save_global(g)
         return {"ok": True, "text": "投稿已开放给所有人: 每人独立配置/登录态, 首次先确认风险, "
-                f"每日上限 {g['daily_limit']} 条, 群里只引导私信。" if g["open"]
+                f"每日上限 {g['daily_limit']} 条, 群里私信都能用(状态只显示本人)。" if g["open"]
                 else "投稿已关闭开放, 只有你能用(各人配置保留)。"}
     if owner and arg.startswith("上限"):
         m = re.match(r"上限\s*(\d+)$", arg)
@@ -1058,24 +1011,32 @@ def cmd(ctx, arg):
         return {"ok": True, "text": f"已{'封禁' if ban else '解封'} {t[:8]}… 的投稿功能。"}
     if owner and arg in ("记录", "汇总"):
         return {"ok": True, "text": summary_text()}
+    if arg == "记录":
+        recs = load_records(key)["items"]
+        if not recs:
+            return {"ok": True, "text": mention + "你还没有投稿记录。"}
+        lines = ["【你的投稿记录】"]
+        for r in recs[-10:]:
+            lines.append(f"- {PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:30]}")
+        return {"ok": True, "text": mention + "\n".join(lines)}
     if arg in ("确认绑定", "取消绑定"):
         # 只认发起扫码的账号: 待确认存在本人目录, 别人发只动自己的(没有就明说)
         pend = _pending_bind(key)
         if not pend:
-            return {"ok": True, "text": "你没有待确认的B站绑定(可能已确认/已超时清掉)。"
+            return {"ok": True, "text": mention + "你没有待确认的B站绑定(可能已确认/已超时清掉)。"
                     "要绑发 /投稿 开关 B站 开 扫码。"}
         if arg == "取消绑定":
             _clear_bili_login(key)
-            return {"ok": True, "text": "已取消绑定并清掉登录态。不是你扫的就对了, "
+            return {"ok": True, "text": mention + "已取消绑定并清掉登录态。不是你扫的就对了, "
                     "要绑自己的发 /投稿 开关 B站 开 重新扫。"}
         try:
             os.remove(_pending_bind_path(key))
         except OSError:
             pass
         nick = pend.get("nickname") or "昵称没取到"
-        return {"ok": True, "text": f"B站账号({nick})已确认绑定生效, 可以投稿了。"}
+        return {"ok": True, "text": mention + ("B站绑定已确认生效, 可以投稿了。" if in_group else f"B站账号({nick})已确认绑定生效, 可以投稿了。")}
     if not arg or arg in ("状态", "status"):
-        return {"ok": True, "text": status_text(key, owner)}
+        return {"ok": True, "text": mention + status_text(key, owner, group=in_group)}
     if arg.startswith("开关"):
         rest = arg[2:].strip()
         m = re.match(r"(\S+)\s*(开|关|on|off)$", rest, re.I)
@@ -1093,27 +1054,27 @@ def cmd(ctx, arg):
             inst = install_biliup()
             text += "\n" + inst["text"]
             if inst["ok"]:
-                text += "\n" + start_bili_login(key)["text"]
+                text += "\n" + start_bili_login(key, channel="group" if in_group else "private", who=(mention.strip() or ctx.get("name") or "你"))["text"]
         if k == "pixiv" and on and not _pixiv_cookie(key):
-            text += ("\nPixiv 登录: 没扫码这条路, 自己把 cookie 填进本地文件 "
-                     f"{upath(key, 'pixiv_cookies.json')}"
-                     ' 格式 {"PHPSESSID": "你的值"}(0600 不入仓), 不要发聊天里。')
+            text += ("\nPixiv 登录: 没扫码这条路, cookie 自己填本地文件"
+                     + ("" if in_group else f" {upath(key, 'pixiv_cookies.json')}")
+                     + ' 格式 {"PHPSESSID": "你的值"}(0600 不入仓), 不要发聊天里。')
         if k == "5sing" and on and not _5sing_cookie(key):
-            text += ("\n5sing 登录: 自己把 cookie 填进本地文件 "
-                     f"{upath(key, '5sing_cookies.json')}"
-                     ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。')
+            text += ("\n5sing 登录: cookie 自己填本地文件"
+                     + ("" if in_group else f" {upath(key, '5sing_cookies.json')}")
+                     + ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。')
         if k in ("qishui", "netease_musician", "qq_musician") and on:
             text += ("\n注意: 这是骨架还没接通, 开了也投不了, 先入驻实名认证,"
                      "接通前手动投稿。")
         if k == "bilibili" and not on:
             text += "\n(biliup 和你的登录态保留, 只是停用)"
-        return {"ok": True, "text": text}
+        return {"ok": True, "text": mention + text}
     if arg.startswith("预览"):
         video, cover, title, desc, tags = _parse_pkg_arg(arg[2:].strip())
         if not video:
             return {"ok": True, "text": "格式: /投稿 预览 成片路径 | 标题 | 标签1,标签2"}
         pkg = make_package(video, cover, title, desc, tags, key)
-        return {"ok": True, "text": preview_text(pkg, list(PLATFORMS))}
+        return {"ok": True, "text": mention + preview_text(pkg, list(PLATFORMS))}
     if arg == "确认":
         pend = cfg.get("pending_publish")
         if not pend:
@@ -1124,7 +1085,7 @@ def cmd(ctx, arg):
             return {"ok": True, "text": "待确认的成片文件已不存在, 没投。"}
         pkg = make_package(pend["video"], "", pend["title"], "",
                            pend.get("tags") or [], key)
-        return {"ok": True, "text": publish(pkg, pend["targets"], key=key)}
+        return {"ok": True, "text": mention + publish(pkg, pend["targets"], key=key)}
     # 平台名作子命令直接投: /投稿 Pixiv [文件|标题|标签], 不带文件默认
     # 最后一张; 与状态/开关/开/关/上限/记录/预览/确认风险不撞(平台名不在其中)。
     # 旧「发」写法不保留兼容。
@@ -1163,7 +1124,7 @@ def cmd(ctx, arg):
                     "想改标题重发: /投稿 " +
                     ",".join(PLATFORMS[t]["name"] for t in targets) +
                     " 最近 | 你的标题 | 标签"}
-        if not owner:
+        if not owner_person:
             now = int(time.time())
             if cfg.get("fail_until", 0) > now:
                 return {"ok": True, "text": f"上次投稿失败还在冷却, 约{(cfg['fail_until']-now+59)//60}分钟后再试。"}
@@ -1175,14 +1136,14 @@ def cmd(ctx, arg):
         text = publish(pkg, targets, key=key)
         if note:
             text = f"({note})\n" + text
-        if not owner:
+        if not owner_person:
             cfg = load_config(key)
             cfg["last_publish_ts"] = int(time.time())
             if "没投" in text or "未开启" in text or "报错" in text:
                 cfg["fail_until"] = int(time.time()) + FAIL_COOLDOWN
             _save(upath(key, "config.json"), cfg)
-        return {"ok": True, "text": text}
-    return {"ok": True, "text": status_text(key, owner)}
+        return {"ok": True, "text": mention + text}
+    return {"ok": True, "text": mention + status_text(key, owner, group=in_group)}
 
 
 def selftest():
@@ -1294,9 +1255,11 @@ def selftest():
     # 主人开放: 新写法 /投稿 开
     r = cmd(owner, "开")["text"]; assert "开放给所有人" in r, r
     assert load_global()["open"]
-    # 群里引导优先私信; 私信不通群里开关B站先弹风险确认, 确认后二维码发群
-    r = cmd({"group_kind": "group", "uid": "aliceuid"}, "状态")["text"]
-    assert "私聊" in r and "私信不通" in r and "二维码发群里" in r, r
+    # 开放后群里全流程: 未确认风险先弹风险, 确认后群里出本人状态页
+    galice0 = {"group_kind": "group", "uid": "aliceuid", "platform": "qq",
+               "raw_id": "aliceopenid123"}
+    r = cmd(galice0, "")["text"]
+    assert "风险提示" in r, r
     r = cmd({"group_kind": "group", "uid": "aliceuid"}, "开关 B站 开")["text"]
     assert "风险提示" in r, r
     # 首次风险确认流程
@@ -1304,6 +1267,20 @@ def selftest():
     r = cmd(alice, f"B站 {video} | x")["text"]; assert "风险提示" in r, r
     r = cmd(alice, "确认风险")["text"]; assert "已启用" in r, r
     r = cmd(alice, "状态")["text"]; assert "多平台投稿" in r and "今日已投" in r, r
+    # 群里状态页只显示本人, 不露主人专属行; 预览/记录群里可用
+    r = cmd(galice0, "")["text"]
+    assert "多平台投稿" in r and "开放给所有人" not in r and "/投稿 上限" not in r, r
+    assert "dry-run" in cmd(galice0, f"预览 {video} | 示例标题")["text"]
+    assert "投稿记录" in cmd(galice0, "记录")["text"]
+    assert "未开启" in cmd(galice0, f"抖音 {video} | 示例标题")["text"]  # 群里投稿流程通到平台门
+    _c = load_config(akey); _c.pop("fail_until", None); _c.pop("last_publish_ts", None); _save(upath(akey, "config.json"), _c)
+    # 主人专属群里不露不生效(主人本人也一样)
+    gowner = {"group_kind": "group", "uid": "owneruid", "is_owner": True}
+    for a in ("关", "上限 9", "汇总", "封禁 xxxxxxxx"):
+        assert cmd(gowner, a)["text"] == "", a
+    assert load_global()["open"] and load_global()["daily_limit"] == 3
+    r = cmd(gowner, "状态")["text"]
+    assert "多平台投稿" in r and "开放给所有人" not in r, r
     # 图片菜单标题区只放短标题, 副信息在正文首行(防右边缘裁切)
     assert r.splitlines()[0] == "【多平台投稿】", r.splitlines()[0]
     assert "默认全关" in r.splitlines()[1], r.splitlines()[1]
