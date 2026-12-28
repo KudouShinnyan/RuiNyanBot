@@ -458,7 +458,7 @@ def _bind_prompt(key):
             "确认前不能用这个登录态投稿。")
 
 
-def _bili_login_helper(key="owner"):
+def _bili_login_helper(key="owner", channel="private"):
     """后台子进程: 跑 biliup login, 输出落本人目录供主进程取二维码。"""
     _ensure_dir()
     os.makedirs(user_dir(key), exist_ok=True)
@@ -475,12 +475,16 @@ def _bili_login_helper(key="owner"):
         ok = out.returncode == 0 and os.path.exists(cookies)
         if ok:
             os.chmod(cookies, 0o600)
-            # 防别人扫: 先待确认, 当事人确认绑定才生效
-            _save(_pending_bind_path(key),
-                  {"created": time.time(), "expires": time.time() + BIND_CONFIRM_TTL,
-                   "nickname": _extract_nickname(key)})
+            if channel == "group":
+                # 二维码发群里才防别人扫: 待确认, 当事人确认才生效
+                _save(_pending_bind_path(key),
+                      {"created": time.time(),
+                       "expires": time.time() + BIND_CONFIRM_TTL,
+                       "nickname": _extract_nickname(key)})
+            # 私信发码: 只有本人能扫, 扫完直接绑定生效不用追问
         msg = ("扫码成功, 待当事人确认绑定(发 /投稿 状态 看账号确认)"
-               if ok else "登录没完成(超时或扫码取消)")
+               if ok and channel == "group" else
+               "扫码成功, 已绑定生效" if ok else "登录没完成(超时或扫码取消)")
     except subprocess.TimeoutExpired:
         msg = "登录超时(5分钟没扫), 重新发 /投稿 开关 B站 开 再试"
     except Exception as e:
@@ -507,7 +511,7 @@ def start_bili_login(key="owner", wait_qr=25, channel="private", who=""):
     if not biliup_bin():
         return {"ok": False, "text": "biliup 还没装好, 登录没拉起。"}
     _ensure_dir()
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "bili-login", key],
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "bili-login", key, channel],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
     deadline = time.time() + wait_qr
@@ -530,8 +534,10 @@ def start_bili_login(key="owner", wait_qr=25, channel="private", who=""):
                 "扫完要本人确认才绑定生效, 别人扫了确认对不上会清除, 白扫。\n")
     else:
         head = "用 B站 App 扫这个码登录:\n"
-    return {"ok": True, "text": head + qr +
-            "\n扫完发 /投稿 状态 看扫到的账号并确认绑定(防别人扫); "
+    tail = ("\n扫完发 /投稿 状态 看扫到的账号并确认绑定(防别人扫); "
+            if channel == "group" else
+            "\n私信发码扫完直接绑定生效, 不用再确认; ")
+    return {"ok": True, "text": head + qr + tail +
             "5分钟没扫会超时, 重发 /投稿 开关 B站 开 即可。"}
 
 
@@ -835,7 +841,7 @@ def status_text(key="owner", owner=False):
     lines.append("/投稿 5sing")
     lines.append("不带文件按平台默认投最近产出: Pixiv/小红书->最近图, B站/抖音/快手/YouTube->最近视频, 5sing/汽水/音乐人->最近音频")
     lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; /投稿 B站 音频 投最近音频(音频投稿骨架)"); lines.append("路径写法保留")
-    lines.append("B站扫码二维码优先私信, 私信不通发群里也行; 扫完本人确认才绑定, 别人扫对不上清除。")
+    lines.append("B站扫码二维码优先私信(扫完直接绑定); 私信不通发群里也行, 群里发码扫完要本人确认才绑定, 别人扫对不上清除。")
     lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放(开Pixiv看填法)'}"
                  "(cookie 自己填本地文件, 不走扫码, 不用确认绑定)")
     if owner:
@@ -1547,6 +1553,26 @@ def selftest():
            "nickname": "别人昵称"})
     r = cmd(galice, "取消绑定")["text"]
     assert "已取消" in r and not os.path.exists(upath(akey, "bilibili_cookies.json")), r
+    # 私信发码直接绑定不追问; 群里发码才待确认(helper 层)
+    _orig_bin2 = globals()["biliup_bin"]
+    globals()["biliup_bin"] = lambda: "/bin/true"
+    _orig_run = subprocess.run
+    def _fake_run(argv, **k):
+        with open(upath(akey, "bilibili_cookies.json"), "w") as f:
+            json.dump({"uname": "示例昵称"}, f)
+        class _R: returncode = 0
+        return _R()
+    subprocess.run = _fake_run
+    try:
+        _bili_login_helper(akey, "private")
+        assert not _pending_bind(akey), "私信发码不应待确认"
+        assert "已绑定生效" in open(_login_paths(akey)[1]).read()
+        _bili_login_helper(akey, "group")
+        assert _pending_bind(akey), "群里发码应待确认"
+        cmd(galice, "取消绑定")
+    finally:
+        subprocess.run = _orig_run
+        globals()["biliup_bin"] = _orig_bin2
     print("publish selftest ok")
 
 
@@ -1557,7 +1583,8 @@ def main():
     ap.add_argument("--arg", default="")
     a = ap.parse_args()
     if a.cmd == "bili-login":
-        _bili_login_helper(sys.argv[2] if len(sys.argv) > 2 else "owner")
+        _bili_login_helper(sys.argv[2] if len(sys.argv) > 2 else "owner",
+                           sys.argv[3] if len(sys.argv) > 3 else "private")
         return
     if a.cmd == "selftest":
         selftest()
