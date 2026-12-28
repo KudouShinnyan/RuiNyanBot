@@ -489,8 +489,12 @@ def _bili_login_helper(key="owner"):
         f.write(msg)
 
 
-def start_bili_login(key="owner", wait_qr=25):
-    """拉起扫码登录, 等二维码出现后返回(只发本人私信, 绝不串人)。"""
+def start_bili_login(key="owner", wait_qr=25, channel="private", who=""):
+    """拉起扫码登录, 等二维码出现后返回。
+
+    二维码优先私信; 私信不通时发他发起的群(channel="group")也行,
+    别人扫了不要紧: 扫完待当事人确认, 对不上就清除登录态。
+    """
     cookies = upath(key, "bilibili_cookies.json")
     LOGIN_OUT, LOGIN_DONE = _login_paths(key)
     if os.path.exists(cookies):
@@ -521,7 +525,12 @@ def start_bili_login(key="owner", wait_qr=25):
     if not qr:
         return {"ok": False, "text": "扫码登录已拉起但二维码还没出来, 稍等发 /投稿 状态 看结果;"
                 "一直没出来就重新发 /投稿 开关 B站 开。"}
-    return {"ok": True, "text": "用 B站 App 扫这个码登录(只发你本人私信, 别转发):\n" + qr +
+    if channel == "group":
+        head = (f"{who}的投稿扫码(私信不通才发群里): 用 B站 App 扫这个码登录。\n"
+                "扫完要本人确认才绑定生效, 别人扫了确认对不上会清除, 白扫。\n")
+    else:
+        head = "用 B站 App 扫这个码登录:\n"
+    return {"ok": True, "text": head + qr +
             "\n扫完发 /投稿 状态 看扫到的账号并确认绑定(防别人扫); "
             "5分钟没扫会超时, 重发 /投稿 开关 B站 开 即可。"}
 
@@ -826,6 +835,7 @@ def status_text(key="owner", owner=False):
     lines.append("/投稿 5sing")
     lines.append("不带文件按平台默认投最近产出: Pixiv/小红书->最近图, B站/抖音/快手/YouTube->最近视频, 5sing/汽水/音乐人->最近音频")
     lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; /投稿 B站 音频 投最近音频(音频投稿骨架)"); lines.append("路径写法保留")
+    lines.append("B站扫码二维码优先私信, 私信不通发群里也行; 扫完本人确认才绑定, 别人扫对不上清除。")
     lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放(开Pixiv看填法)'}"
                  "(cookie 自己填本地文件, 不走扫码, 不用确认绑定)")
     if owner:
@@ -929,7 +939,7 @@ def cmd(ctx, arg):
     g = load_global()
     owner = is_owner_private(ctx)
     if ctx and ctx.get("group_kind") not in (None, "c2c"):
-        # 群里: 开放时只引导私信+风险一句话, 不露二维码/配置; 没开放不露。
+        # 群里: 引导优先私信; 私信不通二维码发群(确认防串); 没开放不露。
         # 例外: 扫码确认通知私信发不了时群里 @ 本人提醒(不露昵称),
         # 确认/取消绑定群里 @ 发也认, 只认本人账号哈希。
         gkey = user_key(ctx)
@@ -946,14 +956,45 @@ def cmd(ctx, arg):
             except OSError:
                 pass
             return {"ok": True, "text": mention + "B站绑定已确认生效, 可以投稿了。"}
-        if not g["open"]:
+        if not g["open"] and not (ctx.get("is_owner") or ctx.get("from_owner")):
             return {"ok": True, "text": ""}
-        text = ("投稿请私聊我发 /投稿 使用(各投各的账号, 配置按人隔离)。"
-                "提醒: 非官方接口/浏览器自动化有风控封号风险, 首次私信会先弹风险确认。")
+        if not g["open"] and not arg.startswith("开关"):
+            return {"ok": True, "text": ""}  # 没开放群里不露, 主人扫码除外
+        if gkey and gkey in g["banned"]:
+            return {"ok": True, "text": mention + "你的投稿功能已被主人封禁, 不能用。"}
+        # 私信不通只能发群: 群里发 /投稿 开关 B站 开 就把二维码发群里,
+        # 别人扫了不要紧, 扫完待本人确认, 对不上清除。
+        if gkey and arg == "确认风险":
+            cfg = load_config(gkey)
+            cfg["risk_confirmed"] = True
+            _save(upath(gkey, "config.json"), cfg)
+            return {"ok": True, "text": mention + "已确认风险, 你的投稿已启用。"
+                    "私信不通的话群里发 /投稿 开关 B站 开, 二维码发群里扫。"}
+        if gkey and arg.startswith("开关"):
+            m = re.match(r"开关\s*(\S+)\s*(开|关|on|off)$", arg, re.I)
+            if m and _ALIAS.get(m.group(1).lower()) == "bilibili" \
+                    and m.group(2).lower() in ("开", "on"):
+                cfg = load_config(gkey)
+                if not (ctx.get("is_owner") or ctx.get("from_owner")) \
+                        and not cfg.get("risk_confirmed"):
+                    return {"ok": True, "text": mention + RISK_CONFIRM_TEXT}
+                cfg["enabled"]["bilibili"] = True
+                _save(upath(gkey, "config.json"), cfg)
+                inst = install_biliup()
+                text = mention + "你的B站投稿已开。\n" + inst["text"]
+                if inst["ok"]:
+                    who = mention.strip() or ctx.get("name") or "你"
+                    text += "\n" + start_bili_login(
+                        gkey, channel="group", who=who)["text"]
+                return {"ok": True, "text": text}
+        text = ("投稿请私聊我发 /投稿 使用(各投各的账号, 配置按人隔离); "
+                "私信不通群里发 /投稿 开关 B站 开, 二维码发群里扫, "
+                "扫完本人确认才绑定、别人扫对不上清除。"
+                "提醒: 非官方接口/浏览器自动化有风控封号风险, 首次会先弹风险确认。")
         if gkey and _pending_bind(gkey):
             text = (mention + "你刚扫码的B站登录待确认: 是本人扫的发 "
                     "/投稿 确认绑定, 不是发 /投稿 取消绑定。"
-                    "(账号昵称只私信显示, 二维码不进群)")
+                    "(账号昵称只私信显示)")
         return {"ok": True, "text": text}
     key = user_key(ctx)
     if not key:
@@ -1247,9 +1288,11 @@ def selftest():
     # 主人开放: 新写法 /投稿 开
     r = cmd(owner, "开")["text"]; assert "开放给所有人" in r, r
     assert load_global()["open"]
-    # 群里只引导私信+风险, 不露二维码/配置
+    # 群里引导优先私信; 私信不通群里开关B站先弹风险确认, 确认后二维码发群
+    r = cmd({"group_kind": "group", "uid": "aliceuid"}, "状态")["text"]
+    assert "私聊" in r and "私信不通" in r and "二维码发群里" in r, r
     r = cmd({"group_kind": "group", "uid": "aliceuid"}, "开关 B站 开")["text"]
-    assert "私聊" in r and "风险" in r and "扫" not in r.split("风险")[0], r
+    assert "风险提示" in r, r
     # 首次风险确认流程
     r = cmd(alice, "状态")["text"]; assert "风险提示" in r and "确认风险" in r, r
     r = cmd(alice, f"B站 {video} | x")["text"]; assert "风险提示" in r, r
@@ -1470,6 +1513,40 @@ def selftest():
     assert "没有待确认" in r and _pending_bind(akey), r
     r = cmd(galice, "确认绑定")["text"]
     assert "已确认生效" in r and "示例昵称" not in r and not _pending_bind(akey), r
+    # 二维码投递: 私信通走私信文案, 私信不通发群带说明
+    _orig_bin = globals()["biliup_bin"]
+    globals()["biliup_bin"] = lambda: "/bin/true"
+    _orig_popen = subprocess.Popen
+    def _fake_popen(*a, **k):
+        os.makedirs(user_dir(akey), exist_ok=True)
+        with open(_login_paths(akey)[0], "w") as f:
+            f.write("QRCODE-" + "x" * 80)
+        class _P: pass
+        return _P()
+    subprocess.Popen = _fake_popen
+    try:
+        for pth in (upath(akey, "bilibili_cookies.json"), _login_paths(akey)[1]):
+            if os.path.exists(pth):
+                os.remove(pth)
+        r = start_bili_login(akey, wait_qr=2)["text"]
+        assert "扫这个码登录" in r and "发群里" not in r, r
+        r = start_bili_login(akey, wait_qr=2, channel="group",
+                             who="<@aliceopenid123>")["text"]
+        assert "私信不通才发群里" in r and "别人扫了确认对不上会清除" in r, r
+        # 群里发开关B站开: 二维码直接回群里(私信不通路径)
+        r = cmd(galice, "开关 B站 开")["text"]
+        assert "私信不通才发群里" in r and "QRCODE-" in r, r
+    finally:
+        subprocess.Popen = _orig_popen
+        globals()["biliup_bin"] = _orig_bin
+    # 别人扫了对不上: 当事人取消绑定清登录态
+    with open(upath(akey, "bilibili_cookies.json"), "w") as f:
+        json.dump({"uname": "别人昵称"}, f)
+    _save(_pending_bind_path(akey),
+          {"created": time.time(), "expires": time.time() + BIND_CONFIRM_TTL,
+           "nickname": "别人昵称"})
+    r = cmd(galice, "取消绑定")["text"]
+    assert "已取消" in r and not os.path.exists(upath(akey, "bilibili_cookies.json")), r
     print("publish selftest ok")
 
 
