@@ -13,7 +13,7 @@
 平台分档:
   B站   接口(biliup 社区工具, 扫码登录 cookie 本地存) 风险低-中:
         非官方接口, 平台改版可能失效, 异常投稿频率可能触发风控。
-  抖音/快手 浏览器自动化 风险高 主人私信专属(机子浏览器登录/切账号麻烦/消耗大, 不开放群里群友, 纯本地跑不了): 创作者中心接口带 a_bogus/uifid
+  抖音/快手 浏览器自动化 风险高 主人专属(机子浏览器登录/切账号麻烦/消耗大, 不开放群里群友, 纯本地跑不了): 创作者中心接口带 a_bogus/uifid
         设备指纹签名, 纯 cookie 直连过不去, 走 Playwright 浏览器自动化
         (注入本人 cookie 打开创作者中心上传页: 传视频/填标题话题/
         勾 AI 声明/点发布), 默认关; 首次开启自动装 Playwright+Chromium
@@ -1628,8 +1628,11 @@ def publish(pkg, targets, dtime=0, key="owner"):
                "video": pkg["video"], "ts": int(time.time()), "status": "queued"}
         records["items"].append(rec)
         _save(rec_path, records)
-        res = (publish_bilibili(pkg, dtime, key) if k == "bilibili"
-               else adapter(k, pkg, key))
+        try:
+            res = (publish_bilibili(pkg, dtime, key) if k == "bilibili"
+                   else adapter(k, pkg, key))
+        except Exception as e:  # 一键多平台: 一家失败不中断其他平台
+            res = {"ok": False, "text": f"{p['name']} 没投成: 报错({type(e).__name__}: {str(e)[:120]})"}
         rec["status"] = "ok" if res["ok"] else "failed"
         rec["result"] = res["text"][:500]
         _save(rec_path, records)
@@ -1871,6 +1874,9 @@ def status_text(key="owner", owner=False, group=False):
     lines.append("/投稿 Pixiv")
     lines.append("/投稿 5sing")
     lines.append("/投稿 niconico")
+    lines.append("/投稿 一键 视频")
+    lines.append("/投稿 一键 图片")
+    lines.append("/投稿 一键 音频")
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 绑定码")
     lines.append("不带文件: Pixiv/小红书投最近图, "
@@ -1977,6 +1983,39 @@ def resolve_media(key, token, targets=None):
     note = f"{rec.get('kind') or label}记录第{n}个"
     return rec["path"], (rec.get("title") or "")[:40], note
 
+MEDIA_ALIAS = {"视频": "video", "音频": "audio", "图片": "image", "图": "image",
+               "video": "video", "audio": "audio", "image": "image"}
+
+
+def _logged_in(key, k):
+    """一键筛选已登录: B站扫码 cookie(待确认不算)/YouTube OAuth/cookie 平台。"""
+    if k == "bilibili":
+        return (os.path.exists(upath(key, "bilibili_cookies.json"))
+                and not _pending_bind(key))
+    if k == "youtube":
+        return os.path.exists(upath(key, "youtube_oauth.json"))
+    if k in COOKIE_PLATFORMS:
+        return has_cookie(key, k)
+    return False
+
+
+def _oneclick_plan(key, media, owner_person, cfg):
+    """一键同类平台分拣: 已开+已登录才投, 其余逐个报跳过原因。"""
+    eligible, skipped = [], []
+    for k, v in PLATFORMS.items():
+        if v["media"] != media:
+            continue
+        if k in BROWSER_PLATFORMS and not owner_person:
+            skipped.append(f"{v['name']}: 跳过(浏览器主人专属, 群里/群友不投)")
+        elif not cfg["enabled"].get(k):
+            skipped.append(f"{v['name']}: 跳过(没开, 发 /投稿 {v['name']} 开)")
+        elif not _logged_in(key, k):
+            skipped.append(f"{v['name']}: 跳过(没登录)")
+        else:
+            eligible.append(k)
+    return eligible, skipped
+
+
 def cmd(ctx, arg):
     arg = (arg or "").strip()
     g = load_global()
@@ -2001,8 +2040,9 @@ def cmd(ctx, arg):
     if key in g["banned"]:
         return {"ok": True, "text": mention + "你的投稿功能已被主人封禁, 不能用。"}
     cfg = load_config(key)
-    if not owner:
-        # 浏览器类主人私信专属: 群里(含主人群里)/群友私信开关投稿不露不生效
+    if not owner_person:
+        # 浏览器类主人专属: 群友群里/私信开关投稿不露不生效;
+        # 主人群里发指令生效(菜单/状态页仍显示群里同款不露专属行)
         _first = re.split(r"[,，+\s]", arg, 1)[0].strip().lower() if arg else ""
         _sw = re.match(r"(\S+?)\s*(开|关|on|off)$", arg, re.I)
         _tgt = _ALIAS.get(_first) or (_ALIAS.get(_sw.group(1).lower())
@@ -2070,7 +2110,7 @@ def cmd(ctx, arg):
         if not recs:
             return {"ok": True, "text": mention + "你还没有投稿记录。"}
         lines = ["【你的投稿记录】"]
-        for r in [x for x in recs if owner or x.get("platform") not in BROWSER_PLATFORMS][-10:]:
+        for r in [x for x in recs if owner_person or x.get("platform") not in BROWSER_PLATFORMS][-10:]:
             lines.append(f"- {PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:30]}")
         return {"ok": True, "text": mention + "\n".join(lines)}
     if arg in ("确认绑定", "取消绑定"):
@@ -2141,7 +2181,7 @@ def cmd(ctx, arg):
         if not video:
             return {"ok": True, "text": "格式: /投稿 预览 成片路径 | 标题 | 标签1,标签2"}
         pkg = make_package(video, cover, title, desc, tags, key)
-        return {"ok": True, "text": mention + preview_text(pkg, [k for k in PLATFORMS if owner or k not in BROWSER_PLATFORMS])}
+        return {"ok": True, "text": mention + preview_text(pkg, [k for k in PLATFORMS if owner_person or k not in BROWSER_PLATFORMS])}
     if arg == "确认":
         pend = cfg.get("pending_publish")
         if not pend:
@@ -2152,10 +2192,98 @@ def cmd(ctx, arg):
             return {"ok": True, "text": "待确认的成片文件已不存在, 没投。"}
         pkg = make_package(pend["video"], "", pend["title"], "",
                            pend.get("tags") or [], key)
-        _tg = [t for t in pend["targets"] if owner or t not in BROWSER_PLATFORMS]
+        _tg = [t for t in pend["targets"] if owner_person or t not in BROWSER_PLATFORMS]
         if not _tg:
             return {"ok": True, "text": ""}
-        return {"ok": True, "text": mention + publish(pkg, _tg, key=key)}
+        _skip = list(pend.get("skipped") or [])
+        if not owner_person:  # 每日上限按条计: 一键几家算几条, 超的跳过
+            _remain = max(0, g["daily_limit"] - today_count(load_records(key)))
+            if len(_tg) > _remain:
+                _skip += [f"{PLATFORMS[t]['name']}: 跳过(今日上限 {g['daily_limit']} 条已满)"
+                          for t in _tg[_remain:]]
+                _tg = _tg[:_remain]
+            if not _tg:
+                return {"ok": True, "text": mention + "\n".join(_skip)}
+        _txt = publish(pkg, _tg, key=key)
+        if _skip:
+            _txt += "\n" + "\n".join(_skip)
+        if not owner_person:
+            cfg = load_config(key)
+            cfg["last_publish_ts"] = int(time.time())
+            if "没投" in _txt or "报错" in _txt:
+                cfg["fail_until"] = int(time.time()) + FAIL_COOLDOWN
+            _save(upath(key, "config.json"), cfg)
+        return {"ok": True, "text": mention + _txt}
+    # 一键多平台: /投稿 一键 视频|音频|图片 [记录N|路径|类型] [| 标题 | 标签]
+    # 投该类所有已开+已登录平台, 默认最近对应资源; 没标题先预览汇总确认。
+    if arg.startswith("一键"):
+        _rest = arg[2:].strip()
+        _m = re.match(r"(视频|音频|图片|图|video|audio|image)\s*(.*)$", _rest, re.I | re.S)
+        if not _m:
+            return {"ok": True, "text": mention + "格式: /投稿 一键 视频(或 音频/图片)"
+                    " [| 标题 | 标签1,标签2]; 投该类已开+已登录的全部平台, "
+                    "默认取最近对应产出, 没带标题先预览确认。"}
+        _media = MEDIA_ALIAS[_m.group(1).lower()]
+        _rest2 = _m.group(2).strip()
+        if _rest2.startswith("|"):
+            _rest2 = "最近 " + _rest2
+        video, cover, title, desc, tags = _parse_pkg_arg(_rest2)
+        if (video and not title and video not in KIND_TOKENS
+                and not re.match(r"(最近|最新|last|记录\d+|第\d+[张个首]?)$", video, re.I)
+                and not os.path.exists(video)):
+            title, video = video, "最近"  # /投稿 一键 视频 我的标题
+        if not video:
+            video = "最近"
+        _all = [k for k, v in PLATFORMS.items() if v["media"] == _media]
+        video, default_title, note = resolve_media(key, video, _all)
+        if not video:
+            return {"ok": True, "text": mention + note}
+        if not os.path.exists(video):
+            return {"ok": True, "text": mention + f"成片文件不存在: {video}, 没投。"}
+        cfg = load_config(key)
+        eligible, skipped = _oneclick_plan(key, _media, owner_person, cfg)
+        _label = {"video": "视频", "audio": "音频", "image": "图片"}[_media]
+        if not eligible:
+            return {"ok": True, "text": mention + f"【一键{_label}】没有已开+已登录的平台, 没投。\n"
+                    + "\n".join(skipped)}
+        if not title:
+            _t = default_title or os.path.splitext(os.path.basename(video))[0]
+            pkg = make_package(video, cover, _t, desc, tags, key)
+            cfg["pending_publish"] = {"targets": eligible, "video": video,
+                                      "title": _t, "tags": tags,
+                                      "skipped": skipped, "oneclick": _media}
+            _save(upath(key, "config.json"), cfg)
+            return {"ok": True, "text": mention + preview_text(pkg, eligible)
+                    + (f"\n({note})" if note else "")
+                    + ("\n" + "\n".join(skipped) if skipped else "")
+                    + f"\n确认投这 {len(eligible)} 家发 /投稿 确认; "
+                      f"改标题重发: /投稿 一键 {_label} | 你的标题 | 标签"}
+        if not owner_person:
+            now = int(time.time())
+            if cfg.get("fail_until", 0) > now:
+                return {"ok": True, "text": mention + f"上次投稿失败还在冷却, 约{(cfg['fail_until']-now+59)//60}分钟后再试。"}
+            if now - cfg.get("last_publish_ts", 0) < MIN_INTERVAL:
+                return {"ok": True, "text": mention + "投太快了, 间隔一分钟再投下一条。"}
+            _remain = max(0, g["daily_limit"] - today_count(load_records(key)))
+            if _remain <= 0:
+                return {"ok": True, "text": mention + f"今天已投满 {g['daily_limit']} 条(每人每日上限), 明天再投。"}
+            if len(eligible) > _remain:  # 上限按条计, 超的跳过不整批拒
+                skipped += [f"{PLATFORMS[t]['name']}: 跳过(今日上限 {g['daily_limit']} 条, 这批只投前 {_remain} 家)"
+                            for t in eligible[_remain:]]
+                eligible = eligible[:_remain]
+        pkg = make_package(video, cover, title, desc, tags, key)
+        text = publish(pkg, eligible, key=key)
+        if note:
+            text = f"({note})\n" + text
+        if skipped:
+            text += "\n" + "\n".join(skipped)
+        if not owner_person:
+            cfg = load_config(key)
+            cfg["last_publish_ts"] = int(time.time())
+            if "没投" in text or "报错" in text:
+                cfg["fail_until"] = int(time.time()) + FAIL_COOLDOWN
+            _save(upath(key, "config.json"), cfg)
+        return {"ok": True, "text": mention + text}
     # 平台名作子命令直接投: /投稿 Pixiv [文件|标题|标签], 不带文件默认
     # 最后一张; 平台名+开/关已在上面作平台开关, 这里平台名 alone/带文件=投稿。
     # 旧「发」写法不保留兼容。
@@ -2169,7 +2297,7 @@ def cmd(ctx, arg):
             for t in re.split(r"[,，+]", toks[0]):
                 if t.strip().lower() in _ALIAS:
                     targets.append(_ALIAS[t.strip().lower()])
-        if not owner:
+        if not owner_person:
             targets = [t for t in targets if t not in BROWSER_PLATFORMS]
             if not targets:
                 return {"ok": True, "text": ""}
@@ -2355,12 +2483,18 @@ def selftest():
     _pv = cmd(galice0, f"预览 {video} | 示例标题")["text"]
     assert "dry-run" in _pv and "抖音" not in _pv and "汽水" not in _pv, _pv
     assert "投稿记录" in cmd(galice0, "记录")["text"]
-    # 浏览器类主人私信专属: 群友群里/私信、主人群里开关投稿不露不生效
-    for _ctx in (galice0, alice, {"group_kind": "group", "uid": "owneruid",
-                                  "is_owner": True, "raw_id": "o1"}):
+    # 浏览器类主人专属: 群友群里/私信不露不生效; 主人群里发指令生效
+    # (菜单/状态页仍群里同款不露专属行, 见下 gowner 状态断言)
+    for _ctx in (galice0, alice):
         for _a in ("抖音 开", "快手 开", "汽水音乐 开", "网易云音乐人 开",
                    "QQ音乐人 开", f"抖音 {video} | 示例标题", "抖音"):
             assert cmd(_ctx, _a)["text"] == "", (_ctx, _a)
+    _gown = {"group_kind": "group", "uid": "owneruid", "is_owner": True, "raw_id": "o1"}
+    assert "已开" in cmd(_gown, "抖音 开")["text"]
+    assert load_config(okey)["enabled"]["douyin"]
+    assert "没投成" in cmd(_gown, f"抖音 {video} | 示例标题")["text"]  # 没cookie明说, 指令生效
+    cmd(_gown, "抖音 关")
+    assert not load_config(okey)["enabled"]["douyin"]
     assert not load_config(akey)["enabled"]["douyin"]
     assert "签名+设备指纹比较毒" in r and "主人专属不开放群里" in r, r
     assert "抖音关" not in r and "汽水音乐关" not in r, r
@@ -2871,6 +3005,73 @@ def selftest():
         assert len(_nico_calls) == 5, _nico_calls
     finally:
         globals()["_HTTP_TRANSPORT"] = None
+    # ---- 一键多平台(分视频/音频/图片, mock 汇总) ----
+    assert "/投稿 一键 视频" in status_text(okey) and "/投稿 一键 音频" in status_text(okey)
+    # alice 图片类: Pixiv 开+cookie(已登记 niconico 不算图), 小红书没开 -> 跳过报原因
+    _c = load_config(akey); _c["enabled"]["pixiv"] = True
+    _c.pop("fail_until", None); _c.pop("last_publish_ts", None)
+    _save(upath(akey, "config.json"), _c)
+    _save(cookie_path(akey, "pixiv"), {"PHPSESSID": "fake-px"})
+    _save(upath(akey, "records.json"), {"items": []})
+    image_records.register("aliceuid", "qq", "一键示例图", img2, "私信")
+    _http_calls = []
+    def _mock_px(method, url, headers, data, timeout):
+        _http_calls.append(url)
+        if "upload" in url:
+            return 200, {}, json.dumps({"error": False, "body": {"illust_id": 42}}).encode()
+        return 200, {}, b'<meta name="csrf-token" content="tok123">' 
+    globals()["_HTTP_TRANSPORT"] = _mock_px
+    try:
+        # 没标题先预览汇总确认, 不真投
+        r = cmd(alice, "一键 图片")["text"]
+        assert "dry-run" in r and "Pixiv" in r and "小红书: 跳过(没开" in r and "/投稿 确认" in r, r
+        assert not _http_calls, _http_calls
+        r = cmd(alice, "确认")["text"]
+        assert "Pixiv" in r and "小红书: 跳过" in r, r
+        # 带标题直投; 同文件防重投
+        _c = load_config(akey); _c.pop("last_publish_ts", None); _c.pop("fail_until", None)
+        _save(upath(akey, "config.json"), _c)
+        r = cmd(alice, "一键 图片 | 一键示例图 | 原创")["text"]
+        assert "不重投" in r and "小红书: 跳过(没开" in r, r
+    finally:
+        globals()["_HTTP_TRANSPORT"] = None
+    # 群友一键视频: 浏览器平台跳过报主人专属; 接口类没开/没登录逐个报
+    r = cmd(galice0, f"一键 视频 {video} | 示例视频")["text"]
+    assert "抖音: 跳过(浏览器主人专属" in r and "快手: 跳过(浏览器主人专属" in r, r
+    assert "B站: 跳过" in r and "YouTube: 跳过" in r, r
+    # 主人群里一键视频: 浏览器平台生效参与(开+cookie mock 成功), 菜单仍群版
+    _c = load_config(okey); _c["enabled"]["douyin"] = True
+    _save(upath(okey, "config.json"), _c)
+    _save(cookie_path(okey, "douyin"), {"sessionid": "fake-dy2"})
+    globals()["_BROWSER_TRANSPORT"] = _mock_browser
+    try:
+        r = cmd(_gown, f"一键 视频 {video} | 主人群一键")["text"]
+        assert "抖音投稿已提交" in r and "浏览器主人专属" not in r, r
+        assert "快手: 跳过(没开" in r, r
+    finally:
+        globals()["_BROWSER_TRANSPORT"] = None
+        _c = load_config(okey); _c["enabled"]["douyin"] = False
+        _save(upath(okey, "config.json"), _c)
+    # 一家失败不中断: publish 异常平台后继续
+    _orig_adapter = globals()["adapter"]
+    globals()["adapter"] = lambda k, pkg, key: (_ for _ in ()).throw(RuntimeError("boom")) if k == "pixiv" else {"ok": True, "text": f"{PLATFORMS[k]['name']} ok"}
+    try:
+        _c = load_config(akey); _c["enabled"]["xiaohongshu"] = True
+        _save(upath(akey, "config.json"), _c)
+        _save(cookie_path(akey, "xiaohongshu"), {"web_session": "fake", "a1": "a" * 40})
+        _img3 = os.path.join(tmp, "pic3.png")
+        with open(_img3, "wb") as f:
+            f.write(b"fake-png3")
+        r = publish(make_package(_img3, "", "失败不中断", "", []), ["pixiv", "xiaohongshu"], key=akey)
+        assert "Pixiv 没投成" in r and "小红书 ok" in r, r
+    finally:
+        globals()["adapter"] = _orig_adapter
+    # 一键音频分拣: 5sing 接口类, 音乐人浏览器主人专属(群友跳过/主人参与判定)
+    _el, _sk = _oneclick_plan(akey, "audio", False, load_config(akey))
+    assert any("汽水音乐: 跳过(浏览器主人专属" in x for x in _sk), _sk
+    assert "5sing" not in _el  # alice 没开 5sing
+    _el2, _sk2 = _oneclick_plan(okey, "audio", True, load_config(okey))
+    assert not any("浏览器主人专属" in x for x in _sk2), _sk2
     print("publish selftest ok")
 
 
