@@ -536,7 +536,7 @@ def install_biliup(fetch=None):
         url = f"https://github.com/biliup/biliup/releases/download/{tag}/{asset}"
         blob, via = fetch_mirrored(url, fetch)
     except Exception as e:
-        return {"ok": False, "text": f"biliup 没装成: {e}。稍后再发 /投稿 开关 B站 开 重试,"
+        return {"ok": False, "text": f"biliup 没装成: {e}。稍后再发 /投稿 B站 开 重试,"
                 "或自己从 github.com/biliup/biliup 下 Release 放进 PATH。"}
     if len(blob) < 1_000_000:
         return {"ok": False, "text": "biliup 没装成: 下载到的文件太小, 不像真的, 已丢弃。"}
@@ -654,9 +654,9 @@ def _bili_login_helper(key="owner", channel="private"):
                if ok and channel == "group" else
                "扫码成功, 已绑定生效" if ok else "登录没完成(超时或扫码取消)")
     except subprocess.TimeoutExpired:
-        msg = "登录超时(5分钟没扫), 重新发 /投稿 开关 B站 开 再试"
+        msg = "登录超时(5分钟没扫), 重新发 /投稿 B站 开 再试"
     except Exception as e:
-        msg = f"登录失败({type(e).__name__}), 重新发 /投稿 开关 B站 开 再试"
+        msg = f"登录失败({type(e).__name__}), 重新发 /投稿 B站 开 再试"
     with open(LOGIN_DONE, "w", encoding="utf-8") as f:
         f.write(msg)
 
@@ -696,7 +696,7 @@ def start_bili_login(key="owner", wait_qr=25, channel="private", who=""):
         return {"ok": False, "text": open(LOGIN_DONE, encoding="utf-8").read()}
     if not qr:
         return {"ok": False, "text": "扫码登录已拉起但二维码还没出来, 稍等发 /投稿 状态 看结果;"
-                "一直没出来就重新发 /投稿 开关 B站 开。"}
+                "一直没出来就重新发 /投稿 B站 开。"}
     if channel == "group":
         head = (f"{who}的投稿扫码(私信不通才发群里): 用 B站 App 扫这个码登录。\n"
                 "扫完要本人确认才绑定生效, 别人扫了确认对不上会清除, 白扫。\n")
@@ -706,7 +706,7 @@ def start_bili_login(key="owner", wait_qr=25, channel="private", who=""):
             if channel == "group" else
             "\n私信发码扫完直接绑定生效, 不用再确认; ")
     return {"ok": True, "text": head + qr + tail +
-            "5分钟没扫会超时, 重发 /投稿 开关 B站 开 即可。"}
+            "5分钟没扫会超时, 重发 /投稿 B站 开 即可。"}
 
 
 def bilibili_argv(pkg, dtime=0, key="owner"):
@@ -740,13 +740,13 @@ def publish_bilibili(pkg, dtime=0, key="owner"):
                 "想发音频可先做成 PV 投视频, 或手动投 B站音频区。"}
     if not biliup_bin():
         return {"ok": False, "text": "B站没投成: biliup 还没装。"
-                "发 /投稿 开关 B站 开 会自动装(官方仓 Release, 镜像通道)并拉扫码登录。"}
+                "发 /投稿 B站 开 会自动装(官方仓 Release, 镜像通道)并拉扫码登录。"}
     if _pending_bind(key):
         return {"ok": False, "text": "B站没投成: 登录待确认绑定, 确认前不能投。\n"
                 + _bind_prompt(key)}
     if not os.path.exists(upath(key, "bilibili_cookies.json")):
         return {"ok": False, "text": "B站没投成: 还没扫码登录(各扫各的码)。"
-                "发 /投稿 开关 B站 开 拉二维码扫一次就行, 登录态只存本地(0600)不入仓。"}
+                "发 /投稿 B站 开 拉二维码扫一次就行, 登录态只存本地(0600)不入仓。"}
     try:
         out = subprocess.run(bilibili_argv(pkg, dtime, key), capture_output=True,
                              text=True, timeout=1800)
@@ -1442,7 +1442,7 @@ def _run_browser_publish(platform, pkg, key, spec, cookies):
     sync_playwright = _import_playwright()
     if sync_playwright is None:
         return {"ok": False, "text": f"{p['name']}没投成: 浏览器自动化环境"
-                "还没装。发 /投稿 开关 " + p["name"] + " 开 会自动装"
+                "还没装。发 /投稿 " + p["name"] + " 开 会自动装"
                 "(Playwright+Chromium 到本地私有目录), 或自己装 "
                 "pip install playwright && playwright install chromium。"}
     pay = platform_payload(platform, pkg)
@@ -1614,7 +1614,7 @@ def publish(pkg, targets, dtime=0, key="owner"):
         p = PLATFORMS[k]
         if not cfg["enabled"].get(k):
             out.append(f"{p['name']}: 未开启, 没投。风险{p['risk']}: {p['risk_note']}"
-                       f"开启发 /投稿 开关 {p['name']} 开")
+                       f"开启发 /投稿 {p['name']} 开")
             continue
         if fhash and already_published(records, fhash, k):
             out.append(f"{p['name']}: 这份成片之前投过了(同文件哈希), 不重投。")
@@ -1846,7 +1846,7 @@ def status_text(key="owner", owner=False, group=False):
             f"{PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:20]}"
             for r in recent))
     lines.append("常用指令(文字版 /投稿 文字):")
-    lines.append("/投稿 开关 B站 开")
+    lines.append("/投稿 B站 开")
     lines.append("/投稿 B站")
     lines.append("/投稿 Pixiv")
     lines.append("/投稿 5sing")
@@ -1991,7 +1991,7 @@ def cmd(ctx, arg):
     if arg == "绑定码":
         return {"ok": True, "text": mention + gen_bind_code(ctx, key)}
     # 主人管理指令
-    # 开放开关: /投稿 开|关(裸开/关无子命令占用, 开关须带平台不撞)。
+    # 开放开关: /投稿 开|关(裸开/关=全局开放, 平台名+开/关=平台开关不撞)。
     # 仅主人, 非主人落状态页不生效。
     if owner and arg.lower() in ("开", "关", "on", "off"):
         m = re.match(r"(开|关|on|off)$", arg, re.I)
@@ -2046,11 +2046,11 @@ def cmd(ctx, arg):
         pend = _pending_bind(key)
         if not pend:
             return {"ok": True, "text": mention + "你没有待确认的B站绑定(可能已确认/已超时清掉)。"
-                    "要绑发 /投稿 开关 B站 开 扫码。"}
+                    "要绑发 /投稿 B站 开 扫码。"}
         if arg == "取消绑定":
             _clear_bili_login(key)
             return {"ok": True, "text": mention + "已取消绑定并清掉登录态。不是你扫的就对了, "
-                    "要绑自己的发 /投稿 开关 B站 开 重新扫。"}
+                    "要绑自己的发 /投稿 B站 开 重新扫。"}
         try:
             os.remove(_pending_bind_path(key))
         except OSError:
@@ -2059,11 +2059,14 @@ def cmd(ctx, arg):
         return {"ok": True, "text": mention + ("B站绑定已确认生效, 可以投稿了。" if in_group else f"B站账号({nick})已确认绑定生效, 可以投稿了。")}
     if not arg or arg in ("状态", "status"):
         return {"ok": True, "text": mention + status_text(key, owner, group=in_group)}
+    # 平台开关: /投稿 B站 开|关(平台名+开/关; 平台名 alone=投稿,
+    # 裸开/关=全局开放, 群开关=分群, 三者不撞)。旧 /投稿 开关 B站 开
+    # 不保留兼容, 只回新写法提示不生效。
     if arg.startswith("开关"):
-        rest = arg[2:].strip()
-        m = re.match(r"(\S+)\s*(开|关|on|off)$", rest, re.I)
-        if not m or m.group(1).lower() not in _ALIAS:
-            return {"ok": True, "text": "格式: /投稿 开关 B站 开(平台: B站/Pixiv/抖音/快手/小红书/YouTube/niconico/5sing/汽水音乐/网易云音乐人/QQ音乐人)"}
+        return {"ok": True, "text": mention + "写法简化了: 平台开关发 /投稿 B站 开 或 /投稿 B站 关(不用带「开关」)。"
+                "平台: B站/Pixiv/抖音/快手/小红书/YouTube/niconico/5sing/汽水音乐/网易云音乐人/QQ音乐人"}
+    m = re.match(r"(\S+?)\s*(开|关|on|off)$", arg, re.I)
+    if m and m.group(1).lower() in _ALIAS and len(arg.split()) <= 2:
         k = _ALIAS[m.group(1).lower()]
         on = m.group(2).lower() in ("开", "on")
         cfg = load_config(key)
@@ -2117,7 +2120,7 @@ def cmd(ctx, arg):
                            pend.get("tags") or [], key)
         return {"ok": True, "text": mention + publish(pkg, pend["targets"], key=key)}
     # 平台名作子命令直接投: /投稿 Pixiv [文件|标题|标签], 不带文件默认
-    # 最后一张; 与状态/开关/开/关/上限/记录/预览/确认风险不撞(平台名不在其中)。
+    # 最后一张; 平台名+开/关已在上面作平台开关, 这里平台名 alone/带文件=投稿。
     # 旧「发」写法不保留兼容。
     if arg.split(None, 1) and all(
             t.strip().lower() in _ALIAS
@@ -2219,13 +2222,19 @@ def selftest():
     r = cmd(owner, f"抖音 {video} | 示例标题")["text"]
     assert "未开启" in r and "封号" in r, r
     # 开关
-    r = cmd(owner, "开关 抖音 开")["text"]
+    r = cmd(owner, "抖音 开")["text"]
     assert "已开" in r and "风险高" in r, r
     # 开了抖音走浏览器自动化: 没 cookie 明说邮件登记(不假装)
     assert "浏览器自动化" in r and "风险高" in r, r
     r = cmd(owner, f"抖音 {video} | 示例标题")["text"]
     assert "没投成" in r and "投稿登记" in r and "骨架" not in r, r
-    cmd(owner, "开关 抖音 关")
+    cmd(owner, "抖音 关")
+    # 简化开关: 旧写法不生效只提示新写法; 粘连 B站开 也认(此处抖音关)
+    r = cmd(owner, "开关 抖音 开")["text"]
+    assert "写法简化了" in r and not load_config(okey)["enabled"]["douyin"], r
+    r = cmd(owner, "抖音开")["text"]
+    assert "已开" in r and load_config(okey)["enabled"]["douyin"], r
+    cmd(owner, "抖音 关")
     # 防重投
     records = {"items": [{"hash": file_hash(video), "platform": "bilibili",
                           "status": "ok", "title": "x"}]}
@@ -2238,7 +2247,7 @@ def selftest():
     os.makedirs(user_dir(okey), exist_ok=True)
     with open(upath(okey, "bilibili_cookies.json"), "w") as f:
         f.write("{}")
-    r = cmd(owner, "开关 B站 开")["text"]
+    r = cmd(owner, "B站 开")["text"]
     assert "已装" in r and "已登录" in r, r
     os.remove(LOCAL_BILIUP); os.remove(upath(okey, "bilibili_cookies.json"))
     assert oct(os.stat(upath(okey, "config.json")).st_mode)[-3:] == "600"
@@ -2273,7 +2282,7 @@ def selftest():
     assert "已登录" in start_bili_login(okey)["text"]  # 已登录跳过扫码
     os.remove(upath(okey, "bilibili_cookies.json"))
     with open(_login_paths(okey)[1], "w") as f:
-        f.write("登录超时(5分钟没扫), 重新发 /投稿 开关 B站 开 再试")
+        f.write("登录超时(5分钟没扫), 重新发 /投稿 B站 开 再试")
     # 超时提示进状态页
     assert "登录超时" in status_text(okey, True)
     # ---- 分人/开放开关 ----
@@ -2292,7 +2301,7 @@ def selftest():
                "raw_id": "aliceopenid123"}
     r = cmd(galice0, "")["text"]
     assert "风险提示" in r, r
-    r = cmd({"group_kind": "group", "uid": "aliceuid"}, "开关 B站 开")["text"]
+    r = cmd({"group_kind": "group", "uid": "aliceuid"}, "B站 开")["text"]
     assert "风险提示" in r, r
     # 首次风险确认流程
     r = cmd(alice, "状态")["text"]; assert "风险提示" in r and "确认风险" in r, r
@@ -2318,7 +2327,7 @@ def selftest():
     assert "默认全关" in r.splitlines()[1], r.splitlines()[1]
     assert len(r.splitlines()) <= 22 and "视频:" in r and "浏览器" in r and "骨架" not in r, r
     # 分人隔离: alice 开抖音不影响 bob/owner; alice 登录态不串 bob
-    cmd(alice, "开关 抖音 开")
+    cmd(alice, "抖音 开")
     assert load_config(akey)["enabled"]["douyin"]
     assert not load_config(bkey)["enabled"]["douyin"]
     assert not load_config(okey)["enabled"]["douyin"]
@@ -2372,7 +2381,7 @@ def selftest():
     pay = pixiv_payload(make_package(img2, "", "示例标题", "说明", ["原创"]))
     assert "AI生成" in pay["tags"] and pay["ai_type"] == 2, pay
     assert "pixiv" in PLATFORMS and not load_config(okey)["enabled"]["pixiv"]
-    r = cmd(owner, "开关 Pixiv 开")["text"]
+    r = cmd(owner, "Pixiv 开")["text"]
     assert "风险中" in r and "pixiv_cookies.json" in r, r
     # 不带文件默认最后一张 + 没标题先预览确认
     r = cmd(owner, f"Pixiv")["text"]
@@ -2409,7 +2418,7 @@ def selftest():
     assert "动态漫记录第2个" in r, r
     # 5sing 默认最近音频 + 开关提示 cookie + 没 cookie 明说
     assert "5sing" in PLATFORMS and PLATFORMS["5sing"]["media"] == "audio"
-    r = cmd(owner, "开关 5sing 开")["text"]
+    r = cmd(owner, "5sing 开")["text"]
     assert "风险中" in r and "5sing_cookies.json" in r, r
     r = cmd(owner, "5sing")["text"]
     assert "dry-run" in r and "现编一首" in r, r
@@ -2419,16 +2428,16 @@ def selftest():
     assert "AI合成" in pkg5["platforms"]["5sing"]["tags"]
     # 汽水/网易云/QQ音乐人浏览器自动化: 默认关风险高, 没 cookie 明说登记+入驻
     for plat in ("汽水音乐", "网易云音乐人", "QQ音乐人"):
-        r = cmd(owner, f"开关 {plat} 开")["text"]
+        r = cmd(owner, f"{plat} 开")["text"]
         assert "风险高" in r and "浏览器自动化" in r and "入驻" in r, (plat, r)
         r = cmd(owner, f"{plat} | 歌名")["text"]
         assert "没投成" in r and "投稿登记" in r and "骨架" not in r, (plat, r)
-        cmd(owner, f"开关 {plat} 关")
+        cmd(owner, f"{plat} 关")
     # B站音频参数: 取最近音频, 适配器未接通明说(先开B站开关)
-    cmd(owner, "开关 B站 开")
+    cmd(owner, "B站 开")
     r = cmd(owner, "B站 音频 | 音频标题")["text"]
     assert "音频" in r and "未接通" in r and "不假装" in r, r
-    cmd(owner, "开关 B站 关")
+    cmd(owner, "B站 关")
     # 图+视频混投默认最近明说分开
     r = cmd(owner, "Pixiv,B站")["text"]
     assert "分开投" in r, r
@@ -2486,7 +2495,7 @@ def selftest():
     _save(_pending_bind_path(akey),
           {"created": time.time(), "expires": time.time() + BIND_CONFIRM_TTL,
            "nickname": _extract_nickname(akey)})
-    cmd(alice, "开关 B站 开")  # 已装biliup+待确认: 回确认提示不重扫
+    cmd(alice, "B站 开")  # 已装biliup+待确认: 回确认提示不重扫
     r = status_text(akey)
     assert "示例昵称" in r and "确认绑定" in r and "待确认" in r, r
     r = publish_bilibili(make_package(video, "", "示例标题", "", []), key=akey)
@@ -2549,8 +2558,8 @@ def selftest():
         r = start_bili_login(akey, wait_qr=2, channel="group",
                              who="<@aliceopenid123>")["text"]
         assert "私信不通才发群里" in r and "别人扫了确认对不上会清除" in r, r
-        # 群里发开关B站开: 二维码直接回群里(私信不通路径)
-        r = cmd(galice, "开关 B站 开")["text"]
+        # 群里发 B站 开: 二维码直接回群里(私信不通路径)
+        r = cmd(galice, "B站 开")["text"]
         assert "私信不通才发群里" in r and "QRCODE-" in r, r
     finally:
         subprocess.Popen = _orig_popen
