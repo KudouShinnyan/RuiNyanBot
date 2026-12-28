@@ -20,6 +20,9 @@
         与 OAuth 凭证, 有每日配额, 默认关。
   Pixiv 网页 ajax 接口+登录 cookie 本地存 风险中: 非官方接口可能改版、
         频控严; AI 图自动带「AI生成」标签并标 AI 投稿(规约要求)。
+        cookie 走邮件登记巡查(复用自动兑换扫信机制, 主题「投稿登记」,
+        /投稿 绑定码 生成一次性码防绑错; 一封可带 Pixiv+5sing), 也可
+        自己填本地文件; cookie 不经聊天传, 群里发不认。
 投稿不带文件参数按平台类型默认投最近产出: Pixiv/小红书图文->最近图
 (生图记录最后一张), B站/抖音/快手/YouTube->最近视频(动态漫/PV/MV/
 生视频谁最新投谁), 音乐平台->最近音频(唱歌存档复用+编曲登记);
@@ -35,7 +38,9 @@
   users/<hash>/config.json            本人平台开关与默认参数(空=全关)
   users/<hash>/bilibili_cookies.json  本人 biliup 登录态(各扫各的码)
   users/<hash>/youtube_oauth.json     本人 YouTube OAuth 凭证(占位)
-  users/<hash>/pixiv_cookies.json     本人 Pixiv 登录 cookie(自己填本地)
+  users/<hash>/pixiv_cookies.json     本人 Pixiv 登录 cookie(邮件登记/自己填本地)
+  users/<hash>/5sing_cookies.json     本人 5sing 登录 cookie(同上)
+  bind_codes.json        投稿邮件登记绑定码(哈希存, 30分钟过期)
   users/<hash>/records.json           本人投稿记录(防重投/每日上限按人算)
 主人旧版平铺文件首次使用自动迁移进自己的 users/<hash>/。
 调用: publish.py cmd --ctx '<json>' --arg '<参数>'
@@ -65,6 +70,7 @@ RECORDS_PATH = os.path.join(DATA_DIR, "records.json")
 BILI_COOKIES = os.path.join(DATA_DIR, "bilibili_cookies.json")
 YT_OAUTH = os.path.join(DATA_DIR, "youtube_oauth.json")
 DEFAULT_DAILY_LIMIT = 3
+MAIL_SUBJECT = "投稿登记"   # 邮件登记主题(与自动兑换「自动兑换登记」分开, 同一扫信入口分发)
 MIN_INTERVAL = 60        # 非主人两次投稿最小间隔(秒)
 FAIL_COOLDOWN = 600      # 非主人投稿失败后冷却(秒)
 
@@ -717,7 +723,7 @@ def publish_pixiv(pkg, key="owner"):
     sess = _pixiv_cookie(key)
     if not sess:
         return {"ok": False, "text": "Pixiv 没投成: 还没放登录 cookie。"
-                "Pixiv 没扫码登录这条路, 最稳是自己在本地文件填: "
+                "Pixiv 没扫码登录这条路, cookie 走邮件登记(/投稿 绑定码, 主题「投稿登记」)或自己在本地文件填: "
                 f"{upath(key, 'pixiv_cookies.json')}"
                 ' 格式 {"PHPSESSID": "你的值"}(0600, 不入仓); '
                 "cookie 不要发聊天里。填好再投。"}
@@ -780,7 +786,7 @@ def publish_5sing(pkg, key="owner"):
     cookie = _5sing_cookie(key)
     if not cookie:
         return {"ok": False, "text": "5sing 没投成: 还没放登录 cookie。"
-                "自己把 cookie 填进本地文件 "
+                "cookie 走邮件登记(/投稿 绑定码, 主题「投稿登记」发 5sing: cookie名=值)或自己填进本地文件 "
                 f"{upath(key, '5sing_cookies.json')}"
                 ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。'}
     # 网页投稿接口字段未经真机验证: 失败大白话不假装成功
@@ -903,6 +909,124 @@ RISK_CONFIRM_TEXT = (
     "不接受就别发, 不启用没有任何影响。")
 
 
+# ---------------- Pixiv/5sing cookie 邮件登记(复用自动兑换扫信) ----------------
+# 主题「投稿登记」与自动兑换「自动兑换登记」分开: 同一扫信账号/同一巡查
+# 入口(mys_redeem scan-mail)按主题分发, 扫信账号跟随口径一致。绑定码
+# /投稿 绑定码 生成, 一次性、30分钟过期、绑账号哈希防绑错人; 一封邮件
+# 可同时带 Pixiv+5sing。cookie 不进聊天/日志/仓, 处理后原信删除(扫信侧)。
+
+def _bind_codes_path():
+    return os.path.join(DATA_DIR, "bind_codes.json")
+
+
+def _register_email():
+    """能展示的登记邮箱: 跟随自动兑换扫信账号(配置不自洽不展示)。"""
+    try:
+        import mys_redeem
+        return mys_redeem.effective_register_email()
+    except Exception:
+        return ""
+
+
+def gen_bind_code(ctx, key):
+    import secrets as _sec
+    codes = _load(_bind_codes_path(), {}) or {}
+    now = int(time.time())
+    codes = {k: v for k, v in codes.items() if v.get("exp", 0) > now}
+    code = _sec.token_hex(3).upper()
+    codes[hashlib.sha256(code.encode()).hexdigest()[:16]] = {
+        "key": key, "platform": (ctx or {}).get("platform") or "qq",
+        "nickname": (ctx or {}).get("name") or "",
+        "source_group": (ctx or {}).get("group_key") or "",
+        "exp": now + 1800, "used": False}
+    _save(_bind_codes_path(), codes)
+    mail = _register_email()
+    mail_line = (f"把 cookie 发邮件到 {mail}，主题「{MAIL_SUBJECT}」"
+                 if mail else
+                 f"邮箱登记还没配好（主人查自动兑换邮箱配置），配好后主题「{MAIL_SUBJECT}」发邮件；先自己填本地文件")
+    return (f"绑定码 {code}（你专用、勿转发、30分钟过期作废）\n"
+            f"{mail_line}，正文写：\n"
+            f"绑定码 {code}\n"
+            "Pixiv: PHPSESSID=你的值\n"
+            "5sing: cookie名=值; 另一个=值\n"
+            "一封可同时带 Pixiv+5sing，只写要登记的那个也行；"
+            "扫信巡查自动落到你自己的登录文件并回信确认。"
+            "cookie 千万别发聊天里（群里私信都不认），发了作废。")
+
+
+def parse_publish_registration(subject, body):
+    """解析「投稿登记」邮件: 绑定码 + Pixiv PHPSESSID + 5sing cookie。
+    返回 dict 或 None(没解析出任一 cookie)。不回显 cookie 值。"""
+    body = body or ""
+    code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", body)
+    pixiv = ""
+    m = re.search(r"PHPSESSID\s*=\s*([^;\s]+)", body)
+    if m:
+        pixiv = m.group(1).strip()
+    five = {}
+    for line in body.splitlines():
+        if re.match(r"\s*(5sing|五sing)\s*[:：]", line, re.I):
+            rest = re.split(r"[:：]", line, maxsplit=1)[1].strip()
+            if rest.startswith("{"):
+                try:
+                    d = json.loads(rest)
+                    if isinstance(d, dict):
+                        five = {str(k): str(v) for k, v in d.items() if v}
+                except Exception:
+                    pass
+            else:
+                for pair in rest.split(";"):
+                    if "=" in pair:
+                        k, v = pair.split("=", 1)
+                        if k.strip() and v.strip():
+                            five[k.strip()] = v.strip()
+    if not pixiv and not five:
+        return None
+    nick_m = re.search(r"(?:QQ昵称|昵称)\s*[:：]\s*(.+)", body)
+    return {"bind_code": code_m.group(1) if code_m else "",
+            "pixiv": pixiv, "5sing": five,
+            "nickname": nick_m.group(1).strip()[:32] if nick_m else ""}
+
+
+def register_from_mail(subject, body, sender=""):
+    """扫信侧调用: 校验绑定码后把 cookie 落到本人目录(0600)。
+    返回 (ok, 说明, identity)；说明不含 cookie 值。"""
+    parsed = parse_publish_registration(subject, body)
+    if parsed is None:
+        return False, (f"没解析出 cookie，未登记。格式：主题写「{MAIL_SUBJECT}」，"
+                       "正文写绑定码，Pixiv 写 PHPSESSID=你的值，"
+                       "5sing 写 5sing: cookie名=值。"), None
+    if not parsed["bind_code"]:
+        return False, ("没带绑定码，未登记（防绑错人）。先发 /投稿 绑定码 "
+                       "生成，再带码发邮件。"), None
+    codes = _load(_bind_codes_path(), {}) or {}
+    h = hashlib.sha256(parsed["bind_code"].upper().encode()).hexdigest()[:16]
+    item = codes.get(h)
+    if not item:
+        return False, "绑定码不对（没生成过或已作废），重新发 /投稿 绑定码 生成。cookie 未登记、原信已删。", None
+    if item.get("used"):
+        return False, "绑定码已用过，作废。重新发 /投稿 绑定码 生成新码。cookie 未登记、原信已删。", None
+    if item.get("exp", 0) <= int(time.time()):
+        return False, "绑定码已过期作废，重新发 /投稿 绑定码 生成新码。cookie 未登记、原信已删。", None
+    if parsed["nickname"] and item.get("nickname") and \
+            parsed["nickname"] != item["nickname"]:
+        return False, "绑定码和昵称对不上，防绑错冒用，未登记、原信已删。", None
+    item["used"] = True
+    codes[h] = item
+    _save(_bind_codes_path(), codes)
+    key = item["key"]
+    done = []
+    if parsed["pixiv"]:
+        _save(upath(key, "pixiv_cookies.json"), {"PHPSESSID": parsed["pixiv"]})
+        done.append("Pixiv")
+    if parsed["5sing"]:
+        _save(upath(key, "5sing_cookies.json"), parsed["5sing"])
+        done.append("5sing")
+    return True, ("投稿登记成功：" + "、".join(done) +
+                  " cookie 已落到你自己的登录文件（0600，只存本地）。"
+                  "发 /投稿 状态 看登录状态，开平台就能投。"), item
+
+
 def status_text(key="owner", owner=False, group=False):
     cfg = load_config(key)
     records = load_records(key)
@@ -943,11 +1067,14 @@ def status_text(key="owner", owner=False, group=False):
     lines.append("/投稿 Pixiv")
     lines.append("/投稿 B站")
     lines.append("/投稿 5sing")
+    lines.append("/投稿 绑定码")
     lines.append("不带文件按平台默认投最近产出: Pixiv/小红书->最近图, B站/抖音/快手/YouTube->最近视频, 5sing/汽水/音乐人->最近音频")
     lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; /投稿 B站 音频 投最近音频(音频投稿骨架)"); lines.append("路径写法保留")
     lines.append("B站扫码二维码优先私信(扫完直接绑定); 私信不通发群里也行, 群里发码扫完要本人确认才绑定, 别人扫对不上清除。")
-    lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放(开Pixiv看填法)'}"
-                 "(cookie 自己填本地文件, 不走扫码, 不用确认绑定)")
+    lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放'} · "
+                 f"5sing 登录: {'已放cookie' if _5sing_cookie(key) else '未放'}"
+                 "(邮件登记: /投稿 绑定码 生成码, 主题「投稿登记」发 cookie; "
+                 "也可自己填本地文件, cookie 不要发聊天里)")
     if owner:
         lines.append("/投稿 开")
         lines.append("/投稿 关")
@@ -1069,13 +1196,19 @@ def cmd(ctx, arg):
     if key in g["banned"]:
         return {"ok": True, "text": mention + "你的投稿功能已被主人封禁, 不能用。"}
     cfg = load_config(key)
-    if not owner_person and not cfg.get("risk_confirmed") and arg not in ("确认绑定", "取消绑定"):
+    if not owner_person and not cfg.get("risk_confirmed") and arg not in ("确认绑定", "取消绑定", "绑定码"):
         if arg == "确认风险":
             cfg["risk_confirmed"] = True
             _save(upath(key, "config.json"), cfg)
             return {"ok": True, "text": mention + "已确认风险, 你的投稿已启用(默认全关, 逐个开)。"
                     "发 /投稿 状态 看各平台与风险。"}
         return {"ok": True, "text": mention + RISK_CONFIRM_TEXT}
+    if re.search(r"PHPSESSID\s*=|cookie\s*[:：]\s*\S+=", arg, re.I):
+        return {"ok": True, "text": mention + "cookie 不要发聊天里（群里私信都不认、发了作废，"
+                "建议撤回）。走邮件登记：发 /投稿 绑定码 生成绑定码，"
+                f"主题「{MAIL_SUBJECT}」把 cookie 发邮件登记，或自己填本地文件。"}
+    if arg == "绑定码":
+        return {"ok": True, "text": mention + gen_bind_code(ctx, key)}
     # 主人管理指令
     # 开放开关: /投稿 开|关(裸开/关无子命令占用, 开关须带平台不撞)。
     # 仅主人, 非主人落状态页不生效。
@@ -1164,11 +1297,15 @@ def cmd(ctx, arg):
             if inst["ok"]:
                 text += "\n" + start_bili_login(key, channel="group" if in_group else "private", who=(mention.strip() or ctx.get("name") or "你"))["text"]
         if k == "pixiv" and on and not _pixiv_cookie(key):
-            text += ("\nPixiv 登录: 没扫码这条路, cookie 自己填本地文件"
+            text += ("\nPixiv 登录: 没扫码这条路, cookie 走邮件登记"
+                     "(/投稿 绑定码 生成码, 主题「投稿登记」发 PHPSESSID=你的值)"
+                     "或自己填本地文件"
                      + ("" if in_group else f" {upath(key, 'pixiv_cookies.json')}")
                      + ' 格式 {"PHPSESSID": "你的值"}(0600 不入仓), 不要发聊天里。')
         if k == "5sing" and on and not _5sing_cookie(key):
-            text += ("\n5sing 登录: cookie 自己填本地文件"
+            text += ("\n5sing 登录: cookie 走邮件登记"
+                     "(/投稿 绑定码 生成码, 主题「投稿登记」发 5sing: cookie名=值; 可与 Pixiv 同一封)"
+                     "或自己填本地文件"
                      + ("" if in_group else f" {upath(key, '5sing_cookies.json')}")
                      + ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。')
         if k in ("qishui", "netease_musician", "qq_musician") and on:
@@ -1703,6 +1840,31 @@ def selftest():
         cmd(owner, "群开关 示例萌群 开")
     except ImportError:
         pass
+
+    # ---- Pixiv/5sing cookie 邮件登记 ----
+    r = cmd(alice, "绑定码")["text"]
+    assert "投稿登记" in r and "PHPSESSID" in r, r
+    _code = re.search(r"绑定码 ([A-Z0-9]{6})", r).group(1)
+    # 绑定码错不落
+    ok, note, _ = register_from_mail("投稿登记", "绑定码 ZZZZZZ\nPixiv: PHPSESSID=fake1", "a@example.com")
+    assert not ok and not os.path.exists(upath(akey, "pixiv_cookies.json")), note
+    # 一封多平台落文件 0600
+    ok, note, ident = register_from_mail(
+        "投稿登记",
+        f"绑定码 {_code}\nPixiv: PHPSESSID=fake-sess\n5sing: a=1; b=2",
+        "a@example.com")
+    assert ok and "Pixiv" in note and "5sing" in note and "fake" not in note, note
+    assert _pixiv_cookie(akey) == "fake-sess" and _5sing_cookie(akey) == {"a": "1", "b": "2"}
+    assert oct(os.stat(upath(akey, "pixiv_cookies.json")).st_mode)[-3:] == "600"
+    assert oct(os.stat(upath(akey, "5sing_cookies.json")).st_mode)[-3:] == "600"
+    assert not _pixiv_cookie(bkey)  # 不串人
+    # 码用过作废
+    ok, note, _ = register_from_mail("投稿登记", f"绑定码 {_code}\nPHPSESSID=fake2", "a@example.com")
+    assert not ok and "已用过" in note, note
+    # 群里发 cookie 不认
+    r = cmd(galice0, "PHPSESSID=fake3")["text"]
+    assert "不要发聊天" in r and "投稿登记" in r, r
+    assert "邮件登记" in status_text(akey)
     print("publish selftest ok")
 
 

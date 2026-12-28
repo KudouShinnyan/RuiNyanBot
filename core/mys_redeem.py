@@ -679,9 +679,14 @@ def cmd_scan_mail():
         except Exception:
             pass
         m.select("INBOX")
-        # 主题关键词含中文，IMAP SEARCH 用 UTF-8 charset
-        typ, data = m.search("UTF-8", "SUBJECT", keyword.encode("utf-8"))
-        uids = data[0].split() if typ == "OK" and data and data[0] else []
+        # 主题关键词含中文，IMAP SEARCH 用 UTF-8 charset。
+        # 同一扫信入口分发: 自动兑换「自动兑换登记」+ 投稿「投稿登记」
+        # (Pixiv/5sing cookie, publish.register_from_mail 处理)。
+        uids = []
+        for kw in (keyword, "投稿登记"):
+            typ, data = m.search("UTF-8", "SUBJECT", kw.encode("utf-8"))
+            if typ == "OK" and data and data[0]:
+                uids += [u for u in data[0].split() if u not in uids]
         done = 0
         for uid in uids:
             typ, fetched = m.fetch(uid, "(RFC822)")
@@ -733,6 +738,22 @@ def cmd_scan_mail():
                     ok, note = False, "没对上待验证的签到，可能已超时放弃。"
                 m.store(uid, "+FLAGS", "\\Deleted")
                 _smtp_reply(cfg, sender, "Re: " + subject, note)
+                done += 1
+                continue
+            if "投稿登记" in subject and keyword not in subject:
+                try:
+                    import publish as _pub
+                    ok, note, _ident = _pub.register_from_mail(
+                        subject, body, sender)
+                except Exception as e:
+                    ok, note = False, f"投稿登记处理失败({type(e).__name__})，未登记、原信已删。"
+                m.store(uid, "+FLAGS", "\\Deleted")
+                _smtp_reply(cfg, sender, "Re: " + subject,
+                            note + "\n（cookie 只存本地、只做投稿，本信已删除。）")
+                with open(WAKE_QUEUE, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(
+                        {"type": "publish_register", "ok": ok,
+                         "at": int(time.time())}, ensure_ascii=False) + "\n")
                 done += 1
                 continue
             parsed = parse_registration(subject, body)
