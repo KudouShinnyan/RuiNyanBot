@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """本地多平台批量投稿 (2026-12-28): 创作产出(唱歌PV/动态漫等)一键投多平台。
 
-能走接口的走本地接口, 不走网页点击; 没官方接口的平台只留浏览器
-自动化骨架并标风险。全部平台默认关、空配置, 抄作业拉下来不会自己动;
+能走接口的走本地接口; 没官方接口/签名复刻不了的平台走浏览器
+自动化(创作者中心网页流程)并标高风险。全部平台默认关、空配置, 抄作业拉下来不会自己动;
 默认只有主人私信能用; 主人可 /投稿 开 放给所有人、/投稿 关 关闭开放(默认关),
 开放后每人独立配置/登录态/记录, 首次使用先确认风险; 私信不一定通,
 开放后群里也能全流程用(状态只显示本人配置, 主人专属仍只私信)。
@@ -13,9 +13,11 @@
 平台分档:
   B站   接口(biliup 社区工具, 扫码登录 cookie 本地存) 风险低-中:
         非官方接口, 平台改版可能失效, 异常投稿频率可能触发风控。
-  抖音/快手 浏览器自动化骨架 风险高: 创作者中心接口带 a_bogus/uifid
-        设备指纹签名, 纯 cookie 直连过不去(社区工具全走浏览器自动化),
-        默认关未接通明说, 不假装能投; cookie 可先邮件登记备用。
+  抖音/快手 浏览器自动化 风险高: 创作者中心接口带 a_bogus/uifid
+        设备指纹签名, 纯 cookie 直连过不去, 走 Playwright 浏览器自动化
+        (注入本人 cookie 打开创作者中心上传页: 传视频/填标题话题/
+        勾 AI 声明/点发布), 默认关; 首次开启自动装 Playwright+Chromium
+        到本地私有目录。页面改版/风控验证会失败大白话, 不假装成功。
   小红书 创作者中心 ajax+cookie(实验) 风险高: 创作者接口 AES 签名
         (a1 派生)可本地算, 已按 permit->上传->建笔记接上, 字段未经
         真机验证, 失败大白话不假装; 签名风控强, 默认关。
@@ -30,13 +32,15 @@
 投稿不带文件参数按平台类型默认投最近产出: Pixiv/小红书图文->最近图
 (生图记录最后一张), B站/抖音/快手/YouTube->最近视频(动态漫/PV/MV/
 生视频谁最新投谁), 音乐平台->最近音频(唱歌存档复用+编曲登记);
-记录N 指定该类型第N个, 类型指定如 /投稿 B站 动态漫; B站/抖音等视频平台默认视频, /投稿 B站 音频 取最近音频(B站音频投稿骨架未接通明说), 路径写法保留。
+记录N 指定该类型第N个, 类型指定如 /投稿 B站 动态漫; B站/抖音等视频平台默认视频, /投稿 B站 音频 取最近音频(B站音频投稿未接通明说), 路径写法保留。
 产出登记见 output_records.py / image_records.py。
   5sing 网页接口+登录 cookie 本地存 风险中: 非官方接口可能改版;
         AI 演唱自动标注 AI 合成口径。默认关。
-  汽水音乐/网易云音乐人/QQ音乐人 骨架 风险高: 要先入驻实名认证,
-        上传后还有专辑/版权证明/签约短信验证码环节, 纯 cookie 接口
-        走不完, 默认关未接通明说; cookie 可先邮件登记备用。
+  汽水音乐/网易云音乐人/QQ音乐人 浏览器自动化 风险高: 要先入驻
+        实名认证, 走浏览器自动化打开音乐人后台传音频/填歌名文案/
+        AI 标注/推进到签约页; 专辑/版权证明材料与签约短信验证码
+        需本人配合(收码/补材料), 到那一步明说停在哪, 不假装成功。
+        默认关。
   通用基座(2026-12-28): cookie 平台共用分人隔离登录文件+邮件登记
         (主题「投稿登记」一封多平台)+multipart/表单拼装+AI 标注+
         失败大白话, 各平台只写自己的接口差异。
@@ -241,31 +245,26 @@ PLATFORMS = {
     "douyin": {
         "media": "video",
         "name": "抖音", "aliases": ["抖音", "douyin"],
-        "method": "浏览器自动化(骨架, 未接通)",
+        "method": "浏览器自动化(创作者中心网页)",
         "risk": "高",
         "risk_note": "官方上传需企业资质; 创作者中心接口带 a_bogus/uifid "
-                     "设备指纹签名, 纯 cookie 直连过不去, 只能浏览器自动化, "
-                     "有风控/限流/封号风险。默认关, 开了也先确认能接受风险。",
+                     "设备指纹签名, 纯 cookie 直连过不去, 走浏览器自动化"
+                     "打开创作者中心上传(页面 JS 自己生成签名), 有风控/"
+                     "限流/封号风险, 页面改版可能失效。默认关。",
         "cookie_file": "douyin_cookies.json",
-        "skeleton_reason": "创作者中心上传接口要 a_bogus 签名+uifid 设备指纹, "
-                           "那是页面 JS 现场生成的, 纯 cookie 接口复刻不了; "
-                           "社区自动发布工具也全走浏览器自动化。接通要另接浏览器"
-                           "自动化(反检测/短信验证), 没接之前手动投。",
+        "manual_step": "cookie 过期/弹短信或滑块验证时需本人重新登记 cookie 或手动过验证。",
         "default_on": False,
     },
     "kuaishou": {
         "media": "video",
         "name": "快手", "aliases": ["快手", "kuaishou"],
-        "method": "浏览器自动化(骨架, 未接通)",
+        "method": "浏览器自动化(创作者中心网页)",
         "risk": "高",
         "risk_note": "官方上传需企业资质; 创作者中心接口带签名与设备校验, "
-                     "纯 cookie 直连不稳, 社区工具全走浏览器自动化, "
-                     "有风控/限流/封号风险。默认关, 开了也先确认能接受风险。",
+                     "纯 cookie 直连不稳, 走浏览器自动化打开创作者中心"
+                     "上传, 有风控/限流/封号风险, 页面改版可能失效。默认关。",
         "cookie_file": "kuaishou_cookies.json",
-        "skeleton_reason": "创作者中心上传接口带签名与设备校验, 纯 cookie "
-                           "接口复刻不稳; 社区自动发布工具全走浏览器自动化"
-                           "(扫码登录态+页面操作)。接通要另接浏览器自动化, "
-                           "没接之前手动投。",
+        "manual_step": "cookie 过期/弹短信或滑块验证时需本人重新登记 cookie 或手动过验证。",
         "default_on": False,
     },
     "xiaohongshu": {
@@ -325,35 +324,38 @@ PLATFORMS = {
     "qishui": {
         "media": "audio",
         "name": "汽水音乐", "aliases": ["汽水音乐", "汽水", "qishui"],
-        "method": "浏览器自动化(骨架, 未接通)",
+        "method": "浏览器自动化(音乐人后台网页)",
         "risk": "高",
-        "risk_note": "要先入驻抖音音乐开放平台音乐人并实名认证, 上传后"
-                     "签约要短信验证码, 纯 cookie 接口走不完, 有风控/封号"
-                     "风险。默认关, 开了也先确认能接受风险。",
+        "risk_note": "要先入驻抖音音乐开放平台音乐人并实名认证; 浏览器"
+                     "自动化传音频/填歌名文案/AI 标注推进到签约页, 专辑/"
+                     "版权证明与签约短信验证码需本人配合, 有风控/封号"
+                     "风险。默认关。",
         "cookie_file": "qishui_cookies.json",
-        "skeleton_reason": "抖音音乐开放平台上传后要填专辑/歌词/版权证明, 最后签约收短信验证码确认, 纯 cookie 接口走不完签约环节; 接通要浏览器自动化+本人收码, 没接之前手动投。",
+        "manual_step": "先入驻实名; 版权证明材料需本人备好, 签约短信验证码需本人收码确认。",
         "default_on": False,
     },
     "netease_musician": {
         "media": "audio",
         "name": "网易云音乐人", "aliases": ["网易云音乐人", "网易云", "netease"],
-        "method": "浏览器自动化(骨架, 未接通)",
+        "method": "浏览器自动化(音乐人后台网页)",
         "risk": "高",
-        "risk_note": "要先入驻网易云音乐人并实名认证, 上传后签约要短信"
-                     "验证码, 纯 cookie 接口走不完、风控严, 有封号风险。默认关。",
+        "risk_note": "要先入驻网易云音乐人并实名认证; 浏览器自动化传"
+                     "音频/填歌名文案/AI 标注推进到签约页, 专辑/词曲信息"
+                     "与签约短信验证码需本人配合, 风控严有封号风险。默认关。",
         "cookie_file": "netease_cookies.json",
-        "skeleton_reason": "音乐人后台上传后要建专辑/填词曲/选授权, 签约页收短信验证码确认, 纯 cookie 接口走不完; 且 weapi 加密+风控严。接通要浏览器自动化+本人收码, 没接之前手动投。",
+        "manual_step": "先入驻实名; 词曲/专辑信息需本人核对, 签约短信验证码需本人收码确认。",
         "default_on": False,
     },
     "qq_musician": {
         "media": "audio",
         "name": "QQ音乐人", "aliases": ["qq音乐人", "qq音乐", "qqmusic"],
-        "method": "浏览器自动化(骨架, 未接通)",
+        "method": "浏览器自动化(音乐人后台网页)",
         "risk": "高",
-        "risk_note": "要先入驻QQ音乐人并实名认证, 上传后要版权审核/签约"
-                     "确认, 纯 cookie 接口走不完, 有风控/封号风险。默认关。",
+        "risk_note": "要先入驻QQ音乐人并实名认证; 浏览器自动化传音频/"
+                     "填歌名文案/AI 标注推进到签约页, 版权审核材料与签约"
+                     "确认需本人配合, 有风控/封号风险。默认关。",
         "cookie_file": "qqmusic_cookies.json",
-        "skeleton_reason": "腾讯音乐人上传后要建专辑/版权审核/签约确认, 纯 cookie 接口走不完; 接通要浏览器自动化+本人确认, 没接之前手动投。",
+        "manual_step": "先入驻实名; 版权审核材料需本人备好, 签约确认/验证码需本人完成。",
         "default_on": False,
     },
 }
@@ -732,9 +734,9 @@ AUDIO_EXTS = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac")
 def publish_bilibili(pkg, dtime=0, key="owner"):
     if pkg["video"].lower().endswith(AUDIO_EXTS):
         # B站默认视频; /投稿 B站 音频 取最近音频, 但 biliup 是视频投稿,
-        # 音频投稿(音频区)适配器还是骨架, 明说不假装。
+        # 音频投稿(音频区)适配器未接通, 明说不假装。
         return {"ok": False, "text": "B站音频没投: 已按音频参数取到最近音频, "
-                "但 B站音频投稿适配器还是骨架(biliup 只投视频), 没接通不假装能投。"
+                "但 B站音频投稿适配器未接通(biliup 只投视频), 不假装能投。"
                 "想发音频可先做成 PV 投视频, 或手动投 B站音频区。"}
     if not biliup_bin():
         return {"ok": False, "text": "B站没投成: biliup 还没装。"
@@ -870,6 +872,10 @@ def platform_payload(platform, pkg):
         pay.update({"type": "image", "topics": pay["tags"]})
     if platform in ("qishui", "netease_musician", "qq_musician"):
         pay.update({"ai_tool": "其他", "need_contract_sms": True})
+    if platform in BROWSER_SPECS:
+        spec = BROWSER_SPECS[platform]
+        pay.update({"browser_url": spec["url"], "browser_steps": list(spec["steps"]),
+                    "manual_step": PLATFORMS[platform].get("manual_step", "")})
     if platform == "niconico":
         return niconico_payload(pkg)
     return pay
@@ -1259,17 +1265,307 @@ def publish_niconico(pkg, key="owner"):
                           "可能 cookie 过期/接口已更新/频控。")
 
 
-# ---------------- 骨架平台(签名/签约走不完, 明说原因) ----------------
+# ---------------- 浏览器自动化平台(抖音/快手/音乐人) ----------------
+# 研究结论(2026-12-28): 抖音 a_bogus/uifid、快手签名设备校验都是
+# 页面 JS 现场生成, 社区自动发布工具(social-auto-upload 等)全走
+# Playwright 浏览器自动化打开创作者中心上传页; 音乐人后台同理,
+# 且签约短信/版权材料环节只能本人配合。走得通就标高风险接通:
+# 注入本人 cookie(分人隔离文件) -> 打开上传页 -> 传文件 -> 填
+# 标题/文案/话题 -> 勾 AI 声明 -> 点发布/下一步 -> 判成功;
+# 弹登录/验证/短信签约就明说停在哪一步需本人配合, 不假装成功。
+# Playwright+Chromium 首次开启时自动装到 data/publish/(不进 PATH
+# 不入仓, 与 biliup 同口径); 入口地址可在本人 config.json 的
+# browser_urls 里覆盖(平台改版换地址不用改代码)。
 
-def publish_skeleton(platform, pkg, key="owner"):
+BROWSER_SPECS = {
+    "douyin": {
+        "url": "https://creator.douyin.com/creator-micro/content/upload",
+        "cookie_domain": ".douyin.com", "accept": "video",
+        "steps": ["打开抖音创作者中心上传页", "上传视频", "填标题/话题",
+                  "勾内容由AI生成声明", "点发布"],
+        "title_hints": ["填写作品标题", "作品标题", "标题"],
+        "desc_hints": ["填写简介", "作品简介", "简介", "描述"],
+        "ai_texts": ["内容由AI生成", "AI生成", "使用AI", "AI创作"],
+        "publish_texts": ["发布"],
+        "success_texts": ["发布成功", "作品发布成功", "审核中"],
+        "success_url": ["content/manage", "creator-micro/content"],
+        "need_sms": False,
+    },
+    "kuaishou": {
+        "url": "https://cp.kuaishou.com/article/publish/video",
+        "cookie_domain": ".kuaishou.com", "accept": "video",
+        "steps": ["打开快手创作者中心发布页", "上传视频", "填描述/话题",
+                  "勾AI生成声明", "点发布"],
+        "title_hints": ["作品标题", "标题"],
+        "desc_hints": ["填写作品描述", "作品描述", "描述", "简介"],
+        "ai_texts": ["内容由AI生成", "AI生成", "使用AI", "AI创作"],
+        "publish_texts": ["发布"],
+        "success_texts": ["发布成功", "审核中"],
+        "success_url": ["manage/video"],
+        "need_sms": False,
+    },
+    "qishui": {
+        "url": "https://music.douyin.com/",
+        "cookie_domain": ".douyin.com", "accept": "audio",
+        "steps": ["打开抖音音乐开放平台/音乐人后台", "发布全曲上传音频",
+                  "填歌名/文案", "勾AI创作标注", "下一步推进到签约页"],
+        "title_hints": ["歌曲名称", "歌名", "标题"],
+        "desc_hints": ["歌词", "简介", "描述"],
+        "ai_texts": ["AI创作", "使用AI", "AI生成", "是否为AI"],
+        "publish_texts": ["下一步", "提交", "发布", "保存"],
+        "success_texts": ["提交成功", "上传成功", "审核中", "签约成功"],
+        "success_url": [],
+        "need_sms": True,
+    },
+    "netease_musician": {
+        "url": "https://music.163.com/st/musician/",
+        "cookie_domain": ".music.163.com", "accept": "audio",
+        "steps": ["打开网易云音乐人后台", "发布歌曲上传音频",
+                  "填歌名/文案", "标AI作品", "下一步推进到签约页"],
+        "title_hints": ["歌曲名称", "歌名", "标题"],
+        "desc_hints": ["歌词", "简介", "描述"],
+        "ai_texts": ["AI作品", "AI创作", "使用AI", "AI生成"],
+        "publish_texts": ["下一步", "提交", "发布", "保存"],
+        "success_texts": ["提交成功", "发布成功", "审核中", "签约成功"],
+        "success_url": [],
+        "need_sms": True,
+    },
+    "qq_musician": {
+        "url": "https://y.qq.com/musicsinger/",
+        "cookie_domain": ".qq.com", "accept": "audio",
+        "steps": ["打开QQ音乐人后台", "上传歌曲音频",
+                  "填歌名/文案", "标AI创作", "下一步推进到签约/版权审核"],
+        "title_hints": ["歌曲名称", "歌名", "标题"],
+        "desc_hints": ["歌词", "简介", "描述"],
+        "ai_texts": ["AI创作", "使用AI", "AI生成"],
+        "publish_texts": ["下一步", "提交", "发布", "保存"],
+        "success_texts": ["提交成功", "发布成功", "审核中", "签约成功"],
+        "success_url": [],
+        "need_sms": True,
+    },
+}
+
+_BROWSER_TRANSPORT = None  # selftest mock: fn(platform,pkg,key,spec,cookies)->dict
+_BROWSER_INSTALLER = None  # selftest mock: fn()->{ok,text}
+
+
+def _browser_env_dirs():
+    return (os.path.join(DATA_DIR, "pylibs"),
+            os.path.join(DATA_DIR, "browsers"))
+
+
+def _import_playwright():
+    pylibs, browsers = _browser_env_dirs()
+    if os.path.isdir(pylibs) and pylibs not in sys.path:
+        sys.path.insert(0, pylibs)
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", browsers)
+    try:
+        from playwright.sync_api import sync_playwright
+        return sync_playwright
+    except Exception:
+        return None
+
+
+def ensure_browser_env():
+    """浏览器自动化环境: 已装跳过; 没装自动装 Playwright+Chromium
+    到 data/publish/pylibs 与 browsers(本地私有, 不进 PATH 不入仓)。"""
+    if _BROWSER_INSTALLER is not None:
+        return _BROWSER_INSTALLER()
+    if _import_playwright() is not None:
+        return {"ok": True, "text": "浏览器自动化环境已装(Playwright)。"}
+    pylibs, browsers = _browser_env_dirs()
+    _ensure_dir()
+    try:
+        out = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--target", pylibs,
+             "playwright"], capture_output=True, text=True, timeout=900)
+        if out.returncode != 0:
+            raise RuntimeError((out.stdout + out.stderr)[-300:])
+        env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=browsers,
+                   PYTHONPATH=pylibs)
+        out = subprocess.run(
+            [sys.executable, "-m", "playwright", "install", "chromium"],
+            capture_output=True, text=True, timeout=1800, env=env)
+        if out.returncode != 0:
+            raise RuntimeError((out.stdout + out.stderr)[-300:])
+    except Exception as e:
+        return {"ok": False, "text": f"浏览器自动化环境没装成({e})。"
+                "可自己装: pip install playwright && playwright install chromium, "
+                "装好再开这个平台。"}
+    if _import_playwright() is None:
+        return {"ok": False, "text": "浏览器自动化环境装了但导入不进来, "
+                "自己装 pip install playwright && playwright install chromium 再试。"}
+    return {"ok": True, "text": "浏览器自动化环境已装到本地私有目录"
+            "(Playwright+Chromium, 不进 PATH 不入仓)。"}
+
+
+def _pw_click_text(page, texts, timeout=3000):
+    """按可见文字点第一个能点的(按钮/单选/勾选声明), 点到返回文字。"""
+    for t in texts:
+        for loc in (page.get_by_role("button", name=t, exact=False),
+                    page.get_by_text(t, exact=False)):
+            try:
+                loc.first.click(timeout=timeout)
+                return t
+            except Exception:
+                continue
+    return ""
+
+
+def _pw_fill_hint(page, hints, value, timeout=3000):
+    """按 placeholder 提示填第一个输入框/文本域/可编辑区。"""
+    if not value:
+        return False
+    for h in hints:
+        for loc in (page.get_by_placeholder(h, exact=False),
+                    page.locator(f"input[placeholder*='{h}']"),
+                    page.locator(f"textarea[placeholder*='{h}']")):
+            try:
+                loc.first.fill(value, timeout=timeout)
+                return True
+            except Exception:
+                continue
+    return False
+
+
+def _page_text(page):
+    try:
+        return page.locator("body").inner_text(timeout=5000) or ""
+    except Exception:
+        return ""
+
+
+def _run_browser_publish(platform, pkg, key, spec, cookies):
+    """真浏览器流程(Playwright): 注入本人 cookie 操作创作者中心。
+    任一步对不上大白话报停在哪一步, 截图存本人目录供排查。"""
     p = PLATFORMS[platform]
+    sync_playwright = _import_playwright()
+    if sync_playwright is None:
+        return {"ok": False, "text": f"{p['name']}没投成: 浏览器自动化环境"
+                "还没装。发 /投稿 开关 " + p["name"] + " 开 会自动装"
+                "(Playwright+Chromium 到本地私有目录), 或自己装 "
+                "pip install playwright && playwright install chromium。"}
     pay = platform_payload(platform, pkg)
-    login = ("cookie 已登记备用" if has_cookie(key, platform)
-             else "cookie 还没登记(可先 /投稿 绑定码 邮件登记备用)")
-    return {"ok": False, "text": f"{p['name']}没投: 还是骨架, 没接通, 不假装能投。"
-            f"原因: {p.get('skeleton_reason', p['risk_note'])}"
-            f"风险{p['risk']}。{login}。发布包文案已备好"
-            f"(标题: {pay['title'][:40]}), 接通前手动投稿可直接复制。"}
+    url = (load_config(key).get("browser_urls") or {}).get(platform) \
+        or spec["url"]
+    shot = upath(key, f"browser_fail_{platform}.png")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"])
+            try:
+                ctx = browser.new_context(
+                    locale="zh-CN",
+                    viewport={"width": 1440, "height": 1000})
+                ctx.add_cookies([
+                    {"name": a, "value": b, "domain": spec["cookie_domain"],
+                     "path": "/"} for a, b in cookies.items()])
+                page = ctx.new_page()
+                page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(3000)
+                body = _page_text(page)
+                if ("login" in page.url or "passport" in page.url
+                        or "扫码登录" in body and "上传" not in body):
+                    return plain_fail(platform, "打开后台是登录页, cookie "
+                                      "多半过期了, 重新邮件登记 cookie。")
+                # 传文件: 优先 accept 对口的文件框, 没有就第一个
+                file_inputs = page.locator("input[type='file']")
+                if file_inputs.count() == 0:
+                    # 音乐人后台可能要先点发布/上传入口才出文件框
+                    _pw_click_text(page, ["发布歌曲", "发布全曲", "上传歌曲",
+                                          "上传视频", "发布", "上传"])
+                    page.wait_for_timeout(2000)
+                if file_inputs.count() == 0:
+                    page.screenshot(path=shot)
+                    return plain_fail(platform, "后台页面没找到上传文件框"
+                                      "(可能没入驻实名/页面改版), 截图存本地了。")
+                file_inputs.first.set_input_files(pkg["video"],
+                                                  timeout=30000)
+                # 等上传处理+表单渲染(进度条消失/表单出现, 最多等3分钟)
+                deadline = time.time() + 180
+                while time.time() < deadline:
+                    page.wait_for_timeout(3000)
+                    body = _page_text(page)
+                    if any(h in body for h in spec["title_hints"] + ["发布"]):
+                        break
+                _pw_fill_hint(page, spec["title_hints"], pay["title"])
+                desc = pay.get("desc", "")
+                if platform in ("douyin", "kuaishou"):
+                    desc = (pay["title"] + "\n" + desc).strip()
+                _pw_fill_hint(page, spec["desc_hints"], desc[:1000])
+                if pkg.get("cover"):
+                    try:
+                        imgs = page.locator("input[type='file'][accept*='image']")
+                        if imgs.count():
+                            imgs.first.set_input_files(pkg["cover"],
+                                                       timeout=15000)
+                    except Exception:
+                        pass
+                # AI 声明: 勾选/单选尽力点, 文案里已带 AI 标注兜底
+                _pw_click_text(page, spec["ai_texts"], timeout=2000)
+                # 发布/推进: 视频平台点发布; 音乐人连点下一步到签约页
+                for _round in range(4 if spec["need_sms"] else 1):
+                    body = _page_text(page)
+                    if any(t in body for t in ("短信验证码", "手机验证码",
+                                               "获取验证码", "签约授权",
+                                               "批量签署", "版权证明")) \
+                            and spec["need_sms"]:
+                        page.screenshot(path=shot)
+                        return {"ok": False, "text":
+                                f"{p['name']}已自动传完音频并填好文案, "
+                                "停在签约/版权材料这一步: "
+                                + p.get("manual_step", "")
+                                + "这一步需本人配合(收短信码/补材料), "
+                                  "没假装投稿成功; 到后台接着完成签约即可。"}
+                    clicked = _pw_click_text(page, spec["publish_texts"],
+                                             timeout=5000)
+                    if not clicked:
+                        break
+                    page.wait_for_timeout(4000)
+                    body = _page_text(page)
+                    if any(t in body for t in spec["success_texts"]) or \
+                            any(u in page.url for u in spec["success_url"]):
+                        return {"ok": True, "text":
+                                f"{p['name']}投稿已提交(浏览器自动化, "
+                                "已带 AI 标注, 审核中)。"}
+                body = _page_text(page)
+                if any(t in body for t in spec["success_texts"]) or \
+                        any(u in page.url for u in spec["success_url"]):
+                    return {"ok": True, "text":
+                            f"{p['name']}投稿已提交(浏览器自动化, "
+                            "已带 AI 标注, 审核中)。"}
+                if spec["need_sms"] and any(
+                        t in body for t in ("验证码", "签约", "版权")):
+                    page.screenshot(path=shot)
+                    return {"ok": False, "text":
+                            f"{p['name']}已自动传完音频并填好文案, "
+                            "停在签约/版权材料这一步: "
+                            + p.get("manual_step", "")
+                            + "需本人配合完成, 没假装投稿成功。"}
+                page.screenshot(path=shot)
+                return plain_fail(platform, "点了发布但没看到成功提示"
+                                  "(可能风控验证/页面改版/表单没填全), "
+                                  "截图存本地了, 到后台确认一下再重试, "
+                                  "别连点防重复投稿。")
+            finally:
+                browser.close()
+    except Exception as e:
+        return plain_fail(platform, f"浏览器自动化跑失败({type(e).__name__}: "
+                          f"{str(e)[:160]}), 可能页面改版/风控/网络问题。")
+
+
+def publish_browser(platform, pkg, key="owner"):
+    p = PLATFORMS[platform]
+    cookies = load_cookies(key, platform)
+    if not cookies:
+        return {"ok": False, "text": no_cookie_text(platform, key) +
+                f"({p['name']}走浏览器自动化打开后台投稿, 风险{p['risk']}; "
+                + p.get("manual_step", "") + ")"}
+    spec = BROWSER_SPECS[platform]
+    if _BROWSER_TRANSPORT is not None:
+        return _BROWSER_TRANSPORT(platform, pkg, key, spec, cookies)
+    return _run_browser_publish(platform, pkg, key, spec, cookies)
 
 
 def adapter(key_platform, pkg, key):
@@ -1285,7 +1581,9 @@ def adapter(key_platform, pkg, key):
         return publish_xiaohongshu(pkg, key)
     if key_platform == "niconico":
         return publish_niconico(pkg, key)
-    return publish_skeleton(key_platform, pkg, key)
+    if key_platform in BROWSER_SPECS:
+        return publish_browser(key_platform, pkg, key)
+    return plain_fail(key_platform, "没有这个平台的适配器。")
 
 
 # ---------------- 队列与防重投 ----------------
@@ -1347,8 +1645,9 @@ def is_owner_private(ctx):
 RISK_CONFIRM_TEXT = (
     "【投稿风险提示, 首次使用先确认】\n"
     "- B站走非官方接口(biliup), 平台改版可能失效, 异常频率可能触发风控;\n"
-    "- 抖音/快手签名指纹过不去是浏览器自动化骨架, 汽水/网易云/QQ音乐人\n"
-    "  签约要短信验证码也是骨架, 都有风控/限流/封号风险;\n"
+    "- 抖音/快手/汽水/网易云/QQ音乐人走浏览器自动化打开后台投稿,\n"
+    "  风险高: 风控/限流/封号、页面改版可能失效; 音乐人签约短信\n"
+    "  验证码与版权材料需本人配合;\n"
     "- Pixiv/5sing/小红书走非官方网页接口(小红书实验, 风险最高), 可能改版/\n"
     "  频控, AI 内容自动标注; YouTube 走官方 API;\n"
     "- 投到你自己的账号, 内容审核与账号后果算你本人; 登录态只存本地按人隔离, 各扫各的码;\n"
@@ -1399,7 +1698,7 @@ def gen_bind_code(ctx, key):
             "5sing: cookie名=值; 另一个=值\n"
             "小红书: web_session=值; a1=值\n"
             "niconico: user_session=值\n"
-            "抖音/快手/汽水音乐/网易云音乐人/QQ音乐人: cookie名=值(骨架平台先登记备用)\n"
+            "抖音/快手/汽水音乐/网易云音乐人/QQ音乐人: cookie名=值(浏览器自动化注入后台)\n"
             "一封可同时带多个平台，只写要登记的也行；"
             "扫信巡查自动落到你自己的登录文件并回信确认。"
             "cookie 千万别发聊天里（群里私信都不认），发了作废。")
@@ -1495,8 +1794,8 @@ def _plat_tag(k, cfg):
     """状态页平台短标: 名字+开关+方式短码+风险, 一行塞同类多个。"""
     p = PLATFORMS[k]
     on = "开" if cfg["enabled"].get(k) else "关"
-    if "骨架" in p["method"]:
-        kind = "骨架"
+    if "浏览器" in p["method"]:
+        kind = "浏览器"
     elif "实验" in p["method"]:
         kind = "实验"
     elif "官方" in p["method"]:
@@ -1785,10 +2084,12 @@ def cmd(ctx, arg):
                      "或自己填本地文件"
                      + ("" if in_group else f" {cookie_path(key, k)}")
                      + ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。')
-        if k in ("douyin", "kuaishou", "qishui", "netease_musician",
-                 "qq_musician") and on:
-            text += ("\n注意: 这是骨架还没接通, 开了也投不了: "
-                     + PLATFORMS[k].get("skeleton_reason", ""))
+        if k in BROWSER_SPECS and on:
+            env = ensure_browser_env()
+            text += "\n" + env["text"]
+            text += (f"\n{k and PLATFORMS[k]['name']}走浏览器自动化打开后台投稿"
+                     f"(风险{PLATFORMS[k]['risk']}); "
+                     + PLATFORMS[k].get("manual_step", ""))
         if k == "youtube" and on and not os.path.exists(upath(key, "youtube_oauth.json")):
             text += ("\nYouTube 登录: 自备 Google Cloud 项目开通 Data API v3, "
                      "youtube.upload 授权拿 refresh_token, 凭证自己填本地文件"
@@ -1891,6 +2192,7 @@ def selftest():
     with open(video, "wb") as f:
         f.write(b"fake-video-bytes")
     owner = {"is_owner": True, "group_kind": "c2c", "uid": "owneruid", "platform": "qq"}
+    globals()["_BROWSER_INSTALLER"] = lambda: {"ok": True, "text": "浏览器自动化环境已装(mock)。"}
     okey = user_key(owner)
     # 默认全关
     cfg = load_config()
@@ -1919,9 +2221,10 @@ def selftest():
     # 开关
     r = cmd(owner, "开关 抖音 开")["text"]
     assert "已开" in r and "风险高" in r, r
-    # 开了抖音仍是骨架明说未接通
+    # 开了抖音走浏览器自动化: 没 cookie 明说邮件登记(不假装)
+    assert "浏览器自动化" in r and "风险高" in r, r
     r = cmd(owner, f"抖音 {video} | 示例标题")["text"]
-    assert "骨架" in r and "没接通" in r, r
+    assert "没投成" in r and "投稿登记" in r and "骨架" not in r, r
     cmd(owner, "开关 抖音 关")
     # 防重投
     records = {"items": [{"hash": file_hash(video), "platform": "bilibili",
@@ -2013,7 +2316,7 @@ def selftest():
     # 图片菜单标题区只放短标题, 副信息在正文首行(防右边缘裁切)
     assert r.splitlines()[0] == "【多平台投稿】", r.splitlines()[0]
     assert "默认全关" in r.splitlines()[1], r.splitlines()[1]
-    assert len(r.splitlines()) <= 22 and "视频:" in r and "骨架" in r, r
+    assert len(r.splitlines()) <= 22 and "视频:" in r and "浏览器" in r and "骨架" not in r, r
     # 分人隔离: alice 开抖音不影响 bob/owner; alice 登录态不串 bob
     cmd(alice, "开关 抖音 开")
     assert load_config(akey)["enabled"]["douyin"]
@@ -2114,17 +2417,17 @@ def selftest():
     assert "没投成" in r and "5sing_cookies.json" in r, r
     pkg5 = make_package(aud, "", "歌名", "", ["原创"])
     assert "AI合成" in pkg5["platforms"]["5sing"]["tags"]
-    # 汽水/网易云/QQ音乐人骨架: 默认关风险高, 开了明说未接通
+    # 汽水/网易云/QQ音乐人浏览器自动化: 默认关风险高, 没 cookie 明说登记+入驻
     for plat in ("汽水音乐", "网易云音乐人", "QQ音乐人"):
         r = cmd(owner, f"开关 {plat} 开")["text"]
-        assert "风险高" in r and "骨架" in r and "入驻" in r, (plat, r)
+        assert "风险高" in r and "浏览器自动化" in r and "入驻" in r, (plat, r)
         r = cmd(owner, f"{plat} | 歌名")["text"]
-        assert "骨架" in r and "不假装" in r, (plat, r)
+        assert "没投成" in r and "投稿登记" in r and "骨架" not in r, (plat, r)
         cmd(owner, f"开关 {plat} 关")
-    # B站音频参数: 取最近音频, 适配器骨架明说(先开B站开关)
+    # B站音频参数: 取最近音频, 适配器未接通明说(先开B站开关)
     cmd(owner, "开关 B站 开")
     r = cmd(owner, "B站 音频 | 音频标题")["text"]
-    assert "音频" in r and "骨架" in r and "不假装" in r, r
+    assert "音频" in r and "未接通" in r and "不假装" in r, r
     cmd(owner, "开关 B站 关")
     # 图+视频混投默认最近明说分开
     r = cmd(owner, "Pixiv,B站")["text"]
@@ -2350,7 +2653,7 @@ def selftest():
     r = cmd(galice0, "PHPSESSID=fake3")["text"]
     assert "不要发聊天" in r and "投稿登记" in r, r
     assert "邮件登记" in status_text(akey)
-    # ---- 通用基座 + 骨架平台改造(2026-12-28) ----
+    # ---- 通用基座 + 浏览器自动化平台(2026-12-28) ----
     # payload 拼装: 各平台 AI 标注
     _pkg = make_package(vid2, "", "示例歌", "说明", ["原创"])
     for _plat in ("douyin", "kuaishou", "xiaohongshu", "qishui",
@@ -2359,12 +2662,42 @@ def selftest():
         assert _pay["ai_declaration"] or _pay.get("contains_synthetic_media"), _plat
         assert any("AI" in t for t in _pay["tags"]) or _plat == "youtube", _plat
     assert youtube_payload(_pkg, okey)["status"]["containsSyntheticMedia"] is True
-    # 骨架平台: 原因明说不假装(抖音签名/汽水签约短信)
-    for _plat, _kw in (("douyin", "a_bogus"), ("kuaishou", "浏览器自动化"),
-                       ("qishui", "短信验证码"), ("netease_musician", "短信"),
-                       ("qq_musician", "签约")):
-        _r = publish_skeleton(_plat, _pkg, okey)
-        assert not _r["ok"] and "骨架" in _r["text"] and _kw in _r["text"], _r
+    # 浏览器自动化五平台: 状态标浏览器+风险高不标骨架; payload 带流程
+    for _plat in ("douyin", "kuaishou", "qishui", "netease_musician",
+                  "qq_musician"):
+        assert PLATFORMS[_plat]["risk"] == "高"
+        assert "浏览器" in _plat_tag(_plat, load_config(okey))
+        _pay = platform_payload(_plat, _pkg)
+        assert _pay["browser_url"] and _pay["browser_steps"], _pay
+        assert _pay["manual_step"], _pay
+    assert "骨架" not in status_text(okey)
+    # mock 浏览器流程: 五平台 cookie 注入+步骤拼装, 成功回提交
+    _browser_calls = []
+    def _mock_browser(platform, pkg, key, spec, cookies):
+        _browser_calls.append((platform, spec["url"], dict(cookies)))
+        pay = platform_payload(platform, pkg)
+        assert pay["ai_declaration"] and pay["browser_steps"], pay
+        return {"ok": True, "text": f"{PLATFORMS[platform]['name']}投稿已提交"
+                "(浏览器自动化, 已带 AI 标注, 审核中)。"}
+    globals()["_BROWSER_TRANSPORT"] = _mock_browser
+    try:
+        for _plat in ("douyin", "kuaishou", "qishui", "netease_musician",
+                      "qq_musician"):
+            _save(cookie_path(okey, _plat), {"sessionid": "fake-" + _plat})
+            _r = publish_browser(_plat, _pkg, okey)
+            assert _r["ok"] and "浏览器自动化" in _r["text"], _r
+        assert len(_browser_calls) == 5, _browser_calls
+        assert all(c[2].get("sessionid", "").startswith("fake-")
+                   for c in _browser_calls), _browser_calls
+        # 音乐人停签约短信: 明说需本人配合不假装成功
+        globals()["_BROWSER_TRANSPORT"] = lambda platform, pkg, key, spec, cookies: {
+            "ok": False, "text": f"{PLATFORMS[platform]['name']}已自动传完音频"
+            "并填好文案, 停在签约/版权材料这一步: 签约短信验证码需本人"
+            "收码确认, 没假装投稿成功。"}
+        _r = publish_browser("qishui", _pkg, okey)
+        assert not _r["ok"] and "本人" in _r["text"] and "没假装" in _r["text"], _r
+    finally:
+        globals()["_BROWSER_TRANSPORT"] = None
     # 邮件登记扩到全部 cookie 平台: 一封多平台落文件 0600 不串人
     r = cmd(bob, "绑定码")["text"]
     _code2 = re.search(r"绑定码 ([A-Z0-9]{6})", r).group(1)

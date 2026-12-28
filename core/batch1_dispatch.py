@@ -3503,7 +3503,7 @@ def main():
     if cmd == "投稿":
         # 多平台投稿(2026-12-28): 默认主人私信专属, 主人开放后所有人可用(分人隔离/风险确认),
         # 私信不一定通, 开放后群里全流程可用, 主人专属仍只私信(权限在 publish.py 内);
-        # 全平台默认关, B站走 biliup 本地接口, 抖音/快手/小红书浏览器自动化骨架标高风险。
+        # 全平台默认关, B站走 biliup 本地接口, 抖音/快手/汽水/音乐人浏览器自动化标高风险, 小红书实验接口。
         _pb = run("publish.py", "cmd", ctx, arg, timeout=120)
         emit(_pb if arg else page_image_result(ctx, _pb))
     if cmd == "产出清理":

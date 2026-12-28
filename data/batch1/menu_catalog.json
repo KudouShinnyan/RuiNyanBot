@@ -7861,7 +7861,7 @@
   "subcategory": "处理工具",
   "perm": "owner_private",
   "icon": "🚀",
-  "desc": "本地多平台批量投稿: B站/Pixiv/5sing接口, 小红书实验接口, YouTube官方API, 抖音/快手/汽水/音乐人骨架标风险未接通; 全平台默认关, 主人开放后所有人可用(群里私信都行, 各投各账号, 首次确认风险, 可分群关); 不带文件按平台投最近产出; /投稿 状态",
+  "desc": "本地多平台批量投稿: B站/Pixiv/5sing接口, 小红书实验接口, YouTube官方API, 抖音/快手/汽水/音乐人浏览器自动化标高风险; 全平台默认关, 主人开放后所有人可用(群里私信都行, 各投各账号, 首次确认风险, 可分群关); 不带文件按平台投最近产出; /投稿 状态",
   "desc_ja": "ローカル多プラットフォーム投稿(全て既定オフ、開放後はグループでも可)",
   "desc_en": "Local multi-platform publishing (all off by default; group/DM after owner opens)",
   "desc_tw": "本地多平台批量投稿(全平台默認關, 主人開放後群裡私信都可用)",
