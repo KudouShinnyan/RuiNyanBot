@@ -1344,25 +1344,48 @@ def register_from_mail(subject, body, sender=""):
                   "发 /投稿 状态 看登录状态，开平台就能投。"), item
 
 
+def _plat_tag(k, cfg):
+    """状态页平台短标: 名字+开关+方式短码+风险, 一行塞同类多个。"""
+    p = PLATFORMS[k]
+    on = "开" if cfg["enabled"].get(k) else "关"
+    if "骨架" in p["method"]:
+        kind = "骨架"
+    elif "实验" in p["method"]:
+        kind = "实验"
+    elif "官方" in p["method"]:
+        kind = "官方"
+    else:
+        kind = "接口"
+    return f"{p['name']}{on}·{kind}·风险{p['risk']}"
+
+
 def status_text(key="owner", owner=False, group=False):
     cfg = load_config(key)
     records = load_records(key)
     g = load_global()
     cookies = upath(key, "bilibili_cookies.json")
     _, login_done = _login_paths(key)
-    # 标题只留短名: 图片菜单标题区放不下长句会被右边缘裁掉(2026-12-28
-    # 锐锐截图), 副信息挪正文首行, 文字版同口径。
+    # 标题只留短名(图片标题区放不下长句); 平台按媒体合并一行,
+    # 指令只留常用, 一屏看清(2026-12-28 锐锐截图太长没同步)。
     lines = ["【多平台投稿】",
-             "默认全关, 逐个开才投。配置/登录态按人隔离。"]
+             "默认全关, 逐个开才投; 按人隔离, 不带文件投最近产出。"]
     if owner:
         lines.append(f"开放给所有人: {'开' if g['open'] else '关(只有你能用)'} · "
                      f"分群单独关 {len(g.get('group_off') or {})} 个群 · "
                      f"每人每日上限 {g['daily_limit']} 条 · 封禁 {len(g['banned'])} 人")
-    for k, p in PLATFORMS.items():
-        on = "开" if cfg["enabled"].get(k) else "关"
-        lines.append(f"- {p['name']}: {on} · {p['method']} · 风险{p['risk']}")
-    lines.append(f"B站 biliup: {'已装' if biliup_bin() else '未装(开B站自动装)'} · "
-                 f"你的登录: {'待确认绑定' if _pending_bind(key) else '已登录' if os.path.exists(cookies) else '未登录(开B站扫码)'}")
+    for media, label in (("video", "视频"), ("image", "图片"),
+                         ("audio", "音频")):
+        ks = [k for k, v in PLATFORMS.items() if v["media"] == media]
+        lines.append(f"{label}: " + " | ".join(_plat_tag(k, cfg) for k in ks))
+    bili = ("待确认绑定" if _pending_bind(key)
+            else "已登录" if os.path.exists(cookies)
+            else "未登录(开B站扫码)")
+    _ck = " · ".join(
+        f"{PLATFORMS[k]['name']}{'已放' if has_cookie(key, k) else '未放'}"
+        for k in COOKIE_PLATFORMS)
+    lines.append(f"登录: B站{bili} · cookie 登录 {_ck}")
+    lines.append("cookie 邮件登记: /投稿 绑定码 拿码, 主题「投稿登记」"
+                 "一封多平台; 也可自己填本地文件, 别发聊天里。")
     if _pending_bind(key):
         lines.append("B站扫码待确认绑定: 是本人扫的发 /投稿 确认绑定, "
                      "不是发 /投稿 取消绑定(账号昵称只私信显示)。"
@@ -1371,37 +1394,29 @@ def status_text(key="owner", owner=False, group=False):
         lines.append("上次扫码: " + open(login_done, encoding="utf-8").read())
     if not owner:
         lines.append(f"今日已投 {today_count(records)}/{g['daily_limit']} 条")
-    recent = records["items"][-5:]
+    recent = records["items"][-3:]
     if recent:
-        lines.append("你最近的投稿记录:")
-        for r in recent:
-            lines.append(f"- {PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:30]}")
-    lines.append("可复制指令单独成行, 文字版发 /投稿 文字:")
-    lines.append("/投稿 状态")
+        lines.append("你最近的投稿记录: " + "; ".join(
+            f"{PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:20]}"
+            for r in recent))
+    lines.append("常用指令(文字版 /投稿 文字):")
     lines.append("/投稿 开关 B站 开")
-    lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
-    lines.append("/投稿 B站 成片路径 | 标题 | 标签1,标签2")
-    lines.append("/投稿 Pixiv")
     lines.append("/投稿 B站")
+    lines.append("/投稿 Pixiv")
     lines.append("/投稿 5sing")
+    lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 绑定码")
-    lines.append("不带文件按平台默认投最近产出: Pixiv/小红书->最近图, B站/抖音/快手/YouTube->最近视频, 5sing/汽水/音乐人->最近音频")
-    lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; /投稿 B站 音频 投最近音频(音频投稿骨架)"); lines.append("路径写法保留")
-    lines.append("B站扫码二维码优先私信(扫完直接绑定); 私信不通发群里也行, 群里发码扫完要本人确认才绑定, 别人扫对不上清除。")
-    _ck = " · ".join(
-        f"{PLATFORMS[k]['name']}{'已放' if has_cookie(key, k) else '未放'}"
-        for k in COOKIE_PLATFORMS)
-    lines.append(f"cookie 登录: {_ck}"
-                 "(邮件登记: /投稿 绑定码 生成码, 主题「投稿登记」一封多平台; "
-                 "也可自己填本地文件, cookie 不要发聊天里)")
+    lines.append("不带文件: Pixiv/小红书投最近图, B站/抖音/快手/YouTube投最近视频"
+                 "(B站 音频取最近音频), 5sing/汽水/音乐人投最近音频; "
+                 "记录N/类型指定/路径写法都行, 没带标题先预览确认。")
+    lines.append("B站扫码优先私信直接绑定; 私信不通发群里扫完要本人确认, "
+                 "别人扫对不上清除。")
     if owner:
         lines.append("/投稿 开")
         lines.append("/投稿 关")
         lines.append("/投稿 群开关")
-        lines.append("/投稿 上限 3")
         lines.append("/投稿 记录")
     return "\n".join(lines)
-
 
 def summary_text():
     """主人查汇总: 各人条数/最近结果, 不露 cookie 与原始标识(只哈希前缀)。"""
@@ -1850,6 +1865,7 @@ def selftest():
     # 图片菜单标题区只放短标题, 副信息在正文首行(防右边缘裁切)
     assert r.splitlines()[0] == "【多平台投稿】", r.splitlines()[0]
     assert "默认全关" in r.splitlines()[1], r.splitlines()[1]
+    assert len(r.splitlines()) <= 22 and "视频:" in r and "骨架" in r, r
     # 分人隔离: alice 开抖音不影响 bob/owner; alice 登录态不串 bob
     cmd(alice, "开关 抖音 开")
     assert load_config(akey)["enabled"]["douyin"]

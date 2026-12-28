@@ -216,12 +216,20 @@ def _strip_text_suffix(arg):
 _MENTION_HEAD_RE = re.compile(r"^\s*((?:<@!?[^>\s]+>|\[CQ:at,[^\]]+\])\s*)+")
 
 
-def _split_mention_caption(text):
-    """图片页首行@标记剥出作配文, 不进标题渲染(原始标识不露图里)。"""
+def _split_mention_caption(text, ctx=None):
+    """图片页首行@标记剥出, 不进标题渲染(原始标识不露图里)。
+
+    配文只有 Discord 的 <@id> 是真 @ 格式; QQ 媒体配文是纯文本,
+    @ 标记不渲染会原样露原始标识(2026-12-28 投稿状态页翻车),
+    Telegram 同理。非 Discord 配文直接丢 @(本人发的页不 @ 也行),
+    QQ 适配器媒体配文再兜底剥一层。"""
     m = _MENTION_HEAD_RE.match(text or "")
     if not m:
         return "", text or ""
-    return m.group(1).strip(), (text or "")[m.end():]
+    cap = m.group(1).strip()
+    if (ctx or {}).get("platform") not in ("dc", "discord"):
+        cap = ""
+    return cap, (text or "")[m.end():]
 
 
 def menu_image_result(ctx, arg, text):
@@ -240,7 +248,7 @@ def menu_image_result(ctx, arg, text):
         if (arg or "").strip():
             if not text:
                 return None
-            _cap, _body = _split_mention_caption(text)
+            _cap, _body = _split_mention_caption(text, ctx)
             r = run("image_mode.py", "render-menu-page", ctx, _body,
                     timeout=30)
         else:
@@ -275,7 +283,7 @@ def page_image_result(ctx, result):
         import image_mode as _im
         if _im.load_config().get("menu") != "image":
             return result
-        _cap, _body = _split_mention_caption(str(result["text"]))
+        _cap, _body = _split_mention_caption(str(result["text"]), ctx)
         r = run("image_mode.py", "render-menu-page", ctx, _body, timeout=30)
         if r.get("image_path"):
             out = dict(result)
@@ -339,7 +347,7 @@ def _usage_image_result(obj):
                 break
         _ctx = dict(CURRENT_CTX, menu_lang=lang,
                     usage_title="/" + name)
-        _cap, _body = _split_mention_caption(text)
+        _cap, _body = _split_mention_caption(text, CURRENT_CTX)
         r = run("image_mode.py", "render-usage-page", _ctx, _body,
                 timeout=30)
         if r.get("image_path"):
