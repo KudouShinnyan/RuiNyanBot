@@ -216,20 +216,14 @@ def _strip_text_suffix(arg):
 _MENTION_HEAD_RE = re.compile(r"^\s*((?:<@!?[^>\s]+>|\[CQ:at,[^\]]+\])\s*)+")
 
 
-def _split_mention_caption(text, ctx=None):
-    """图片页首行@标记剥出, 不进标题渲染(原始标识不露图里)。
+def _strip_mention_head(text):
+    """图片页首行@标记剥掉, 不进标题渲染也不作配文。
 
-    配文只有 Discord 的 <@id> 是真 @ 格式; QQ 媒体配文是纯文本,
-    @ 标记不渲染会原样露原始标识(2026-12-28 投稿状态页翻车),
-    Telegram 同理。非 Discord 配文直接丢 @(本人发的页不 @ 也行),
-    QQ 适配器媒体配文再兜底剥一层。"""
+    图片版菜单/状态页/usage页只发图不附带文字(2026-12-28锐锐定):
+    @本人、提示句都不塞图片配文, 像翻车@那样不好看; 需要@提醒的
+    场景(扫码确认/投稿结果等非菜单页)走单独文字消息。"""
     m = _MENTION_HEAD_RE.match(text or "")
-    if not m:
-        return "", text or ""
-    cap = m.group(1).strip()
-    if (ctx or {}).get("platform") not in ("dc", "discord"):
-        cap = ""
-    return cap, (text or "")[m.end():]
+    return (text or "")[m.end():] if m else (text or "")
 
 
 def menu_image_result(ctx, arg, text):
@@ -248,14 +242,13 @@ def menu_image_result(ctx, arg, text):
         if (arg or "").strip():
             if not text:
                 return None
-            _cap, _body = _split_mention_caption(text, ctx)
+            _body = _strip_mention_head(text)
             r = run("image_mode.py", "render-menu-page", ctx, _body,
                     timeout=30)
         else:
-            _cap = ""
             r = run("image_mode.py", "render-menu", ctx, "", timeout=30)
         if r.get("image_path"):
-            return {"ok": True, "image_path": r["image_path"], "text": _cap,
+            return {"ok": True, "image_path": r["image_path"], "text": "",
                     "text_fallback": text or ""}  # 图片发送失败时适配器退文字版, 不静默
     except Exception:
         pass
@@ -283,13 +276,13 @@ def page_image_result(ctx, result):
         import image_mode as _im
         if _im.load_config().get("menu") != "image":
             return result
-        _cap, _body = _split_mention_caption(str(result["text"]), ctx)
+        _body = _strip_mention_head(str(result["text"]))
         r = run("image_mode.py", "render-menu-page", ctx, _body, timeout=30)
         if r.get("image_path"):
             out = dict(result)
             out["image_path"] = r["image_path"]
             out["text_fallback"] = str(result["text"])
-            out["text"] = _cap
+            out["text"] = ""
             return out
     except Exception:
         pass
@@ -347,14 +340,14 @@ def _usage_image_result(obj):
                 break
         _ctx = dict(CURRENT_CTX, menu_lang=lang,
                     usage_title="/" + name)
-        _cap, _body = _split_mention_caption(text, CURRENT_CTX)
+        _body = _strip_mention_head(text)
         r = run("image_mode.py", "render-usage-page", _ctx, _body,
                 timeout=30)
         if r.get("image_path"):
             out = dict(obj)
             out["image_path"] = r["image_path"]
             out["text_fallback"] = text
-            out["text"] = _cap
+            out["text"] = ""
             return out
     except Exception:
         pass
@@ -388,6 +381,41 @@ def sing_image_result(ctx, result):
     except Exception:
         pass
     return result
+
+def selftest():
+    """图片页只发图不带配文断言(2026-12-28): 菜单/状态页/usage页
+    text 一律空, 首行@不进渲染正文; 文字版原样保留。"""
+    global run, CURRENT_CMD, CURRENT_ARG
+    import image_mode as _im
+    _old_run, _old_cfg = run, _im.load_config
+    _seen = []
+    def _fake_run(script, sub, ctx, arg, timeout=30):
+        _seen.append(arg)
+        return {"ok": True, "image_path": "/tmp/x.png"}
+    run = _fake_run
+    _im.load_config = lambda: {"menu": "image"}
+    try:
+        page = "<@123456> 【状态页】\n" + "内容行\n" * 30
+        for plat in ("qq", "tg", "dc"):
+            ctx = {"platform": plat, "group_kind": "group"}
+            r = menu_image_result(ctx, "创作", page)
+            assert r["image_path"] and r["text"] == "", (plat, r)
+            r = page_image_result(ctx, {"ok": True, "text": page})
+            assert r["image_path"] and r["text"] == "", (plat, r)
+            assert r["text_fallback"] == page  # 失败退文字版仍在
+            CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
+            CURRENT_CMD, CURRENT_ARG = "巡检", ""
+            r = _usage_image_result({"ok": True, "text": page,
+                                     "prompt_cmd": "巡检"})
+            assert r["image_path"] and r["text"] == "", (plat, r)
+        assert all("<@" not in a for a in _seen), _seen
+        assert _strip_mention_head("[CQ:at,qq=1] 标题") == "标题"
+        assert _strip_mention_head("标题") == "标题"
+    finally:
+        run, _im.load_config = _old_run, _old_cfg
+        CURRENT_CMD = CURRENT_ARG = ""
+        CURRENT_CTX.clear()
+    print("batch1_dispatch selftest ok")
 
 def run_args(script, args):
     try:
@@ -2826,6 +2854,8 @@ def main():
     except Exception:
         emit({"ok": False, "error": "ctx 不是合法 JSON"})
     CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
+    if a.cmd.strip() == "selftest":
+        selftest(); return
     a.cmd, a.arg = normalize_slash_cmd(a.cmd, a.arg)
     a.cmd, a.arg = split_slash_attach(a.cmd, a.arg)
     if a.cmd.strip().lstrip("/") in ("群开关","群開關","グループスイッチ","groupswitch","group-switch"):
