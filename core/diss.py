@@ -115,11 +115,13 @@ def addressee_guard(text, mentions=None, quoted_name=None, recent=None,
     """先判对象再怼: 这句话是冲别人去的就返回 True(不怼/不入队)。
 
     @别人(含别的机器人)、引用别人、点名别的AI, 且没提机器人/主人
-    -> True。同人近几分钟刚@过别人、这条没带@的裸指代跟进句
-    (如先@别的机器人问它瘫痪没, 再说「没回答就是AI瘫痪了」)也算
-    说的是那个人 -> True。@机器人或正文提机器人/主人 -> False,
-    交精准判断。recent 是同群同人最近消息列表(新到旧), 每条
-    {"text": ..., "mentions": [昵称...]}。宁漏勿误。
+    -> True。只有紧跟在同人@别人那条之后的裸指代才算跟进句
+    (如先@别的机器人问它瘫痪没, 紧接着说「没回答就是AI瘫痪了」)
+    -> True; 中间隔了同人别的发言就断链, 裸句提AI/机器人照常
+    入队精准判断, 不往前翻更早的@别人记录(2026-12-28晚收紧,
+    近几分钟任一条@过别人就挡会误挡)。@机器人或正文提机器人/
+    主人 -> False。recent 是同群同人最近消息列表(新到旧), 每条
+    {"text": ..., "mentions": [昵称...]}, 只看第一条(上一条)。
     """
     t = str(text or "")
     def is_us(name):
@@ -142,7 +144,9 @@ def addressee_guard(text, mentions=None, quoted_name=None, recent=None,
         return True
     if any(a in t.lower() for a in OTHER_AI_NAMES):
         return True
-    for e in (recent or []):
+    # 只看紧跟的上一条: 上一条@别人/点名别的AI才挡, 隔了一条就断链
+    e = (recent or [None])[0]
+    if e:
         et = str((e or {}).get("text") or "")
         ems = [str(m.get("name") or "") if isinstance(m, dict) else str(m or "")
                for m in ((e or {}).get("mentions") or [])]
@@ -1227,6 +1231,15 @@ def main():
         assert not addressee_guard("这AI真笨"), "bare insult still judged"
         assert not addressee_guard("@木色小狼 锐喵这个AI真笨",
                                    mentions=[{"name": "木色小狼"}]), "names us"
+        # 紧跟才挡: @别人后隔了一条同人发言, 裸句提AI不再误挡
+        assert not addressee_guard("看来AI又瘫了", recent=[
+            {"text": "我上一条提到了AI，锐喵应该有反应吧"},
+            {"text": "@与夢 才几点睡什么觉",
+             "mentions": [{"name": "与夢"}]}]), "not immediate followup"
+        assert not addressee_guard("看来AI只读文本", recent=[
+            {"text": "AI，随机画张图"},
+            {"text": "@木色小狼 瘫痪了？",
+             "mentions": [{"name": "木色小狼"}]}]), "bare after bare"
         assert validate_template("{昵称}你好") is None
         assert validate_template("{未知}你好") is not None
         emit({"ok": True, "samples": samples,
