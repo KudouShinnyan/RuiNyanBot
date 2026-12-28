@@ -211,6 +211,13 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 **路线 C 半智能体（cookie 网页版）**（cookie 网页版当大脑，靠催眠词，标实验）或
 **路线 D 智能体**（交给 AI agent 驱动，功能最全）。
 
+> **不用买服务器**：有智能体的内置机器（如 Muse 的 VM）就直接
+> 在内置机器上跑桥接，常驻进程 + 看门狗/自启保持长连接即可，
+> 凭证放本地私有 config（0600）不入仓。QQ 官方走 WebSocket
+> 网关、Telegram 走长轮询，都不用公网地址/回调；只有 QQ
+> webhook 模式才需要公网 HTTPS。没有内置机器时，家里电脑、
+> NAS、小主机同样能跑，服务器只是选项之一、不是前提。
+
 > **给抄作业的智能体**：主人让你同步/更新本仓时，不要只拉文件。
 > 读一遍 [`docs/private-overlay.md`](docs/private-overlay.md) 的
 > 「精准搭建」与「抄作业行为清单」，然后主动向主人提议建私有仓
@@ -331,7 +338,7 @@ id 等）：运势种子、签到记账、抽卡垫抽都按它记，改昵称�
 | NapCat / Gensokyo | 正向 WebSocket | ✅ 支持，推荐 |
 | NapCat / Gensokyo | HTTP 上报 | ✅ 支持 |
 | QQ 官方机器人 | webhook 回调 | ✅ 支持，需公网 HTTPS 回调地址 |
-| QQ 官方机器人 | WebSocket 网关 | ✅ 支持（需 websockets 库） |
+| QQ 官方机器人 | WebSocket 网关 | ✅ 支持（需 websockets 库），不用公网，内置机器首选 |
 | Telegram | 长轮询（getUpdates） | ✅ 支持，不用公网 |
 | Discord | 网关（discord.py） | ✅ 支持，需开 Message Content Intent |
 | NoneBot2 | 插件形态 | ✅ 可直接用（`adapters/nonebot/`） |
@@ -415,12 +422,14 @@ OneBot 实现连进来，见 `adapters/onebot/reverse-ws/README.md`
    # 改 config.json：app_id、app_secret
    # 或设环境变量 QQ_BOT_APP_ID / QQ_BOT_APP_SECRET
    ```
-3. 启动：`python3 forward_qq_official.py`
-   预期：监听 `127.0.0.1:5703`。
-4. 把监听端口用反向代理/隧道暴露成公网 HTTPS，填到开放平台的
-   回调地址并通过验证。预期：平台回调验证通过。
-   不想暴露端口的改走官方 WebSocket 网关：配置里切
-   `mode: "websocket"`（需 `pip install websockets`，缺失如实报错）。
+3. 选收事件方式（内置机器/没公网就选 WebSocket，不用买服务器）：
+   - WebSocket 网关（推荐）：配置里切 `mode: "websocket"`
+     （需 `pip install websockets`，缺失如实报错），启动
+     `python3 forward_qq_official.py` 主动连官方网关，
+     不用公网地址、不用暴露端口。
+   - webhook 回调：启动后监听 `127.0.0.1:5703`，再把监听端口
+     用反向代理/隧道暴露成公网 HTTPS，填到开放平台的回调地址
+     并通过验证。预期：平台回调验证通过。
 5. 群里 @机器人 发 `/菜单`。预期：被动回复菜单文本。
    没反应看 FAQ「指令没反应」。
 

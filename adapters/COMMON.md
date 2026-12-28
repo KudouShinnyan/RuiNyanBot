@@ -1,7 +1,12 @@
 # 适配器共享口径
 
 QQ 官方 / Telegram / Discord / OneBot（http、ws、reverse-ws）适配器
-共同遵守的口径。各适配器代码里都有对应的 `ASYNC_COMMANDS` 名单、
+共同遵守的口径。**运行位置**：有智能体的内置机器（如 Muse
+的 VM）就用内置机器跑桥接，不用另买服务器；常驻进程 +
+看门狗/自启保持长连接，凭证放本地私有 config（0600）不入仓。
+QQ 官方 WebSocket 网关与 Telegram 长轮询都是主动向外连，
+不用公网地址/回调；只有 QQ webhook 模式需要公网 HTTPS。
+各适配器代码里都有对应的 `ASYNC_COMMANDS` 名单、
 `wait_hint_text`、`bilibili_action` 与投递日志实现，改口径时同步改。
 
 ## 指令转发
