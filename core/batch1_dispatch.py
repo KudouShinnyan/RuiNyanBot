@@ -145,7 +145,7 @@ def resolve(cmd):
 
 
 _SLASH_EXTRA = ["大脑","大脑帮助","自动切换","上传Cookie","上传API","删除凭证","凭证状态","测大脑","专属功能","专属菜单","怼人设置","怼人目标","怼人形式","怼人冷却","怼人文案池","怼人文案","怼人开关","怼人关键词","夺舍","生成设置","音源设置",
-                "显示模式","图片模式","巡检","巡查","群类型","群類型","推码","推碼",
+                "显示模式","图片模式","投稿","巡检","巡查","群类型","群類型","推码","推碼",
                 "推码频道","推碼頻道","群开关","群開關","原神","星铁","原神星铁",
                 "星鐵","スターレイル","绝区零","絕區零","崩坏三","崩壞三","崩三",
                 "米哈游","米哈遊","角色面板","角色总览","角色","突破材料","礼包码",
@@ -3444,6 +3444,11 @@ def main():
         # 指定的人可看、只有主人能改。权限判断在 voice_settings.py show 内。
         _vs = run("voice_settings.py", "show", ctx, arg)
         emit(_vs if arg else page_image_result(ctx, _vs))
+    if cmd == "投稿":
+        # 多平台投稿(2026-12-28): 主人私信专属, 群里不露不生效(权限在 publish.py 内);
+        # 全平台默认关, B站走 biliup 本地接口, 抖音/快手/小红书浏览器自动化骨架标高风险。
+        _pb = run("publish.py", "cmd", ctx, arg, timeout=120)
+        emit(_pb if arg else page_image_result(ctx, _pb))
     if cmd == "唱歌":
         emit(sing_image_result(ctx, run("sing.py", "cmd", ctx, arg)))
     if cmd == "__sing_file":

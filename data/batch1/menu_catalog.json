@@ -7825,5 +7825,31 @@
    "dc"
   ],
   "reserved": false
+ },
+ {
+  "cmd": "投稿",
+  "aliases": [],
+  "ja": "投稿",
+  "en": "publish",
+  "tw": "投稿",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "icon": "🚀",
+  "desc": "本地多平台批量投稿(B站接口/抖音快手小红书浏览器自动化标风险/YouTube官方API), 全平台默认关, 指定的人私聊; 细则发 /投稿",
+  "desc_ja": "ローカル多プラットフォーム投稿(全て既定オフ、指定の人のみ)",
+  "desc_en": "Local multi-platform publishing (all off by default, designated people DM)",
+  "desc_tw": "本地多平台批量投稿(全平台默認關, 指定的人私聊)",
+  "example": "/投稿 状态",
+  "example_ja": "/投稿 状態",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
  }
 ]
