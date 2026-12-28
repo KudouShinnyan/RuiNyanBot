@@ -13,11 +13,15 @@
 平台分档:
   B站   接口(biliup 社区工具, 扫码登录 cookie 本地存) 风险低-中:
         非官方接口, 平台改版可能失效, 异常投稿频率可能触发风控。
-  抖音/快手/小红书 浏览器自动化骨架 风险高: 官方上传需企业资质,
-        个人只能模拟网页操作, 有风控/限流/封号风险, 默认关且未接通
-        时明说未接通, 不假装能投。
-  YouTube 官方 Data API(OAuth) 风险低: 需自备 Google Cloud 项目
-        与 OAuth 凭证, 有每日配额, 默认关。
+  抖音/快手 浏览器自动化骨架 风险高: 创作者中心接口带 a_bogus/uifid
+        设备指纹签名, 纯 cookie 直连过不去(社区工具全走浏览器自动化),
+        默认关未接通明说, 不假装能投; cookie 可先邮件登记备用。
+  小红书 创作者中心 ajax+cookie(实验) 风险高: 创作者接口 AES 签名
+        (a1 派生)可本地算, 已按 permit->上传->建笔记接上, 字段未经
+        真机验证, 失败大白话不假装; 签名风控强, 默认关。
+  YouTube 官方 Data API(OAuth) 风险低: videos.insert 断点续传已接通,
+        需自备 Google Cloud 项目与 OAuth 凭证(refresh_token 本地存),
+        有每日配额, 默认关。
   Pixiv 网页 ajax 接口+登录 cookie 本地存 风险中: 非官方接口可能改版、
         频控严; AI 图自动带「AI生成」标签并标 AI 投稿(规约要求)。
         cookie 走邮件登记巡查(复用自动兑换扫信机制, 主题「投稿登记」,
@@ -31,15 +35,19 @@
   5sing 网页接口+登录 cookie 本地存 风险中: 非官方接口可能改版;
         AI 演唱自动标注 AI 合成口径。默认关。
   汽水音乐/网易云音乐人/QQ音乐人 骨架 风险高: 要先入驻实名认证,
-        官方上传不对个人开放接口, 只能浏览器自动化, 默认关未接通明说。
+        上传后还有专辑/版权证明/签约短信验证码环节, 纯 cookie 接口
+        走不完, 默认关未接通明说; cookie 可先邮件登记备用。
+  通用基座(2026-12-28): cookie 平台共用分人隔离登录文件+邮件登记
+        (主题「投稿登记」一封多平台)+multipart/表单拼装+AI 标注+
+        失败大白话, 各平台只写自己的接口差异。
 
 凭证只存本地私有目录 data/publish/(0600)不入仓, 按账号哈希分人隔离:
   global.json            开放开关/每日上限/封禁名单(默认关/3条/空)
   users/<hash>/config.json            本人平台开关与默认参数(空=全关)
   users/<hash>/bilibili_cookies.json  本人 biliup 登录态(各扫各的码)
   users/<hash>/youtube_oauth.json     本人 YouTube OAuth 凭证(占位)
-  users/<hash>/pixiv_cookies.json     本人 Pixiv 登录 cookie(邮件登记/自己填本地)
-  users/<hash>/5sing_cookies.json     本人 5sing 登录 cookie(同上)
+  users/<hash>/<平台>_cookies.json    本人各 cookie 平台登录态(邮件登记/自己填本地)
+  users/<hash>/youtube_oauth.json     本人 YouTube OAuth 凭证(client/refresh_token)
   bind_codes.json        投稿邮件登记绑定码(哈希存, 30分钟过期)
   users/<hash>/records.json           本人投稿记录(防重投/每日上限按人算)
 主人旧版平铺文件首次使用自动迁移进自己的 users/<hash>/。
@@ -235,8 +243,14 @@ PLATFORMS = {
         "name": "抖音", "aliases": ["抖音", "douyin"],
         "method": "浏览器自动化(骨架, 未接通)",
         "risk": "高",
-        "risk_note": "官方上传需企业资质, 个人只能模拟网页操作, "
+        "risk_note": "官方上传需企业资质; 创作者中心接口带 a_bogus/uifid "
+                     "设备指纹签名, 纯 cookie 直连过不去, 只能浏览器自动化, "
                      "有风控/限流/封号风险。默认关, 开了也先确认能接受风险。",
+        "cookie_file": "douyin_cookies.json",
+        "skeleton_reason": "创作者中心上传接口要 a_bogus 签名+uifid 设备指纹, "
+                           "那是页面 JS 现场生成的, 纯 cookie 接口复刻不了; "
+                           "社区自动发布工具也全走浏览器自动化。接通要另接浏览器"
+                           "自动化(反检测/短信验证), 没接之前手动投。",
         "default_on": False,
     },
     "kuaishou": {
@@ -244,17 +258,25 @@ PLATFORMS = {
         "name": "快手", "aliases": ["快手", "kuaishou"],
         "method": "浏览器自动化(骨架, 未接通)",
         "risk": "高",
-        "risk_note": "官方上传需企业资质, 个人只能模拟网页操作, "
+        "risk_note": "官方上传需企业资质; 创作者中心接口带签名与设备校验, "
+                     "纯 cookie 直连不稳, 社区工具全走浏览器自动化, "
                      "有风控/限流/封号风险。默认关, 开了也先确认能接受风险。",
+        "cookie_file": "kuaishou_cookies.json",
+        "skeleton_reason": "创作者中心上传接口带签名与设备校验, 纯 cookie "
+                           "接口复刻不稳; 社区自动发布工具全走浏览器自动化"
+                           "(扫码登录态+页面操作)。接通要另接浏览器自动化, "
+                           "没接之前手动投。",
         "default_on": False,
     },
     "xiaohongshu": {
         "media": "image",
         "name": "小红书", "aliases": ["小红书", "xiaohongshu", "xhs"],
-        "method": "浏览器自动化(骨架, 未接通)",
+        "method": "接口(创作者中心 ajax+cookie, 实验)",
         "risk": "高",
-        "risk_note": "无公开投稿接口, 签名风控强, 模拟网页操作封号风险最高。"
-                     "默认关, 开了也先确认能接受风险。",
+        "risk_note": "无公开投稿接口, 创作者接口 AES 签名本地算(a1 派生), "
+                     "字段未经真机验证, 签名风控强封号风险最高; AI 图自动"
+                     "标注。默认关, 开了也先确认能接受风险。",
+        "cookie_file": "xiaohongshu_cookies.json",
         "default_on": False,
     },
     "pixiv": {
@@ -264,15 +286,17 @@ PLATFORMS = {
         "risk": "中",
         "risk_note": "非官方接口, 平台改版可能失效, 频控严别刷投; "
                      "AI 图自动带 AI生成 标签并标 AI 投稿。默认关。",
+        "cookie_file": "pixiv_cookies.json",
         "default_on": False,
     },
     "youtube": {
         "media": "video",
         "name": "YouTube", "aliases": ["youtube", "油管", "yt"],
-        "method": "官方 Data API(OAuth, 骨架)",
+        "method": "官方 Data API(OAuth)",
         "risk": "低",
-        "risk_note": "官方接口, 需自备 Google Cloud 项目与 OAuth 凭证, "
-                     "有每日上传配额。默认关。",
+        "risk_note": "官方接口 videos.insert 断点续传, 需自备 Google Cloud "
+                     "项目与 OAuth 凭证, 有每日上传配额; AI 内容自动标"
+                     "合成媒体。默认关。",
         "default_on": False,
     },
     "5sing": {
@@ -282,6 +306,7 @@ PLATFORMS = {
         "risk": "中",
         "risk_note": "非官方网页接口, 平台改版可能失效, 频控别刷投; "
                      "AI 演唱自动标注 AI 合成。默认关。",
+        "cookie_file": "5sing_cookies.json",
         "default_on": False,
     },
     "qishui": {
@@ -289,9 +314,11 @@ PLATFORMS = {
         "name": "汽水音乐", "aliases": ["汽水音乐", "汽水", "qishui"],
         "method": "浏览器自动化(骨架, 未接通)",
         "risk": "高",
-        "risk_note": "要先入驻抖音音乐开放平台音乐人并实名认证, 官方上传"
-                     "不对个人开放接口, 只能模拟网页操作, 有风控/封号风险。"
-                     "默认关, 开了也先确认能接受风险。",
+        "risk_note": "要先入驻抖音音乐开放平台音乐人并实名认证, 上传后"
+                     "签约要短信验证码, 纯 cookie 接口走不完, 有风控/封号"
+                     "风险。默认关, 开了也先确认能接受风险。",
+        "cookie_file": "qishui_cookies.json",
+        "skeleton_reason": "抖音音乐开放平台上传后要填专辑/歌词/版权证明, 最后签约收短信验证码确认, 纯 cookie 接口走不完签约环节; 接通要浏览器自动化+本人收码, 没接之前手动投。",
         "default_on": False,
     },
     "netease_musician": {
@@ -299,8 +326,10 @@ PLATFORMS = {
         "name": "网易云音乐人", "aliases": ["网易云音乐人", "网易云", "netease"],
         "method": "浏览器自动化(骨架, 未接通)",
         "risk": "高",
-        "risk_note": "要先入驻网易云音乐人并实名认证, 投稿接口非官方、"
-                     "风控严, 模拟网页操作有封号风险。默认关。",
+        "risk_note": "要先入驻网易云音乐人并实名认证, 上传后签约要短信"
+                     "验证码, 纯 cookie 接口走不完、风控严, 有封号风险。默认关。",
+        "cookie_file": "netease_cookies.json",
+        "skeleton_reason": "音乐人后台上传后要建专辑/填词曲/选授权, 签约页收短信验证码确认, 纯 cookie 接口走不完; 且 weapi 加密+风控严。接通要浏览器自动化+本人收码, 没接之前手动投。",
         "default_on": False,
     },
     "qq_musician": {
@@ -308,8 +337,10 @@ PLATFORMS = {
         "name": "QQ音乐人", "aliases": ["qq音乐人", "qq音乐", "qqmusic"],
         "method": "浏览器自动化(骨架, 未接通)",
         "risk": "高",
-        "risk_note": "要先入驻QQ音乐人并实名认证, 官方上传不对个人开放"
-                     "接口, 只能模拟网页操作, 有风控/封号风险。默认关。",
+        "risk_note": "要先入驻QQ音乐人并实名认证, 上传后要版权审核/签约"
+                     "确认, 纯 cookie 接口走不完, 有风控/封号风险。默认关。",
+        "cookie_file": "qqmusic_cookies.json",
+        "skeleton_reason": "腾讯音乐人上传后要建专辑/版权审核/签约确认, 纯 cookie 接口走不完; 接通要浏览器自动化+本人确认, 没接之前手动投。",
         "default_on": False,
     },
 }
@@ -381,23 +412,34 @@ def make_package(video, cover="", title="", desc="", tags=None, key="owner"):
                 "tags": tags[:10],
                 "tid": load_config(key)["bilibili"].get("tid", 171),
             },
-            "douyin": {"title": (title[:30] + (" " + topics if topics else ""))[:55],
-                       "desc": desc},
-            "kuaishou": {"title": (title[:30] + (" " + topics if topics else ""))[:55],
-                         "desc": desc},
+            "douyin": {"title": (title[:30] + " " + (topics + " #AI生成").strip())[:55],
+                       "desc": (desc + "\n内容由AI生成").strip(),
+                       "tags": (tags + ["AI生成"])[:10], "ai_declaration": True},
+            "kuaishou": {"title": (title[:30] + " " + (topics + " #AI生成").strip())[:55],
+                         "desc": (desc + "\n内容由AI生成").strip(),
+                         "tags": (tags + ["AI生成"])[:10], "ai_declaration": True},
             "xiaohongshu": {"title": title[:20],
-                            "desc": (desc + ("\n" + topics if topics else "")).strip()},
-            "youtube": {"title": title[:100], "desc": desc, "tags": tags[:15]},
+                            "desc": (desc + "\n" + (topics + " #AI生成").strip()).strip(),
+                            "tags": (tags + ["AI生成"])[:10], "ai_declaration": True},
+            "youtube": {"title": title[:100],
+                        "desc": (desc + "\nAI-generated content.").strip(),
+                        "tags": tags[:15], "contains_synthetic_media": True},
             "pixiv": {"title": title[:100], "desc": desc,
                       "tags": (tags + ["AI生成"])[:10]},
             "5sing": {"title": title[:50],
                       "desc": (desc + "\nAI合成演唱").strip(),
                       "tags": (tags + ["AI合成"])[:10]},
-            "qishui": {"title": title[:50], "desc": desc, "tags": tags[:10]},
-            "netease_musician": {"title": title[:50], "desc": desc,
-                                 "tags": tags[:10]},
-            "qq_musician": {"title": title[:50], "desc": desc,
-                            "tags": tags[:10]},
+            "qishui": {"title": title[:50],
+                       "desc": (desc + "\nAI创作").strip(),
+                       "tags": (tags + ["AI创作"])[:10], "ai_declaration": True},
+            "netease_musician": {"title": title[:50],
+                                 "desc": (desc + "\nAI作品").strip(),
+                                 "tags": (tags + ["AI作品"])[:10],
+                                 "ai_declaration": True},
+            "qq_musician": {"title": title[:50],
+                            "desc": (desc + "\nAI创作").strip(),
+                            "tags": (tags + ["AI创作"])[:10],
+                            "ai_declaration": True},
         },
     }
 
@@ -697,6 +739,122 @@ def publish_bilibili(pkg, dtime=0, key="owner"):
     return {"ok": True, "text": f"B站投稿已提交(审核中)。biliup 输出尾部:\n{tail}"}
 
 
+
+# ---------------- 通用 cookie+网页接口基座 ----------------
+# Pixiv/5sing 的现成逻辑抽出来: 登录态分人隔离文件、cookie 头拼装、
+# multipart/表单、HTTP(mockable)、失败大白话。各平台只写接口差异;
+# 邮件登记(主题「投稿登记」一封多平台)对所有 cookie 平台通用。
+
+COOKIE_PLATFORMS = [k for k, v in PLATFORMS.items() if v.get("cookie_file")]
+# 邮件正文标签 -> 平台键(中文名/英文名都认)
+_MAIL_LABELS = {}
+for _k in COOKIE_PLATFORMS:
+    for _a in PLATFORMS[_k]["aliases"] + [_k]:
+        _MAIL_LABELS[_a.lower()] = _k
+_MAIL_LABELS.update({"网易云": "netease_musician", "qq音乐": "qq_musician",
+                     "汽水": "qishui", "xhs": "xiaohongshu"})
+
+_HTTP_TRANSPORT = None  # selftest mock: fn(method,url,headers,data,timeout)->(status,headers,body)
+
+
+def cookie_path(key, platform):
+    return upath(key, PLATFORMS[platform]["cookie_file"])
+
+
+def load_cookies(key, platform):
+    d = _load(cookie_path(key, platform), {})
+    if isinstance(d, dict) and d:
+        return {str(a): str(b) for a, b in d.items() if b}
+    return {}
+
+
+def has_cookie(key, platform):
+    return bool(load_cookies(key, platform))
+
+
+def cookie_header(cookies):
+    return "; ".join(f"{a}={b}" for a, b in cookies.items())
+
+
+def no_cookie_text(platform, key, group=False):
+    name = PLATFORMS[platform]["name"]
+    where = "" if group else f" {cookie_path(key, platform)}"
+    return (f"{name} 没投成: 还没放登录 cookie。cookie 走邮件登记"
+            f"(/投稿 绑定码 生成码, 主题「{MAIL_SUBJECT}」正文写 "
+            f"{name}: cookie名=值; 一封可带多平台)或自己填本地文件{where}"
+            ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。')
+
+
+def plain_fail(platform, what):
+    return {"ok": False, "text": f"{PLATFORMS[platform]['name']} 没投成: {what}"
+            "没假装成功, 稍后再试或手动投稿。"}
+
+
+def http_request(method, url, headers=None, data=None, timeout=60):
+    """统一 HTTP 出口: 返回 (status, headers小写dict, body bytes)。
+    selftest 用 _HTTP_TRANSPORT mock, 不真联网。"""
+    if _HTTP_TRANSPORT is not None:
+        return _HTTP_TRANSPORT(method, url, headers or {}, data, timeout)
+    req = urllib.request.Request(url, data=data, headers=headers or {},
+                                 method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read()
+
+
+def multipart_body(fields, file_field, filepath, mime="application/octet-stream",
+                   filename=None):
+    """拼 multipart/form-data: 返回 (body, content_type)。"""
+    import uuid
+    boundary = uuid.uuid4().hex
+    body = b""
+    for k, v in fields.items():
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; "
+                 f'name="{k}"\r\n\r\n{v}\r\n').encode()
+    if file_field and filepath:
+        fn = filename or os.path.basename(filepath)
+        with open(filepath, "rb") as f:
+            blob = f.read()
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; "
+                 f'name="{file_field}"; filename="{fn}"\r\n'
+                 f"Content-Type: {mime}\r\n\r\n").encode() + blob + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    return body, f"multipart/form-data; boundary={boundary}"
+
+
+def mime_of(path, default="application/octet-stream"):
+    ext = os.path.splitext(path)[1].lower()
+    return {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".gif": "image/gif", ".webp": "image/webp", ".mp4": "video/mp4",
+            ".mov": "video/quicktime", ".webm": "video/webm",
+            ".mp3": "audio/mpeg", ".wav": "audio/wav",
+            ".flac": "audio/flac"}.get(ext, default)
+
+
+def platform_payload(platform, pkg):
+    """各平台投稿字段拼装(不联网, selftest mock 验): 文案+AI标注已在
+    make_package 适配, 这里补平台特有字段。"""
+    v = pkg["platforms"][platform]
+    pay = {"title": v["title"], "desc": v.get("desc", ""),
+           "tags": list(v.get("tags") or []), "file": pkg["video"],
+           "cover": pkg.get("cover", ""), "ai_declaration": True}
+    if platform == "pixiv":
+        return pixiv_payload(pkg)
+    if platform == "youtube":
+        cfg = load_config().get("youtube", {})
+        pay.update({"privacy": cfg.get("privacy", "private"),
+                    "category_id": str(cfg.get("category_id", "10")),
+                    "contains_synthetic_media": True})
+    if platform in ("douyin", "kuaishou"):
+        pay.update({"declaration": "内容由AI生成", "topics": pay["tags"]})
+    if platform == "xiaohongshu":
+        pay.update({"type": "image", "topics": pay["tags"]})
+    if platform in ("qishui", "netease_musician", "qq_musician"):
+        pay.update({"ai_tool": "其他", "need_contract_sms": True})
+    return pay
+
 # ---------------- Pixiv 适配器(网页 ajax) ----------------
 
 def pixiv_payload(pkg):
@@ -710,13 +868,8 @@ def pixiv_payload(pkg):
 
 
 def _pixiv_cookie(key):
-    p = upath(key, "pixiv_cookies.json")
-    if not os.path.exists(p):
-        return ""
-    d = _load(p, {})
-    if isinstance(d, dict):
-        return str(d.get("PHPSESSID") or d.get("cookie") or "")
-    return ""
+    d = load_cookies(key, "pixiv")
+    return str(d.get("PHPSESSID") or d.get("cookie") or "")
 
 
 def publish_pixiv(pkg, key="owner"):
@@ -729,57 +882,41 @@ def publish_pixiv(pkg, key="owner"):
                 "cookie 不要发聊天里。填好再投。"}
     # 网页 ajax 投稿: 取 csrf 后 multipart 上传。非官方接口, 失败大白话。
     try:
-        import urllib.parse
-        import uuid
         hdr = {"User-Agent": "Mozilla/5.0", "Cookie": f"PHPSESSID={sess}",
                "Referer": "https://www.pixiv.net/illustration/create"}
-        req = urllib.request.Request(
-            "https://www.pixiv.net/illustration/create", headers=hdr)
-        with urllib.request.urlopen(req, timeout=30) as r:
-            html = r.read().decode("utf-8", "ignore")
+        _st, _h, raw = http_request(
+            "GET", "https://www.pixiv.net/illustration/create", hdr, timeout=30)
+        html = raw.decode("utf-8", "ignore")
         m = re.search(r'name="csrf-token" content="([^"]+)"', html) or \
             re.search(r'"token":"([0-9a-f]{32})"', html)
         if not m:
-            return {"ok": False, "text": "Pixiv 没投成: 拿不到投稿令牌, "
-                    "多半 cookie 过期了, 重新填本地文件再试。"}
-        csrf = m.group(1)
+            return plain_fail("pixiv", "拿不到投稿令牌, 多半 cookie 过期了, "
+                              "重新登记 cookie 再试。")
         pay = pixiv_payload(pkg)
-        boundary = uuid.uuid4().hex
-        body = b""
-        fields = {"title": pay["title"], "caption": pay["caption"],
-                  "tags": " ".join(pay["tags"]), "ai_type": str(pay["ai_type"]),
-                  "restrict": pay["restrict"]}
-        for k, v in fields.items():
-            body += (f"--{boundary}\r\nContent-Disposition: form-data; "
-                     f'name="{k}"\r\n\r\n{v}\r\n').encode()
         ext = os.path.splitext(pkg["video"])[1].lower() or ".png"
-        mime = {".png": "image/png", ".jpg": "image/jpeg",
-                ".jpeg": "image/jpeg", ".gif": "image/gif"}.get(ext, "image/png")
-        with open(pkg["video"], "rb") as f:
-            blob = f.read()
-        body += (f"--{boundary}\r\nContent-Disposition: form-data; "
-                 f'name="files[]"; filename="illust{ext}"\r\n'
-                 f"Content-Type: {mime}\r\n\r\n").encode() + blob + b"\r\n"
-        body += f"--{boundary}--\r\n".encode()
-        hdr2 = dict(hdr, **{"Content-Type": f"multipart/form-data; boundary={boundary}",
-                            "X-CSRF-Token": csrf})
-        req = urllib.request.Request("https://www.pixiv.net/ajax/illust/upload",
-                                     data=body, headers=hdr2, method="POST")
-        with urllib.request.urlopen(req, timeout=120) as r:
-            resp = json.loads(r.read().decode("utf-8", "ignore") or "{}")
+        body, ctype = multipart_body(
+            {"title": pay["title"], "caption": pay["caption"],
+             "tags": " ".join(pay["tags"]), "ai_type": str(pay["ai_type"]),
+             "restrict": pay["restrict"]},
+            "files[]", pkg["video"], mime_of(pkg["video"], "image/png"),
+            filename=f"illust{ext}")
+        hdr2 = dict(hdr, **{"Content-Type": ctype, "X-CSRF-Token": m.group(1)})
+        _st, _h, raw = http_request(
+            "POST", "https://www.pixiv.net/ajax/illust/upload", hdr2, body,
+            timeout=120)
+        resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
         if resp.get("error"):
-            return {"ok": False, "text": f"Pixiv 没投成: 平台返回错误 {str(resp)[:200]}"}
+            return plain_fail("pixiv", f"平台返回错误 {str(resp)[:200]}。")
         return {"ok": True, "text": "Pixiv 投稿已提交(已带 AI生成 标签)。"}
     except Exception as e:
-        return {"ok": False, "text": f"Pixiv 没投成: 接口请求失败({type(e).__name__}), "
-                "可能是 cookie 过期/频控/接口改版, 稍后再试或手动投。"}
+        return plain_fail("pixiv", f"接口请求失败({type(e).__name__}), "
+                          "可能是 cookie 过期/频控/接口改版。")
 
 
 # ---------------- 5sing 适配器(网页接口+cookie) ----------------
 
 def _5sing_cookie(key):
-    d = _load(upath(key, "5sing_cookies.json"), {})
-    return d if isinstance(d, dict) and d else None
+    return load_cookies(key, "5sing") or None
 
 
 def publish_5sing(pkg, key="owner"):
@@ -796,12 +933,11 @@ def publish_5sing(pkg, key="owner"):
         data = urllib.parse.urlencode({
             "title": v["title"], "desc": v["desc"],
             "tags": ",".join(v["tags"]), "ai": "1"}).encode()
-        req = urllib.request.Request(
-            "https://5sing.kugou.com/upload", data=data,
-            headers={"Cookie": "; ".join(f"{a}={b}" for a, b in cookie.items()),
-                     "User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            body = r.read(2000).decode("utf-8", "ignore")
+        _st, _h, raw = http_request(
+            "POST", "https://5sing.kugou.com/upload",
+            {"Cookie": cookie_header(cookie), "User-Agent": "Mozilla/5.0"},
+            data, timeout=30)
+        body = raw[:2000].decode("utf-8", "ignore")
         if "success" in body.lower() or '"code":0' in body.replace(" ", ""):
             return {"ok": True, "text": f"5sing 投稿已提交(审核中): {v['title']}"}
         return {"ok": False, "text": "5sing 没投成: 接口返回看不懂(可能改版或"
@@ -811,22 +947,185 @@ def publish_5sing(pkg, key="owner"):
                 "可能改版/频控/cookie 过期, 稍后再试或手动投稿。"}
 
 
-# ---------------- 浏览器自动化/YouTube 骨架 ----------------
+# ---------------- 小红书适配器(创作者中心 ajax, 实验) ----------------
+# 研究结论(2026-12-28): 主站接口 x-s/x-s-common 签名太毒, 但创作者
+# 中心接口是简化 AES-128-CBC 签名(a1 cookie 前16字节作 key、16-32
+# 作 IV, 明文=接口路径+JSON), 本地可用 openssl 算; 流程 permit 拿
+# 上传凭证 -> PUT 文件 -> 建笔记。字段未经真机验证, 失败大白话。
 
-def publish_browser_skeleton(key, pkg):
-    p = PLATFORMS[key]
-    return {"ok": False, "text": f"{p['name']}没投: 浏览器自动化适配器还是骨架, 没接通, "
-            f"不假装能投。风险{p['risk']}: {p['risk_note']}"
-            "接通前请手动投稿(发布包文案可直接复制)。"}
+def _xhs_sign(cookies, api_str, data=None):
+    """创作者接口签名: 返回 {x-s, x-t} 或 None(a1 不够长/openssl 不在)。"""
+    import base64
+    a1 = cookies.get("a1") or ""
+    if len(a1) < 32 or not shutil.which("openssl"):
+        return None
+    payload = api_str + (json.dumps(data, ensure_ascii=False,
+                                    separators=(",", ":")) if data else "")
+    try:
+        out = subprocess.run(
+            ["openssl", "enc", "-aes-128-cbc",
+             "-K", a1[:16].encode().hex(), "-iv", a1[16:32].encode().hex()],
+            input=payload.encode(), capture_output=True, timeout=15)
+        if out.returncode != 0 or not out.stdout:
+            return None
+        return {"x-s": base64.b64encode(out.stdout).decode(),
+                "x-t": str(int(time.time() * 1000))}
+    except Exception:
+        return None
+
+
+def publish_xiaohongshu(pkg, key="owner"):
+    cookies = load_cookies(key, "xiaohongshu")
+    if not cookies:
+        return {"ok": False, "text": no_cookie_text("xiaohongshu", key)}
+    if not cookies.get("web_session") or not cookies.get("a1"):
+        return plain_fail("xiaohongshu", "cookie 不全(要 web_session+a1), "
+                          "重新登记创作者中心 cookie。")
+    pay = platform_payload("xiaohongshu", pkg)
+    hdr = {"User-Agent": "Mozilla/5.0", "Cookie": cookie_header(cookies),
+           "Referer": "https://creator.xiaohongshu.com/publish/publish"}
+    try:
+        # 1) 上传凭证
+        permit_api = "/api/media/v1/upload/web/permit"
+        sign = _xhs_sign(cookies, permit_api)
+        if not sign:
+            return plain_fail("xiaohongshu", "签名算不出来(a1 太短或本机"
+                              "没 openssl), 没法走接口, 手动投。")
+        st, _h, raw = http_request(
+            "GET", "https://creator.xiaohongshu.com" + permit_api +
+            "?biz_name=spectrum&scene=image&file_count=1&version=1&source=web",
+            dict(hdr, **sign), timeout=30)
+        resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+        data = resp.get("data") or {}
+        permit = (data.get("uploadTempPermits") or [{}])[0]             if isinstance(data, dict) else {}
+        token = permit.get("token") or data.get("token") or ""
+        file_ids = permit.get("fileIds") or data.get("fileIds") or []
+        if st != 200 or not token or not file_ids:
+            return plain_fail("xiaohongshu", f"拿上传凭证失败(状态{st}, "
+                              "可能 cookie 过期/签名被风控/接口改版)。")
+        file_id = str(file_ids[0])
+        # 2) PUT 文件(上传域不签名, 带临时 token)
+        with open(pkg["video"], "rb") as f:
+            blob = f.read()
+        st, _h, _raw = http_request(
+            "PUT", f"https://ros-upload.xiaohongshu.com/{file_id}",
+            {"X-Cos-Security-Token": token,
+             "Content-Type": mime_of(pkg["video"], "image/jpeg")},
+            blob, timeout=120)
+        if st not in (200, 201, 204):
+            return plain_fail("xiaohongshu", f"图片上传失败(状态{st})。")
+        # 3) 建笔记(自动带 AI生成 话题标注)
+        note = {"common": {"type": "normal", "title": pay["title"],
+                           "desc": pay["desc"], "source": '{"type":"web"}',
+                           "business_binds": '{"version":1,"noteId":0}'},
+                "image_info": {"images": [{"file_id": file_id}]},
+                "video_info": None}
+        sign = _xhs_sign(cookies, "/web_api/sns/v2/note", note)
+        if not sign:
+            return plain_fail("xiaohongshu", "建笔记签名算不出来。")
+        st, _h, raw = http_request(
+            "POST", "https://creator.xiaohongshu.com/web_api/sns/v2/note",
+            dict(hdr, **sign, **{"Content-Type": "application/json"}),
+            json.dumps(note, ensure_ascii=False).encode(), timeout=60)
+        resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+        if st != 200 or resp.get("code") not in (0, None) or resp.get("success") is False:
+            return plain_fail("xiaohongshu", f"建笔记失败(状态{st}, "
+                              f"平台返回 {str(resp)[:160]})。")
+        return {"ok": True, "text": "小红书笔记已提交(已带 AI生成 标注, 实验接口)。"}
+    except Exception as e:
+        return plain_fail("xiaohongshu", f"接口请求失败({type(e).__name__}), "
+                          "可能 cookie 过期/签名风控/接口改版。")
+
+
+# ---------------- YouTube 适配器(官方 Data API) ----------------
+# videos.insert 断点续传: refresh_token 换 access_token -> 开会话拿
+# Location -> PUT 文件。凭证 youtube_oauth.json:
+# {client_id, client_secret, refresh_token} 或直接 {access_token}。
+
+def youtube_payload(pkg, key="owner"):
+    v = pkg["platforms"]["youtube"]
+    cfg = load_config(key).get("youtube", {})
+    return {"snippet": {"title": v["title"][:100], "description": v["desc"][:5000],
+                        "tags": v["tags"],
+                        "categoryId": str(cfg.get("category_id", "10"))},
+            "status": {"privacyStatus": cfg.get("privacy", "private"),
+                       "selfDeclaredMadeForKids": False,
+                       "containsSyntheticMedia": True}}
+
+
+def _youtube_access_token(cred):
+    if cred.get("access_token"):
+        return str(cred["access_token"]), ""
+    if not all(cred.get(k) for k in ("client_id", "client_secret", "refresh_token")):
+        return "", "凭证不全(要 client_id/client_secret/refresh_token)"
+    import urllib.parse
+    data = urllib.parse.urlencode({
+        "client_id": cred["client_id"], "client_secret": cred["client_secret"],
+        "refresh_token": cred["refresh_token"],
+        "grant_type": "refresh_token"}).encode()
+    st, _h, raw = http_request(
+        "POST", "https://oauth2.googleapis.com/token",
+        {"Content-Type": "application/x-www-form-urlencoded"}, data, timeout=30)
+    resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+    if st != 200 or not resp.get("access_token"):
+        return "", f"refresh_token 换令牌失败(状态{st}, 可能过期/被撤销)"
+    return resp["access_token"], ""
 
 
 def publish_youtube(pkg, key="owner"):
     yt = upath(key, "youtube_oauth.json")
-    if not os.path.exists(yt):
-        return {"ok": False, "text": "YouTube 没投: 还没放 OAuth 凭证。"
-                f"自备 Google Cloud 项目开通 YouTube Data API v3, 凭证放 {yt}"
-                "(0600, 不入仓), 再接通上传骨架。"}
-    return {"ok": False, "text": "YouTube 没投: OAuth 凭证在, 但上传骨架还没接通, 不假装能投。"}
+    cred = _load(yt, {})
+    if not isinstance(cred, dict) or not cred:
+        return {"ok": False, "text": "YouTube 没投成: 还没放 OAuth 凭证。"
+                "自备 Google Cloud 项目开通 YouTube Data API v3, 用 "
+                "youtube.upload 授权拿 refresh_token, 凭证放 "
+                f"{yt} 格式 "
+                '{"client_id":"…","client_secret":"…","refresh_token":"…"}'
+                "(0600, 不入仓, 不要发聊天里)。"}
+    try:
+        token, err = _youtube_access_token(cred)
+        if not token:
+            return plain_fail("youtube", err + "。")
+        size = os.path.getsize(pkg["video"])
+        mime = mime_of(pkg["video"], "video/mp4")
+        st, hdrs, raw = http_request(
+            "POST", "https://www.googleapis.com/upload/youtube/v3/videos"
+                    "?uploadType=resumable&part=snippet,status",
+            {"Authorization": f"Bearer {token}",
+             "Content-Type": "application/json",
+             "X-Upload-Content-Length": str(size),
+             "X-Upload-Content-Type": mime},
+            json.dumps(youtube_payload(pkg, key)).encode(), timeout=60)
+        session = hdrs.get("location") or ""
+        if st not in (200, 201) or not session:
+            return plain_fail("youtube", f"开上传会话失败(状态{st}, "
+                              f"{raw[:160].decode('utf-8', 'ignore')})。")
+        with open(pkg["video"], "rb") as f:
+            blob = f.read()
+        st, _h, raw = http_request(
+            "PUT", session, {"Content-Type": mime,
+                             "Content-Length": str(size)}, blob, timeout=600)
+        resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+        if st not in (200, 201) or not resp.get("id"):
+            return plain_fail("youtube", f"上传失败(状态{st}, "
+                              f"{str(resp)[:160]})。")
+        return {"ok": True, "text": f"YouTube 投稿已提交: https://youtu.be/{resp['id']}"
+                "(已标 AI 合成媒体)"}
+    except Exception as e:
+        return plain_fail("youtube", f"接口请求失败({type(e).__name__})。")
+
+
+# ---------------- 骨架平台(签名/签约走不完, 明说原因) ----------------
+
+def publish_skeleton(platform, pkg, key="owner"):
+    p = PLATFORMS[platform]
+    pay = platform_payload(platform, pkg)
+    login = ("cookie 已登记备用" if has_cookie(key, platform)
+             else "cookie 还没登记(可先 /投稿 绑定码 邮件登记备用)")
+    return {"ok": False, "text": f"{p['name']}没投: 还是骨架, 没接通, 不假装能投。"
+            f"原因: {p.get('skeleton_reason', p['risk_note'])}"
+            f"风险{p['risk']}。{login}。发布包文案已备好"
+            f"(标题: {pay['title'][:40]}), 接通前手动投稿可直接复制。"}
 
 
 def adapter(key_platform, pkg, key):
@@ -838,7 +1137,9 @@ def adapter(key_platform, pkg, key):
         return publish_pixiv(pkg, key)
     if key_platform == "5sing":
         return publish_5sing(pkg, key)
-    return publish_browser_skeleton(key_platform, pkg)
+    if key_platform == "xiaohongshu":
+        return publish_xiaohongshu(pkg, key)
+    return publish_skeleton(key_platform, pkg, key)
 
 
 # ---------------- 队列与防重投 ----------------
@@ -900,9 +1201,10 @@ def is_owner_private(ctx):
 RISK_CONFIRM_TEXT = (
     "【投稿风险提示, 首次使用先确认】\n"
     "- B站走非官方接口(biliup), 平台改版可能失效, 异常频率可能触发风控;\n"
-    "- 抖音/快手/小红书是浏览器自动化骨架, 有风控/限流/封号风险(小红书最高);\n"
-    "- Pixiv/5sing 走非官方网页接口, 可能改版/频控, AI 图/演唱自动标注;\n"
-    "- 汽水/网易云音乐人/QQ音乐人要先入驻实名, 骨架未接通有封号风险;\n"
+    "- 抖音/快手签名指纹过不去是浏览器自动化骨架, 汽水/网易云/QQ音乐人\n"
+    "  签约要短信验证码也是骨架, 都有风控/限流/封号风险;\n"
+    "- Pixiv/5sing/小红书走非官方网页接口(小红书实验, 风险最高), 可能改版/\n"
+    "  频控, AI 内容自动标注; YouTube 走官方 API;\n"
     "- 投到你自己的账号, 内容审核与账号后果算你本人; 登录态只存本地按人隔离, 各扫各的码;\n"
     "- 每人每日投稿有上限, 失败有冷却, 滥用会被封禁投稿功能。\n"
     "能接受就发: /投稿 确认风险\n"
@@ -949,42 +1251,60 @@ def gen_bind_code(ctx, key):
             f"绑定码 {code}\n"
             "Pixiv: PHPSESSID=你的值\n"
             "5sing: cookie名=值; 另一个=值\n"
-            "一封可同时带 Pixiv+5sing，只写要登记的那个也行；"
+            "小红书: web_session=值; a1=值\n"
+            "抖音/快手/汽水音乐/网易云音乐人/QQ音乐人: cookie名=值(骨架平台先登记备用)\n"
+            "一封可同时带多个平台，只写要登记的也行；"
             "扫信巡查自动落到你自己的登录文件并回信确认。"
             "cookie 千万别发聊天里（群里私信都不认），发了作废。")
 
 
+def _parse_cookie_pairs(rest):
+    rest = rest.strip()
+    if rest.startswith("{"):
+        try:
+            d = json.loads(rest)
+            if isinstance(d, dict):
+                return {str(k): str(v) for k, v in d.items() if v}
+        except Exception:
+            pass
+        return {}
+    out = {}
+    for pair in rest.split(";"):
+        if "=" in pair:
+            k, v = pair.split("=", 1)
+            if k.strip() and v.strip():
+                out[k.strip()] = v.strip()
+    return out
+
+
 def parse_publish_registration(subject, body):
-    """解析「投稿登记」邮件: 绑定码 + Pixiv PHPSESSID + 5sing cookie。
+    """解析「投稿登记」邮件: 绑定码 + 各 cookie 平台一行一个
+    (平台名: cookie名=值; ...), 裸 PHPSESSID 认 Pixiv。
     返回 dict 或 None(没解析出任一 cookie)。不回显 cookie 值。"""
     body = body or ""
     code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", body)
-    pixiv = ""
+    cookies = {}
     m = re.search(r"PHPSESSID\s*=\s*([^;\s]+)", body)
     if m:
-        pixiv = m.group(1).strip()
-    five = {}
+        cookies["pixiv"] = {"PHPSESSID": m.group(1).strip()}
+    labels = sorted(_MAIL_LABELS, key=len, reverse=True)
     for line in body.splitlines():
-        if re.match(r"\s*(5sing|五sing)\s*[:：]", line, re.I):
-            rest = re.split(r"[:：]", line, maxsplit=1)[1].strip()
-            if rest.startswith("{"):
-                try:
-                    d = json.loads(rest)
-                    if isinstance(d, dict):
-                        five = {str(k): str(v) for k, v in d.items() if v}
-                except Exception:
-                    pass
-            else:
-                for pair in rest.split(";"):
-                    if "=" in pair:
-                        k, v = pair.split("=", 1)
-                        if k.strip() and v.strip():
-                            five[k.strip()] = v.strip()
-    if not pixiv and not five:
+        mm = re.match(r"\s*([^:：]{1,20})\s*[:：]\s*(.+)$", line)
+        if not mm:
+            continue
+        plat = _MAIL_LABELS.get(mm.group(1).strip().lower())
+        if not plat:
+            continue
+        pairs = _parse_cookie_pairs(mm.group(2))
+        if pairs:
+            cookies.setdefault(plat, {}).update(pairs)
+    if not cookies:
         return None
     nick_m = re.search(r"(?:QQ昵称|昵称)\s*[:：]\s*(.+)", body)
     return {"bind_code": code_m.group(1) if code_m else "",
-            "pixiv": pixiv, "5sing": five,
+            "cookies": cookies,
+            "pixiv": cookies.get("pixiv", {}).get("PHPSESSID", ""),
+            "5sing": cookies.get("5sing", {}),
             "nickname": nick_m.group(1).strip()[:32] if nick_m else ""}
 
 
@@ -994,8 +1314,8 @@ def register_from_mail(subject, body, sender=""):
     parsed = parse_publish_registration(subject, body)
     if parsed is None:
         return False, (f"没解析出 cookie，未登记。格式：主题写「{MAIL_SUBJECT}」，"
-                       "正文写绑定码，Pixiv 写 PHPSESSID=你的值，"
-                       "5sing 写 5sing: cookie名=值。"), None
+                       "正文写绑定码，每平台一行「平台名: cookie名=值」"
+                       "(Pixiv 可只写 PHPSESSID=你的值)。"), None
     if not parsed["bind_code"]:
         return False, ("没带绑定码，未登记（防绑错人）。先发 /投稿 绑定码 "
                        "生成，再带码发邮件。"), None
@@ -1016,12 +1336,9 @@ def register_from_mail(subject, body, sender=""):
     _save(_bind_codes_path(), codes)
     key = item["key"]
     done = []
-    if parsed["pixiv"]:
-        _save(upath(key, "pixiv_cookies.json"), {"PHPSESSID": parsed["pixiv"]})
-        done.append("Pixiv")
-    if parsed["5sing"]:
-        _save(upath(key, "5sing_cookies.json"), parsed["5sing"])
-        done.append("5sing")
+    for plat, pairs in parsed["cookies"].items():
+        _save(cookie_path(key, plat), pairs)
+        done.append(PLATFORMS[plat]["name"])
     return True, ("投稿登记成功：" + "、".join(done) +
                   " cookie 已落到你自己的登录文件（0600，只存本地）。"
                   "发 /投稿 状态 看登录状态，开平台就能投。"), item
@@ -1071,9 +1388,11 @@ def status_text(key="owner", owner=False, group=False):
     lines.append("不带文件按平台默认投最近产出: Pixiv/小红书->最近图, B站/抖音/快手/YouTube->最近视频, 5sing/汽水/音乐人->最近音频")
     lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; /投稿 B站 音频 投最近音频(音频投稿骨架)"); lines.append("路径写法保留")
     lines.append("B站扫码二维码优先私信(扫完直接绑定); 私信不通发群里也行, 群里发码扫完要本人确认才绑定, 别人扫对不上清除。")
-    lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放'} · "
-                 f"5sing 登录: {'已放cookie' if _5sing_cookie(key) else '未放'}"
-                 "(邮件登记: /投稿 绑定码 生成码, 主题「投稿登记」发 cookie; "
+    _ck = " · ".join(
+        f"{PLATFORMS[k]['name']}{'已放' if has_cookie(key, k) else '未放'}"
+        for k in COOKIE_PLATFORMS)
+    lines.append(f"cookie 登录: {_ck}"
+                 "(邮件登记: /投稿 绑定码 生成码, 主题「投稿登记」一封多平台; "
                  "也可自己填本地文件, cookie 不要发聊天里)")
     if owner:
         lines.append("/投稿 开")
@@ -1296,21 +1615,23 @@ def cmd(ctx, arg):
             text += "\n" + inst["text"]
             if inst["ok"]:
                 text += "\n" + start_bili_login(key, channel="group" if in_group else "private", who=(mention.strip() or ctx.get("name") or "你"))["text"]
-        if k == "pixiv" and on and not _pixiv_cookie(key):
-            text += ("\nPixiv 登录: 没扫码这条路, cookie 走邮件登记"
-                     "(/投稿 绑定码 生成码, 主题「投稿登记」发 PHPSESSID=你的值)"
+        if k in COOKIE_PLATFORMS and on and not has_cookie(key, k):
+            text += (f"\n{PLATFORMS[k]['name']} 登录: cookie 走邮件登记"
+                     f"(/投稿 绑定码 生成码, 主题「投稿登记」正文写 "
+                     f"{PLATFORMS[k]['name']}: cookie名=值; 一封可带多平台)"
                      "或自己填本地文件"
-                     + ("" if in_group else f" {upath(key, 'pixiv_cookies.json')}")
-                     + ' 格式 {"PHPSESSID": "你的值"}(0600 不入仓), 不要发聊天里。')
-        if k == "5sing" and on and not _5sing_cookie(key):
-            text += ("\n5sing 登录: cookie 走邮件登记"
-                     "(/投稿 绑定码 生成码, 主题「投稿登记」发 5sing: cookie名=值; 可与 Pixiv 同一封)"
-                     "或自己填本地文件"
-                     + ("" if in_group else f" {upath(key, '5sing_cookies.json')}")
+                     + ("" if in_group else f" {cookie_path(key, k)}")
                      + ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。')
-        if k in ("qishui", "netease_musician", "qq_musician") and on:
-            text += ("\n注意: 这是骨架还没接通, 开了也投不了, 先入驻实名认证,"
-                     "接通前手动投稿。")
+        if k in ("douyin", "kuaishou", "qishui", "netease_musician",
+                 "qq_musician") and on:
+            text += ("\n注意: 这是骨架还没接通, 开了也投不了: "
+                     + PLATFORMS[k].get("skeleton_reason", ""))
+        if k == "youtube" and on and not os.path.exists(upath(key, "youtube_oauth.json")):
+            text += ("\nYouTube 登录: 自备 Google Cloud 项目开通 Data API v3, "
+                     "youtube.upload 授权拿 refresh_token, 凭证自己填本地文件"
+                     + ("" if in_group else f" {upath(key, 'youtube_oauth.json')}")
+                     + ' 格式 {"client_id":"…","client_secret":"…",'
+                       '"refresh_token":"…"}(0600 不入仓, 不要发聊天里)。')
         if k == "bilibili" and not on:
             text += "\n(biliup 和你的登录态保留, 只是停用)"
         return {"ok": True, "text": mention + text}
@@ -1865,6 +2186,78 @@ def selftest():
     r = cmd(galice0, "PHPSESSID=fake3")["text"]
     assert "不要发聊天" in r and "投稿登记" in r, r
     assert "邮件登记" in status_text(akey)
+    # ---- 通用基座 + 骨架平台改造(2026-12-28) ----
+    # payload 拼装: 各平台 AI 标注
+    _pkg = make_package(vid2, "", "示例歌", "说明", ["原创"])
+    for _plat in ("douyin", "kuaishou", "xiaohongshu", "qishui",
+                  "netease_musician", "qq_musician", "youtube"):
+        _pay = platform_payload(_plat, _pkg)
+        assert _pay["ai_declaration"] or _pay.get("contains_synthetic_media"), _plat
+        assert any("AI" in t for t in _pay["tags"]) or _plat == "youtube", _plat
+    assert youtube_payload(_pkg, okey)["status"]["containsSyntheticMedia"] is True
+    # 骨架平台: 原因明说不假装(抖音签名/汽水签约短信)
+    for _plat, _kw in (("douyin", "a_bogus"), ("kuaishou", "浏览器自动化"),
+                       ("qishui", "短信验证码"), ("netease_musician", "短信"),
+                       ("qq_musician", "签约")):
+        _r = publish_skeleton(_plat, _pkg, okey)
+        assert not _r["ok"] and "骨架" in _r["text"] and _kw in _r["text"], _r
+    # 邮件登记扩到全部 cookie 平台: 一封多平台落文件 0600 不串人
+    r = cmd(bob, "绑定码")["text"]
+    _code2 = re.search(r"绑定码 ([A-Z0-9]{6})", r).group(1)
+    ok, note, _ = register_from_mail(
+        "投稿登记",
+        f"绑定码 {_code2}\n小红书: web_session=fake-ws; a1=" + "a" * 40 +
+        "\n抖音: sessionid=fake-dy\n汽水音乐: sid=fake-qs",
+        "b@example.com")
+    assert ok and "小红书" in note and "抖音" in note and "fake" not in note, note
+    assert has_cookie(bkey, "xiaohongshu") and has_cookie(bkey, "douyin")
+    assert has_cookie(bkey, "qishui") and not has_cookie(akey, "douyin")
+    assert oct(os.stat(cookie_path(bkey, "douyin")).st_mode)[-3:] == "600"
+    # YouTube 真上传路径 mock: refresh 换令牌->开会话->PUT->id
+    _save(upath(okey, "youtube_oauth.json"),
+          {"client_id": "cid", "client_secret": "sec", "refresh_token": "rt"})
+    _calls = []
+    def _mock_yt(method, url, headers, data, timeout):
+        _calls.append((method, url))
+        if "oauth2.googleapis.com" in url:
+            return 200, {}, json.dumps({"access_token": "at"}).encode()
+        if "uploadType=resumable" in url:
+            assert headers.get("Authorization") == "Bearer at"
+            return 200, {"location": "https://upload.example/session"}, b""
+        assert url == "https://upload.example/session" and method == "PUT"
+        return 201, {}, json.dumps({"id": "vid123"}).encode()
+    globals()["_HTTP_TRANSPORT"] = _mock_yt
+    try:
+        _r = publish_youtube(_pkg, okey)
+        assert _r["ok"] and "youtu.be/vid123" in _r["text"], _r
+        assert len(_calls) == 3, _calls
+    finally:
+        globals()["_HTTP_TRANSPORT"] = None
+    # 小红书实验接口 mock: permit->PUT->建笔记, 签名头带上
+    _xhs_calls = []
+    def _mock_xhs(method, url, headers, data, timeout):
+        _xhs_calls.append((method, url, headers))
+        if "permit" in url:
+            assert headers.get("x-s") and headers.get("x-t"), headers
+            return 200, {}, json.dumps({"data": {"uploadTempPermits": [
+                {"token": "tok", "fileIds": ["fid1"]}]}}).encode()
+        if method == "PUT":
+            assert headers.get("X-Cos-Security-Token") == "tok"
+            return 200, {}, b""
+        assert "sns/v2/note" in url and headers.get("x-s")
+        assert "AI生成" in data.decode()
+        return 200, {}, json.dumps({"code": 0, "success": True}).encode()
+    globals()["_HTTP_TRANSPORT"] = _mock_xhs
+    try:
+        _r = publish_xiaohongshu(make_package(img2, "", "示例图", "", ["原创"]), bkey)
+        assert _r["ok"] and "小红书" in _r["text"], _r
+        assert len(_xhs_calls) == 3, _xhs_calls
+    finally:
+        globals()["_HTTP_TRANSPORT"] = None
+    # 小红书没 cookie 明说邮件登记; 状态页 cookie 汇总
+    _r = publish_xiaohongshu(_pkg, okey)
+    assert not _r["ok"] and "投稿登记" in _r["text"], _r
+    assert "cookie 登录" in status_text(bkey) and "小红书已放" in status_text(bkey)
     print("publish selftest ok")
 
 
