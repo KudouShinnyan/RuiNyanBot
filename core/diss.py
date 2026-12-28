@@ -929,24 +929,8 @@ def render_exclusive(owner=False):
         "/唱歌 suno 主题　Suno完整编曲版点歌（默认指定的人，生成设置可改；本地音源版所有人可点）",
         "/怼人设置　怼人目标/关键词/开关（私信设置）",
     ]
-    if owner:  # 夺舍/大脑/投稿开放只给主人本人, 鼻毛版不露 (2026-12-20/26/28)
-        try:
-            import json as _json
-            _pub = {}
-            for _base in (BASE, os.path.dirname(BASE)):
-                try:
-                    _pub = _json.load(open(os.path.join(
-                        _base, "data", "publish", "global.json"), encoding="utf-8"))
-                    break
-                except Exception:
-                    continue
-            _st = "已开放(创作子菜单群友可见, 私信使用)" if _pub.get("open") else "未开放(只有你私信能用)"
-            _goff = len(_pub.get("group_off") or {})
-            lines.append(f"/投稿 开|关　投稿开放给所有人开关: {_st}; "
-                         f"分群单独关 {_goff} 个群(/投稿 群开关 群名 开|关 改); "
-                         f"每人每日上限 {_pub.get('daily_limit', 3)} 条(/投稿 上限 N 改)")
-        except Exception:
-            lines.append("/投稿 开|关　投稿开放给所有人开关(默认关, 只有你私信能用; 分群单独关用 /投稿 群开关 群名 开|关)")
+    if owner:  # 夺舍/大脑只给主人本人, 鼻毛版不露 (2026-12-20/26/28)
+        # 投稿开关不在专属菜单: 私信 /投稿 开|关 管全局, 群里管本群
         try:
             import json as _json2
             _oc = {}
