@@ -92,6 +92,12 @@ def register(uid, platform, kind, path, title="", source=""):
     data["items"].append(rec)
     data["items"] = data["items"][-MAX_PER_USER:]
     _save(key, data)
+    try:  # 产出清理自动模式钩子(默认关, 开了才顺手清)
+        import output_cleanup
+        output_cleanup.maybe_auto_after_register(
+            DATA_DIR, os.path.join(_ROOT, "data", "output_records"))
+    except Exception:
+        pass
     return {"ok": True, "text": f"已登记{kind}产出(共{len(data['items'])}条)。",
             "count": len(data["items"])}
 
@@ -108,7 +114,11 @@ def _sing_archive_audio(key):
         if user_key(str(r.get("uid") or ""), r.get("platform") or "qq") != key:
             continue
         mp3 = (r.get("files") or {}).get("mp3") or ""
-        if mp3:
+        if not mp3 and r.get("id"):
+            # 真实存档布局 data/sing_archive/<id>/song.mp3
+            cand = os.path.join(SING_ARCHIVE_DIR, str(r["id"]), "song.mp3")
+            mp3 = cand if os.path.exists(cand) else ""
+        if mp3 and not r.get("cleaned"):
             out.append({"ts": int(r.get("at") or 0), "kind": "唱歌",
                         "media": "audio", "path": mp3,
                         "title": (r.get("title") or "")[:80],

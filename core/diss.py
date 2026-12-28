@@ -945,6 +945,25 @@ def render_exclusive(owner=False):
                          f"每人每日上限 {_pub.get('daily_limit', 3)} 条(/投稿 上限 N 改)")
         except Exception:
             lines.append("/投稿 开|关　投稿开放给所有人开关(默认关, 只有你私信能用)")
+        try:
+            import json as _json2
+            _oc = {}
+            for _base in (BASE, os.path.dirname(BASE)):
+                try:
+                    _oc = _json2.load(open(os.path.join(
+                        _base, "data", "output_cleanup.json"),
+                        encoding="utf-8"))
+                    break
+                except Exception:
+                    continue
+            _oc_st = "已开启" if _oc.get("enabled") else "关(默认, 不删产出)"
+            _oc_pub = "连已投稿一起清" if _oc.get("include_published") \
+                else "已投稿默认保留(可改一并清)"
+            lines.append(f"/产出清理　生成产出按期限/数量/体积清理: {_oc_st}; "
+                         f"{_oc_pub}; 先预览确认才删")
+        except Exception:
+            lines.append("/产出清理　生成产出按期限/数量/体积清理(默认关, "
+                         "已投稿默认保留可改一并清, 先预览确认才删)")
         lines.append("/大脑　大脑切换（智能体/API/cookie各站/纯本地）与凭证管理，/大脑帮助 看取 cookie与智谱填法")
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
     lines.append("/群迁移　私信选目标群迁移旧群设置（导出/导入兜底）")

@@ -79,6 +79,12 @@ def register(uid, platform, prompt, path, source="", kind="生图"):
     data["items"].append(rec)
     data["items"] = data["items"][-MAX_PER_USER:]  # 只删旧记录不删图
     _save(key, data)
+    try:  # 产出清理自动模式钩子(默认关, 开了才顺手清)
+        import output_cleanup
+        output_cleanup.maybe_auto_after_register(
+            DATA_DIR, os.path.join(_ROOT, "data", "image_records"))
+    except Exception:
+        pass
     return {"ok": True, "text": f"已登记生图记录(共{len(data['items'])}条)。",
             "count": len(data["items"])}
 

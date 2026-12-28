@@ -7876,5 +7876,29 @@
    "dc"
   ],
   "reserved": false
+ },
+ {
+  "cmd": "产出清理",
+  "aliases": [],
+  "ja": "产出清理",
+  "en": "output-cleanup",
+  "tw": "產出清理",
+  "category": "创作",
+  "subcategory": "处理工具",
+  "perm": "owner_private",
+  "desc": "生成产出清理(主人专属, 默认关): 生图/视频/动态漫/PV/音频按期限/数量/体积三档清, 先预览确认才删, 已投稿默认保留可改一并清; /产出清理 状态",
+  "desc_ja": "生成物クリーンアップ(指定の人のみ、既定オフ)",
+  "desc_en": "Generated-output cleanup (owner only, off by default)",
+  "desc_tw": "生成產出清理(主人專屬, 默認關)",
+  "example": "/产出清理 状态",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
  }
 ]
