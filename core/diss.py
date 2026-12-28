@@ -959,10 +959,10 @@ def render_exclusive(owner=False):
             _oc_st = "已开启" if _oc.get("enabled") else "关(默认, 不删产出)"
             _oc_pub = "连已投稿一起清" if _oc.get("include_published") \
                 else "已投稿默认保留(可改一并清)"
-            lines.append(f"/产出清理　生成产出按期限/数量/体积清理: {_oc_st}; "
+            lines.append(f"/产出清理　删旧生成产出文件(生图/视频/音频)腾空间: {_oc_st}; "
                          f"{_oc_pub}; 先预览确认才删")
         except Exception:
-            lines.append("/产出清理　生成产出按期限/数量/体积清理(默认关, "
+            lines.append("/产出清理　删旧生成产出文件(生图/视频/音频)腾空间(默认关, "
                          "已投稿默认保留可改一并清, 先预览确认才删)")
         lines.append("/大脑　大脑切换（智能体/API/cookie各站/纯本地）与凭证管理，/大脑帮助 看取 cookie与智谱填法")
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
