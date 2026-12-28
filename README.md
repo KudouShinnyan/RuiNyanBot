@@ -397,7 +397,9 @@ OneBot 实现连进来，见 `adapters/onebot/reverse-ws/README.md`
 夺舍支持 QQ/Telegram/Discord 多平台（子频道各映射一个会话、
 同名带服务器前缀区分）：`/夺舍 dc|tg|合并` 按目标平台临时开一次，
 关隧道后回默认平台，永久改默认须明说 `/夺舍 默认 dc`。只给主人
-本人、默认关，token 与隧道地址不进群不进仓。
+本人、默认关，token 与隧道地址不进群不进仓。已知缺口：夺舍后端
+表情映射还没与锐喵CQ/go-cqhttp 的 face 表完全对齐（后端只覆盖
+经典 face id 一段、高 id 与入站反向映射待补），后续优先闭环。
 
 </details>
 
