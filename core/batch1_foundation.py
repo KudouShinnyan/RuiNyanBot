@@ -391,12 +391,19 @@ def multilingual_hint(ctx, lang):
     return "※Commands work in English / 中文 / 日本語 (e.g. /menu = /菜单 = /メニュー)"
 
 
-def _publish_open():
+def _publish_open(ctx=None):
+    """投稿群菜单显隐: 全局总闸开且本群没被分群单独关(2026-12-28)。"""
     for base in (BASE_DIR, os.path.dirname(BASE_DIR)):
         try:
             with open(os.path.join(base, "data", "publish", "global.json"),
                       encoding="utf-8") as f:
-                return bool(json.load(f).get("open"))
+                g = json.load(f)
+            if not g.get("open"):
+                return False
+            if ctx and ctx.get("group_kind") not in (None, "c2c") and ctx.get("group_key"):
+                gid = f"{ctx.get('platform') or 'qq'}:{ctx['group_key']}"
+                return gid not in (g.get("group_off") or {})
+            return True
         except Exception:
             continue
     return False
@@ -419,7 +426,7 @@ def entry_visible(entry, ctx, include_reserved=False, explicit=False):
             and (ctx.get("is_owner") or ctx.get("rule_break"))):
         # 投稿例外(2026-12-28): 主人开放给所有人后群菜单可见(私信使用),
         # 没开放维持只主人私信露。开关状态读 publish global.json。
-        if entry.get("cmd") == "投稿" and _publish_open():
+        if entry.get("cmd") == "投稿" and _publish_open(ctx):
             pass
         else:
             return False
