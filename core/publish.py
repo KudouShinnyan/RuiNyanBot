@@ -523,7 +523,10 @@ def status_text(key="owner", owner=False):
     g = load_global()
     cookies = upath(key, "bilibili_cookies.json")
     _, login_done = _login_paths(key)
-    lines = ["【多平台投稿】默认全关, 逐个开才投。配置/登录态按人隔离。"]
+    # 标题只留短名: 图片菜单标题区放不下长句会被右边缘裁掉(2026-12-28
+    # 锐锐截图), 副信息挪正文首行, 文字版同口径。
+    lines = ["【多平台投稿】",
+             "默认全关, 逐个开才投。配置/登录态按人隔离。"]
     if owner:
         lines.append(f"开放给所有人: {'开' if g['open'] else '关(只有你能用)'} · "
                      f"每人每日上限 {g['daily_limit']} 条 · 封禁 {len(g['banned'])} 人")
@@ -556,7 +559,7 @@ def status_text(key="owner", owner=False):
 def summary_text():
     """主人查汇总: 各人条数/最近结果, 不露 cookie 与原始标识(只哈希前缀)。"""
     base = os.path.join(DATA_DIR, "users")
-    lines = ["【投稿汇总】(只显示哈希前缀与条数, 不露登录态)"]
+    lines = ["【投稿汇总】", "只显示哈希前缀与条数, 不露登录态。"]
     total = 0
     if os.path.isdir(base):
         for key in sorted(os.listdir(base)):
@@ -568,7 +571,7 @@ def summary_text():
             last = rec["items"][-1]
             lines.append(f"- {key[:8]}… 共{len(rec['items'])}次 成功{ok} "
                          f"最近:{PLATFORMS[last['platform']]['name']} {last['status']} {last['title'][:20]}")
-    if total == 0 and len(lines) == 1:
+    if total == 0 and len(lines) == 2:
         lines.append("还没有投稿记录。")
     lines.append("封禁某人: /投稿 封禁 <哈希前缀> ; 解封: /投稿 解封 <哈希前缀>")
     return "\n".join(lines)
@@ -833,6 +836,9 @@ def selftest():
     r = cmd(alice, f"发 B站 {video} | x")["text"]; assert "风险提示" in r, r
     r = cmd(alice, "确认风险")["text"]; assert "已启用" in r, r
     r = cmd(alice, "状态")["text"]; assert "多平台投稿" in r and "今日已投" in r, r
+    # 图片菜单标题区只放短标题, 副信息在正文首行(防右边缘裁切)
+    assert r.splitlines()[0] == "【多平台投稿】", r.splitlines()[0]
+    assert "默认全关" in r.splitlines()[1], r.splitlines()[1]
     # 分人隔离: alice 开抖音不影响 bob/owner; alice 登录态不串 bob
     cmd(alice, "开关 抖音 开")
     assert load_config(akey)["enabled"]["douyin"]

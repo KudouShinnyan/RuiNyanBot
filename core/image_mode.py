@@ -731,10 +731,12 @@ def render_menu_page(ctx, text, title_override=None,
         _rounded(d, (pad + 28, 72, pad + 168, 212), 28, fill=(237, 233, 254))
         d.text((pad + 98, 142), "锐", font=_font(64, True),
                fill=(124, 58, 237), anchor="mm")
+    # 标题缩字下限 24: 32 时长标题仍超标题区被右边缘裁掉
+    # (2026-12-28 投稿页截图), 长标题宁可字小也不裁切。
     title_size = 54
-    while title_size > 32 and d.textlength(
+    while title_size > 24 and d.textlength(
             title, font=_font(title_size, True)) > W - pad - 196 - 28:
-        title_size -= 4
+        title_size -= 2
     d.text((pad + 196, 88), title, font=_font(title_size, True),
            fill=(30, 27, 75))
     d.text((pad + 198, 166), subtitle, font=_font(30),
