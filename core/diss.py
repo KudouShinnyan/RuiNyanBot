@@ -106,6 +106,57 @@ def match_schedule_watch(text, watch=None):
     return any(re.search(pat, t) for pat in pats)
 
 
+OTHER_AI_NAMES = ("大肥鱼", "deepseek", "claude", "gpt", "gemini", "grok",
+                  "豆包", "kimi", "千问", "元宝", "chatgpt")
+
+def addressee_guard(text, mentions=None, quoted_name=None, recent=None,
+                    bot_names=("锐喵", "RuiNyan"),
+                    owner_names=("锐锐", "主人", "群主")):
+    """先判对象再怼: 这句话是冲别人去的就返回 True(不怼/不入队)。
+
+    @别人(含别的机器人)、引用别人、点名别的AI, 且没提机器人/主人
+    -> True。同人近几分钟刚@过别人、这条没带@的裸指代跟进句
+    (如先@别的机器人问它瘫痪没, 再说「没回答就是AI瘫痪了」)也算
+    说的是那个人 -> True。@机器人或正文提机器人/主人 -> False,
+    交精准判断。recent 是同群同人最近消息列表(新到旧), 每条
+    {"text": ..., "mentions": [昵称...]}。宁漏勿误。
+    """
+    t = str(text or "")
+    def is_us(name):
+        n = str(name or "").lower()
+        return any(b.lower() in n for b in bot_names if b)
+    def mentions_us(s):
+        s = str(s or "")
+        return any(b and b.lower() in s.lower() for b in bot_names) \
+            or any(o and o in s for o in owner_names)
+    ms = [str(m.get("name") or m.get("nickname") or m.get("member_nickname")
+              or m.get("username") or "") if isinstance(m, dict) else str(m or "")
+          for m in (mentions or [])]
+    if any(is_us(m) for m in ms) or mentions_us(t):
+        return False
+    if ms:
+        return True
+    if any(not is_us(m) for m in re.findall(r"@([^\s@，。！？、~～]{1,24})", t)):
+        return True
+    if quoted_name and not is_us(quoted_name):
+        return True
+    if any(a in t.lower() for a in OTHER_AI_NAMES):
+        return True
+    for e in (recent or []):
+        et = str((e or {}).get("text") or "")
+        ems = [str(m.get("name") or "") if isinstance(m, dict) else str(m or "")
+               for m in ((e or {}).get("mentions") or [])]
+        if any(is_us(m) for m in ems) or mentions_us(et):
+            return False
+        if ems:
+            return True
+        if any(not is_us(m) for m in re.findall(r"@([^\s@，。！？、~～]{1,24})", et)):
+            return True
+        if any(a in et.lower() for a in OTHER_AI_NAMES):
+            return True
+    return False
+
+
 def default_config():
     cfg = {
         "enabled": True,
@@ -1163,6 +1214,19 @@ def main():
         assert not match_pools(cfg2, "师傅你是做什么工作的"), "ac meme excluded"
         assert any(m["pool_id"] == "singing"
                    for m in match_pools(cfg2, "AI唱歌失败率100%")), "singing match"
+        # 先判对象: @别人/别的机器人/跟进句不怼, @锐喵才判断
+        assert addressee_guard("@木色小狼 AI瘫痪了？",
+                               mentions=[{"name": "木色小狼"}]), "at other bot"
+        assert addressee_guard("没回答就是AI瘫痪了", recent=[
+            {"text": "@木色小狼 本色小狼瘫痪了？",
+             "mentions": [{"name": "木色小狼"}]}]), "followup at other"
+        assert addressee_guard("AI又不怕冷", quoted_name="是大肥鱼"), "quote other"
+        assert addressee_guard("大肥鱼这个AI真笨"), "named other ai"
+        assert not addressee_guard("@锐喵 AI真笨",
+                                   mentions=[{"name": "锐喵"}]), "at our bot"
+        assert not addressee_guard("这AI真笨"), "bare insult still judged"
+        assert not addressee_guard("@木色小狼 锐喵这个AI真笨",
+                                   mentions=[{"name": "木色小狼"}]), "names us"
         assert validate_template("{昵称}你好") is None
         assert validate_template("{未知}你好") is not None
         emit({"ok": True, "samples": samples,
