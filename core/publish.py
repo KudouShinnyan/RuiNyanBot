@@ -1880,14 +1880,12 @@ def status_text(key="owner", owner=False, group=False):
             f"{PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:20]}"
             for r in recent))
     lines.append("常用指令(文字版 /投稿 文字):")
-    lines.append("/投稿 B站 开")
-    lines.append("/投稿 B站")
-    lines.append("/投稿 视频")
-    lines.append("/投稿 图片")
-    lines.append("/投稿 音频")
-    lines.append("/投稿 资源 视频")
-    lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
-    lines.append("/投稿 绑定码")
+    lines.append("/投稿 B站 开 —— 开B站投稿(关同理, 未登录扫码)")
+    lines.append("/投稿 B站 —— 投最近视频到B站(换平台名同理)")
+    lines.append("/投稿 视频|图片|音频 —— 一键投该类已开平台")
+    lines.append("/投稿 资源 视频|图片|音频 —— 看自己产出列表(序号=记录N)")
+    lines.append("/投稿 预览 [文件路径] | 标题 | 标签 —— 先看发布包不投, 路径可不带默认最近产出")
+    lines.append("/投稿 绑定码 —— 拿邮件登记cookie的一次性码")
     lines.append("不带文件: Pixiv/小红书投最近图, "
                  + ("B站/抖音/快手/YouTube/niconico投最近视频"
                     "(B站 音频取最近音频), 5sing/汽水/音乐人投最近音频; "
@@ -1898,8 +1896,8 @@ def status_text(key="owner", owner=False, group=False):
     lines.append("B站扫码优先私信直接绑定; 私信不通发群里扫完要本人确认, "
                  "别人扫对不上清除。")
     if owner:
-        lines.append("/投稿 开|关(私信管全局开放)")
-        lines.append("/投稿 记录")
+        lines.append("/投稿 开|关 —— 私信管全局开放")
+        lines.append("/投稿 记录 —— 看各人投稿汇总")
     if group:
         lines.append("/投稿 开|关|默认 管本群(主人/管理员): 开=本群开 关=本群关 默认=跟随全局")
     return "\n".join(lines)
@@ -1926,7 +1924,7 @@ def summary_text():
 
 
 def _parse_pkg_arg(rest):
-    """成片路径 | 标题 | 标签1,标签2 | 简介(后三段可省)。"""
+    """[文件路径] | 标题 | 标签1,标签2 | 简介(路径可不带默认最近产出, 后三段可省)。"""
     parts = [s.strip() for s in rest.split("|")]
     video = parts[0] if parts else ""
     title = parts[1] if len(parts) > 1 else ""
@@ -2255,7 +2253,7 @@ def cmd(ctx, arg):
     if arg.startswith("预览"):
         video, cover, title, desc, tags = _parse_pkg_arg(arg[2:].strip())
         if not video:
-            return {"ok": True, "text": "格式: /投稿 预览 成片路径 | 标题 | 标签1,标签2"}
+            return {"ok": True, "text": "格式: /投稿 预览 [文件路径] | 标题 | 标签1,标签2(路径可不带, 默认最近产出)"}
         pkg = make_package(video, cover, title, desc, tags, key)
         return {"ok": True, "text": mention + preview_text(pkg, [k for k in PLATFORMS if owner_person or k not in BROWSER_PLATFORMS])}
     if arg == "确认":
@@ -2380,7 +2378,7 @@ def cmd(ctx, arg):
                 return {"ok": True, "text": ""}
         if not targets:
             return {"ok": True, "text": "格式: /投稿 Pixiv(不带文件默认投最后生成的图)"
-                    " 或 /投稿 B站 成片路径 | 标题 | 标签1,标签2(多平台逗号隔开)"}
+                    " 或 /投稿 B站 文件路径 | 标题 | 标签1,标签2(路径可不带默认最近产出, 多平台逗号隔开)"}
         # 文件参数可省略: /投稿 Pixiv / /投稿 Pixiv | 标题 | 标签
         rest2 = toks[1] if len(toks) > 1 else ""
         if rest2.startswith("|"):
@@ -3109,7 +3107,7 @@ def selftest():
     finally:
         globals()["_HTTP_TRANSPORT"] = None
     # ---- 一键多平台(分视频/音频/图片, mock 汇总) ----
-    assert "/投稿 视频" in status_text(okey) and "/投稿 图片" in status_text(okey)
+    assert "/投稿 视频|图片|音频" in status_text(okey) and "成片路径" not in status_text(okey)
     assert "/投稿 一键" not in status_text(okey)
     # alice 图片类: Pixiv 开+cookie(已登记 niconico 不算图), 小红书没开 -> 跳过报原因
     _c = load_config(akey); _c["enabled"]["pixiv"] = True
@@ -3178,7 +3176,7 @@ def selftest():
     assert not any("浏览器主人专属" in x for x in _sk2), _sk2
 
     # ---- 资源列表(只看自己的, 序号=记录N) ----
-    assert "/投稿 资源 视频" in status_text(okey)
+    assert "/投稿 资源 视频|图片|音频" in status_text(okey)
     r = cmd(alice, "资源 图片")["text"]
     assert "【你的图片资源】" in r and "1. " in r and "一键示例图" in r, r
     r = cmd(alice, "资源")["text"]
