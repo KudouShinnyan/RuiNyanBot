@@ -368,18 +368,19 @@ def _cat_label(cat, ctx):
 
 
 def _publish_open(ctx=None):
-    """投稿群菜单显隐: 全局总闸开且本群没被分群单独关(2026-12-28)。"""
+    """投稿群菜单显隐: 本群单独开>单独关>跟随全局(2026-12-28)。"""
     for base in (_HERE, os.path.dirname(_HERE)):
         try:
             with open(os.path.join(base, "data", "publish", "global.json"),
                       encoding="utf-8") as f:
                 g = json.load(f)
-            if not g.get("open"):
-                return False
             if ctx and ctx.get("group_kind") not in (None, "c2c") and ctx.get("group_key"):
                 gid = f"{ctx.get('platform') or 'qq'}:{ctx['group_key']}"
-                return gid not in (g.get("group_off") or {})
-            return True
+                if gid in (g.get("group_on") or {}):
+                    return True
+                if gid in (g.get("group_off") or {}):
+                    return False
+            return bool(g.get("open"))
         except Exception:
             continue
     return False

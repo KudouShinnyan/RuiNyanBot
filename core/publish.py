@@ -109,7 +109,8 @@ def load_global():
     g.setdefault("open", False)
     g.setdefault("daily_limit", DEFAULT_DAILY_LIMIT)
     g.setdefault("banned", [])
-    g.setdefault("group_off", {})    # 分群关: {"platform:group_key": 群名}
+    g.setdefault("group_off", {})    # 分群单独关: {"platform:group_key": 群名}
+    g.setdefault("group_on", {})     # 分群单独开(覆盖全局关)
     g.setdefault("group_names", {})  # 见过的群名(私信按群名消歧用)
     return g
 
@@ -125,11 +126,18 @@ def _group_id(platform, group_key):
 
 
 def publish_group_on(ctx, g=None):
-    """本群投稿是否可用: 全局总闸开且本群没被单独关。私信恒 True。"""
-    if not ctx or ctx.get("group_kind") in (None, "c2c") or not ctx.get("group_key"):
+    """本群投稿是否可用: 单独开>单独关>跟随全局。私信恒 True。"""
+    if not ctx or ctx.get("group_kind") in (None, "c2c"):
         return True
     g = g if g is not None else load_global()
-    return _group_id(ctx.get("platform"), ctx.get("group_key")) not in (g.get("group_off") or {})
+    if not ctx.get("group_key"):
+        return bool(g.get("open"))
+    gid = _group_id(ctx.get("platform"), ctx.get("group_key"))
+    if gid in (g.get("group_on") or {}):
+        return True
+    if gid in (g.get("group_off") or {}):
+        return False
+    return bool(g.get("open"))
 
 
 def known_publish_groups(g=None):
@@ -152,6 +160,8 @@ def known_publish_groups(g=None):
             out[gid] = name
     for gid, name in (g.get("group_off") or {}).items():
         out.setdefault(gid, name or "")
+    for gid, name in (g.get("group_on") or {}).items():
+        out.setdefault(gid, name or "")
     return out
 
 
@@ -169,16 +179,16 @@ def _remember_group(ctx, g):
 
 def group_switch_text(g):
     known = known_publish_groups(g)
-    off = g.get("group_off") or {}
+    off = g.get("group_off") or {}; on = g.get("group_on") or {}
     lines = ["【投稿分群开关】",
-             f"全局开放: {'开(总闸)' if g['open'] else '关(总闸关, 分群设置保留不生效)'}; "
-             "没单独关的群跟随全局, 私信不受分群影响。",
-             "改: /投稿 群开关 群名 开|关(群名可写片段, 撞名会列候选)"]
+             f"全局开放: {'开' if g['open'] else '关'}; 群里 /投稿 开|关|默认 管本群"
+             "(开=本群开, 关=本群关, 默认=跟随全局), 私信不受分群影响。",
+             "改: 群里发 /投稿 开|关|默认; 或私信 /投稿 群开关 群名 开|关|默认"]
     if known:
         for gid, name in sorted(known.items(), key=lambda kv: kv[1] or kv[0]):
             plat = gid.split(":", 1)[0]
-            lines.append(f"- [{plat}] {name or '(没存群名)'}: "
-                         f"{'关(单独关)' if gid in off else '开(跟随全局)'}")
+            _st = "开(本群单独开)" if gid in on else "关(本群单独关)" if gid in off else "默认(跟随全局)"
+            lines.append(f"- [{plat}] {name or '(没存群名)'}: {_st}")
     lines.append("(没列出的群在群里发一次 /投稿 就登记群名了)")
     return "\n".join(lines)
 
@@ -188,10 +198,10 @@ def handle_group_switch(g, rest):
     rest = (rest or "").strip()
     if not rest:
         return group_switch_text(g)
-    m = re.match(r"(.+?)\s*(开|关|on|off)$", rest, re.I)
+    m = re.match(r"(.+?)\s*(开|关|默认|on|off|default)$", rest, re.I)
     if not m:
-        return "格式: /投稿 群开关 群名 开|关; 不带参数看各群状态。"
-    query, on = m.group(1).strip(), m.group(2).lower() in ("开", "on")
+        return "格式: /投稿 群开关 群名 开|关|默认; 不带参数看各群状态。"
+    query = m.group(1).strip(); _v = m.group(2).lower()
     known = known_publish_groups(g)
     exact = [(gid, n) for gid, n in known.items() if n == query]
     hits = exact or [(gid, n) for gid, n in known.items()
@@ -203,14 +213,16 @@ def handle_group_switch(g, rest):
         cand = "、".join(f"[{gid.split(':', 1)[0]}]{n}" for gid, n in hits)
         return f"「{query}」撞了 {len(hits)} 个群: {cand}。写全名再发。"
     gid, name = hits[0]
-    off = g.setdefault("group_off", {})
-    if on:
-        off.pop(gid, None)
+    off = g.setdefault("group_off", {}); onm = g.setdefault("group_on", {})
+    off.pop(gid, None); onm.pop(gid, None)
+    if _v in ("开", "on"):
+        onm[gid] = name; _st = "开(本群单独开)"
+    elif _v in ("关", "off"):
+        off[gid] = name; _st = "关(本群单独关, 私信不受影响)"
     else:
-        off[gid] = name
+        _st = f"默认(跟随全局, 当前全局{'开' if g['open'] else '关'})"
     save_global(g)
-    tail = "" if g["open"] else "(全局总闸还关着, 设置先保留, 开总闸后生效)"
-    return (f"「{name}」投稿已{'开(跟随全局)' if on else '单独关: 本群菜单不露、群里不用, 私信不受影响'}。{tail}")
+    return f"「{name}」投稿已{_st}。"
 
 
 def migrate_owner(key):
@@ -1829,7 +1841,7 @@ def status_text(key="owner", owner=False, group=False):
              "默认全关, 逐个开才投; 按人隔离, 不带文件投最近产出。"]
     if owner:
         lines.append(f"开放给所有人: {'开' if g['open'] else '关(只有你能用)'} · "
-                     f"分群单独关 {len(g.get('group_off') or {})} 个群 · "
+                     f"分群单独开 {len(g.get('group_on') or {})} 关 {len(g.get('group_off') or {})} 个群 · "
                      f"每人每日上限 {g['daily_limit']} 条 · 封禁 {len(g['banned'])} 人")
     for media, label in (("video", "视频"), ("image", "图片"),
                          ("audio", "音频")):
@@ -1890,7 +1902,7 @@ def status_text(key="owner", owner=False, group=False):
         lines.append("/投稿 开|关(私信管全局开放)")
         lines.append("/投稿 记录")
     if group:
-        lines.append("/投稿 开|关 管本群(主人/管理员); /投稿 全局 开|关 管全局(主人)")
+        lines.append("/投稿 开|关|默认 管本群(主人/管理员): 开=本群开 关=本群关 默认=跟随全局")
     return "\n".join(lines)
 
 def summary_text():
@@ -2058,33 +2070,32 @@ def cmd(ctx, arg):
     mention = f"<@{ctx['raw_id']}> " if in_group and ctx.get("raw_id") else ""
     if in_group:
         _remember_group(ctx, g)
-    # 开关口径: 私信裸开/关=全局(主人, 见下); 群里裸开/关=管本群
-    # (主人/管理员), 群里 全局 开/关=管全局(主人)。关着的群也要能开回来,
-    # 故开关指令在没开放不露的门之前处理; 群友发不生效。
-    _swm = re.match(r"(全局\s*)?(开|关|on|off)$", arg, re.I)
+    # 开关口径: 私信裸开/关=全局(主人, 见下); 群里 开|关|默认=管本群
+    # (主人/管理员): 开=本群开, 关=本群关, 默认=恢复跟随全局。群里不管全局。
+    if in_group and arg.startswith("全局"):
+        if owner_person or ctx.get("is_admin") or ctx.get("rule_break"):
+            return {"ok": True, "text": mention + "群里不管全局: 本群发 /投稿 开|关|默认"
+                    "(默认=跟随全局); 全局开关私信发 /投稿 开|关。"}
+        return {"ok": True, "text": ""}
+    _swm = re.match(r"(开|关|默认|on|off|default)$", arg, re.I)
     if in_group and _swm:
-        _on = _swm.group(2).lower() in ("开", "on")
-        if _swm.group(1):  # 群里管全局: 主人专属
-            if not owner_person:
-                return {"ok": True, "text": ""}
-            g["open"] = _on; save_global(g)
-            return {"ok": True, "text": mention + (
-                "投稿全局已开: 所有人可用(分群单独关的群仍关)。" if _on
-                else "投稿全局已关: 只有主人私信能用(各人配置/分群设置保留)。")}
         if not (owner_person or ctx.get("is_admin") or ctx.get("rule_break")):
             return {"ok": True, "text": ""}  # 群友不生效
+        _v = _swm.group(1).lower()
         _gid = _group_id(ctx.get("platform"), ctx.get("group_key"))
-        _off = g.setdefault("group_off", {})
-        if _on:
-            _off.pop(_gid, None)
+        _off = g.setdefault("group_off", {}); _onm = g.setdefault("group_on", {})
+        _off.pop(_gid, None); _onm.pop(_gid, None)
+        _name = str(ctx.get("group_name") or ctx.get("channel_name") or "")
+        if _v in ("开", "on"):
+            _onm[_gid] = _name; _st = "开(本群单独开)"
+        elif _v in ("关", "off"):
+            _off[_gid] = _name; _st = "关(本群单独关, 私信不受影响)"
         else:
-            _off[_gid] = str(ctx.get("group_name") or ctx.get("channel_name") or "")
+            _st = f"默认(跟随全局, 当前全局{'开' if g['open'] else '关'})"
         save_global(g)
-        _tail = "" if g["open"] else "(全局还关着, 本群设置先保留, 全局开后生效)"
-        return {"ok": True, "text": mention + (
-            f"本群投稿已{'开(跟随全局)' if _on else '关: 本群菜单不露、群里不用, 私信不受影响'}。{_tail}")}
-    if in_group and (not g["open"] or not publish_group_on(ctx, g)):
-        return {"ok": True, "text": ""}  # 没开放/分群关: 群里不露
+        return {"ok": True, "text": mention + f"本群投稿已{_st}。"}
+    if in_group and not publish_group_on(ctx, g):
+        return {"ok": True, "text": ""}  # 本群关/跟随全局关: 群里不露
     if in_group and (arg.startswith(("上限", "封禁", "解封", "群开关")) or arg == "汇总"):
         return {"ok": True, "text": ""}  # 主人专属群里不露不生效(群开关旧写法只私信兼容)
     key = user_key(ctx)
@@ -2092,8 +2103,8 @@ def cmd(ctx, arg):
         return {"ok": True, "text": ""}
     if owner_person:
         migrate_owner(key)
-    elif not g["open"]:
-        return {"ok": True, "text": ""}  # 没开放: 只有主人能用
+    elif not g["open"] and not (in_group and publish_group_on(ctx, g)):
+        return {"ok": True, "text": ""}  # 没开放: 只有主人能用(本群单独开的群除外)
     if key in g["banned"]:
         return {"ok": True, "text": mention + "你的投稿功能已被主人封禁, 不能用。"}
     cfg = load_config(key)
@@ -2198,7 +2209,7 @@ def cmd(ctx, arg):
     if not arg or arg in ("状态", "status"):
         return {"ok": True, "text": mention + status_text(key, owner, group=in_group)}
     # 平台开关: /投稿 B站 开|关(平台名+开/关; 平台名 alone=投稿,
-    # 私信裸开/关=全局, 群里裸开/关=本群, 群里全局开/关=全局)。旧 /投稿 开关 B站 开
+    # 私信裸开/关=全局, 群里开/关/默认=本群)。旧 /投稿 开关 B站 开
     # 不保留兼容, 只回新写法提示不生效。
     if arg.startswith("开关"):
         return {"ok": True, "text": mention + "写法简化了: 平台开关发 /投稿 B站 开 或 /投稿 B站 关(不用带「开关」)。"
@@ -2884,7 +2895,7 @@ def selftest():
     assert "分群单独关" in r, r
     assert cmd(gq, "状态")["text"] == "" and "多平台投稿" in cmd(gq2, "状态")["text"]
     # 开回来恢复
-    r = cmd(owner, "群开关 示例萌群 开")["text"]
+    r = cmd(owner, "群开关 示例萌群 默认")["text"]
     assert "跟随全局" in r and "多平台投稿" in cmd(gq, "状态")["text"], r
     # 菜单显隐按分群: foundation _publish_open(ctx) 真读 global.json
     try:
@@ -2895,26 +2906,28 @@ def selftest():
         cmd(owner, "群开关 示例萌群 关")
         assert not publish_group_on(gq) and publish_group_on(gq2)
         assert publish_group_on(alice)  # 私信恒可用
-        cmd(owner, "群开关 示例萌群 开")
+        cmd(owner, "群开关 示例萌群 默认")
     except ImportError:
         pass
 
-    # ---- 新开关口径: 群里裸开/关管本群, 群里全局管全局 ----
+    # ---- 新开关口径: 群里开/关/默认管本群, 群里不管全局 ----
     _gadmin = {**gq, "uid": "adminuid", "is_admin": True, "raw_id": "adm1"}
-    r = cmd(_gadmin, "关")["text"]; assert "本群投稿已关" in r, r
+    r = cmd(_gadmin, "关")["text"]; assert "本群单独关" in r, r
     assert cmd(gq, "状态")["text"] == "" and load_global()["open"]
-    assert cmd(gq, "开")["text"] == ""  # 群友不生效
+    assert cmd(gq, "开")["text"] == "" and cmd(gq, "默认")["text"] == ""  # 群友不生效
     assert cmd(gq, "状态")["text"] == ""
-    r = cmd(_gadmin, "开")["text"]; assert "本群投稿已开" in r, r
-    assert "多平台投稿" in cmd(gq, "状态")["text"]
-    assert cmd(gq, "全局 关")["text"] == "" and load_global()["open"]  # 群友管不了全局
-    _gown2 = {**gq, "uid": "owneruid", "is_owner": True, "raw_id": "o9"}
-    r = cmd(_gown2, "全局 关")["text"]; assert "全局已关" in r, r
+    r = cmd(_gadmin, "默认")["text"]; assert "跟随全局" in r, r
+    assert "多平台投稿" in cmd(gq, "状态")["text"]  # 全局开, 默认跟随开
+    r = cmd(_gadmin, "全局 关")["text"]; assert "群里不管全局" in r and load_global()["open"], r
+    cmd(owner, "关")  # 私信管全局
+    assert cmd(gq, "状态")["text"] == ""  # 默认跟随全局关
+    r = cmd(_gadmin, "开")["text"]; assert "本群单独开" in r, r
+    assert "多平台投稿" in cmd(gq, "状态")["text"]  # 本群开覆盖全局关
+    r = cmd(_gadmin, "默认")["text"]; assert "跟随全局" in r, r
     assert cmd(gq, "状态")["text"] == ""
-    r = cmd(_gown2, "全局 开")["text"]; assert "全局已开" in r, r
-    assert "管本群" in cmd(gq, "状态")["text"]  # 状态页新示例
+    cmd(owner, "开")
+    assert "开|关|默认" in cmd(gq, "状态")["text"]  # 状态页新示例
     assert "私信管全局" in cmd(owner, "状态")["text"]
-    # 专属菜单无投稿行
     try:
         import diss as _diss
         assert "/投稿" not in _diss.render_exclusive(owner=True)
