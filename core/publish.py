@@ -1871,10 +1871,9 @@ def status_text(key="owner", owner=False, group=False):
     lines.append("常用指令(文字版 /投稿 文字):")
     lines.append("/投稿 B站 开")
     lines.append("/投稿 B站")
-    lines.append("/投稿 Pixiv")
-    lines.append("/投稿 5sing")
-    lines.append("/投稿 niconico")
-    lines.append("/投稿 一键 视频")
+    lines.append("/投稿 视频")
+    lines.append("/投稿 图片")
+    lines.append("/投稿 音频")
     lines.append("/投稿 资源 视频")
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 绑定码")
@@ -2257,13 +2256,14 @@ def cmd(ctx, arg):
                 cfg["fail_until"] = int(time.time()) + FAIL_COOLDOWN
             _save(upath(key, "config.json"), cfg)
         return {"ok": True, "text": mention + _txt}
-    # 一键多平台: /投稿 一键 视频|音频|图片 [记录N|路径|类型] [| 标题 | 标签]
+    # 一键多平台简写: /投稿 视频|音频|图片 [记录N|路径|类型] [| 标题 | 标签]
     # 投该类所有已开+已登录平台, 默认最近对应资源; 没标题先预览汇总确认。
-    if arg.startswith("一键"):
-        _rest = arg[2:].strip()
+    # /投稿 一键 视频 旧写法保留兼容, 示例只写简写。
+    if arg.startswith("一键") or re.match(r"(视频|音频|图片|图)(\s|\||$)", arg):
+        _rest = arg[2:].strip() if arg.startswith("一键") else arg
         _m = re.match(r"(视频|音频|图片|图|video|audio|image)\s*(.*)$", _rest, re.I | re.S)
         if not _m:
-            return {"ok": True, "text": mention + "格式: /投稿 一键 视频(或 音频/图片)"
+            return {"ok": True, "text": mention + "格式: /投稿 视频(或 音频/图片)"
                     " [| 标题 | 标签1,标签2]; 投该类已开+已登录的全部平台, "
                     "默认取最近对应产出, 没带标题先预览确认。"}
         _media = MEDIA_ALIAS[_m.group(1).lower()]
@@ -2274,7 +2274,7 @@ def cmd(ctx, arg):
         if (video and not title and video not in KIND_TOKENS
                 and not re.match(r"(最近|最新|last|记录\d+|第\d+[张个首]?)$", video, re.I)
                 and not os.path.exists(video)):
-            title, video = video, "最近"  # /投稿 一键 视频 我的标题
+            title, video = video, "最近"  # /投稿 视频 我的标题
         if not video:
             video = "最近"
         _all = [k for k, v in PLATFORMS.items() if v["media"] == _media]
@@ -2300,7 +2300,7 @@ def cmd(ctx, arg):
                     + (f"\n({note})" if note else "")
                     + ("\n" + "\n".join(skipped) if skipped else "")
                     + f"\n确认投这 {len(eligible)} 家发 /投稿 确认; "
-                      f"改标题重发: /投稿 一键 {_label} | 你的标题 | 标签"}
+                      f"改标题重发: /投稿 {_label} | 你的标题 | 标签"}
         if not owner_person:
             now = int(time.time())
             if cfg.get("fail_until", 0) > now:
@@ -3010,7 +3010,7 @@ def selftest():
     # 没 cookie 明说邮件登记; 状态页含 niconico
     _r = publish_niconico(_pkg, okey)
     assert not _r["ok"] and "投稿登记" in _r["text"], _r
-    assert "niconico" in status_text(okey) and "/投稿 niconico" in status_text(okey)
+    assert "niconico" in status_text(okey)
     # 邮件登记 niconico 行落文件 0600 不串人
     r = cmd(alice, "绑定码")["text"]
     assert "niconico: user_session" in r, r
@@ -3049,7 +3049,8 @@ def selftest():
     finally:
         globals()["_HTTP_TRANSPORT"] = None
     # ---- 一键多平台(分视频/音频/图片, mock 汇总) ----
-    assert "/投稿 一键 视频" in status_text(okey)
+    assert "/投稿 视频" in status_text(okey) and "/投稿 图片" in status_text(okey)
+    assert "/投稿 一键" not in status_text(okey)
     # alice 图片类: Pixiv 开+cookie(已登记 niconico 不算图), 小红书没开 -> 跳过报原因
     _c = load_config(akey); _c["enabled"]["pixiv"] = True
     _c.pop("fail_until", None); _c.pop("last_publish_ts", None)
@@ -3066,7 +3067,7 @@ def selftest():
     globals()["_HTTP_TRANSPORT"] = _mock_px
     try:
         # 没标题先预览汇总确认, 不真投
-        r = cmd(alice, "一键 图片")["text"]
+        r = cmd(alice, "图片")["text"]
         assert "dry-run" in r and "Pixiv" in r and "小红书: 跳过(没开" in r and "/投稿 确认" in r, r
         assert not _http_calls, _http_calls
         r = cmd(alice, "确认")["text"]
@@ -3074,12 +3075,12 @@ def selftest():
         # 带标题直投; 同文件防重投
         _c = load_config(akey); _c.pop("last_publish_ts", None); _c.pop("fail_until", None)
         _save(upath(akey, "config.json"), _c)
-        r = cmd(alice, "一键 图片 | 一键示例图 | 原创")["text"]
+        r = cmd(alice, "一键 图片 | 一键示例图 | 原创")["text"]  # 旧写法兼容
         assert "不重投" in r and "小红书: 跳过(没开" in r, r
     finally:
         globals()["_HTTP_TRANSPORT"] = None
     # 群友一键视频: 浏览器平台跳过报主人专属; 接口类没开/没登录逐个报
-    r = cmd(galice0, f"一键 视频 {video} | 示例视频")["text"]
+    r = cmd(galice0, f"视频 {video} | 示例视频")["text"]
     assert "抖音: 跳过(浏览器主人专属" in r and "快手: 跳过(浏览器主人专属" in r, r
     assert "B站: 跳过" in r and "YouTube: 跳过" in r, r
     # 主人群里一键视频: 浏览器平台生效参与(开+cookie mock 成功), 菜单仍群版
@@ -3088,7 +3089,7 @@ def selftest():
     _save(cookie_path(okey, "douyin"), {"sessionid": "fake-dy2"})
     globals()["_BROWSER_TRANSPORT"] = _mock_browser
     try:
-        r = cmd(_gown, f"一键 视频 {video} | 主人群一键")["text"]
+        r = cmd(_gown, f"视频 {video} | 主人群一键")["text"]
         assert "抖音投稿已提交" in r and "浏览器主人专属" not in r, r
         assert "快手: 跳过(没开" in r, r
     finally:
