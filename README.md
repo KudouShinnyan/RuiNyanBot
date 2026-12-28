@@ -206,10 +206,12 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 
 ## 快速开始
 
-先选路线：**路线 A 纯本地**（无 AI 大脑、纯程序，配置好就能用）、
-**路线 B 半智能体（官方 API）**（官方 API 原生接入当大脑）、
-**路线 C 半智能体（cookie 网页版）**（cookie 网页版当大脑，靠催眠词，标实验）或
-**路线 D 智能体**（交给 AI agent 驱动，功能最全）。
+先选路线：**路线 A 智能体**（交给 AI agent 驱动，功能最全，
+有内置机器就用内置跑）、**路线 B 半智能体（官方 API）**
+（官方 API 原生接入当大脑）、**路线 C 半智能体（cookie 网页版）**
+（cookie 网页版当大脑，靠催眠词，标实验）或
+**路线 D 纯本地**（无 AI 大脑、纯程序自托管，配置好就能用）。
+智能体在看的话先按路线 A 走，别先看纯本地按本地来。
 
 > **不用买服务器**：有智能体的内置机器（如 Muse 的 VM）就直接
 > 在内置机器上跑桥接，常驻进程 + 看门狗/自启保持长连接即可，
@@ -226,26 +228,20 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 > 凭证不经你手），并按清单做首次验收：示例原样实测、默认关
 > 审计。主人拒绝建仓就记下选择、口径存本地私有目录，不反复催。
 
-### 路线 A：纯本地
+### 路线 A：智能体（推荐，有内置机器先看这条）
 
-1. clone 本仓，跑安装与自检（自动装能自动的依赖、解码成品
-   素材，授权/大文件给手动清单；自检认文件不认来源）：
-   ```bash
-   python3 tools/install.py --dry-run   # 先看将装什么
-   python3 tools/install.py
-   python3 tools/selfcheck.py           # 缺什么如实列明
-   ```
-2. 选一个适配器（见下「各平台接入」），复制其
-   `config.example.json` 为 `config.json` 填好机器人凭证与批准群
-   （未批准群直接无视，生产环境白名单必填）。
-3. 按适配器 README 启动；指令自动走本地核心秒回。真实配置与
-   状态放私有覆盖目录，见 [`docs/private-overlay.md`](docs/private-overlay.md)
-   （含教搭自己的私有覆盖仓）。
-4. 先用单次调用验证核心（见下方命令），再接真实群。
+1. 把本仓 clone 到你的 AI agent（如 Muse）工作区，桥接直接
+   跑在 agent 的内置机器（如 Muse 的 VM）上，不用另买
+   服务器；QQ 走 WebSocket 网关、Telegram 走长轮询，都不用公网。
+2. 让 agent 先读本 README 与 [`agent/README.md`](agent/README.md)，
+   按其中说明复制并填写 `persona.md`（人设口径）与
+   `AGENT.md`（渠道、批准群、路由）。
+3. agent 负责接渠道、双通道分工（指令秒回 / 闲聊思考）、
+   定时巡检与仓库维护；你只需确认关键操作。
 
 ### 路线 B：半智能体（官方 API）
 
-在路线 A 基础上配 `providers/config.json`（复制
+在路线 D 的本地核心基础上配 `providers/config.json`（复制
 `providers/config.example.json`）：对话大脑填官方 API 的
 `api_key` + `base_url` + `model` 三项并打开 `enabled`，
 `api_key` 填了就优先走官方 API，`provider`/`site` 保持模板
@@ -258,7 +254,7 @@ key 在控制台 API Key 页生成；免费模型偏弱、能用，正式用可�
 
 ### 路线 C：半智能体（cookie 网页版）
 
-同样在路线 A 基础上配 `providers/config.json`，对话大脑选
+同样在路线 D 的本地核心基础上配 `providers/config.json`，对话大脑选
 cookie 网页版：没有 system 角色，靠催眠词模板喂身份/规矩/
 动作标记协议。默认关、标实验，有 cookie 过期与封号/风控
 风险，建议小号低频试；cookie 只存本地私有配置不进仓。
@@ -275,14 +271,22 @@ PoW 本地求解+会话复用）；豆包实验不稳定（时间线：2026-12-2
 试错，优先 DeepSeek/Kimi 或官方 API 档）；千问/元宝实验不可用
 （WAF/QIMEI 签名绑死，已真测），明细见 providers/README 状态表。
 
-### 路线 D：智能体
+### 路线 D：纯本地（自托管）
 
-1. 把本仓 clone 到你的 AI agent（如 Muse）工作区。
-2. 让 agent 先读本 README 与 [`agent/README.md`](agent/README.md)，
-   按其中说明复制并填写 `persona.md`（人设口径）与
-   `AGENT.md`（渠道、批准群、路由）。
-3. agent 负责接渠道、双通道分工（指令秒回 / 闲聊思考）、
-   定时巡检与仓库维护；你只需确认关键操作。
+1. clone 本仓，跑安装与自检（自动装能自动的依赖、解码成品
+   素材，授权/大文件给手动清单；自检认文件不认来源）：
+   ```bash
+   python3 tools/install.py --dry-run   # 先看将装什么
+   python3 tools/install.py
+   python3 tools/selfcheck.py           # 缺什么如实列明
+   ```
+2. 选一个适配器（见下「各平台接入」），复制其
+   `config.example.json` 为 `config.json` 填好机器人凭证与批准群
+   （未批准群直接无视，生产环境白名单必填）。
+3. 按适配器 README 启动；指令自动走本地核心秒回。真实配置与
+   状态放私有覆盖目录，见 [`docs/private-overlay.md`](docs/private-overlay.md)
+   （含教搭自己的私有覆盖仓）。
+4. 先用单次调用验证核心（见下方命令），再接真实群。
 
 ### 核心验证（各路线通用）
 
@@ -337,8 +341,8 @@ id 等）：运势种子、签到记账、抽卡垫抽都按它记，改昵称�
 | go-cqhttp / NapCat | 反向 WebSocket | ✅ 支持（`adapters/onebot/reverse-ws/`，真寻式反向连入） |
 | NapCat / Gensokyo | 正向 WebSocket | ✅ 支持，推荐 |
 | NapCat / Gensokyo | HTTP 上报 | ✅ 支持 |
-| QQ 官方机器人 | webhook 回调 | ✅ 支持，需公网 HTTPS 回调地址 |
 | QQ 官方机器人 | WebSocket 网关 | ✅ 支持（需 websockets 库），不用公网，内置机器首选 |
+| QQ 官方机器人 | webhook 回调 | ✅ 支持，需公网 HTTPS 回调地址 |
 | Telegram | 长轮询（getUpdates） | ✅ 支持，不用公网 |
 | Discord | 网关（discord.py） | ✅ 支持，需开 Message Content Intent |
 | NoneBot2 | 插件形态 | ✅ 可直接用（`adapters/nonebot/`） |
@@ -411,7 +415,7 @@ OneBot 实现连进来，见 `adapters/onebot/reverse-ws/README.md`
 </details>
 
 <details>
-<summary><b>QQ 官方机器人（webhook 回调 / WebSocket 网关）</b></summary>
+<summary><b>QQ 官方机器人（WebSocket 网关 / webhook 回调）</b></summary>
 
 1. 去 [q.qq.com](https://q.qq.com) 建机器人应用，拿到 AppID /
    AppSecret，开通群聊场景。预期：开放平台能看到应用。

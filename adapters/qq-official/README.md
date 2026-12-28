@@ -8,8 +8,8 @@
 
 | 方式 | 配置 | 依赖 | 适合 |
 |---|---|---|---|
-| webhook 回调 | `mode: "webhook"` | 纯标准库 | 有公网 HTTPS 回调地址 |
 | WebSocket 网关 | `mode: "websocket"` | `pip install websockets` | 不想暴露端口/没公网（内置机器首选，不用买服务器） |
+| webhook 回调 | `mode: "webhook"` | 纯标准库 | 有公网 HTTPS 回调地址（自托管可选） |
 
 webhook 的回调地址校验（op=13）与事件签名按官方口径做
 Ed25519（种子 = AppSecret 重复填充/截断到 32 字节），适配器
@@ -28,12 +28,14 @@ Identify/心跳/Resume，断线自动重连；缺 websockets 库时如实
    （批准群的 group_openid，生产必填，未批准群直接丢弃）。
    **凭证不要提交到仓库**（config.json 已被 .gitignore 挡住）。
 3. 选收事件方式：
-   - webhook：`python3 forward_qq_official.py`，把监听端口用
-     反向代理/隧道暴露成公网 HTTPS，填到开放平台回调地址；
-   - websocket（推荐）：`pip install websockets` 后把 `mode`
-     改成 `"websocket"` 再运行，主动连官方网关，不需要公网
-     地址。有智能体的内置机器（如 Muse 的 VM）直接在
-     内置机器上常驻运行即可，不用另买服务器。
+   - websocket（推荐，智能体/内置机器先看这条）：
+     `pip install websockets` 后把 `mode` 改成 `"websocket"`
+     再运行，主动连官方网关，不需要公网地址。有智能体的
+     内置机器（如 Muse 的 VM）直接在内置机器上常驻
+     运行即可，不用另买服务器；
+   - webhook（自托管可选）：`python3 forward_qq_official.py`，
+     把监听端口用反向代理/隧道暴露成公网 HTTPS，填到开放
+     平台回调地址。
 4. 群里 @ 机器人发 `/菜单` 验证；离线自测：
    `python3 forward_qq_official.py --selftest`
 
