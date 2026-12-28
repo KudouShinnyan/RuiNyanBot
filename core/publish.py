@@ -1709,7 +1709,10 @@ def gen_bind_code(ctx, key, owner=False):
                  if mail else
                  f"邮箱登记还没配好（主人查自动兑换邮箱配置），配好后主题「{MAIL_SUBJECT}」发邮件；先自己填本地文件")
     return (f"绑定码 {code}（你专用、勿转发、30分钟过期作废）\n"
-            f"{mail_line}，正文写：\n"
+            f"{mail_line}\n"
+            "邮件示例：\n"
+            f"主题：{MAIL_SUBJECT}\n"
+            "正文：\n"
             f"绑定码 {code}\n"
             "Pixiv: PHPSESSID=你的值\n"
             "5sing: cookie名=值; 另一个=值\n"
@@ -1863,8 +1866,8 @@ def status_text(key="owner", owner=False, group=False):
         f"{PLATFORMS[k]['name']}{'已放' if has_cookie(key, k) else '未放'}"
         for k in COOKIE_PLATFORMS if owner or k not in BROWSER_PLATFORMS)
     lines.append(f"登录: B站{bili} · cookie 登录 {_ck}")
-    lines.append("cookie 邮件登记: /投稿 绑定码 拿码, 主题「投稿登记」"
-                 "一封多平台; 也可自己填本地文件, 别发聊天里。")
+    lines.append("cookie 邮件登记: /投稿 绑定码 拿码; 示例 主题「投稿登记」"
+                 "正文「绑定码 XXXX / Pixiv: PHPSESSID=你的值」一封多平台, 别发聊天里。")
     if _pending_bind(key):
         lines.append("B站扫码待确认绑定: 是本人扫的发 /投稿 确认绑定, "
                      "不是发 /投稿 取消绑定(账号昵称只私信显示)。"
