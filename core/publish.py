@@ -1875,8 +1875,7 @@ def status_text(key="owner", owner=False, group=False):
     lines.append("/投稿 5sing")
     lines.append("/投稿 niconico")
     lines.append("/投稿 一键 视频")
-    lines.append("/投稿 一键 图片")
-    lines.append("/投稿 一键 音频")
+    lines.append("/投稿 资源 视频")
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 绑定码")
     lines.append("不带文件: Pixiv/小红书投最近图, "
@@ -2016,6 +2015,41 @@ def _oneclick_plan(key, media, owner_person, cfg):
     return eligible, skipped
 
 
+
+def resources_text(key, media=None):
+    """本人产出资源列表: 序号与记录N 对应(1=最近), 只看自己的。
+    带类型列该类最近10条; 不带列三类各最近5条(序号按类算)。"""
+    try:
+        import output_records
+    except ImportError:
+        return "产出记录模块不在, 没法列资源。"
+    labels = {"video": "视频", "image": "图片", "audio": "音频"}
+    hints = {"image": "先 /生图 生成", "video": "先做个动态漫/PV/生视频",
+             "audio": "先 /唱歌 或 /编曲"}
+    def _fmt(i, r):
+        ts = r.get("ts") or 0
+        when = time.strftime("%m-%d %H:%M", time.localtime(ts)) if ts else "时间不详"
+        title = (r.get("title") or "无标题").replace("\n", " ")[:36]
+        gone = "" if os.path.exists(r.get("path") or "") else " (文件已不在)"
+        return f"{i}. {when} {r.get('kind') or labels.get(r.get('media'), '')} {title}{gone}"
+    if media:
+        items = output_records.items_newest_first(key, media=media)[:10]
+        lines = [f"【你的{labels[media]}资源】序号=记录N(1=最近), "
+                 f"投第2个如 /投稿 B站 记录2 | 标题"]
+        if not items:
+            lines.append(f"还没有{labels[media]}产出记录。{hints[media]}。")
+        lines += [_fmt(i, r) for i, r in enumerate(items, 1)]
+        return "\n".join(lines)
+    lines = ["【你的资源】序号按类算=记录N(1=最近), "
+             "看单类发 /投稿 资源 视频(或 图片/音频)"]
+    for m in ("video", "image", "audio"):
+        items = output_records.items_newest_first(key, media=m)[:5]
+        lines.append(f"{labels[m]}:")
+        if not items:
+            lines.append(f"  还没有。{hints[m]}。")
+        lines += ["  " + _fmt(i, r) for i, r in enumerate(items, 1)]
+    return "\n".join(lines)
+
 def cmd(ctx, arg):
     arg = (arg or "").strip()
     g = load_global()
@@ -2049,7 +2083,7 @@ def cmd(ctx, arg):
                                       if _sw else None)
         if _tgt in BROWSER_PLATFORMS:
             return {"ok": True, "text": ""}
-    if not owner_person and not cfg.get("risk_confirmed") and arg not in ("确认绑定", "取消绑定", "绑定码"):
+    if not owner_person and not cfg.get("risk_confirmed") and arg not in ("确认绑定", "取消绑定", "绑定码") and not arg.startswith(("资源", "资源列表")):
         if arg == "确认风险":
             cfg["risk_confirmed"] = True
             _save(upath(key, "config.json"), cfg)
@@ -2113,6 +2147,15 @@ def cmd(ctx, arg):
         for r in [x for x in recs if owner_person or x.get("platform") not in BROWSER_PLATFORMS][-10:]:
             lines.append(f"- {PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:30]}")
         return {"ok": True, "text": mention + "\n".join(lines)}
+    if arg.startswith(("资源列表", "资源")):
+        _rest = arg[4:].strip() if arg.startswith("资源列表") else arg[2:].strip()
+        if not _rest:
+            return {"ok": True, "text": mention + resources_text(key)}
+        _m = MEDIA_ALIAS.get(_rest.lower())
+        if not _m:
+            return {"ok": True, "text": mention + "格式: /投稿 资源 [视频|图片|音频], "
+                    "不带类型列三类最近几条。"}
+        return {"ok": True, "text": mention + resources_text(key, _m)}
     if arg in ("确认绑定", "取消绑定"):
         # 只认发起扫码的账号: 待确认存在本人目录, 别人发只动自己的(没有就明说)
         pend = _pending_bind(key)
@@ -3006,7 +3049,7 @@ def selftest():
     finally:
         globals()["_HTTP_TRANSPORT"] = None
     # ---- 一键多平台(分视频/音频/图片, mock 汇总) ----
-    assert "/投稿 一键 视频" in status_text(okey) and "/投稿 一键 音频" in status_text(okey)
+    assert "/投稿 一键 视频" in status_text(okey)
     # alice 图片类: Pixiv 开+cookie(已登记 niconico 不算图), 小红书没开 -> 跳过报原因
     _c = load_config(akey); _c["enabled"]["pixiv"] = True
     _c.pop("fail_until", None); _c.pop("last_publish_ts", None)
@@ -3072,6 +3115,23 @@ def selftest():
     assert "5sing" not in _el  # alice 没开 5sing
     _el2, _sk2 = _oneclick_plan(okey, "audio", True, load_config(okey))
     assert not any("浏览器主人专属" in x for x in _sk2), _sk2
+
+    # ---- 资源列表(只看自己的, 序号=记录N) ----
+    assert "/投稿 资源 视频" in status_text(okey)
+    r = cmd(alice, "资源 图片")["text"]
+    assert "【你的图片资源】" in r and "1. " in r and "一键示例图" in r, r
+    r = cmd(alice, "资源")["text"]
+    assert "【你的资源】" in r and "视频:" in r and "图片:" in r and "音频:" in r, r
+    r = cmd(alice, "资源列表 音频")["text"]
+    assert "【你的音频资源】" in r, r
+    r = cmd(alice, "资源 乱写")["text"]
+    assert "格式: /投稿 资源" in r, r
+    _carol = {"group_kind": "c2c", "uid": "caroluid", "platform": "qq"}
+    _ck = user_key(_carol)
+    _cc = load_config(_ck); _cc["risk_confirmed"] = True
+    _save(upath(_ck, "config.json"), _cc)
+    r = cmd(_carol, "资源 图片")["text"]
+    assert "还没有图片产出记录" in r and "一键示例图" not in r, r  # 不串人
     print("publish selftest ok")
 
 
