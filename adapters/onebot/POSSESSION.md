@@ -219,7 +219,8 @@ QQ 桥写的 `onebot_events.jsonl`；TG/DC 没有现成事件流，
 发送按数字 ID 注册表路由回对应平台：QQ 直调官方 API，
 DC 走 Discord 桥的 `send-channel`/`send-dm`，TG 走
 Telegram 桥的 `send-chat`；桥侧再卡一层（只许已批准
-群/频道、私聊只许主人），`ONEBOT_POSSESSION=1` 标记
+群/频道、私聊只许主人/信任名单，QQ官方Bot受平台限制
+没私聊过机器人的人主动私信不了），`ONEBOT_POSSESSION=1` 标记
 来源，另有 dry-run 环境变量可只验路由不真发。
 
 桥目录配置化：`ONEBOT_DC_DIR`/`ONEBOT_TG_DIR` 指向自己

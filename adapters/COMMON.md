@@ -49,6 +49,14 @@ QQ 官方 / Telegram / Discord / OneBot（http、ws、reverse-ws）适配器
   guild 命令私信里不出现；全局注册后清掉 guild 同名命令防重复，
   handler 对无 `guild_id` 的私信按 `group_kind: "c2c"` 放行，
   未批准服务器频道仍拦截。
+- 信任名单私信三桥放行（按接入能力，认账号哈希/跨平台绑定不认
+  昵称，名单存本地私有配置不入仓）：Telegram 信任名单私聊入队、
+  可主动私信（对方先点开私聊/`/start` 开通道，没开明说需先 start）；
+  Discord 信任名单 DM 入队、可主动 DM；QQ 登录端/夺舍可私信信任
+  名单；QQ 官方Bot 受平台限制明说——没私聊过机器人的群成员拿不到
+  user_openid 主动私信不了（信任名单也一样，得先私聊机器人开通道），
+  「桥私聊只接主人」只在接入官方Bot时用，不套到 TG/DC。非主人非
+  信任私聊只走秒回指令、不进 AI 队列防刷，不主动私信。
 - 慢任务队列清理：claim-release 标 slow 的条目，投递走主动发送
   （不带 reply id）时发送路径不会自动清条目，结案后必须显式
   dismiss 标记完成（唱歌 finish_job 已按 msg_id 清）。dismiss 须

@@ -9,7 +9,8 @@
 // catch-up is trimmed to the most recent 30 events per conversation.
 // Sends route by numeric-id registry: QQ direct API, DC via
 // discord.mjs send-channel/send-dm, TG via telegram.py send-chat; only
-// approved groups/channels, private only the owner. ONEBOT_SEND_DRY_RUN=1
+// approved groups/channels, private only owner/trusted (bridge re-checks).
+// ONEBOT_SEND_DRY_RUN=1
 // validates routing without sending (isolated tests).
 //
 // Inbound events are produced by qq.mjs into data/onebot_events.jsonl and
@@ -20,8 +21,11 @@
 // Security: binds 127.0.0.1 only. Every request needs the access token from
 // data/onebot_token.txt (generated 0600 on first run), via
 // "Authorization: Bearer <token>" or ?access_token=<token>.
-// Private sends are restricted to the bound owner / users who have C2C'd
-// the bot; group sends to owner-approved groups only. To expose this beyond
+// Private sends: QQ official bot is platform-limited (no user_openid for
+// group members who never C2C'd the bot, trusted list included), so QQ
+// private stays bound owner / users who have C2C'd the bot; TG/DC private
+// goes through each bridge, which allows owner + trusted list (TG needs
+// the user to open the private chat first). Group sends approved only. To expose this beyond
 // localhost, put a tunnel/reverse proxy in front — do not bind 0.0.0.0.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -1710,7 +1714,7 @@ async function handleSend(res, params, isGroup) {
     } else {
       const isOwner = (allow.owner_openids || []).includes(hit.openid);
       if (!isOwner && !hit.meta.c2c) {
-        return fail(res, 403, 1403, "只能私聊绑定者或曾私聊过机器人的人");
+        return fail(res, 403, 1403, "QQ官方Bot平台限制: 只能私聊绑定者或曾私聊过机器人的人, 信任名单也得先私聊机器人开通道");
       }
     }
     if (SEND_DRY_RUN) return dryResult();
