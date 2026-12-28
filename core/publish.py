@@ -28,10 +28,13 @@ import hashlib
 import json
 import os
 import re
+import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
+import urllib.request
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE) if os.path.basename(_HERE) == "core" else _HERE
@@ -173,10 +176,150 @@ def preview_text(pkg, targets):
 
 # ---------------- B站适配器(biliup) ----------------
 
+BIN_DIR = os.path.join(DATA_DIR, "bin")
+LOCAL_BILIUP = os.path.join(BIN_DIR, "biliup")
+# GitHub 镜像通道(与 router-tailscale 同一份列表): 直连不通逐个换,
+# 来源只认官方仓 biliup/biliup Release, 镜像只做通道。
+MIRRORS = ["", "https://mirror.ghproxy.com/", "https://gh-proxy.com/",
+           "https://ghfast.top/", "https://ghproxy.net/"]
+
+
 def biliup_bin():
     cfg = load_config()
     cand = cfg.get("bilibili", {}).get("biliup_path") or shutil.which("biliup")
-    return cand or ""
+    if cand:
+        return cand
+    return LOCAL_BILIUP if os.access(LOCAL_BILIUP, os.X_OK) else ""
+
+
+def _fetch(url, timeout=60):
+    req = urllib.request.Request(url, headers={"User-Agent": "RuiNyanBot"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def fetch_mirrored(url, fetch=None):
+    """直连+镜像逐个试, 返回 (bytes, 通道名); 全失败抛 RuntimeError。"""
+    fetch = fetch or _fetch
+    errs = []
+    for m in MIRRORS:
+        try:
+            data = fetch(m + url)
+            if data:
+                return data, (m or "直连")
+        except Exception as e:
+            errs.append(f"{m or '直连'}:{type(e).__name__}")
+    raise RuntimeError("下载失败, 各通道都不通(" + ", ".join(errs) + ")")
+
+
+def _arch():
+    m = platform.machine().lower()
+    return {"x86_64": "x86_64", "amd64": "x86_64",
+            "aarch64": "aarch64", "arm64": "aarch64"}.get(m, m)
+
+
+def install_biliup(fetch=None):
+    """从官方仓 Release 下对应架构单文件到 data/publish/bin/(不进PATH不入仓)。"""
+    if biliup_bin():
+        return {"ok": True, "text": "biliup 已装。"}
+    api = "https://api.github.com/repos/biliup/biliup/releases/latest"
+    try:
+        raw, via = fetch_mirrored(api, fetch)
+        rel = json.loads(raw)
+        tag = rel["tag_name"]
+        suffix = f"-{_arch()}-linux.tar.xz"
+        asset = next(a["name"] for a in rel["assets"]
+                     if a["name"].startswith("biliupR-")
+                     and a["name"].endswith(suffix))
+        url = f"https://github.com/biliup/biliup/releases/download/{tag}/{asset}"
+        blob, via = fetch_mirrored(url, fetch)
+    except Exception as e:
+        return {"ok": False, "text": f"biliup 没装成: {e}。稍后再发 /投稿 开关 B站 开 重试,"
+                "或自己从 github.com/biliup/biliup 下 Release 放进 PATH。"}
+    if len(blob) < 1_000_000:
+        return {"ok": False, "text": "biliup 没装成: 下载到的文件太小, 不像真的, 已丢弃。"}
+    _ensure_dir()
+    os.makedirs(BIN_DIR, exist_ok=True)
+    tmp = os.path.join(BIN_DIR, ".biliup.tar.xz")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(blob)
+        with tarfile.open(tmp) as tf:
+            member = next(m for m in tf.getmembers()
+                          if os.path.basename(m.name) == "biliup" and m.isfile())
+            src = tf.extractfile(member)
+            with open(LOCAL_BILIUP + ".tmp", "wb") as f:
+                shutil.copyfileobj(src, f)
+        os.chmod(LOCAL_BILIUP + ".tmp", 0o755)
+        if os.path.getsize(LOCAL_BILIUP + ".tmp") < 1_000_000:
+            raise RuntimeError("解出的 biliup 太小")
+        os.replace(LOCAL_BILIUP + ".tmp", LOCAL_BILIUP)
+        out = subprocess.run([LOCAL_BILIUP, "--help"], capture_output=True,
+                             text=True, timeout=30)
+        if out.returncode != 0 and "biliup" not in (out.stdout + out.stderr).lower():
+            raise RuntimeError("biliup 跑不起来")
+    except Exception as e:
+        return {"ok": False, "text": f"biliup 没装成: 解包/校验失败({e}), 没假装装好。"}
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return {"ok": True, "text": f"biliup {tag} 已装到本地私有目录(经{via})。"}
+
+
+LOGIN_OUT = os.path.join(DATA_DIR, "bili_login.out")
+LOGIN_DONE = os.path.join(DATA_DIR, "bili_login.done")
+
+
+def _bili_login_helper():
+    """后台子进程: 跑 biliup login, 输出落文件供主进程取二维码。"""
+    _ensure_dir()
+    for p in (LOGIN_OUT, LOGIN_DONE):
+        if os.path.exists(p):
+            os.remove(p)
+    try:
+        with open(LOGIN_OUT, "w", encoding="utf-8") as f:
+            out = subprocess.run([biliup_bin(), "-u", BILI_COOKIES, "login"],
+                                 stdout=f, stderr=subprocess.STDOUT,
+                                 timeout=300)
+        ok = out.returncode == 0 and os.path.exists(BILI_COOKIES)
+        if ok:
+            os.chmod(BILI_COOKIES, 0o600)
+        msg = "登录成功" if ok else "登录没完成(超时或扫码取消)"
+    except subprocess.TimeoutExpired:
+        msg = "登录超时(5分钟没扫), 重新发 /投稿 开关 B站 开 再试"
+    except Exception as e:
+        msg = f"登录失败({type(e).__name__}), 重新发 /投稿 开关 B站 开 再试"
+    with open(LOGIN_DONE, "w", encoding="utf-8") as f:
+        f.write(msg)
+
+
+def start_bili_login(wait_qr=25):
+    """拉起扫码登录, 等二维码出现后返回(只发主人私信)。"""
+    if os.path.exists(BILI_COOKIES):
+        return {"ok": True, "text": "B站已登录, 不用再扫。"}
+    if not biliup_bin():
+        return {"ok": False, "text": "biliup 还没装好, 登录没拉起。"}
+    _ensure_dir()
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "bili-login"],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    deadline = time.time() + wait_qr
+    qr = ""
+    while time.time() < deadline:
+        if os.path.exists(LOGIN_DONE):
+            break
+        if os.path.exists(LOGIN_OUT):
+            qr = open(LOGIN_OUT, encoding="utf-8", errors="ignore").read().strip()
+            if len(qr) > 50:
+                break
+        time.sleep(0.5)
+    if os.path.exists(LOGIN_DONE) and not os.path.exists(BILI_COOKIES):
+        return {"ok": False, "text": open(LOGIN_DONE, encoding="utf-8").read()}
+    if not qr:
+        return {"ok": False, "text": "扫码登录已拉起但二维码还没出来, 稍等发 /投稿 状态 看结果;"
+                "一直没出来就重新发 /投稿 开关 B站 开。"}
+    return {"ok": True, "text": "用 B站 App 扫这个码登录(只发你私信, 别转发):\n" + qr +
+            "\n扫完发 /投稿 状态 确认; 5分钟没扫会超时, 重发 /投稿 开关 B站 开 即可。"}
 
 
 def bilibili_argv(pkg, dtime=0):
@@ -200,14 +343,11 @@ def bilibili_argv(pkg, dtime=0):
 
 def publish_bilibili(pkg, dtime=0):
     if not biliup_bin():
-        return {"ok": False, "text": "B站没投成: 本机没装 biliup。"
-                "安装方式(自己装, 我不自动装第三方): 从 github.com/biliup/biliup "
-                "下 Release 单文件放进 PATH, 或 uv tool install biliup。"
-                "装好后扫码登录一次, 登录态存本地私有目录。"}
+        return {"ok": False, "text": "B站没投成: biliup 还没装。"
+                "发 /投稿 开关 B站 开 会自动装(官方仓 Release, 镜像通道)并拉扫码登录。"}
     if not os.path.exists(BILI_COOKIES):
         return {"ok": False, "text": "B站没投成: 还没扫码登录。"
-                f"在终端跑 biliup -u {BILI_COOKIES} login 扫码一次就行, "
-                "登录态只存本地私有目录(0600), 不进仓库。"}
+                "发 /投稿 开关 B站 开 拉二维码扫一次就行, 登录态只存本地(0600)不入仓。"}
     try:
         out = subprocess.run(bilibili_argv(pkg, dtime), capture_output=True,
                              text=True, timeout=1800)
@@ -300,8 +440,10 @@ def status_text():
     for k, p in PLATFORMS.items():
         on = "开" if cfg["enabled"].get(k) else "关"
         lines.append(f"- {p['name']}: {on} · {p['method']} · 风险{p['risk']}")
-    lines.append(f"B站 biliup: {'已装' if biliup_bin() else '未装'} · "
-                 f"登录态: {'有' if os.path.exists(BILI_COOKIES) else '无(需扫码)'}")
+    lines.append(f"B站 biliup: {'已装' if biliup_bin() else '未装(开B站自动装)'} · "
+                 f"登录: {'已登录' if os.path.exists(BILI_COOKIES) else '未登录(开B站扫码)'}")
+    if os.path.exists(LOGIN_DONE) and not os.path.exists(BILI_COOKIES):
+        lines.append("上次扫码: " + open(LOGIN_DONE, encoding="utf-8").read())
     recent = records["items"][-5:]
     if recent:
         lines.append("最近投稿记录:")
@@ -347,7 +489,15 @@ def cmd(ctx, arg):
         _save(CONFIG_PATH, cfg)
         p = PLATFORMS[k]
         warn = f"\n风险{p['risk']}: {p['risk_note']}" if on else ""
-        return {"ok": True, "text": f"{p['name']}投稿已{'开' if on else '关'}。{warn}"}
+        text = f"{p['name']}投稿已{'开' if on else '关'}。{warn}"
+        if k == "bilibili" and on:
+            inst = install_biliup()
+            text += "\n" + inst["text"]
+            if inst["ok"]:
+                text += "\n" + start_bili_login()["text"]
+        if k == "bilibili" and not on:
+            text += "\n(biliup 和登录态保留, 只是停用)"
+        return {"ok": True, "text": text}
     if arg.startswith("预览"):
         video, cover, title, desc, tags = _parse_pkg_arg(arg[2:].strip())
         if not video:
@@ -376,8 +526,11 @@ def cmd(ctx, arg):
 def selftest():
     import tempfile
     global DATA_DIR, CONFIG_PATH, RECORDS_PATH, BILI_COOKIES, YT_OAUTH
+    global BIN_DIR, LOCAL_BILIUP, LOGIN_OUT, LOGIN_DONE
     tmp = tempfile.mkdtemp(prefix="publish-selftest-")
     DATA_DIR = tmp
+    BIN_DIR = os.path.join(tmp, "bin"); LOCAL_BILIUP = os.path.join(BIN_DIR, "biliup")
+    LOGIN_OUT = os.path.join(tmp, "bili_login.out"); LOGIN_DONE = os.path.join(tmp, "bili_login.done")
     CONFIG_PATH = os.path.join(tmp, "config.json")
     RECORDS_PATH = os.path.join(tmp, "records.json")
     BILI_COOKIES = os.path.join(tmp, "bilibili_cookies.json")
@@ -421,9 +574,50 @@ def selftest():
     records = {"items": [{"hash": file_hash(video), "platform": "bilibili",
                           "status": "ok", "title": "x"}]}
     assert already_published(records, file_hash(video), "bilibili")
-    # 配置文件 0600
-    cmd(owner, "开关 B站 开")
+    # 配置文件 0600(预置假 biliup+登录态, 开关不联网不扫码)
+    os.makedirs(BIN_DIR, exist_ok=True)
+    with open(LOCAL_BILIUP, "w") as f:
+        f.write("#!/bin/sh\necho biliup-fake\n")
+    os.chmod(LOCAL_BILIUP, 0o755)
+    with open(BILI_COOKIES, "w") as f:
+        f.write("{}")
+    r = cmd(owner, "开关 B站 开")["text"]
+    assert "已装" in r and "已登录" in r, r
+    os.remove(LOCAL_BILIUP); os.remove(BILI_COOKIES)
     assert oct(os.stat(CONFIG_PATH).st_mode)[-3:] == "600"
+    # B站一条龙: mock下载(镜像逐个试) + 已登录跳过 + 二维码超时
+    import io
+    fake = os.path.join(tmp, "biliup")
+    with open(fake, "w") as f:
+        f.write("#!/bin/sh\necho biliup-fake\n#")
+        import base64 as _b64
+        f.write(_b64.b64encode(os.urandom(1200000)).decode())
+    os.chmod(fake, 0o755)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+        tf.add(fake, arcname="biliupR-v0.0.0/biliup")
+    rel = json.dumps({"tag_name": "v0.0.0", "assets": [
+        {"name": f"biliupR-v0.0.0-{_arch()}-linux.tar.xz"}]}).encode()
+    calls = []
+    def mock_fetch(url):
+        calls.append(url)
+        if url.startswith(MIRRORS[1]) or url.startswith("https://api.github"):
+            if "api.github" in url and not url.startswith(MIRRORS[1]):
+                raise OSError("direct down")
+            return rel if "api.github" in url else buf.getvalue()
+        raise OSError("down")
+    r = install_biliup(fetch=mock_fetch)
+    assert r["ok"] and os.access(LOCAL_BILIUP, os.X_OK), r
+    assert any(c.startswith(MIRRORS[1]) for c in calls), calls  # 直连失败换镜像
+    assert install_biliup(fetch=mock_fetch)["text"] == "biliup 已装。"
+    with open(BILI_COOKIES, "w") as f:
+        f.write("{}")
+    assert "已登录" in start_bili_login()["text"]  # 已登录跳过扫码
+    os.remove(BILI_COOKIES)
+    with open(LOGIN_DONE, "w") as f:
+        f.write("登录超时(5分钟没扫), 重新发 /投稿 开关 B站 开 再试")
+    # 超时提示进状态页
+    assert "登录超时" in status_text()
     print("publish selftest ok")
 
 
@@ -433,6 +627,9 @@ def main():
     ap.add_argument("--ctx", default="{}")
     ap.add_argument("--arg", default="")
     a = ap.parse_args()
+    if a.cmd == "bili-login":
+        _bili_login_helper()
+        return
     if a.cmd == "selftest":
         selftest()
         return

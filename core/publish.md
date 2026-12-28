@@ -29,10 +29,11 @@
 
 ## B站启用
 
-1. 自己装 biliup（不自动装第三方）：github.com/biliup/biliup 下
-   Release 单文件放进 PATH，或 `uv tool install biliup`。
-2. 扫码登录一次，登录态钉死本地私有目录：
-   `biliup -u data/publish/bilibili_cookies.json login`
-3. 私信 `/投稿 开关 B站 开`，先 `/投稿 预览 ...` 确认再发。
+私信 `/投稿 开关 B站 开` 一条龙：自动从官方仓 biliup/biliup
+Release 下对应架构单文件到 `data/publish/bin/`（不进 PATH、不入仓；
+直连不通逐个换 GitHub 镜像通道，来源只认官方仓），装好自动拉起
+扫码登录、二维码只发主人私信，登录态存
+`data/publish/bilibili_cookies.json`（0600）。已登录跳过扫码；
+关开关只停用，不删 biliup 和登录态。先 `/投稿 预览 ...` 确认再发。
 
 YouTube 凭证放 `data/publish/youtube_oauth.json`（0600，自己填占位）。
