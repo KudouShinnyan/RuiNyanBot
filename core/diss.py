@@ -941,10 +941,10 @@ def render_exclusive(owner=False):
                 except Exception:
                     continue
             _st = "已开放(创作子菜单群友可见, 私信使用)" if _pub.get("open") else "未开放(只有你私信能用)"
-            lines.append(f"/投稿 开放 开|关　投稿开放给所有人开关: {_st}; "
+            lines.append(f"/投稿 开|关　投稿开放给所有人开关: {_st}; "
                          f"每人每日上限 {_pub.get('daily_limit', 3)} 条(/投稿 上限 N 改)")
         except Exception:
-            lines.append("/投稿 开放 开|关　投稿开放给所有人开关(默认关, 只有你私信能用)")
+            lines.append("/投稿 开|关　投稿开放给所有人开关(默认关, 只有你私信能用)")
         lines.append("/大脑　大脑切换（智能体/API/cookie各站/纯本地）与凭证管理，/大脑帮助 看取 cookie与智谱填法")
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
     lines.append("/群迁移　私信选目标群迁移旧群设置（导出/导入兜底）")

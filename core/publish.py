@@ -3,7 +3,7 @@
 
 能走接口的走本地接口, 不走网页点击; 没官方接口的平台只留浏览器
 自动化骨架并标风险。全部平台默认关、空配置, 抄作业拉下来不会自己动;
-默认只有主人私信能用; 主人可 /投稿 开放 开 放给所有人(默认关),
+默认只有主人私信能用; 主人可 /投稿 开 放给所有人、/投稿 关 关闭开放(默认关),
 开放后每人独立配置/登录态/记录, 首次使用先确认风险, 群里只引导私信。
 
 平台分档:
@@ -550,7 +550,8 @@ def status_text(key="owner", owner=False):
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 发 B站 成片路径 | 标题 | 标签1,标签2")
     if owner:
-        lines.append("/投稿 开放 开")
+        lines.append("/投稿 开")
+        lines.append("/投稿 关")
         lines.append("/投稿 上限 3")
         lines.append("/投稿 记录")
     return "\n".join(lines)
@@ -619,10 +620,10 @@ def cmd(ctx, arg):
                     "发 /投稿 状态 看各平台与风险。"}
         return {"ok": True, "text": RISK_CONFIRM_TEXT}
     # 主人管理指令
-    if owner and arg.startswith("开放"):
-        m = re.match(r"开放\s*(开|关|on|off)$", arg, re.I)
-        if not m:
-            return {"ok": True, "text": "格式: /投稿 开放 开 或 /投稿 开放 关(默认关)"}
+    # 开放开关: /投稿 开|关(裸开/关无子命令占用, 开关须带平台不撞)。
+    # 仅主人, 非主人落状态页不生效。
+    if owner and arg.lower() in ("开", "关", "on", "off"):
+        m = re.match(r"(开|关|on|off)$", arg, re.I)
         g["open"] = m.group(1).lower() in ("开", "on")
         save_global(g)
         return {"ok": True, "text": "投稿已开放给所有人: 每人独立配置/登录态, 首次先确认风险, "
@@ -826,8 +827,9 @@ def selftest():
     # 默认关: 他人私信不露, 群里不露
     assert cmd(alice, "状态")["text"] == ""
     assert cmd({"group_kind": "group", "uid": "aliceuid"}, "状态")["text"] == ""
-    # 主人开放
-    r = cmd(owner, "开放 开")["text"]; assert "开放给所有人" in r, r
+    # 主人开放: 新写法 /投稿 开
+    r = cmd(owner, "开")["text"]; assert "开放给所有人" in r, r
+    assert load_global()["open"]
     # 群里只引导私信+风险, 不露二维码/配置
     r = cmd({"group_kind": "group", "uid": "aliceuid"}, "开关 B站 开")["text"]
     assert "私聊" in r and "风险" in r and "扫" not in r.split("风险")[0], r
@@ -868,8 +870,16 @@ def selftest():
     migrate_owner("migkey")
     assert os.path.exists(upath("migkey", "config.json"))
     assert not os.path.exists(CONFIG_PATH)
+    # 非主人发 /投稿 开 不生效(落状态页, 开放状态不变)
+    cmd(owner, "关"); assert not load_global()["open"]
+    other = {"group_kind": "c2c", "uid": "otheruid", "platform": "qq"}
+    assert cmd(other, "开")["text"] == ""  # 没开放时非主人不露
+    assert not load_global()["open"]
+    # 旧写法 /投稿 开放 开 已删: 不生效(落状态页)
+    cmd(owner, "开放 开"); assert not load_global()["open"]
+    cmd(owner, "开"); assert load_global()["open"]
     # 关闭开放恢复只有主人
-    cmd(owner, "开放 关")
+    cmd(owner, "关")
     assert cmd(alice, "状态")["text"] == ""
     print("publish selftest ok")
 
