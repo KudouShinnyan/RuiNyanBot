@@ -19,14 +19,22 @@ Identify/心跳/Resume，断线自动重连；缺 websockets 库时如实
 
 ## 照着做
 
-1. 在 q.qq.com 建机器人，拿到 AppID / AppSecret，开通群聊与
-   单聊场景；在机器人资料卡按需开「获取群内全部消息」与
-   「主动发言」（不开则只能收到 @ 消息、只能被动回复）。
-2. `cp config.example.json config.json`，填 `app_id` /
-   `app_secret`（或环境变量 `QQ_BOT_APP_ID` /
-   `QQ_BOT_APP_SECRET`）、`bot_openid`、`group_whitelist`
-   （批准群的 group_openid，生产必填，未批准群直接丢弃）。
-   **凭证不要提交到仓库**（config.json 已被 .gitignore 挡住）。
+1. 在 q.qq.com 建机器人，开通群聊与单聊场景；在机器人资料卡
+   按需开「获取群内全部消息」与「主动发言」（不开则只能收到
+   @ 消息、只能被动回复）。
+2. 拿凭证优先扫码绑定（不用手动抄 AppSecret、不经聊天）：
+   `node qq_bind.mjs qrcode` 生成绑定链接（存
+   `bind_qr_url.txt`，只给主人本人看），主人手机 QQ 扫码选
+   机器人，再跑 `node qq_bind.mjs bind-wait` 等确认。本地生成
+   AES-256 密钥，AppSecret 加密返回、本地解密存
+   `credentials.json`（0600），适配器自动读它（config 没填
+   凭证时兜底，owner 自动进 `admin_ids`）。
+   手动填也行：`cp config.example.json config.json` 填
+   `app_id` / `app_secret`（或环境变量 `QQ_BOT_APP_ID` /
+   `QQ_BOT_APP_SECRET`）。再填 `bot_openid`、
+   `group_whitelist`（批准群的 group_openid，生产必填，
+   未批准群直接丢弃）。**凭证不要提交到仓库**（config.json
+   与 credentials.json 已被 .gitignore 挡住）。
 3. 选收事件方式：
    - websocket（推荐，智能体/内置机器先看这条）：
      `pip install websockets` 后把 `mode` 改成 `"websocket"`

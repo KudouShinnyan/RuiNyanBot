@@ -382,15 +382,17 @@ OneBot 实现连进来，见 `adapters/onebot/reverse-ws/README.md`
 <details>
 <summary><b>QQ 官方机器人（WebSocket 网关 / webhook 回调）</b></summary>
 
-1. 去 [q.qq.com](https://q.qq.com) 建机器人应用，拿到 AppID /
-   AppSecret，开通群聊场景。预期：开放平台能看到应用。
-2. 配置适配器：
+1. 去 [q.qq.com](https://q.qq.com) 建机器人应用，开通群聊场景。
+   预期：开放平台能看到应用。
+2. 拿凭证优先扫码绑定（AppSecret 不经聊天、不用手动抄）：
    ```bash
    cd adapters/qq-official
-   cp config.example.json config.json
-   # 改 config.json：app_id、app_secret
-   # 或设环境变量 QQ_BOT_APP_ID / QQ_BOT_APP_SECRET
+   node qq_bind.mjs qrcode    # 生成绑定链接，主人手机 QQ 扫码选机器人
+   node qq_bind.mjs bind-wait # 等确认，凭证加密返回本地解密存 credentials.json（0600）
+   cp config.example.json config.json  # 凭证可留占位，适配器自动读 credentials.json
    ```
+   手动填也行：config.json 填 app_id、app_secret，或设环境变量
+   QQ_BOT_APP_ID / QQ_BOT_APP_SECRET。
 3. 选收事件方式（内置机器/没公网就选 WebSocket，不用买服务器）：
    - WebSocket 网关（推荐）：配置里切 `mode: "websocket"`
      （需 `pip install websockets`，缺失如实报错），启动

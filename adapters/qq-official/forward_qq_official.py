@@ -107,6 +107,19 @@ def load_cfg(path=None):
             cfg.update(json.load(f))
     cfg["app_id"] = os.environ.get("QQ_BOT_APP_ID") or cfg["app_id"]
     cfg["app_secret"] = os.environ.get("QQ_BOT_APP_SECRET") or cfg["app_secret"]
+    # 扫码绑定（qq_bind.mjs）落的 credentials.json 兜底：config 没填
+    # 或还是占位时用它，owner_openid 自动进 admin_ids。
+    if not cfg["app_id"] or str(cfg["app_id"]).startswith("YOUR_"):
+        cred_p = os.path.join(os.environ.get("QQ_DATA_DIR") or HERE,
+                              "credentials.json")
+        if os.path.exists(cred_p):
+            with open(cred_p, encoding="utf-8") as f:
+                cred = json.load(f)
+            cfg["app_id"] = cred.get("app_id") or cfg["app_id"]
+            cfg["app_secret"] = cred.get("app_secret") or cfg["app_secret"]
+            owner = cred.get("owner_openid")
+            if owner and owner not in cfg["admin_ids"]:
+                cfg["admin_ids"] = list(cfg["admin_ids"]) + [owner]
     return cfg
 
 
