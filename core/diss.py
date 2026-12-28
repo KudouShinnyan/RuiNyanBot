@@ -966,6 +966,7 @@ def render_exclusive(owner=False):
                          "已投稿默认保留可改一并清, 先预览确认才删)")
         lines.append("/大脑　大脑切换（智能体/API/cookie各站/纯本地）与凭证管理，/大脑帮助 看取 cookie与智谱填法")
         lines.append("/夺舍　锐喵CQ 夺舍状态与隧道开关")
+        lines.append("/群类型　看各批准群类型列表，/群类型 编号或群名 寒霜 改指定群（群里发 /群类型 类型 改本群）")
     lines.append("/群迁移　私信选目标群迁移旧群设置（导出/导入兜底）")
     lines.append("/待批准群　看待批准新群，/批准群 编号 /拒绝群 编号")
     lines.append("/信任名单　信任名单增删（加/删 昵称）")
