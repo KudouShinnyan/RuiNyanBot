@@ -213,6 +213,17 @@ def _strip_text_suffix(arg):
     return arg, False
 
 
+_MENTION_HEAD_RE = re.compile(r"^\s*((?:<@!?[^>\s]+>|\[CQ:at,[^\]]+\])\s*)+")
+
+
+def _split_mention_caption(text):
+    """图片页首行@标记剥出作配文, 不进标题渲染(原始标识不露图里)。"""
+    m = _MENTION_HEAD_RE.match(text or "")
+    if not m:
+        return "", text or ""
+    return m.group(1).strip(), (text or "")[m.end():]
+
+
 def menu_image_result(ctx, arg, text):
     """显示模式=图片时把菜单页渲染成图(2026-12-24覆盖子菜单)。
 
@@ -229,12 +240,14 @@ def menu_image_result(ctx, arg, text):
         if (arg or "").strip():
             if not text:
                 return None
-            r = run("image_mode.py", "render-menu-page", ctx, text,
+            _cap, _body = _split_mention_caption(text)
+            r = run("image_mode.py", "render-menu-page", ctx, _body,
                     timeout=30)
         else:
+            _cap = ""
             r = run("image_mode.py", "render-menu", ctx, "", timeout=30)
         if r.get("image_path"):
-            return {"ok": True, "image_path": r["image_path"], "text": "",
+            return {"ok": True, "image_path": r["image_path"], "text": _cap,
                     "text_fallback": text or ""}  # 图片发送失败时适配器退文字版, 不静默
     except Exception:
         pass
@@ -262,13 +275,13 @@ def page_image_result(ctx, result):
         import image_mode as _im
         if _im.load_config().get("menu") != "image":
             return result
-        r = run("image_mode.py", "render-menu-page", ctx,
-                str(result["text"]), timeout=30)
+        _cap, _body = _split_mention_caption(str(result["text"]))
+        r = run("image_mode.py", "render-menu-page", ctx, _body, timeout=30)
         if r.get("image_path"):
             out = dict(result)
             out["image_path"] = r["image_path"]
             out["text_fallback"] = str(result["text"])
-            out["text"] = ""
+            out["text"] = _cap
             return out
     except Exception:
         pass
@@ -326,13 +339,14 @@ def _usage_image_result(obj):
                 break
         _ctx = dict(CURRENT_CTX, menu_lang=lang,
                     usage_title="/" + name)
-        r = run("image_mode.py", "render-usage-page", _ctx, text,
+        _cap, _body = _split_mention_caption(text)
+        r = run("image_mode.py", "render-usage-page", _ctx, _body,
                 timeout=30)
         if r.get("image_path"):
             out = dict(obj)
             out["image_path"] = r["image_path"]
             out["text_fallback"] = text
-            out["text"] = ""
+            out["text"] = _cap
             return out
     except Exception:
         pass

@@ -518,8 +518,12 @@ _PAGE_COLOR_ALIASES = {
 }
 
 
+_MENTION_RE = re.compile(r"<@!?[^>\s]+>|\[CQ:at,[^\]]+\]")
+
+
 def _clean_line(raw):
-    return _EMOJI_RE.sub("", raw or "").replace("•", "·").strip()
+    # @标记原始标识不进图片渲染(标题/正文都不露, @走消息配文)
+    return _EMOJI_RE.sub("", _MENTION_RE.sub("", raw or "")).replace("•", "·").strip()
 
 
 def _page_color(title):
@@ -840,7 +844,7 @@ def render_sing_usage(ctx, text):
         "ja": "テーマ・曲名・歌詞を返信してね",
         "en": "Reply with a theme, title or lyrics",
     }
-    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    lines = [c for c in (_clean_line(ln) for ln in (text or "").splitlines()) if c]
     subtitle = lines[0].rstrip("：:") if lines else titles[lang]
     body = lines[1:]
     out = [titles[lang]]
@@ -866,7 +870,7 @@ def render_sing_formats(ctx, text):
     footers = {"zh": "发文件 @我唱歌直接读", "zh-tw": "發檔案 @我唱歌直接讀",
                "ja": "ファイルを送って@で頼んでね",
                "en": "Send a file and @ me to sing"}
-    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    lines = [c for c in (_clean_line(ln) for ln in (text or "").splitlines()) if c]
     subtitle = lines[0] if lines else titles[lang]
     return render_menu_page(
         dict(ctx, menu_lang=lang), "\n".join([titles[lang]] + lines[1:]),
@@ -897,7 +901,7 @@ def render_arrange_usage(ctx, text):
         "ja": "テーマや気分を返信してね",
         "en": "Reply with a theme or mood",
     }
-    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    lines = [c for c in (_clean_line(ln) for ln in (text or "").splitlines()) if c]
     subtitle = lines[0].rstrip("：:") if lines else titles[lang]
     body = lines[1:]
     out = [titles[lang]]
@@ -924,7 +928,7 @@ def render_usage_page(ctx, text):
         "zh": "直接回复就行", "zh-tw": "直接回覆就行",
         "ja": "そのまま返信してね", "en": "Just reply",
     }
-    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    lines = [c for c in (_clean_line(ln) for ln in (text or "").splitlines()) if c]
     subtitle = lines[0].rstrip("：:") if lines else title
     if len(subtitle) > 42:
         subtitle = subtitle[:42] + "…"
@@ -940,7 +944,7 @@ def render_panel(text, avatar_url="", avatar_candidates=None):
     自己的(avatar_url 下载缓存), 拿不到退回锐喵头像。"""
     from PIL import Image, ImageDraw
     _set_font_lang("zh")
-    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    lines = [c for c in (_clean_line(ln) for ln in (text or "").splitlines()) if c]
     title = lines[0] if lines else "面板"
     body = lines[1:] or ["暂无数据"]
     W, pad = 1080, 44
@@ -1219,6 +1223,15 @@ def render_brain_help(ctx):
 
 
 
+def selftest():
+    t, rows = _parse_menu_page("<@EXAMPLEID123> 【多平台投稿】\n默认全关\n- B站: 关")
+    assert t == "【多平台投稿】", t
+    assert "EXAMPLEID" not in t and all("EXAMPLEID" not in (h + b) for _, h, b in rows)
+    t2, _ = _parse_menu_page("[CQ:at,qq=12345] 菜单标题\n正文")
+    assert t2 == "菜单标题", t2
+    print("image_mode selftest ok")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("cmd", nargs="?", default="show")
@@ -1229,6 +1242,8 @@ def main():
         ctx = json.loads(a.ctx)
     except Exception:
         ctx = {}
+    if a.cmd == "selftest":
+        selftest(); return
     if a.cmd == "show":
         cmd_show(ctx, a.arg)
     if a.cmd == "get":
