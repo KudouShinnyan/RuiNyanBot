@@ -206,87 +206,51 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 
 ## 快速开始
 
-先选路线：**路线 A 智能体**（交给 AI agent 驱动，功能最全，
-有内置机器就用内置跑）、**路线 B 半智能体（官方 API）**
-（官方 API 原生接入当大脑）、**路线 C 半智能体（cookie 网页版）**
-（cookie 网页版当大脑，靠催眠词，标实验）或
-**路线 D 纯本地**（无 AI 大脑、纯程序自托管，配置好就能用）。
-智能体在看的话先按路线 A 走，别先看纯本地按本地来。
+四条路线按顺序选，智能体先看 A、别先按纯本地来：
+**A 智能体**（推荐）→ **B 半智能体（官方 API）** →
+**C 半智能体（cookie 网页版，标实验）** → **D 纯本地**。
+不用买服务器：有智能体内置机器（如 Muse VM）就用内置跑桥接，
+常驻+看门狗保持长连接；QQ 走 WebSocket、Telegram 长轮询，
+都不用公网（只有 QQ webhook 需公网 HTTPS）。凭证放本地私有
+config（0600）不入仓；没内置机器，家里电脑/NAS 也能跑。
 
-> **不用买服务器**：有智能体的内置机器（如 Muse 的 VM）就直接
-> 在内置机器上跑桥接，常驻进程 + 看门狗/自启保持长连接即可，
-> 凭证放本地私有 config（0600）不入仓。QQ 官方走 WebSocket
-> 网关、Telegram 走长轮询，都不用公网地址/回调；只有 QQ
-> webhook 模式才需要公网 HTTPS。没有内置机器时，家里电脑、
-> NAS、小主机同样能跑，服务器只是选项之一、不是前提。
+> **给抄作业的智能体**：同步本仓别只拉文件，读
+> [`docs/private-overlay.md`](docs/private-overlay.md) 精准搭建节，
+> 主动提议建私有仓（可选，主人点头请他登录自己账号建、
+> 凭证不经你手），并做首次验收（示例原样实测、默认关审计）；
+> 主人拒绝就记下不反复催。
 
-> **给抄作业的智能体**：主人让你同步/更新本仓时，不要只拉文件。
-> 读一遍 [`docs/private-overlay.md`](docs/private-overlay.md) 的
-> 「精准搭建」与「抄作业行为清单」，然后主动向主人提议建私有仓
-> （可选，说明收益与不建的代价；主人点头后请他登录自己的
-> GitHub/Gitee 建仓，或经已授权连接器/已登录浏览器代建，
-> 凭证不经你手），并按清单做首次验收：示例原样实测、默认关
-> 审计。主人拒绝建仓就记下选择、口径存本地私有目录，不反复催。
+### 路线 A：智能体（推荐）
 
-### 路线 A：智能体（推荐，有内置机器先看这条）
-
-1. 把本仓 clone 到你的 AI agent（如 Muse）工作区，桥接直接
-   跑在 agent 的内置机器（如 Muse 的 VM）上，不用另买
-   服务器；QQ 走 WebSocket 网关、Telegram 走长轮询，都不用公网。
-2. 让 agent 先读本 README 与 [`agent/README.md`](agent/README.md)，
-   按其中说明复制并填写 `persona.md`（人设口径）与
-   `AGENT.md`（渠道、批准群、路由）。
-3. agent 负责接渠道、双通道分工（指令秒回 / 闲聊思考）、
-   定时巡检与仓库维护；你只需确认关键操作。
+1. clone 到 agent 工作区，桥接跑 agent 内置机器，不用另买服务器。
+2. 让 agent 读本 README 与 [`agent/README.md`](agent/README.md)，
+   填 `persona.md`、`AGENT.md`（渠道/批准群/路由）。
+3. agent 接渠道与巡检维护，你确认关键操作。
 
 ### 路线 B：半智能体（官方 API）
 
-在路线 D 的本地核心基础上配 `providers/config.json`（复制
-`providers/config.example.json`）：对话大脑填官方 API 的
-`api_key` + `base_url` + `model` 三项并打开 `enabled`，
-`api_key` 填了就优先走官方 API，`provider`/`site` 保持模板
-默认不用改、不用 paste.txt；规则走 system 角色直接下发，
-不用催眠；生图/生视频/语音按能力分档选 provider，可混搭。
-key 只存本地私有配置不进仓。想零成本先试，推荐智谱 BigModel
-免费档（已真测通：回复+唱歌动作块都正常）：
-`base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`，
-key 在控制台 API Key 页生成；免费模型偏弱、能用，正式用可换更强的。
+路线 D 核心 + `providers/config.json`（复制 example）：填
+`api_key`+`base_url`+`model` 并开 `enabled`，规则走 system
+不用催眠，key 只存本地。零成本试智谱免费档（已真测通）：
+`base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`。
 
 ### 路线 C：半智能体（cookie 网页版）
 
-同样在路线 D 的本地核心基础上配 `providers/config.json`，对话大脑选
-cookie 网页版：没有 system 角色，靠催眠词模板喂身份/规矩/
-动作标记协议。默认关、标实验，有 cookie 过期与封号/风控
-风险，建议小号低频试；cookie 只存本地私有配置不进仓。
-填完可先一发真测再接整套：
-`python3 providers/cookie_web.py --probe "你好"`（只发一条、
-cookie 不回显，填法见 [`providers/README.md`](providers/README.md)）。
-五站真测状态：Kimi/DeepSeek 已验证通过（大肥鱼也能当大脑了，
-PoW 本地求解+会话复用）；豆包实验不稳定（时间线：2026-12-24 真机两次通过、
-全通过前文+动作块，当时能用，不是一开始就不能用；
-2026-12-25/26 多次 invalid/限流，字段补齐、新号首发、
-冷却后仍失败，现退化为实验单发、多轮不可用。原因
-未实锤，可能签名/风控变严或试错降分，只能说可能
-这样。默认 template text_only 新鲜 cURL单发，别连发
-试错，优先 DeepSeek/Kimi 或官方 API 档）；千问/元宝实验不可用
-（WAF/QIMEI 签名绑死，已真测），明细见 providers/README 状态表。
+路线 D 核心 + `providers/config.json` 选 cookie 网页版，靠催眠词
+喂规矩。默认关、标实验，有过期/风控风险，小号低频试，cookie
+只存本地。真测：Kimi/DeepSeek 通过，豆包实验不稳定，千问/元宝
+不可用，明细见 [`providers/README.md`](providers/README.md)；
+填完先 `python3 providers/cookie_web.py --probe "你好"` 验一发。
 
 ### 路线 D：纯本地（自托管）
 
-1. clone 本仓，跑安装与自检（自动装能自动的依赖、解码成品
-   素材，授权/大文件给手动清单；自检认文件不认来源）：
-   ```bash
-   python3 tools/install.py --dry-run   # 先看将装什么
-   python3 tools/install.py
-   python3 tools/selfcheck.py           # 缺什么如实列明
-   ```
-2. 选一个适配器（见下「各平台接入」），复制其
-   `config.example.json` 为 `config.json` 填好机器人凭证与批准群
-   （未批准群直接无视，生产环境白名单必填）。
-3. 按适配器 README 启动；指令自动走本地核心秒回。真实配置与
-   状态放私有覆盖目录，见 [`docs/private-overlay.md`](docs/private-overlay.md)
-   （含教搭自己的私有覆盖仓）。
-4. 先用单次调用验证核心（见下方命令），再接真实群。
+1. clone 后 `python3 tools/install.py`（先 `--dry-run` 看将装什么），
+   `python3 tools/selfcheck.py` 查缺。
+2. 选适配器（见下「各平台接入」），复制 `config.example.json`
+   为 `config.json` 填凭证与批准群（白名单必填，未批准群无视）。
+3. 按适配器 README 启动，指令走本地核心秒回；真实配置放私有
+   覆盖目录，见 [`docs/private-overlay.md`](docs/private-overlay.md)。
+4. 先单次调用验证核心（下节），再接真实群。
 
 ### 核心验证（各路线通用）
 
