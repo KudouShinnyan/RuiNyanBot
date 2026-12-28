@@ -299,6 +299,19 @@ PLATFORMS = {
                      "合成媒体。默认关。",
         "default_on": False,
     },
+    "niconico": {
+        "media": "video",
+        "name": "niconico",
+        "aliases": ["niconico", "nicovideo", "ニコニコ", "ニコニコ動画", "n站"],
+        "method": "接口(网页投稿 ajax+cookie, 实验)",
+        "risk": "中-高",
+        "risk_note": "官方投稿 API 不公开, 走网页投稿内部接口+登录 cookie"
+                     "(user_session), 字段未经真机验证、接口已更新过可能"
+                     "失效; 规约对账号信息共享严格, cookie 只存自己本地"
+                     "别给别人; AI 内容自动带 AI生成 标签与说明标注。默认关。",
+        "cookie_file": "niconico_cookies.json",
+        "default_on": False,
+    },
     "5sing": {
         "media": "audio",
         "name": "5sing", "aliases": ["5sing", "五sing", "中国原创音乐基地"],
@@ -426,6 +439,10 @@ def make_package(video, cover="", title="", desc="", tags=None, key="owner"):
                         "tags": tags[:15], "contains_synthetic_media": True},
             "pixiv": {"title": title[:100], "desc": desc,
                       "tags": (tags + ["AI生成"])[:10]},
+            # niconico 日文文案: 标题≤100/说明带 AI 标注/标签≤6(平台上限)
+            "niconico": {"title": title[:100],
+                         "desc": (desc + "\n※AI生成コンテンツを含みます").strip(),
+                         "tags": (tags[:5] + ["AI生成"])},
             "5sing": {"title": title[:50],
                       "desc": (desc + "\nAI合成演唱").strip(),
                       "tags": (tags + ["AI合成"])[:10]},
@@ -853,6 +870,8 @@ def platform_payload(platform, pkg):
         pay.update({"type": "image", "topics": pay["tags"]})
     if platform in ("qishui", "netease_musician", "qq_musician"):
         pay.update({"ai_tool": "其他", "need_contract_sms": True})
+    if platform == "niconico":
+        return niconico_payload(pkg)
     return pay
 
 # ---------------- Pixiv 适配器(网页 ajax) ----------------
@@ -1115,6 +1134,131 @@ def publish_youtube(pkg, key="owner"):
         return plain_fail("youtube", f"接口请求失败({type(e).__name__})。")
 
 
+# ---------------- niconico 适配器(网页投稿接口, 实验) ----------------
+# 官方投稿 API 不公开; 网页投稿走 upload.nicovideo.jp 内部接口
+# (N-garage): 建投稿 -> 取分片上传 URL -> 10MB 分片 qqfile 上传 ->
+# ?done 报告 -> 元数据(标题/说明/标签)提交。接口已更新过, 字段
+# 未经真机验证, 失败大白话不假装。cookie 要 user_session。
+
+def niconico_payload(pkg):
+    """拼 niconico 元数据(不联网): 日文说明带 AI 标注, 标签≤6。"""
+    v = pkg["platforms"]["niconico"]
+    tags = [t for t in v["tags"] if t != "AI生成"][:5] + ["AI生成"]
+    return {"title": v["title"], "detail": v["desc"], "tags": tags,
+            "genreKey": "none", "publish": True,
+            "ai_declaration": True, "file": pkg["video"]}
+
+
+def publish_niconico(pkg, key="owner"):
+    cookies = load_cookies(key, "niconico")
+    if not cookies:
+        return {"ok": False, "text": no_cookie_text("niconico", key)}
+    if not cookies.get("user_session"):
+        return plain_fail("niconico", "cookie 不全(要 user_session), "
+                          "重新登记登录 cookie。")
+    pay = niconico_payload(pkg)
+    hdr = {"User-Agent": "Mozilla/5.0", "Cookie": cookie_header(cookies),
+           "X-Request-With": "N-garage",
+           "Referer": "https://www.upload.nicovideo.jp/"}
+    base = "https://www.upload.nicovideo.jp"
+    try:
+        # 1) 建投稿(同时只能一个在投, 冲突平台会报错)
+        st, _h, raw = http_request("POST", base + "/v2/videos", hdr,
+                                   b"", timeout=30)
+        resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+        data = resp.get("data") or {}
+        vid = data.get("id")
+        if st not in (200, 201) or not vid:
+            return plain_fail("niconico", f"建投稿失败(状态{st}, 可能 cookie "
+                              "过期/已有投稿在进行/接口已更新)。")
+        video_id = data.get("videoId") or f"sm{vid}"
+        # 2) 取分片上传 URL
+        st, _h, raw = http_request(
+            "POST", f"{base}/v2/videos/{vid}/upload-chunk-stream", hdr,
+            b"", timeout=30)
+        resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+        chunk_path = (resp.get("data") or {}).get("url") or ""
+        if st not in (200, 201) or not chunk_path:
+            return plain_fail("niconico", f"拿分片上传地址失败(状态{st})。")
+        chunk_url = chunk_path if chunk_path.startswith("http") \
+            else base + chunk_path
+        # 3) 10MB 分片上传(qqfile 协议)
+        import uuid as _uuid
+        qquuid = str(_uuid.uuid4())
+        size = os.path.getsize(pkg["video"])
+        chunk_size = 10000000
+        total_parts = max(1, (size + chunk_size - 1) // chunk_size)
+        fname = os.path.basename(pkg["video"]) or "movie.mp4"
+        with open(pkg["video"], "rb") as f:
+            for i in range(total_parts):
+                blob = f.read(chunk_size)
+                body, ctype = multipart_body(
+                    {"qqpartindex": str(i),
+                     "qqpartbyteoffset": str(i * chunk_size),
+                     "qqchunksize": str(len(blob)),
+                     "qqtotalparts": str(total_parts),
+                     "qqtotalfilesize": str(size),
+                     "qqfilename": fname, "qquuid": qquuid},
+                    "qqfile", None, "application/octet-stream",
+                    filename="blob")
+                # multipart_body 读文件拼装, 分片是内存块: 手工补文件段
+                boundary = ctype.split("boundary=")[1]
+                body = body[:-(len(boundary) + 6)] + (
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="qqfile"; filename="blob"\r\n'
+                    "Content-Type: application/octet-stream\r\n\r\n"
+                ).encode() + blob + f"\r\n--{boundary}--\r\n".encode()
+                st, _h, raw = http_request(
+                    "POST", chunk_url,
+                    dict(hdr, **{"Content-Type": ctype,
+                                 "X-Requested-With": "XMLHttpRequest"}),
+                    body, timeout=300)
+                resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+                if st != 200 or resp.get("success") is not True:
+                    return plain_fail("niconico", f"分片{i + 1}/{total_parts} "
+                                      f"上传失败(状态{st})。")
+        # 4) 报告上传完成
+        import urllib.parse
+        qs = urllib.parse.urlencode(
+            {"qquuid": qquuid, "qqfilename": fname,
+             "qqtotalfilesize": str(size), "qqtotalparts": str(total_parts)})
+        st, _h, raw = http_request("POST", chunk_url + "?done&" + qs, hdr,
+                                   b"", timeout=60)
+        resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+        if st != 200 or resp.get("success") is not True:
+            return plain_fail("niconico", f"上传完成报告失败(状态{st})。")
+        # 5) 元数据(标题/说明/标签, 自动带 AI生成)
+        meta = {"id": vid, "title": pay["title"], "detail": pay["detail"],
+                "signature": {"display": False}, "publish": True,
+                "publishTimer": {"use": False},
+                "community": {"belongs": False},
+                "tags": pay["tags"], "genreKey": pay["genreKey"],
+                "thumbnail": {"selectThumbnailIndex": "0",
+                              "aspectBias": "STANDARD", "cropMode": 0,
+                              "position": 0},
+                "permissionSettings": {
+                    "allowNgShareFlag": True, "allowOutsidePlayerFlag": True,
+                    "allowUadFlag": True, "allowNicoliveFlag": True,
+                    "allowUserTranslateFlag": True,
+                    "allowRegularUserTagEditFlag": True},
+                "notification": {"email": False},
+                "excludeFromUploadList": False,
+                "thanksMessage": {"isVisible": False, "content": ""}}
+        st, _h, raw = http_request(
+            "POST", f"{base}/v2/videos/{vid}",
+            dict(hdr, **{"Content-Type": "application/json"}),
+            json.dumps(meta, ensure_ascii=False).encode(), timeout=60)
+        resp = json.loads(raw.decode("utf-8", "ignore") or "{}")
+        if st != 200 or (resp.get("meta") or {}).get("status") not in (200, None):
+            return plain_fail("niconico", f"元数据提交失败(状态{st}, "
+                              f"平台返回 {str(resp)[:160]})。")
+        return {"ok": True, "text": f"niconico 投稿已提交(实验接口, 已带 "
+                f"AI生成 标注): https://www.nicovideo.jp/watch/{video_id}"}
+    except Exception as e:
+        return plain_fail("niconico", f"接口请求失败({type(e).__name__}), "
+                          "可能 cookie 过期/接口已更新/频控。")
+
+
 # ---------------- 骨架平台(签名/签约走不完, 明说原因) ----------------
 
 def publish_skeleton(platform, pkg, key="owner"):
@@ -1139,6 +1283,8 @@ def adapter(key_platform, pkg, key):
         return publish_5sing(pkg, key)
     if key_platform == "xiaohongshu":
         return publish_xiaohongshu(pkg, key)
+    if key_platform == "niconico":
+        return publish_niconico(pkg, key)
     return publish_skeleton(key_platform, pkg, key)
 
 
@@ -1252,6 +1398,7 @@ def gen_bind_code(ctx, key):
             "Pixiv: PHPSESSID=你的值\n"
             "5sing: cookie名=值; 另一个=值\n"
             "小红书: web_session=值; a1=值\n"
+            "niconico: user_session=值\n"
             "抖音/快手/汽水音乐/网易云音乐人/QQ音乐人: cookie名=值(骨架平台先登记备用)\n"
             "一封可同时带多个平台，只写要登记的也行；"
             "扫信巡查自动落到你自己的登录文件并回信确认。"
@@ -1404,9 +1551,10 @@ def status_text(key="owner", owner=False, group=False):
     lines.append("/投稿 B站")
     lines.append("/投稿 Pixiv")
     lines.append("/投稿 5sing")
+    lines.append("/投稿 niconico")
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 绑定码")
-    lines.append("不带文件: Pixiv/小红书投最近图, B站/抖音/快手/YouTube投最近视频"
+    lines.append("不带文件: Pixiv/小红书投最近图, B站/抖音/快手/YouTube/niconico投最近视频"
                  "(B站 音频取最近音频), 5sing/汽水/音乐人投最近音频; "
                  "记录N/类型指定/路径写法都行, 没带标题先预览确认。")
     lines.append("B站扫码优先私信直接绑定; 私信不通发群里扫完要本人确认, "
@@ -1460,7 +1608,7 @@ KIND_TOKENS = ("动态漫", "生视频", "PV", "MV", "视频", "唱歌", "编曲
 
 def resolve_media(key, token, targets=None):
     """文件参数解析: 空/最近=按平台类型取最近产出(Pixiv/小红书图文->图,
-    B站/抖音/快手/YouTube->视频, 音乐平台->音频); 类型指定(动态漫/PV/
+    B站/抖音/快手/YouTube/niconico->视频, 音乐平台->音频); 类型指定(动态漫/PV/
     唱歌等)=该类型最近; 记录N=该类型第N个; 其余按路径。
     返回 (path, 默认标题, 说明) 或 (None, '', 错误)。"""
     token = (token or "").strip()
@@ -1616,7 +1764,7 @@ def cmd(ctx, arg):
         rest = arg[2:].strip()
         m = re.match(r"(\S+)\s*(开|关|on|off)$", rest, re.I)
         if not m or m.group(1).lower() not in _ALIAS:
-            return {"ok": True, "text": "格式: /投稿 开关 B站 开(平台: B站/Pixiv/抖音/快手/小红书/YouTube/5sing/汽水音乐/网易云音乐人/QQ音乐人)"}
+            return {"ok": True, "text": "格式: /投稿 开关 B站 开(平台: B站/Pixiv/抖音/快手/小红书/YouTube/niconico/5sing/汽水音乐/网易云音乐人/QQ音乐人)"}
         k = _ALIAS[m.group(1).lower()]
         on = m.group(2).lower() in ("开", "on")
         cfg = load_config(key)
@@ -2274,6 +2422,55 @@ def selftest():
     _r = publish_xiaohongshu(_pkg, okey)
     assert not _r["ok"] and "投稿登记" in _r["text"], _r
     assert "cookie 登录" in status_text(bkey) and "小红书已放" in status_text(bkey)
+    # ---- niconico 实验适配器 ----
+    assert PLATFORMS["niconico"]["media"] == "video"
+    assert not PLATFORMS["niconico"]["default_on"]
+    assert "中-高" in PLATFORMS["niconico"]["risk"]
+    _npay = niconico_payload(make_package(vid2, "", "示例動画", "説明",
+                                         ["歌ってみた"] * 9))
+    assert "AI生成" in _npay["tags"] and len(_npay["tags"]) <= 6, _npay
+    assert "AI生成" in _npay["detail"], _npay
+    # 没 cookie 明说邮件登记; 状态页含 niconico
+    _r = publish_niconico(_pkg, okey)
+    assert not _r["ok"] and "投稿登记" in _r["text"], _r
+    assert "niconico" in status_text(okey) and "/投稿 niconico" in status_text(okey)
+    # 邮件登记 niconico 行落文件 0600 不串人
+    r = cmd(alice, "绑定码")["text"]
+    assert "niconico: user_session" in r, r
+    _code3 = re.search(r"绑定码 ([A-Z0-9]{6})", r).group(1)
+    ok, note, _ = register_from_mail(
+        "投稿登记", f"绑定码 {_code3}\nniconico: user_session=fake-nico",
+        "a@example.com")
+    assert ok and "niconico" in note and "fake" not in note, note
+    assert has_cookie(akey, "niconico") and not has_cookie(bkey, "niconico")
+    assert oct(os.stat(cookie_path(akey, "niconico")).st_mode)[-3:] == "600"
+    # mock 全流程: 建投稿->分片URL->qqfile分片->done->元数据带AI标签
+    _nico_calls = []
+    def _mock_nico(method, url, headers, data, timeout):
+        _nico_calls.append((method, url))
+        assert "user_session=fake-nico" in headers.get("Cookie", ""), headers
+        assert headers.get("X-Request-With") == "N-garage", headers
+        if url.endswith("/v2/videos"):
+            return 201, {}, json.dumps({"meta": {"status": 201}, "data": {
+                "id": 123, "videoId": "sm123"}}).encode()
+        if url.endswith("/upload-chunk-stream"):
+            return 201, {}, json.dumps({"meta": {"status": 201}, "data": {
+                "url": "/v2/videos/123/file/chunks", "token": "t"}}).encode()
+        if "?done" in url:
+            return 200, {}, json.dumps({"success": True}).encode()
+        if "/file/chunks" in url:
+            assert b'name="qqfile"' in data and b"qqpartindex" in data, data[:200]
+            return 200, {}, json.dumps({"success": True}).encode()
+        assert url.endswith("/v2/videos/123"), url
+        assert "AI生成" in data.decode(), data[:200]
+        return 200, {}, json.dumps({"meta": {"status": 200}}).encode()
+    globals()["_HTTP_TRANSPORT"] = _mock_nico
+    try:
+        _r = publish_niconico(make_package(vid2, "", "示例動画", "", ["原创"]), akey)
+        assert _r["ok"] and "nicovideo.jp/watch/sm123" in _r["text"], _r
+        assert len(_nico_calls) == 5, _nico_calls
+    finally:
+        globals()["_HTTP_TRANSPORT"] = None
     print("publish selftest ok")
 
 
