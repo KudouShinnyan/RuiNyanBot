@@ -3423,7 +3423,7 @@ def main():
               "ai_text": (f"【{cmd}】{ctx.get('name','群友')} 的请求：{_gen_arg}\n"
                           "按生成设置限额口径先过 generation_gate 检查再生成；"
                           "有引用图就贴参考图/源图，没有就按描述来；"
-                          "成品抓到本地再发群里，不甩临时链接；失败如实说明不装成功。" + (f"生图/改图成品发出后登记生图记录: python3 image_records.py register --uid {ctx.get('uid','')} --platform {ctx.get('platform','qq')} --prompt '<用户描述原话>' --path <成品本地路径> --source {'私信' if ctx.get('group_kind')=='c2c' else '群'} --kind 生图(改图填改图), 这样 /生图记录 和 /投稿 默认最后一张才有。" if cmd == "生图" else "") + ("这是AI生视频，不要改走本地动态漫顶替；动态漫只有明确说动态漫才走。" if cmd == "生视频" else ""))})
+                          "成品抓到本地再发群里，不甩临时链接；失败如实说明不装成功。" + (f"生图/改图成品发出后登记生图记录: python3 image_records.py register --uid {ctx.get('uid','')} --platform {ctx.get('platform','qq')} --prompt '<用户描述原话>' --path <成品本地路径> --source {'私信' if ctx.get('group_kind')=='c2c' else '群'} --kind 生图(改图填改图), 这样 /生图记录 和 /投稿 默认最后一张才有。" if cmd == "生图" else "") + (f"这是AI生视频，不要改走本地动态漫顶替；动态漫只有明确说动态漫才走。成品发出后登记产出: python3 output_records.py register --uid {ctx.get('uid','')} --platform {ctx.get('platform','qq')} --kind 生视频 --path <成品本地路径> --title '<标题摘要>' --source {'私信' if ctx.get('group_kind')=='c2c' else '群'}, 这样 /投稿 B站 默认最近视频才有。" if cmd == "生视频" else ""))})
     if cmd in ("巡检", "兑换码巡检", "股票巡检", "邮箱巡检"):
         # 巡检2026-12-24挪专属菜单: 订阅页/群菜单/搜索不露;
         # 三项直达指令保留权限不变, /巡检 无参只私聊指定的人列三项。

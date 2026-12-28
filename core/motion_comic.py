@@ -2,7 +2,7 @@
 """本地动态漫流水线 (2026-12-22 上线, 2026-12-23 改名动态漫+现编)。
 
 定位: 立绘+镜头推拉+表情差分+配音字幕的动态漫/Galgame 式短片,
-不是真漫剧。默认=刚写完版效果 (2026-12-23 主人定, 不降级):
+不是真漫剧。默认=刚写完版效果 (2026-12-23 锐锐定, 不降级):
 镜头推拉/粒子/道具浮动/转场/三层视差/镜头震动/24fps 全保留;
 只关肢体切层/脸部叠加/呼吸眨眼口型/动作模板层; 动作/Spine
 只作可选开关 (project/layer motion=true 才开, face_anim/limb_rig
@@ -681,7 +681,7 @@ def _improvise(theme, seed_text=""):
     t = re.sub(r"\s+", "", theme)[:24] or "小小冒险"
     rng = random.Random(hashlib.sha256(
         f"{seed_text}|{t}|{time.time():.3f}".encode()).hexdigest())
-    # 场景按剧情需求切 (2026-12-23 主人定, 取代一集一场景):
+    # 场景按剧情需求切 (2026-12-23 锐锐定, 取代一集一场景):
     # 不硬锁一个场景, 也不乱跳——主题里按顺序出现多个地点,
     # 且地点之间有转场语义 (去/到/回/进/出发/然后/接着/之后/
     # 最后等, 或回家/进教室这类目的地词本身) 才切场景, 切镜
@@ -2682,6 +2682,14 @@ def process_job(job):
     note = "" if has_tts else T["no_tts"]
     text = T["done"].format(title=project.get("title") or "动态漫",
                             dur=dur, note=note, script=script)
+    try:  # 登记产出, /投稿 B站 默认最近视频才有
+        import output_records
+        output_records.register(job.get("uid", ""), job.get("platform", "qq"),
+                                "动态漫", mp4,
+                                project.get("title") or "动态漫",
+                                "私信" if job.get("group_kind") == "c2c" else "群")
+    except Exception:
+        pass
     return text, mp4
 
 

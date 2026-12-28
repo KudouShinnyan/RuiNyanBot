@@ -1946,6 +1946,15 @@ def pv_worker(job_path):
         extra = [n for n in notes if "降级" in n or "徽章" in n]
         if extra:
             text += "（" + "；".join(extra) + "）"
+        try:  # 登记产出, /投稿 B站 默认最近视频才有
+            import output_records
+            output_records.register(
+                str(ctx.get("uid") or ctx.get("raw_id") or ""),
+                ctx.get("platform") or "qq", "PV", out,
+                meta.get("title") or title,
+                "私信" if ctx.get("group_kind") == "c2c" else "群")
+        except Exception:
+            pass
         _pv_send_video(ctx, out, text)
         # 投稿文案附后: 抖音/B站标题简介标签, 可复制单独成行
         try:

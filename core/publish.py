@@ -16,8 +16,15 @@
         与 OAuth 凭证, 有每日配额, 默认关。
   Pixiv 网页 ajax 接口+登录 cookie 本地存 风险中: 非官方接口可能改版、
         频控严; AI 图自动带「AI生成」标签并标 AI 投稿(规约要求)。
-投稿不带文件参数默认投自己最后生成的图(生图记录最后一张, 见
-image_records.py); 记录N 指定第N张, 路径写法保留。
+投稿不带文件参数按平台类型默认投最近产出: Pixiv/小红书图文->最近图
+(生图记录最后一张), B站/抖音/快手/YouTube->最近视频(动态漫/PV/MV/
+生视频谁最新投谁), 音乐平台->最近音频(唱歌存档复用+编曲登记);
+记录N 指定该类型第N个, 类型指定如 /投稿 B站 动态漫, 路径写法保留。
+产出登记见 output_records.py / image_records.py。
+  5sing 网页接口+登录 cookie 本地存 风险中: 非官方接口可能改版;
+        AI 演唱自动标注 AI 合成口径。默认关。
+  汽水音乐/网易云音乐人/QQ音乐人 骨架 风险高: 要先入驻实名认证,
+        官方上传不对个人开放接口, 只能浏览器自动化, 默认关未接通明说。
 
 凭证只存本地私有目录 data/publish/(0600)不入仓, 按账号哈希分人隔离:
   global.json            开放开关/每日上限/封禁名单(默认关/3条/空)
@@ -108,6 +115,7 @@ def migrate_owner(key):
 # 平台适配器注册表: 方式/风险/默认开关。默认全关, 主人私信逐个开。
 PLATFORMS = {
     "bilibili": {
+        "media": "video",
         "name": "B站", "aliases": ["b站", "bilibili", "哔哩哔哩"],
         "method": "接口(biliup 本地命令行)",
         "risk": "低-中",
@@ -116,6 +124,7 @@ PLATFORMS = {
         "default_on": False,
     },
     "douyin": {
+        "media": "video",
         "name": "抖音", "aliases": ["抖音", "douyin"],
         "method": "浏览器自动化(骨架, 未接通)",
         "risk": "高",
@@ -124,6 +133,7 @@ PLATFORMS = {
         "default_on": False,
     },
     "kuaishou": {
+        "media": "video",
         "name": "快手", "aliases": ["快手", "kuaishou"],
         "method": "浏览器自动化(骨架, 未接通)",
         "risk": "高",
@@ -132,6 +142,7 @@ PLATFORMS = {
         "default_on": False,
     },
     "xiaohongshu": {
+        "media": "image",
         "name": "小红书", "aliases": ["小红书", "xiaohongshu", "xhs"],
         "method": "浏览器自动化(骨架, 未接通)",
         "risk": "高",
@@ -140,6 +151,7 @@ PLATFORMS = {
         "default_on": False,
     },
     "pixiv": {
+        "media": "image",
         "name": "Pixiv", "aliases": ["pixiv", "p站", "ピクシブ"],
         "method": "接口(网页 ajax+登录cookie)",
         "risk": "中",
@@ -148,11 +160,49 @@ PLATFORMS = {
         "default_on": False,
     },
     "youtube": {
+        "media": "video",
         "name": "YouTube", "aliases": ["youtube", "油管", "yt"],
         "method": "官方 Data API(OAuth, 骨架)",
         "risk": "低",
         "risk_note": "官方接口, 需自备 Google Cloud 项目与 OAuth 凭证, "
                      "有每日上传配额。默认关。",
+        "default_on": False,
+    },
+    "5sing": {
+        "media": "audio",
+        "name": "5sing", "aliases": ["5sing", "五sing", "中国原创音乐基地"],
+        "method": "接口(网页+登录cookie)",
+        "risk": "中",
+        "risk_note": "非官方网页接口, 平台改版可能失效, 频控别刷投; "
+                     "AI 演唱自动标注 AI 合成。默认关。",
+        "default_on": False,
+    },
+    "qishui": {
+        "media": "audio",
+        "name": "汽水音乐", "aliases": ["汽水音乐", "汽水", "qishui"],
+        "method": "浏览器自动化(骨架, 未接通)",
+        "risk": "高",
+        "risk_note": "要先入驻抖音音乐开放平台音乐人并实名认证, 官方上传"
+                     "不对个人开放接口, 只能模拟网页操作, 有风控/封号风险。"
+                     "默认关, 开了也先确认能接受风险。",
+        "default_on": False,
+    },
+    "netease_musician": {
+        "media": "audio",
+        "name": "网易云音乐人", "aliases": ["网易云音乐人", "网易云", "netease"],
+        "method": "浏览器自动化(骨架, 未接通)",
+        "risk": "高",
+        "risk_note": "要先入驻网易云音乐人并实名认证, 投稿接口非官方、"
+                     "风控严, 模拟网页操作有封号风险。默认关。",
+        "default_on": False,
+    },
+    "qq_musician": {
+        "media": "audio",
+        "name": "QQ音乐人", "aliases": ["qq音乐人", "qq音乐", "qqmusic"],
+        "method": "浏览器自动化(骨架, 未接通)",
+        "risk": "高",
+        "risk_note": "要先入驻QQ音乐人并实名认证, 官方上传不对个人开放"
+                     "接口, 只能模拟网页操作, 有风控/封号风险。默认关。",
         "default_on": False,
     },
 }
@@ -233,6 +283,14 @@ def make_package(video, cover="", title="", desc="", tags=None, key="owner"):
             "youtube": {"title": title[:100], "desc": desc, "tags": tags[:15]},
             "pixiv": {"title": title[:100], "desc": desc,
                       "tags": (tags + ["AI生成"])[:10]},
+            "5sing": {"title": title[:50],
+                      "desc": (desc + "\nAI合成演唱").strip(),
+                      "tags": (tags + ["AI合成"])[:10]},
+            "qishui": {"title": title[:50], "desc": desc, "tags": tags[:10]},
+            "netease_musician": {"title": title[:50], "desc": desc,
+                                 "tags": tags[:10]},
+            "qq_musician": {"title": title[:50], "desc": desc,
+                            "tags": tags[:10]},
         },
     }
 
@@ -518,6 +576,42 @@ def publish_pixiv(pkg, key="owner"):
                 "可能是 cookie 过期/频控/接口改版, 稍后再试或手动投。"}
 
 
+# ---------------- 5sing 适配器(网页接口+cookie) ----------------
+
+def _5sing_cookie(key):
+    d = _load(upath(key, "5sing_cookies.json"), {})
+    return d if isinstance(d, dict) and d else None
+
+
+def publish_5sing(pkg, key="owner"):
+    cookie = _5sing_cookie(key)
+    if not cookie:
+        return {"ok": False, "text": "5sing 没投成: 还没放登录 cookie。"
+                "自己把 cookie 填进本地文件 "
+                f"{upath(key, '5sing_cookies.json')}"
+                ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。'}
+    # 网页投稿接口字段未经真机验证: 失败大白话不假装成功
+    try:
+        import urllib.parse
+        v = pkg["platforms"]["5sing"]
+        data = urllib.parse.urlencode({
+            "title": v["title"], "desc": v["desc"],
+            "tags": ",".join(v["tags"]), "ai": "1"}).encode()
+        req = urllib.request.Request(
+            "https://5sing.kugou.com/upload", data=data,
+            headers={"Cookie": "; ".join(f"{a}={b}" for a, b in cookie.items()),
+                     "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = r.read(2000).decode("utf-8", "ignore")
+        if "success" in body.lower() or '"code":0' in body.replace(" ", ""):
+            return {"ok": True, "text": f"5sing 投稿已提交(审核中): {v['title']}"}
+        return {"ok": False, "text": "5sing 没投成: 接口返回看不懂(可能改版或"
+                "cookie 过期), 没假装成功。手动投一次或更新 cookie 再试。"}
+    except Exception as e:
+        return {"ok": False, "text": f"5sing 没投成: 接口请求失败({type(e).__name__}), "
+                "可能改版/频控/cookie 过期, 稍后再试或手动投稿。"}
+
+
 # ---------------- 浏览器自动化/YouTube 骨架 ----------------
 
 def publish_browser_skeleton(key, pkg):
@@ -543,6 +637,8 @@ def adapter(key_platform, pkg, key):
         return publish_youtube(pkg, key)
     if key_platform == "pixiv":
         return publish_pixiv(pkg, key)
+    if key_platform == "5sing":
+        return publish_5sing(pkg, key)
     return publish_browser_skeleton(key_platform, pkg)
 
 
@@ -606,7 +702,8 @@ RISK_CONFIRM_TEXT = (
     "【投稿风险提示, 首次使用先确认】\n"
     "- B站走非官方接口(biliup), 平台改版可能失效, 异常频率可能触发风控;\n"
     "- 抖音/快手/小红书是浏览器自动化骨架, 有风控/限流/封号风险(小红书最高);\n"
-    "- Pixiv 走非官方网页接口, 可能改版/频控, AI 图自动标 AI生成;\n"
+    "- Pixiv/5sing 走非官方网页接口, 可能改版/频控, AI 图/演唱自动标注;\n"
+    "- 汽水/网易云音乐人/QQ音乐人要先入驻实名, 骨架未接通有封号风险;\n"
     "- 投到你自己的账号, 内容审核与账号后果算你本人; 登录态只存本地按人隔离, 各扫各的码;\n"
     "- 每人每日投稿有上限, 失败有冷却, 滥用会被封禁投稿功能。\n"
     "能接受就发: /投稿 确认风险\n"
@@ -646,7 +743,10 @@ def status_text(key="owner", owner=False):
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 B站 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 Pixiv")
-    lines.append("不带文件默认投最后生成的图; 记录N 投第N张, 如 /投稿 Pixiv 记录2 | 标题")
+    lines.append("/投稿 B站")
+    lines.append("/投稿 5sing")
+    lines.append("不带文件按平台默认投最近产出: Pixiv/小红书->最近图, B站/抖音/快手/YouTube->最近视频, 5sing/汽水/音乐人->最近音频")
+    lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; 路径写法保留")
     lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放(开Pixiv看填法)'}")
     if owner:
         lines.append("/投稿 开")
@@ -691,28 +791,55 @@ def _parse_pkg_arg(rest):
     return video, cover, title, desc, [t for t in tags if t]
 
 
-def resolve_media(key, token):
-    """文件参数解析: 空/最近=最后生成的图, 记录N/第N张=生图记录第N张,
-    其余按路径。返回 (path, 默认标题, 说明) 或 (None, '', 错误)。"""
+MEDIA_LABEL = {"image": "图", "video": "视频", "audio": "音频"}
+KIND_TOKENS = ("动态漫", "生视频", "PV", "MV", "视频", "唱歌", "编曲",
+               "音频", "音乐", "生图", "改图", "图")
+
+
+def resolve_media(key, token, targets=None):
+    """文件参数解析: 空/最近=按平台类型取最近产出(Pixiv/小红书图文->图,
+    B站/抖音/快手/YouTube->视频, 音乐平台->音频); 类型指定(动态漫/PV/
+    唱歌等)=该类型最近; 记录N=该类型第N个; 其余按路径。
+    返回 (path, 默认标题, 说明) 或 (None, '', 错误)。"""
     token = (token or "").strip()
-    if token and not re.match(r"(最近|最新|last|记录\d+|第\d+张?)$", token, re.I):
+    kind = None
+    for kt in KIND_TOKENS:
+        if token.lower() == kt.lower():
+            kind = kt
+            break
+    if token and not kind and not re.match(
+            r"(最近|最新|last|记录\d+|第\d+[张个首]?)$", token, re.I):
         return token, "", ""
-    try:
-        import image_records
-    except ImportError:
-        return None, "", "生图记录模块不在, 没法默认取最后一张, 请带文件路径。"
-    # image_records 与 publish 同 key 公式(platform:uid 哈希), 直接用 key 查
+    medias = {PLATFORMS[t].get("media", "video") for t in (targets or [])}
+    if len(medias) > 1 and not kind:
+        return None, "", ("这几个平台要的产出类型不一样(图/视频/音频混了), "
+                          "默认最近没法一份通投, 分开投或带文件路径。")
+    media = medias.pop() if medias else "image"
+    if kind:
+        try:
+            import output_records
+            media = output_records.media_of(kind) or media
+        except ImportError:
+            pass
     n = 1
     m = re.search(r"(\d+)", token)
     if m:
         n = int(m.group(1))
-    rec = image_records.get_nth(key, n)
+    try:
+        import output_records
+    except ImportError:
+        return None, "", "产出记录模块不在, 没法默认取最近产出, 请带文件路径。"
+    rec = output_records.get_nth(key, n, media=media, kind=kind)
+    label = kind or MEDIA_LABEL.get(media, media)
     if not rec:
-        return None, "", "你还没有生图记录, 没法默认投最后一张。先 /生图 生成, 或带文件路径投。"
+        hint = {"image": "先 /生图 生成", "video": "先做个动态漫/PV/生视频",
+                "audio": "先 /唱歌 或 /编曲"}[media]
+        return None, "", (f"你还没有{label}产出记录, 没法默认投最近的。"
+                          f"{hint}, 或带文件路径投。")
     if not os.path.exists(rec["path"]):
-        return None, "", f"第{n}张的图文件已不存在(记录失效), 换一张或带路径投。"
-    return rec["path"], (rec.get("prompt") or "")[:40], f"生图记录第{n}张"
-
+        return None, "", f"最近的{label}文件已不存在(记录失效), 换一个或带路径投。"
+    note = f"{rec.get('kind') or label}记录第{n}个"
+    return rec["path"], (rec.get("title") or "")[:40], note
 
 def cmd(ctx, arg):
     arg = (arg or "").strip()
@@ -786,7 +913,7 @@ def cmd(ctx, arg):
         rest = arg[2:].strip()
         m = re.match(r"(\S+)\s*(开|关|on|off)$", rest, re.I)
         if not m or m.group(1).lower() not in _ALIAS:
-            return {"ok": True, "text": "格式: /投稿 开关 B站 开(平台: B站/Pixiv/抖音/快手/小红书/YouTube)"}
+            return {"ok": True, "text": "格式: /投稿 开关 B站 开(平台: B站/Pixiv/抖音/快手/小红书/YouTube/5sing/汽水音乐/网易云音乐人/QQ音乐人)"}
         k = _ALIAS[m.group(1).lower()]
         on = m.group(2).lower() in ("开", "on")
         cfg = load_config(key)
@@ -804,6 +931,13 @@ def cmd(ctx, arg):
             text += ("\nPixiv 登录: 没扫码这条路, 自己把 cookie 填进本地文件 "
                      f"{upath(key, 'pixiv_cookies.json')}"
                      ' 格式 {"PHPSESSID": "你的值"}(0600 不入仓), 不要发聊天里。')
+        if k == "5sing" and on and not _5sing_cookie(key):
+            text += ("\n5sing 登录: 自己把 cookie 填进本地文件 "
+                     f"{upath(key, '5sing_cookies.json')}"
+                     ' 格式 {"cookie名": "你的值"}(0600 不入仓), 不要发聊天里。')
+        if k in ("qishui", "netease_musician", "qq_musician") and on:
+            text += ("\n注意: 这是骨架还没接通, 开了也投不了, 先入驻实名认证,"
+                     "接通前手动投稿。")
         if k == "bilibili" and not on:
             text += "\n(biliup 和你的登录态保留, 只是停用)"
         return {"ok": True, "text": text}
@@ -820,7 +954,7 @@ def cmd(ctx, arg):
         cfg.pop("pending_publish", None)
         _save(upath(key, "config.json"), cfg)
         if not os.path.exists(pend["video"]):
-            return {"ok": True, "text": "待确认的图文件已不存在, 没投。"}
+            return {"ok": True, "text": "待确认的成片文件已不存在, 没投。"}
         pkg = make_package(pend["video"], "", pend["title"], "",
                            pend.get("tags") or [], key)
         return {"ok": True, "text": publish(pkg, pend["targets"], key=key)}
@@ -845,7 +979,7 @@ def cmd(ctx, arg):
         if rest2.startswith("|"):
             rest2 = "最近 " + rest2
         video, cover, title, desc, tags = _parse_pkg_arg(rest2)
-        video, default_title, note = resolve_media(key, video)
+        video, default_title, note = resolve_media(key, video, targets)
         if not video:
             return {"ok": True, "text": note}
         if not os.path.exists(video):
@@ -1069,20 +1203,61 @@ def selftest():
     assert "没投成" in r and "PHPSESSID" in r, r
     # 记录N 指定第2张带标题直投(没cookie明说, 且认的是第2张)
     r = cmd(owner, f"Pixiv 记录2 | 我的标题 | 原创")["text"]
-    assert "生图记录第2张" in r and "没投成" in r, r
+    assert "生图记录第2个" in r and "没投成" in r, r
     # 最近带标题
     r = cmd(owner, f"Pixiv 最近 | 标题2")["text"]
-    assert "生图记录第1张" in r, r
-    # 其他平台同理默认最近产出(B站未登录明说, 不报文件不存在)
-    r = cmd(owner, f"B站")["text"]
-    assert "dry-run" in r or "生图记录" in r or "没投" in r, r
-    if "dry-run" in r:
-        cmd(owner, "确认")
+    assert "生图记录第1个" in r, r
+    # ---- 统一产出记录: 视频/音频默认最近 ----
+    import output_records
+    output_records.DATA_DIR = os.path.join(tmp, "output_records")
+    output_records.SING_ARCHIVE_DIR = os.path.join(tmp, "sing_archive")
+    os.makedirs(output_records.SING_ARCHIVE_DIR, exist_ok=True)
+    vid = os.path.join(tmp, "comic.mp4"); open(vid, "wb").write(b"v")
+    vid2 = os.path.join(tmp, "pv.mp4"); open(vid2, "wb").write(b"v2")
+    aud = os.path.join(tmp, "song.mp3"); open(aud, "wb").write(b"a")
+    assert output_records.register("owneruid", "qq", "动态漫", vid, "雨天借伞")["ok"]
+    assert output_records.register("owneruid", "qq", "PV", vid2, "某首歌PV")["ok"]
+    assert output_records.register("owneruid", "qq", "编曲", aud, "现编一首")["ok"]
+    # B站默认最近视频=PV(谁最新投谁), 没标题预览确认
+    r = cmd(owner, "B站")["text"]
+    assert "dry-run" in r and "某首歌PV" in r, r
+    cmd(owner, "确认")  # B站未开/未登录明说, 不真投
+    # 类型指定取最近动态漫
+    r = cmd(owner, "B站 动态漫 | 借伞标题")["text"]
+    assert "动态漫记录第1个" in r, r
+    # 记录N 视频第2个=动态漫
+    r = cmd(owner, "B站 记录2 | 标题")["text"]
+    assert "动态漫记录第2个" in r, r
+    # 5sing 默认最近音频 + 开关提示 cookie + 没 cookie 明说
+    assert "5sing" in PLATFORMS and PLATFORMS["5sing"]["media"] == "audio"
+    r = cmd(owner, "开关 5sing 开")["text"]
+    assert "风险中" in r and "5sing_cookies.json" in r, r
+    r = cmd(owner, "5sing")["text"]
+    assert "dry-run" in r and "现编一首" in r, r
+    r = cmd(owner, "确认")["text"]
+    assert "没投成" in r and "5sing_cookies.json" in r, r
+    pkg5 = make_package(aud, "", "歌名", "", ["原创"])
+    assert "AI合成" in pkg5["platforms"]["5sing"]["tags"]
+    # 汽水/网易云/QQ音乐人骨架: 默认关风险高, 开了明说未接通
+    for plat in ("汽水音乐", "网易云音乐人", "QQ音乐人"):
+        r = cmd(owner, f"开关 {plat} 开")["text"]
+        assert "风险高" in r and "骨架" in r and "入驻" in r, (plat, r)
+        r = cmd(owner, f"{plat} | 歌名")["text"]
+        assert "骨架" in r and "不假装" in r, (plat, r)
+        cmd(owner, f"开关 {plat} 关")
+    # 图+视频混投默认最近明说分开
+    r = cmd(owner, "Pixiv,B站")["text"]
+    assert "分开投" in r, r
+    # 没产出明说(alice 无视频)
+    cmd(owner, "开"); cmd(alice, "确认风险")
+    r = cmd(alice, "B站")["text"]
+    assert "还没有视频产出" in r, r
+    cmd(owner, "关")
     # 按人隔离: alice 没记录默认投不了
     cmd(owner, "开")
     cmd(alice, "确认风险")
     r = cmd(alice, f"Pixiv")["text"]
-    assert "还没有生图记录" in r, r
+    assert "还没有图产出" in r, r
     cmd(owner, "关")
     # 旧「发」写法不保留: 落状态页不投稿
     r = cmd(owner, "发 Pixiv")["text"]
