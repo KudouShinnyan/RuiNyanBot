@@ -391,6 +391,17 @@ def multilingual_hint(ctx, lang):
     return "※Commands work in English / 中文 / 日本語 (e.g. /menu = /菜单 = /メニュー)"
 
 
+def _publish_open():
+    for base in (BASE_DIR, os.path.dirname(BASE_DIR)):
+        try:
+            with open(os.path.join(base, "data", "publish", "global.json"),
+                      encoding="utf-8") as f:
+                return bool(json.load(f).get("open"))
+        except Exception:
+            continue
+    return False
+
+
 def entry_visible(entry, ctx, include_reserved=False, explicit=False):
     if entry.get("hidden"):
         return False  # 隐藏指令: 能触发/转发, 不进菜单与搜索(与音乐菜单重复的唱歌编曲)
@@ -406,7 +417,12 @@ def entry_visible(entry, ctx, include_reserved=False, explicit=False):
     if entry.get("perm") == "owner_private" and not (
             (ctx.get("group_kind") or "") == "c2c"
             and (ctx.get("is_owner") or ctx.get("rule_break"))):
-        return False
+        # 投稿例外(2026-12-28): 主人开放给所有人后群菜单可见(私信使用),
+        # 没开放维持只主人私信露。开关状态读 publish global.json。
+        if entry.get("cmd") == "投稿" and _publish_open():
+            pass
+        else:
+            return False
     if entry.get("reserved") and not include_reserved:
         return False
     platform = ctx.get("platform") or "qq"

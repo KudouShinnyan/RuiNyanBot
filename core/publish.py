@@ -3,7 +3,8 @@
 
 能走接口的走本地接口, 不走网页点击; 没官方接口的平台只留浏览器
 自动化骨架并标风险。全部平台默认关、空配置, 抄作业拉下来不会自己动;
-只有主人私信能看/能改/能投, 群里不露不生效。
+默认只有主人私信能用; 主人可 /投稿 开放 开 放给所有人(默认关),
+开放后每人独立配置/登录态/记录, 首次使用先确认风险, 群里只引导私信。
 
 平台分档:
   B站   接口(biliup 社区工具, 扫码登录 cookie 本地存) 风险低-中:
@@ -14,11 +15,13 @@
   YouTube 官方 Data API(OAuth) 风险低: 需自备 Google Cloud 项目
         与 OAuth 凭证, 有每日配额, 默认关。
 
-凭证只存本地私有目录 data/publish/(0600)不入仓:
-  config.json            平台开关与默认参数(空配置=全关)
-  bilibili_cookies.json  biliup 登录态(扫码后由 biliup 写入)
-  youtube_oauth.json     YouTube OAuth 凭证(占位, 自己填)
-  records.json           投稿队列与结果记录(同文件哈希+平台防重投)
+凭证只存本地私有目录 data/publish/(0600)不入仓, 按账号哈希分人隔离:
+  global.json            开放开关/每日上限/封禁名单(默认关/3条/空)
+  users/<hash>/config.json            本人平台开关与默认参数(空=全关)
+  users/<hash>/bilibili_cookies.json  本人 biliup 登录态(各扫各的码)
+  users/<hash>/youtube_oauth.json     本人 YouTube OAuth 凭证(占位)
+  users/<hash>/records.json           本人投稿记录(防重投/每日上限按人算)
+主人旧版平铺文件首次使用自动迁移进自己的 users/<hash>/。
 调用: publish.py cmd --ctx '<json>' --arg '<参数>'
       publish.py selftest
 输出一行 JSON {ok, text}。
@@ -39,10 +42,63 @@ import urllib.request
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE) if os.path.basename(_HERE) == "core" else _HERE
 DATA_DIR = os.environ.get("PUBLISH_DATA_DIR") or os.path.join(_ROOT, "data", "publish")
+GLOBAL_PATH = os.path.join(DATA_DIR, "global.json")
+# 旧版主人平铺路径(迁移来源, 迁移后不再用)
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 RECORDS_PATH = os.path.join(DATA_DIR, "records.json")
 BILI_COOKIES = os.path.join(DATA_DIR, "bilibili_cookies.json")
 YT_OAUTH = os.path.join(DATA_DIR, "youtube_oauth.json")
+DEFAULT_DAILY_LIMIT = 3
+MIN_INTERVAL = 60        # 非主人两次投稿最小间隔(秒)
+FAIL_COOLDOWN = 600      # 非主人投稿失败后冷却(秒)
+
+
+def user_key(ctx):
+    """账号哈希键: 平台+ctx.uid(本身已是哈希)再哈希, 不存原始标识。"""
+    uid = str((ctx or {}).get("uid") or "")
+    if not uid:
+        return "owner" if is_owner_private(ctx) else ""
+    return hashlib.sha256(f"{(ctx or {}).get('platform') or 'qq'}:{uid}"
+                          .encode()).hexdigest()[:16]
+
+
+def user_dir(key):
+    return os.path.join(DATA_DIR, "users", key)
+
+
+def upath(key, name):
+    return os.path.join(user_dir(key), name)
+
+
+def load_global():
+    g = _load(GLOBAL_PATH, {})
+    g.setdefault("open", False)
+    g.setdefault("daily_limit", DEFAULT_DAILY_LIMIT)
+    g.setdefault("banned", [])
+    return g
+
+
+def save_global(g):
+    _save(GLOBAL_PATH, g)
+
+
+def migrate_owner(key):
+    """主人旧平铺文件迁进 users/<hash>/(只迁一次, 不覆盖已有)。"""
+    pairs = [(CONFIG_PATH, "config.json"), (RECORDS_PATH, "records.json"),
+             (BILI_COOKIES, "bilibili_cookies.json"),
+             (YT_OAUTH, "youtube_oauth.json")]
+    if not any(os.path.exists(a) for a, _ in pairs):
+        return
+    os.makedirs(user_dir(key), exist_ok=True)
+    try:
+        os.chmod(user_dir(key), 0o700)
+    except OSError:
+        pass
+    for src, name in pairs:
+        dst = upath(key, name)
+        if os.path.exists(src) and not os.path.exists(dst):
+            os.replace(src, dst)
+            os.chmod(dst, 0o600)
 
 # 平台适配器注册表: 方式/风险/默认开关。默认全关, 主人私信逐个开。
 PLATFORMS = {
@@ -108,6 +164,11 @@ def _load(path, default):
 
 def _save(path, obj):
     _ensure_dir()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        os.chmod(os.path.dirname(path), 0o700)
+    except OSError:
+        pass
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
@@ -115,8 +176,8 @@ def _save(path, obj):
     os.replace(tmp, path)
 
 
-def load_config():
-    cfg = _load(CONFIG_PATH, {})
+def load_config(key="owner"):
+    cfg = _load(upath(key, "config.json"), {})
     cfg.setdefault("enabled", {})
     for k, v in PLATFORMS.items():
         cfg["enabled"].setdefault(k, v["default_on"])
@@ -135,7 +196,7 @@ def file_hash(path):
 
 # ---------------- 发布包: 各平台文案适配 ----------------
 
-def make_package(video, cover="", title="", desc="", tags=None):
+def make_package(video, cover="", title="", desc="", tags=None, key="owner"):
     """成片+封面+基础文案 -> 各平台适配文案。纯本地拼装不联网。"""
     tags = [t.strip().lstrip("#") for t in (tags or []) if t.strip()]
     title = (title or os.path.splitext(os.path.basename(video))[0]).strip()
@@ -148,7 +209,7 @@ def make_package(video, cover="", title="", desc="", tags=None):
             "bilibili": {
                 "title": title[:80], "desc": desc,
                 "tags": tags[:10],
-                "tid": load_config()["bilibili"].get("tid", 171),
+                "tid": load_config(key)["bilibili"].get("tid", 171),
             },
             "douyin": {"title": (title[:30] + (" " + topics if topics else ""))[:55],
                        "desc": desc},
@@ -266,24 +327,27 @@ def install_biliup(fetch=None):
     return {"ok": True, "text": f"biliup {tag} 已装到本地私有目录(经{via})。"}
 
 
-LOGIN_OUT = os.path.join(DATA_DIR, "bili_login.out")
-LOGIN_DONE = os.path.join(DATA_DIR, "bili_login.done")
+def _login_paths(key):
+    return upath(key, "bili_login.out"), upath(key, "bili_login.done")
 
 
-def _bili_login_helper():
-    """后台子进程: 跑 biliup login, 输出落文件供主进程取二维码。"""
+def _bili_login_helper(key="owner"):
+    """后台子进程: 跑 biliup login, 输出落本人目录供主进程取二维码。"""
     _ensure_dir()
+    os.makedirs(user_dir(key), exist_ok=True)
+    cookies = upath(key, "bilibili_cookies.json")
+    LOGIN_OUT, LOGIN_DONE = _login_paths(key)
     for p in (LOGIN_OUT, LOGIN_DONE):
         if os.path.exists(p):
             os.remove(p)
     try:
         with open(LOGIN_OUT, "w", encoding="utf-8") as f:
-            out = subprocess.run([biliup_bin(), "-u", BILI_COOKIES, "login"],
+            out = subprocess.run([biliup_bin(), "-u", cookies, "login"],
                                  stdout=f, stderr=subprocess.STDOUT,
                                  timeout=300)
-        ok = out.returncode == 0 and os.path.exists(BILI_COOKIES)
+        ok = out.returncode == 0 and os.path.exists(cookies)
         if ok:
-            os.chmod(BILI_COOKIES, 0o600)
+            os.chmod(cookies, 0o600)
         msg = "登录成功" if ok else "登录没完成(超时或扫码取消)"
     except subprocess.TimeoutExpired:
         msg = "登录超时(5分钟没扫), 重新发 /投稿 开关 B站 开 再试"
@@ -293,14 +357,16 @@ def _bili_login_helper():
         f.write(msg)
 
 
-def start_bili_login(wait_qr=25):
-    """拉起扫码登录, 等二维码出现后返回(只发主人私信)。"""
-    if os.path.exists(BILI_COOKIES):
+def start_bili_login(key="owner", wait_qr=25):
+    """拉起扫码登录, 等二维码出现后返回(只发本人私信, 绝不串人)。"""
+    cookies = upath(key, "bilibili_cookies.json")
+    LOGIN_OUT, LOGIN_DONE = _login_paths(key)
+    if os.path.exists(cookies):
         return {"ok": True, "text": "B站已登录, 不用再扫。"}
     if not biliup_bin():
         return {"ok": False, "text": "biliup 还没装好, 登录没拉起。"}
     _ensure_dir()
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "bili-login"],
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "bili-login", key],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
     deadline = time.time() + wait_qr
@@ -313,20 +379,20 @@ def start_bili_login(wait_qr=25):
             if len(qr) > 50:
                 break
         time.sleep(0.5)
-    if os.path.exists(LOGIN_DONE) and not os.path.exists(BILI_COOKIES):
+    if os.path.exists(LOGIN_DONE) and not os.path.exists(cookies):
         return {"ok": False, "text": open(LOGIN_DONE, encoding="utf-8").read()}
     if not qr:
         return {"ok": False, "text": "扫码登录已拉起但二维码还没出来, 稍等发 /投稿 状态 看结果;"
                 "一直没出来就重新发 /投稿 开关 B站 开。"}
-    return {"ok": True, "text": "用 B站 App 扫这个码登录(只发你私信, 别转发):\n" + qr +
+    return {"ok": True, "text": "用 B站 App 扫这个码登录(只发你本人私信, 别转发):\n" + qr +
             "\n扫完发 /投稿 状态 确认; 5分钟没扫会超时, 重发 /投稿 开关 B站 开 即可。"}
 
 
-def bilibili_argv(pkg, dtime=0):
+def bilibili_argv(pkg, dtime=0, key="owner"):
     """拼 biliup upload 参数(不执行)。登录态路径钉死本地私有目录。"""
     v = pkg["platforms"]["bilibili"]
-    cfg = load_config()["bilibili"]
-    argv = [biliup_bin() or "biliup", "-u", BILI_COOKIES, "upload",
+    cfg = load_config(key)["bilibili"]
+    argv = [biliup_bin() or "biliup", "-u", upath(key, "bilibili_cookies.json"), "upload",
             "--title", v["title"], "--tid", str(v["tid"]),
             "--copyright", str(cfg.get("copyright", 1))]
     if v["desc"]:
@@ -341,15 +407,15 @@ def bilibili_argv(pkg, dtime=0):
     return argv
 
 
-def publish_bilibili(pkg, dtime=0):
+def publish_bilibili(pkg, dtime=0, key="owner"):
     if not biliup_bin():
         return {"ok": False, "text": "B站没投成: biliup 还没装。"
                 "发 /投稿 开关 B站 开 会自动装(官方仓 Release, 镜像通道)并拉扫码登录。"}
-    if not os.path.exists(BILI_COOKIES):
-        return {"ok": False, "text": "B站没投成: 还没扫码登录。"
+    if not os.path.exists(upath(key, "bilibili_cookies.json")):
+        return {"ok": False, "text": "B站没投成: 还没扫码登录(各扫各的码)。"
                 "发 /投稿 开关 B站 开 拉二维码扫一次就行, 登录态只存本地(0600)不入仓。"}
     try:
-        out = subprocess.run(bilibili_argv(pkg, dtime), capture_output=True,
+        out = subprocess.run(bilibili_argv(pkg, dtime, key), capture_output=True,
                              text=True, timeout=1800)
     except Exception as e:
         return {"ok": False, "text": f"B站没投成: biliup 跑不起来({type(e).__name__}), 稍后再试。"}
@@ -368,27 +434,34 @@ def publish_browser_skeleton(key, pkg):
             "接通前请手动投稿(发布包文案可直接复制)。"}
 
 
-def publish_youtube(pkg):
-    if not os.path.exists(YT_OAUTH):
+def publish_youtube(pkg, key="owner"):
+    yt = upath(key, "youtube_oauth.json")
+    if not os.path.exists(yt):
         return {"ok": False, "text": "YouTube 没投: 还没放 OAuth 凭证。"
-                f"自备 Google Cloud 项目开通 YouTube Data API v3, 凭证放 {YT_OAUTH}"
+                f"自备 Google Cloud 项目开通 YouTube Data API v3, 凭证放 {yt}"
                 "(0600, 不入仓), 再接通上传骨架。"}
     return {"ok": False, "text": "YouTube 没投: OAuth 凭证在, 但上传骨架还没接通, 不假装能投。"}
 
 
-ADAPTERS = {
-    "bilibili": publish_bilibili,
-    "douyin": lambda pkg: publish_browser_skeleton("douyin", pkg),
-    "kuaishou": lambda pkg: publish_browser_skeleton("kuaishou", pkg),
-    "xiaohongshu": lambda pkg: publish_browser_skeleton("xiaohongshu", pkg),
-    "youtube": publish_youtube,
-}
+def adapter(key_platform, pkg, key):
+    if key_platform == "bilibili":
+        return publish_bilibili(pkg, key=key)
+    if key_platform == "youtube":
+        return publish_youtube(pkg, key)
+    return publish_browser_skeleton(key_platform, pkg)
 
 
 # ---------------- 队列与防重投 ----------------
 
-def load_records():
-    return _load(RECORDS_PATH, {"items": []})
+def load_records(key="owner"):
+    return _load(upath(key, "records.json"), {"items": []})
+
+
+def today_count(records):
+    today = time.strftime("%Y-%m-%d")
+    return sum(1 for r in records["items"]
+               if r.get("status") == "ok"
+               and time.strftime("%Y-%m-%d", time.localtime(r.get("ts", 0))) == today)
 
 
 def already_published(records, fhash, platform):
@@ -396,9 +469,10 @@ def already_published(records, fhash, platform):
                and r.get("status") == "ok" for r in records["items"])
 
 
-def publish(pkg, targets, dtime=0):
-    cfg = load_config()
-    records = load_records()
+def publish(pkg, targets, dtime=0, key="owner"):
+    cfg = load_config(key)
+    records = load_records(key)
+    rec_path = upath(key, "records.json")
     fhash = file_hash(pkg["video"]) if os.path.exists(pkg["video"]) else ""
     out = []
     for k in targets:
@@ -413,12 +487,12 @@ def publish(pkg, targets, dtime=0):
         rec = {"hash": fhash, "platform": k, "title": pkg["title"],
                "video": pkg["video"], "ts": int(time.time()), "status": "queued"}
         records["items"].append(rec)
-        _save(RECORDS_PATH, records)
-        res = (publish_bilibili(pkg, dtime) if k == "bilibili"
-               else ADAPTERS[k](pkg))
+        _save(rec_path, records)
+        res = (publish_bilibili(pkg, dtime, key) if k == "bilibili"
+               else adapter(k, pkg, key))
         rec["status"] = "ok" if res["ok"] else "failed"
         rec["result"] = res["text"][:500]
-        _save(RECORDS_PATH, records)
+        _save(rec_path, records)
         out.append(res["text"])
     return "\n".join(out)
 
@@ -433,20 +507,38 @@ def is_owner_private(ctx):
     return bool(ctx.get("is_owner") or ctx.get("from_owner"))
 
 
-def status_text():
-    cfg = load_config()
-    records = load_records()
-    lines = ["【多平台投稿】默认全关, 逐个开才投。"]
+RISK_CONFIRM_TEXT = (
+    "【投稿风险提示, 首次使用先确认】\n"
+    "- B站走非官方接口(biliup), 平台改版可能失效, 异常频率可能触发风控;\n"
+    "- 抖音/快手/小红书是浏览器自动化骨架, 有风控/限流/封号风险(小红书最高);\n"
+    "- 投到你自己的账号, 内容审核与账号后果算你本人; 登录态只存本地按人隔离, 各扫各的码;\n"
+    "- 每人每日投稿有上限, 失败有冷却, 滥用会被封禁投稿功能。\n"
+    "能接受就发: /投稿 确认风险\n"
+    "不接受就别发, 不启用没有任何影响。")
+
+
+def status_text(key="owner", owner=False):
+    cfg = load_config(key)
+    records = load_records(key)
+    g = load_global()
+    cookies = upath(key, "bilibili_cookies.json")
+    _, login_done = _login_paths(key)
+    lines = ["【多平台投稿】默认全关, 逐个开才投。配置/登录态按人隔离。"]
+    if owner:
+        lines.append(f"开放给所有人: {'开' if g['open'] else '关(只有你能用)'} · "
+                     f"每人每日上限 {g['daily_limit']} 条 · 封禁 {len(g['banned'])} 人")
     for k, p in PLATFORMS.items():
         on = "开" if cfg["enabled"].get(k) else "关"
         lines.append(f"- {p['name']}: {on} · {p['method']} · 风险{p['risk']}")
     lines.append(f"B站 biliup: {'已装' if biliup_bin() else '未装(开B站自动装)'} · "
-                 f"登录: {'已登录' if os.path.exists(BILI_COOKIES) else '未登录(开B站扫码)'}")
-    if os.path.exists(LOGIN_DONE) and not os.path.exists(BILI_COOKIES):
-        lines.append("上次扫码: " + open(LOGIN_DONE, encoding="utf-8").read())
+                 f"你的登录: {'已登录' if os.path.exists(cookies) else '未登录(开B站扫码)'}")
+    if os.path.exists(login_done) and not os.path.exists(cookies):
+        lines.append("上次扫码: " + open(login_done, encoding="utf-8").read())
+    if not owner:
+        lines.append(f"今日已投 {today_count(records)}/{g['daily_limit']} 条")
     recent = records["items"][-5:]
     if recent:
-        lines.append("最近投稿记录:")
+        lines.append("你最近的投稿记录:")
         for r in recent:
             lines.append(f"- {PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:30]}")
     lines.append("可复制指令单独成行, 文字版发 /投稿 文字:")
@@ -454,6 +546,31 @@ def status_text():
     lines.append("/投稿 开关 B站 开")
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 发 B站 成片路径 | 标题 | 标签1,标签2")
+    if owner:
+        lines.append("/投稿 开放 开")
+        lines.append("/投稿 上限 3")
+        lines.append("/投稿 记录")
+    return "\n".join(lines)
+
+
+def summary_text():
+    """主人查汇总: 各人条数/最近结果, 不露 cookie 与原始标识(只哈希前缀)。"""
+    base = os.path.join(DATA_DIR, "users")
+    lines = ["【投稿汇总】(只显示哈希前缀与条数, 不露登录态)"]
+    total = 0
+    if os.path.isdir(base):
+        for key in sorted(os.listdir(base)):
+            rec = _load(upath(key, "records.json"), {"items": []})
+            if not rec["items"]:
+                continue
+            ok = sum(1 for r in rec["items"] if r.get("status") == "ok")
+            total += ok
+            last = rec["items"][-1]
+            lines.append(f"- {key[:8]}… 共{len(rec['items'])}次 成功{ok} "
+                         f"最近:{PLATFORMS[last['platform']]['name']} {last['status']} {last['title'][:20]}")
+    if total == 0 and len(lines) == 1:
+        lines.append("还没有投稿记录。")
+    lines.append("封禁某人: /投稿 封禁 <哈希前缀> ; 解封: /投稿 解封 <哈希前缀>")
     return "\n".join(lines)
 
 
@@ -472,11 +589,73 @@ def _parse_pkg_arg(rest):
 
 
 def cmd(ctx, arg):
-    if not is_owner_private(ctx):
-        return {"ok": True, "text": ""}  # 群里/普通人不露不生效
     arg = (arg or "").strip()
+    g = load_global()
+    owner = is_owner_private(ctx)
+    if ctx and ctx.get("group_kind") not in (None, "c2c"):
+        # 群里: 开放时只引导私信+风险一句话, 不露二维码/配置; 没开放不露
+        if not g["open"]:
+            return {"ok": True, "text": ""}
+        return {"ok": True, "text": "投稿请私聊我发 /投稿 使用(各投各的账号, 配置按人隔离)。"
+                "提醒: 非官方接口/浏览器自动化有风控封号风险, 首次私信会先弹风险确认。"}
+    key = user_key(ctx)
+    if not key:
+        return {"ok": True, "text": ""}
+    if owner:
+        migrate_owner(key)
+    elif not g["open"]:
+        return {"ok": True, "text": ""}  # 没开放: 只有主人能用
+    if key in g["banned"]:
+        return {"ok": True, "text": "你的投稿功能已被主人封禁, 不能用。"}
+    cfg = load_config(key)
+    if not owner and not cfg.get("risk_confirmed"):
+        if arg == "确认风险":
+            cfg["risk_confirmed"] = True
+            _save(upath(key, "config.json"), cfg)
+            return {"ok": True, "text": "已确认风险, 你的投稿已启用(默认全关, 逐个开)。"
+                    "发 /投稿 状态 看各平台与风险。"}
+        return {"ok": True, "text": RISK_CONFIRM_TEXT}
+    # 主人管理指令
+    if owner and arg.startswith("开放"):
+        m = re.match(r"开放\s*(开|关|on|off)$", arg, re.I)
+        if not m:
+            return {"ok": True, "text": "格式: /投稿 开放 开 或 /投稿 开放 关(默认关)"}
+        g["open"] = m.group(1).lower() in ("开", "on")
+        save_global(g)
+        return {"ok": True, "text": "投稿已开放给所有人: 每人独立配置/登录态, 首次先确认风险, "
+                f"每日上限 {g['daily_limit']} 条, 群里只引导私信。" if g["open"]
+                else "投稿已关闭开放, 只有你能用(各人配置保留)。"}
+    if owner and arg.startswith("上限"):
+        m = re.match(r"上限\s*(\d+)$", arg)
+        if not m:
+            return {"ok": True, "text": "格式: /投稿 上限 3(每人每日条数)"}
+        g["daily_limit"] = max(0, int(m.group(1)))
+        save_global(g)
+        return {"ok": True, "text": f"每人每日投稿上限已设为 {g['daily_limit']} 条(你本人不受限)。"}
+    if owner and (arg.startswith("封禁") or arg.startswith("解封")):
+        ban = arg.startswith("封禁")
+        target = arg[2:].strip().lower()
+        if not target:
+            return {"ok": True, "text": "格式: /投稿 封禁 <哈希前缀>(/投稿 记录 里看前缀)"}
+        base = os.path.join(DATA_DIR, "users")
+        hits = [k for k in (os.listdir(base) if os.path.isdir(base) else [])
+                if k.startswith(target)]
+        if len(hits) != 1:
+            # 没投稿记录的人也可能要封: 前缀够长就按前缀存
+            if len(target) < 8:
+                return {"ok": True, "text": f"没找到唯一匹配的人({len(hits)}个), 前缀写长一点。"}
+            hits = [target]
+        t = hits[0]
+        if ban and t not in g["banned"]:
+            g["banned"].append(t)
+        if not ban:
+            g["banned"] = [b for b in g["banned"] if not b.startswith(target)]
+        save_global(g)
+        return {"ok": True, "text": f"已{'封禁' if ban else '解封'} {t[:8]}… 的投稿功能。"}
+    if owner and arg in ("记录", "汇总"):
+        return {"ok": True, "text": summary_text()}
     if not arg or arg in ("状态", "status"):
-        return {"ok": True, "text": status_text()}
+        return {"ok": True, "text": status_text(key, owner)}
     if arg.startswith("开关"):
         rest = arg[2:].strip()
         m = re.match(r"(\S+)\s*(开|关|on|off)$", rest, re.I)
@@ -484,25 +663,25 @@ def cmd(ctx, arg):
             return {"ok": True, "text": "格式: /投稿 开关 B站 开(平台: B站/抖音/快手/小红书/YouTube)"}
         k = _ALIAS[m.group(1).lower()]
         on = m.group(2).lower() in ("开", "on")
-        cfg = load_config()
+        cfg = load_config(key)
         cfg["enabled"][k] = on
-        _save(CONFIG_PATH, cfg)
+        _save(upath(key, "config.json"), cfg)
         p = PLATFORMS[k]
         warn = f"\n风险{p['risk']}: {p['risk_note']}" if on else ""
-        text = f"{p['name']}投稿已{'开' if on else '关'}。{warn}"
+        text = f"你的{p['name']}投稿已{'开' if on else '关'}。{warn}"
         if k == "bilibili" and on:
             inst = install_biliup()
             text += "\n" + inst["text"]
             if inst["ok"]:
-                text += "\n" + start_bili_login()["text"]
+                text += "\n" + start_bili_login(key)["text"]
         if k == "bilibili" and not on:
-            text += "\n(biliup 和登录态保留, 只是停用)"
+            text += "\n(biliup 和你的登录态保留, 只是停用)"
         return {"ok": True, "text": text}
     if arg.startswith("预览"):
         video, cover, title, desc, tags = _parse_pkg_arg(arg[2:].strip())
         if not video:
             return {"ok": True, "text": "格式: /投稿 预览 成片路径 | 标题 | 标签1,标签2"}
-        pkg = make_package(video, cover, title, desc, tags)
+        pkg = make_package(video, cover, title, desc, tags, key)
         return {"ok": True, "text": preview_text(pkg, list(PLATFORMS))}
     if arg.startswith("发"):
         rest = arg[1:].strip()
@@ -518,19 +697,34 @@ def cmd(ctx, arg):
         video, cover, title, desc, tags = _parse_pkg_arg(toks[1])
         if not os.path.exists(video):
             return {"ok": True, "text": f"成片文件不存在: {video}, 没投。"}
-        pkg = make_package(video, cover, title, desc, tags)
-        return {"ok": True, "text": publish(pkg, targets)}
-    return {"ok": True, "text": status_text()}
+        if not owner:
+            now = int(time.time())
+            if cfg.get("fail_until", 0) > now:
+                return {"ok": True, "text": f"上次投稿失败还在冷却, 约{(cfg['fail_until']-now+59)//60}分钟后再试。"}
+            if now - cfg.get("last_publish_ts", 0) < MIN_INTERVAL:
+                return {"ok": True, "text": "投太快了, 间隔一分钟再投下一条。"}
+            if today_count(load_records(key)) >= g["daily_limit"]:
+                return {"ok": True, "text": f"今天已投满 {g['daily_limit']} 条(每人每日上限), 明天再投。"}
+        pkg = make_package(video, cover, title, desc, tags, key)
+        text = publish(pkg, targets, key=key)
+        if not owner:
+            cfg = load_config(key)
+            cfg["last_publish_ts"] = int(time.time())
+            if "没投" in text or "未开启" in text or "报错" in text:
+                cfg["fail_until"] = int(time.time()) + FAIL_COOLDOWN
+            _save(upath(key, "config.json"), cfg)
+        return {"ok": True, "text": text}
+    return {"ok": True, "text": status_text(key, owner)}
 
 
 def selftest():
     import tempfile
-    global DATA_DIR, CONFIG_PATH, RECORDS_PATH, BILI_COOKIES, YT_OAUTH
-    global BIN_DIR, LOCAL_BILIUP, LOGIN_OUT, LOGIN_DONE
+    global DATA_DIR, CONFIG_PATH, RECORDS_PATH, BILI_COOKIES, YT_OAUTH, GLOBAL_PATH
+    global BIN_DIR, LOCAL_BILIUP
     tmp = tempfile.mkdtemp(prefix="publish-selftest-")
     DATA_DIR = tmp
     BIN_DIR = os.path.join(tmp, "bin"); LOCAL_BILIUP = os.path.join(BIN_DIR, "biliup")
-    LOGIN_OUT = os.path.join(tmp, "bili_login.out"); LOGIN_DONE = os.path.join(tmp, "bili_login.done")
+    GLOBAL_PATH = os.path.join(tmp, "global.json")
     CONFIG_PATH = os.path.join(tmp, "config.json")
     RECORDS_PATH = os.path.join(tmp, "records.json")
     BILI_COOKIES = os.path.join(tmp, "bilibili_cookies.json")
@@ -538,7 +732,8 @@ def selftest():
     video = os.path.join(tmp, "demo.mp4")
     with open(video, "wb") as f:
         f.write(b"fake-video-bytes")
-    owner = {"is_owner": True, "group_kind": "c2c"}
+    owner = {"is_owner": True, "group_kind": "c2c", "uid": "owneruid", "platform": "qq"}
+    okey = user_key(owner)
     # 默认全关
     cfg = load_config()
     assert not any(cfg["enabled"].values()), cfg
@@ -557,7 +752,7 @@ def selftest():
     assert len(pkg["platforms"]["xiaohongshu"]["title"]) == 20
     # biliup 参数拼装(不执行)
     argv = bilibili_argv(make_package(video, "", "示例标题", "", ["唱歌"]))
-    assert "upload" in argv and "--title" in argv and BILI_COOKIES in argv, argv
+    assert "upload" in argv and "--title" in argv and upath("owner", "bilibili_cookies.json") in argv, argv
     # 未开启不投 + 风险说明
     r = cmd(owner, f"发 B站 {video} | 示例标题")["text"]
     assert "未开启" in r and "风险" in r, r
@@ -579,12 +774,13 @@ def selftest():
     with open(LOCAL_BILIUP, "w") as f:
         f.write("#!/bin/sh\necho biliup-fake\n")
     os.chmod(LOCAL_BILIUP, 0o755)
-    with open(BILI_COOKIES, "w") as f:
+    os.makedirs(user_dir(okey), exist_ok=True)
+    with open(upath(okey, "bilibili_cookies.json"), "w") as f:
         f.write("{}")
     r = cmd(owner, "开关 B站 开")["text"]
     assert "已装" in r and "已登录" in r, r
-    os.remove(LOCAL_BILIUP); os.remove(BILI_COOKIES)
-    assert oct(os.stat(CONFIG_PATH).st_mode)[-3:] == "600"
+    os.remove(LOCAL_BILIUP); os.remove(upath(okey, "bilibili_cookies.json"))
+    assert oct(os.stat(upath(okey, "config.json")).st_mode)[-3:] == "600"
     # B站一条龙: mock下载(镜像逐个试) + 已登录跳过 + 二维码超时
     import io
     fake = os.path.join(tmp, "biliup")
@@ -610,14 +806,65 @@ def selftest():
     assert r["ok"] and os.access(LOCAL_BILIUP, os.X_OK), r
     assert any(c.startswith(MIRRORS[1]) for c in calls), calls  # 直连失败换镜像
     assert install_biliup(fetch=mock_fetch)["text"] == "biliup 已装。"
-    with open(BILI_COOKIES, "w") as f:
+    os.makedirs(user_dir(okey), exist_ok=True)
+    with open(upath(okey, "bilibili_cookies.json"), "w") as f:
         f.write("{}")
-    assert "已登录" in start_bili_login()["text"]  # 已登录跳过扫码
-    os.remove(BILI_COOKIES)
-    with open(LOGIN_DONE, "w") as f:
+    assert "已登录" in start_bili_login(okey)["text"]  # 已登录跳过扫码
+    os.remove(upath(okey, "bilibili_cookies.json"))
+    with open(_login_paths(okey)[1], "w") as f:
         f.write("登录超时(5分钟没扫), 重新发 /投稿 开关 B站 开 再试")
     # 超时提示进状态页
-    assert "登录超时" in status_text()
+    assert "登录超时" in status_text(okey, True)
+    # ---- 分人/开放开关 ----
+    alice = {"group_kind": "c2c", "uid": "aliceuid", "platform": "qq"}
+    bob = {"group_kind": "c2c", "uid": "bobuid", "platform": "tg"}
+    akey, bkey = user_key(alice), user_key(bob)
+    assert akey != bkey and akey != okey
+    # 默认关: 他人私信不露, 群里不露
+    assert cmd(alice, "状态")["text"] == ""
+    assert cmd({"group_kind": "group", "uid": "aliceuid"}, "状态")["text"] == ""
+    # 主人开放
+    r = cmd(owner, "开放 开")["text"]; assert "开放给所有人" in r, r
+    # 群里只引导私信+风险, 不露二维码/配置
+    r = cmd({"group_kind": "group", "uid": "aliceuid"}, "开关 B站 开")["text"]
+    assert "私聊" in r and "风险" in r and "扫" not in r.split("风险")[0], r
+    # 首次风险确认流程
+    r = cmd(alice, "状态")["text"]; assert "风险提示" in r and "确认风险" in r, r
+    r = cmd(alice, f"发 B站 {video} | x")["text"]; assert "风险提示" in r, r
+    r = cmd(alice, "确认风险")["text"]; assert "已启用" in r, r
+    r = cmd(alice, "状态")["text"]; assert "多平台投稿" in r and "今日已投" in r, r
+    # 分人隔离: alice 开抖音不影响 bob/owner; alice 登录态不串 bob
+    cmd(alice, "开关 抖音 开")
+    assert load_config(akey)["enabled"]["douyin"]
+    assert not load_config(bkey)["enabled"]["douyin"]
+    assert not load_config(okey)["enabled"]["douyin"]
+    os.makedirs(user_dir(akey), exist_ok=True)
+    with open(upath(akey, "bilibili_cookies.json"), "w") as f:
+        f.write("{}")
+    assert "已登录" in status_text(akey) and "未登录" in status_text(bkey)
+    # 每日上限: 塞满 alice 今日记录
+    recs = {"items": [{"hash": "h%d" % i, "platform": "bilibili", "status": "ok",
+                       "title": "t", "ts": int(time.time())} for i in range(3)]}
+    _save(upath(akey, "records.json"), recs)
+    r = cmd(alice, f"发 B站 {video} | 示例标题")["text"]
+    assert "上限" in r, r
+    # 主人调上限/汇总/封禁解封
+    assert "上限已设为 5" in cmd(owner, "上限 5")["text"]
+    r = cmd(owner, "记录")["text"]
+    assert akey[:8] in r and "cookie" not in r.lower(), r
+    assert "已封禁" in cmd(owner, f"封禁 {akey[:8]}")["text"]
+    assert "封禁" in cmd(alice, "状态")["text"]
+    assert "已解封" in cmd(owner, f"解封 {akey[:8]}")["text"]
+    assert "多平台投稿" in cmd(alice, "状态")["text"]
+    # 主人旧平铺迁移
+    with open(CONFIG_PATH, "w") as f:
+        f.write("{}")
+    migrate_owner("migkey")
+    assert os.path.exists(upath("migkey", "config.json"))
+    assert not os.path.exists(CONFIG_PATH)
+    # 关闭开放恢复只有主人
+    cmd(owner, "开放 关")
+    assert cmd(alice, "状态")["text"] == ""
     print("publish selftest ok")
 
 
@@ -628,7 +875,7 @@ def main():
     ap.add_argument("--arg", default="")
     a = ap.parse_args()
     if a.cmd == "bili-login":
-        _bili_login_helper()
+        _bili_login_helper(sys.argv[2] if len(sys.argv) > 2 else "owner")
         return
     if a.cmd == "selftest":
         selftest()

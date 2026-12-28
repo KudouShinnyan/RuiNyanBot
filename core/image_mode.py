@@ -367,6 +367,17 @@ def _cat_label(cat, ctx):
     return _CAT_LABELS[_menu_lang(ctx)].get(cat, cat)
 
 
+def _publish_open():
+    for base in (_HERE, os.path.dirname(_HERE)):
+        try:
+            with open(os.path.join(base, "data", "publish", "global.json"),
+                      encoding="utf-8") as f:
+                return bool(json.load(f).get("open"))
+        except Exception:
+            continue
+    return False
+
+
 def _entry_visible(entry, ctx):
     """与 batch1_foundation.entry_visible 同口径: 图片主菜单按
     群类型/平台/权限显隐, 不另维护一份宽松逻辑。"""
@@ -379,7 +390,11 @@ def _entry_visible(entry, ctx):
         return False
     if entry.get("perm") == "owner_private" and not (
             (ctx.get("group_kind") or "") == "c2c" and is_designated(ctx)):
-        return False
+        # 投稿例外(2026-12-28): 主人开放后创作子菜单群友可见(私信使用)
+        if entry.get("cmd") == "投稿" and _publish_open():
+            pass
+        else:
+            return False
     platform = ctx.get("platform") or "qq"
     if platform not in (entry.get("platforms") or []):
         return False

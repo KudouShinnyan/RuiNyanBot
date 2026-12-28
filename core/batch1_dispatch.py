@@ -3445,7 +3445,8 @@ def main():
         _vs = run("voice_settings.py", "show", ctx, arg)
         emit(_vs if arg else page_image_result(ctx, _vs))
     if cmd == "投稿":
-        # 多平台投稿(2026-12-28): 主人私信专属, 群里不露不生效(权限在 publish.py 内);
+        # 多平台投稿(2026-12-28): 默认主人私信专属, 主人开放后所有人私信(分人隔离/风险确认),
+        # 群里开放时只引导私信(权限在 publish.py 内);
         # 全平台默认关, B站走 biliup 本地接口, 抖音/快手/小红书浏览器自动化骨架标高风险。
         _pb = run("publish.py", "cmd", ctx, arg, timeout=120)
         emit(_pb if arg else page_image_result(ctx, _pb))
