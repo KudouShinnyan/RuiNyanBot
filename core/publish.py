@@ -19,7 +19,7 @@
 投稿不带文件参数按平台类型默认投最近产出: Pixiv/小红书图文->最近图
 (生图记录最后一张), B站/抖音/快手/YouTube->最近视频(动态漫/PV/MV/
 生视频谁最新投谁), 音乐平台->最近音频(唱歌存档复用+编曲登记);
-记录N 指定该类型第N个, 类型指定如 /投稿 B站 动态漫, 路径写法保留。
+记录N 指定该类型第N个, 类型指定如 /投稿 B站 动态漫; B站/抖音等视频平台默认视频, /投稿 B站 音频 取最近音频(B站音频投稿骨架未接通明说), 路径写法保留。
 产出登记见 output_records.py / image_records.py。
   5sing 网页接口+登录 cookie 本地存 风险中: 非官方接口可能改版;
         AI 演唱自动标注 AI 合成口径。默认关。
@@ -480,7 +480,16 @@ def bilibili_argv(pkg, dtime=0, key="owner"):
     return argv
 
 
+AUDIO_EXTS = (".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac")
+
+
 def publish_bilibili(pkg, dtime=0, key="owner"):
+    if pkg["video"].lower().endswith(AUDIO_EXTS):
+        # B站默认视频; /投稿 B站 音频 取最近音频, 但 biliup 是视频投稿,
+        # 音频投稿(音频区)适配器还是骨架, 明说不假装。
+        return {"ok": False, "text": "B站音频没投: 已按音频参数取到最近音频, "
+                "但 B站音频投稿适配器还是骨架(biliup 只投视频), 没接通不假装能投。"
+                "想发音频可先做成 PV 投视频, 或手动投 B站音频区。"}
     if not biliup_bin():
         return {"ok": False, "text": "B站没投成: biliup 还没装。"
                 "发 /投稿 开关 B站 开 会自动装(官方仓 Release, 镜像通道)并拉扫码登录。"}
@@ -746,7 +755,7 @@ def status_text(key="owner", owner=False):
     lines.append("/投稿 B站")
     lines.append("/投稿 5sing")
     lines.append("不带文件按平台默认投最近产出: Pixiv/小红书->最近图, B站/抖音/快手/YouTube->最近视频, 5sing/汽水/音乐人->最近音频")
-    lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; 路径写法保留")
+    lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; /投稿 B站 音频 投最近音频(音频投稿骨架)"); lines.append("路径写法保留")
     lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放(开Pixiv看填法)'}")
     if owner:
         lines.append("/投稿 开")
@@ -829,7 +838,10 @@ def resolve_media(key, token, targets=None):
         import output_records
     except ImportError:
         return None, "", "产出记录模块不在, 没法默认取最近产出, 请带文件路径。"
-    rec = output_records.get_nth(key, n, media=media, kind=kind)
+    # 通用词(视频/音频/图/音乐)只定媒体类型, 不按 kind 精确过滤
+    rec = output_records.get_nth(
+        key, n, media=media,
+        kind=None if kind in ("视频", "音频", "图", "音乐") else kind)
     label = kind or MEDIA_LABEL.get(media, media)
     if not rec:
         hint = {"image": "先 /生图 生成", "video": "先做个动态漫/PV/生视频",
@@ -1245,6 +1257,11 @@ def selftest():
         r = cmd(owner, f"{plat} | 歌名")["text"]
         assert "骨架" in r and "不假装" in r, (plat, r)
         cmd(owner, f"开关 {plat} 关")
+    # B站音频参数: 取最近音频, 适配器骨架明说(先开B站开关)
+    cmd(owner, "开关 B站 开")
+    r = cmd(owner, "B站 音频 | 音频标题")["text"]
+    assert "音频" in r and "骨架" in r and "不假装" in r, r
+    cmd(owner, "开关 B站 关")
     # 图+视频混投默认最近明说分开
     r = cmd(owner, "Pixiv,B站")["text"]
     assert "分开投" in r, r
