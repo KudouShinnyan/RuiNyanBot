@@ -1935,6 +1935,31 @@
   "subcategory": "图像视频"
  },
  {
+  "cmd": "生图记录",
+  "aliases": [
+   "我的生图"
+  ],
+  "ja": "生成記録",
+  "en": "image-records",
+  "tw": "生圖記錄",
+  "category": "创作",
+  "subcategory": "图像视频",
+  "desc": "看自己生过哪些图(只看自己的): /生图记录 列表, /生图记录 最近 发最后一张, /生图记录 序号 发第几张; 投稿不带文件默认投最后一张",
+  "desc_ja": "自分の生成画像リスト(最近/番号で送信)",
+  "desc_en": "Your generated images (list / latest / by number)",
+  "desc_tw": "看自己生過哪些圖: /生圖記錄 最近 發最後一張",
+  "example": "/生图记录 最近",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false
+ },
+ {
   "cmd": "生视频",
   "aliases": [
    "生成视频",
@@ -7836,7 +7861,7 @@
   "subcategory": "处理工具",
   "perm": "owner_private",
   "icon": "🚀",
-  "desc": "本地多平台批量投稿(B站接口/抖音快手小红书浏览器自动化标风险/YouTube官方API), 全平台默认关, 指定的人私聊; 细则发 /投稿",
+  "desc": "本地多平台批量投稿(B站接口/抖音快手小红书浏览器自动化标风险/YouTube官方API), 全平台默认关; 默认只有主人私聊, 主人开放后所有人私信使用(各投各账号, 首次确认风险); 细则私信发 /投稿",
   "desc_ja": "ローカル多プラットフォーム投稿(全て既定オフ、指定の人のみ)",
   "desc_en": "Local multi-platform publishing (all off by default, designated people DM)",
   "desc_tw": "本地多平台批量投稿(全平台默認關, 指定的人私聊)",

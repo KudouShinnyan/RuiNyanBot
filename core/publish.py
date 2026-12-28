@@ -14,12 +14,17 @@
         时明说未接通, 不假装能投。
   YouTube 官方 Data API(OAuth) 风险低: 需自备 Google Cloud 项目
         与 OAuth 凭证, 有每日配额, 默认关。
+  Pixiv 网页 ajax 接口+登录 cookie 本地存 风险中: 非官方接口可能改版、
+        频控严; AI 图自动带「AI生成」标签并标 AI 投稿(规约要求)。
+投稿不带文件参数默认投自己最后生成的图(生图记录最后一张, 见
+image_records.py); 记录N 指定第N张, 路径写法保留。
 
 凭证只存本地私有目录 data/publish/(0600)不入仓, 按账号哈希分人隔离:
   global.json            开放开关/每日上限/封禁名单(默认关/3条/空)
   users/<hash>/config.json            本人平台开关与默认参数(空=全关)
   users/<hash>/bilibili_cookies.json  本人 biliup 登录态(各扫各的码)
   users/<hash>/youtube_oauth.json     本人 YouTube OAuth 凭证(占位)
+  users/<hash>/pixiv_cookies.json     本人 Pixiv 登录 cookie(自己填本地)
   users/<hash>/records.json           本人投稿记录(防重投/每日上限按人算)
 主人旧版平铺文件首次使用自动迁移进自己的 users/<hash>/。
 调用: publish.py cmd --ctx '<json>' --arg '<参数>'
@@ -134,6 +139,14 @@ PLATFORMS = {
                      "默认关, 开了也先确认能接受风险。",
         "default_on": False,
     },
+    "pixiv": {
+        "name": "Pixiv", "aliases": ["pixiv", "p站", "ピクシブ"],
+        "method": "接口(网页 ajax+登录cookie)",
+        "risk": "中",
+        "risk_note": "非官方接口, 平台改版可能失效, 频控严别刷投; "
+                     "AI 图自动带 AI生成 标签并标 AI 投稿。默认关。",
+        "default_on": False,
+    },
     "youtube": {
         "name": "YouTube", "aliases": ["youtube", "油管", "yt"],
         "method": "官方 Data API(OAuth, 骨架)",
@@ -218,6 +231,8 @@ def make_package(video, cover="", title="", desc="", tags=None, key="owner"):
             "xiaohongshu": {"title": title[:20],
                             "desc": (desc + ("\n" + topics if topics else "")).strip()},
             "youtube": {"title": title[:100], "desc": desc, "tags": tags[:15]},
+            "pixiv": {"title": title[:100], "desc": desc,
+                      "tags": (tags + ["AI生成"])[:10]},
         },
     }
 
@@ -425,6 +440,84 @@ def publish_bilibili(pkg, dtime=0, key="owner"):
     return {"ok": True, "text": f"B站投稿已提交(审核中)。biliup 输出尾部:\n{tail}"}
 
 
+# ---------------- Pixiv 适配器(网页 ajax) ----------------
+
+def pixiv_payload(pkg):
+    """拼 Pixiv 投稿字段(不联网): 自动带 AI生成 标签 + AI 投稿标记。"""
+    v = pkg["platforms"]["pixiv"]
+    tags = list(v["tags"])
+    if "AI生成" not in tags:
+        tags.append("AI生成")
+    return {"title": v["title"], "caption": v["desc"], "tags": tags[:10],
+            "ai_type": 2, "restrict": "public", "file": pkg["video"]}
+
+
+def _pixiv_cookie(key):
+    p = upath(key, "pixiv_cookies.json")
+    if not os.path.exists(p):
+        return ""
+    d = _load(p, {})
+    if isinstance(d, dict):
+        return str(d.get("PHPSESSID") or d.get("cookie") or "")
+    return ""
+
+
+def publish_pixiv(pkg, key="owner"):
+    sess = _pixiv_cookie(key)
+    if not sess:
+        return {"ok": False, "text": "Pixiv 没投成: 还没放登录 cookie。"
+                "Pixiv 没扫码登录这条路, 最稳是自己在本地文件填: "
+                f"{upath(key, 'pixiv_cookies.json')}"
+                ' 格式 {"PHPSESSID": "你的值"}(0600, 不入仓); '
+                "cookie 不要发聊天里。填好再投。"}
+    # 网页 ajax 投稿: 取 csrf 后 multipart 上传。非官方接口, 失败大白话。
+    try:
+        import urllib.parse
+        import uuid
+        hdr = {"User-Agent": "Mozilla/5.0", "Cookie": f"PHPSESSID={sess}",
+               "Referer": "https://www.pixiv.net/illustration/create"}
+        req = urllib.request.Request(
+            "https://www.pixiv.net/illustration/create", headers=hdr)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            html = r.read().decode("utf-8", "ignore")
+        m = re.search(r'name="csrf-token" content="([^"]+)"', html) or \
+            re.search(r'"token":"([0-9a-f]{32})"', html)
+        if not m:
+            return {"ok": False, "text": "Pixiv 没投成: 拿不到投稿令牌, "
+                    "多半 cookie 过期了, 重新填本地文件再试。"}
+        csrf = m.group(1)
+        pay = pixiv_payload(pkg)
+        boundary = uuid.uuid4().hex
+        body = b""
+        fields = {"title": pay["title"], "caption": pay["caption"],
+                  "tags": " ".join(pay["tags"]), "ai_type": str(pay["ai_type"]),
+                  "restrict": pay["restrict"]}
+        for k, v in fields.items():
+            body += (f"--{boundary}\r\nContent-Disposition: form-data; "
+                     f'name="{k}"\r\n\r\n{v}\r\n').encode()
+        ext = os.path.splitext(pkg["video"])[1].lower() or ".png"
+        mime = {".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".gif": "image/gif"}.get(ext, "image/png")
+        with open(pkg["video"], "rb") as f:
+            blob = f.read()
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; "
+                 f'name="files[]"; filename="illust{ext}"\r\n'
+                 f"Content-Type: {mime}\r\n\r\n").encode() + blob + b"\r\n"
+        body += f"--{boundary}--\r\n".encode()
+        hdr2 = dict(hdr, **{"Content-Type": f"multipart/form-data; boundary={boundary}",
+                            "X-CSRF-Token": csrf})
+        req = urllib.request.Request("https://www.pixiv.net/ajax/illust/upload",
+                                     data=body, headers=hdr2, method="POST")
+        with urllib.request.urlopen(req, timeout=120) as r:
+            resp = json.loads(r.read().decode("utf-8", "ignore") or "{}")
+        if resp.get("error"):
+            return {"ok": False, "text": f"Pixiv 没投成: 平台返回错误 {str(resp)[:200]}"}
+        return {"ok": True, "text": "Pixiv 投稿已提交(已带 AI生成 标签)。"}
+    except Exception as e:
+        return {"ok": False, "text": f"Pixiv 没投成: 接口请求失败({type(e).__name__}), "
+                "可能是 cookie 过期/频控/接口改版, 稍后再试或手动投。"}
+
+
 # ---------------- 浏览器自动化/YouTube 骨架 ----------------
 
 def publish_browser_skeleton(key, pkg):
@@ -448,6 +541,8 @@ def adapter(key_platform, pkg, key):
         return publish_bilibili(pkg, key=key)
     if key_platform == "youtube":
         return publish_youtube(pkg, key)
+    if key_platform == "pixiv":
+        return publish_pixiv(pkg, key)
     return publish_browser_skeleton(key_platform, pkg)
 
 
@@ -511,6 +606,7 @@ RISK_CONFIRM_TEXT = (
     "【投稿风险提示, 首次使用先确认】\n"
     "- B站走非官方接口(biliup), 平台改版可能失效, 异常频率可能触发风控;\n"
     "- 抖音/快手/小红书是浏览器自动化骨架, 有风控/限流/封号风险(小红书最高);\n"
+    "- Pixiv 走非官方网页接口, 可能改版/频控, AI 图自动标 AI生成;\n"
     "- 投到你自己的账号, 内容审核与账号后果算你本人; 登录态只存本地按人隔离, 各扫各的码;\n"
     "- 每人每日投稿有上限, 失败有冷却, 滥用会被封禁投稿功能。\n"
     "能接受就发: /投稿 确认风险\n"
@@ -548,7 +644,10 @@ def status_text(key="owner", owner=False):
     lines.append("/投稿 状态")
     lines.append("/投稿 开关 B站 开")
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
-    lines.append("/投稿 发 B站 成片路径 | 标题 | 标签1,标签2")
+    lines.append("/投稿 B站 成片路径 | 标题 | 标签1,标签2")
+    lines.append("/投稿 Pixiv")
+    lines.append("不带文件默认投最后生成的图; 记录N 投第N张, 如 /投稿 Pixiv 记录2 | 标题")
+    lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放(开Pixiv看填法)'}")
     if owner:
         lines.append("/投稿 开")
         lines.append("/投稿 关")
@@ -590,6 +689,29 @@ def _parse_pkg_arg(rest):
     if m:
         cover, video = m.group(1), video[:m.start()].strip()
     return video, cover, title, desc, [t for t in tags if t]
+
+
+def resolve_media(key, token):
+    """文件参数解析: 空/最近=最后生成的图, 记录N/第N张=生图记录第N张,
+    其余按路径。返回 (path, 默认标题, 说明) 或 (None, '', 错误)。"""
+    token = (token or "").strip()
+    if token and not re.match(r"(最近|最新|last|记录\d+|第\d+张?)$", token, re.I):
+        return token, "", ""
+    try:
+        import image_records
+    except ImportError:
+        return None, "", "生图记录模块不在, 没法默认取最后一张, 请带文件路径。"
+    # image_records 与 publish 同 key 公式(platform:uid 哈希), 直接用 key 查
+    n = 1
+    m = re.search(r"(\d+)", token)
+    if m:
+        n = int(m.group(1))
+    rec = image_records.get_nth(key, n)
+    if not rec:
+        return None, "", "你还没有生图记录, 没法默认投最后一张。先 /生图 生成, 或带文件路径投。"
+    if not os.path.exists(rec["path"]):
+        return None, "", f"第{n}张的图文件已不存在(记录失效), 换一张或带路径投。"
+    return rec["path"], (rec.get("prompt") or "")[:40], f"生图记录第{n}张"
 
 
 def cmd(ctx, arg):
@@ -664,7 +786,7 @@ def cmd(ctx, arg):
         rest = arg[2:].strip()
         m = re.match(r"(\S+)\s*(开|关|on|off)$", rest, re.I)
         if not m or m.group(1).lower() not in _ALIAS:
-            return {"ok": True, "text": "格式: /投稿 开关 B站 开(平台: B站/抖音/快手/小红书/YouTube)"}
+            return {"ok": True, "text": "格式: /投稿 开关 B站 开(平台: B站/Pixiv/抖音/快手/小红书/YouTube)"}
         k = _ALIAS[m.group(1).lower()]
         on = m.group(2).lower() in ("开", "on")
         cfg = load_config(key)
@@ -678,6 +800,10 @@ def cmd(ctx, arg):
             text += "\n" + inst["text"]
             if inst["ok"]:
                 text += "\n" + start_bili_login(key)["text"]
+        if k == "pixiv" and on and not _pixiv_cookie(key):
+            text += ("\nPixiv 登录: 没扫码这条路, 自己把 cookie 填进本地文件 "
+                     f"{upath(key, 'pixiv_cookies.json')}"
+                     ' 格式 {"PHPSESSID": "你的值"}(0600 不入仓), 不要发聊天里。')
         if k == "bilibili" and not on:
             text += "\n(biliup 和你的登录态保留, 只是停用)"
         return {"ok": True, "text": text}
@@ -687,20 +813,55 @@ def cmd(ctx, arg):
             return {"ok": True, "text": "格式: /投稿 预览 成片路径 | 标题 | 标签1,标签2"}
         pkg = make_package(video, cover, title, desc, tags, key)
         return {"ok": True, "text": preview_text(pkg, list(PLATFORMS))}
-    if arg.startswith("发"):
-        rest = arg[1:].strip()
+    if arg == "确认":
+        pend = cfg.get("pending_publish")
+        if not pend:
+            return {"ok": True, "text": "没有待确认的投稿。先发 /投稿 Pixiv 看预览。"}
+        cfg.pop("pending_publish", None)
+        _save(upath(key, "config.json"), cfg)
+        if not os.path.exists(pend["video"]):
+            return {"ok": True, "text": "待确认的图文件已不存在, 没投。"}
+        pkg = make_package(pend["video"], "", pend["title"], "",
+                           pend.get("tags") or [], key)
+        return {"ok": True, "text": publish(pkg, pend["targets"], key=key)}
+    # 平台名作子命令直接投: /投稿 Pixiv [文件|标题|标签], 不带文件默认
+    # 最后一张; 与状态/开关/开/关/上限/记录/预览/确认风险不撞(平台名不在其中)。
+    # 旧「发」写法不保留兼容。
+    if arg.split(None, 1) and all(
+            t.strip().lower() in _ALIAS
+            for t in re.split(r"[,，+]", arg.split(None, 1)[0])):
+        rest = arg
         toks = rest.split(None, 1)
         targets = []
         if toks:
             for t in re.split(r"[,，+]", toks[0]):
                 if t.strip().lower() in _ALIAS:
                     targets.append(_ALIAS[t.strip().lower()])
-        if not targets or len(toks) < 2:
-            return {"ok": True, "text": "格式: /投稿 发 B站 成片路径 | 标题 | 标签1,标签2"
-                    "(多平台逗号隔开, 如 B站,YouTube)"}
-        video, cover, title, desc, tags = _parse_pkg_arg(toks[1])
+        if not targets:
+            return {"ok": True, "text": "格式: /投稿 Pixiv(不带文件默认投最后生成的图)"
+                    " 或 /投稿 B站 成片路径 | 标题 | 标签1,标签2(多平台逗号隔开)"}
+        # 文件参数可省略: /投稿 Pixiv / /投稿 Pixiv | 标题 | 标签
+        rest2 = toks[1] if len(toks) > 1 else ""
+        if rest2.startswith("|"):
+            rest2 = "最近 " + rest2
+        video, cover, title, desc, tags = _parse_pkg_arg(rest2)
+        video, default_title, note = resolve_media(key, video)
+        if not video:
+            return {"ok": True, "text": note}
         if not os.path.exists(video):
             return {"ok": True, "text": f"成片文件不存在: {video}, 没投。"}
+        if not title and default_title:
+            # 默认最后一张且没带标题: 用提示词摘要当标题先预览确认
+            pkg = make_package(video, cover, default_title, desc, tags, key)
+            cfg = load_config(key)
+            cfg["pending_publish"] = {"targets": targets, "video": video,
+                                      "title": default_title, "tags": tags}
+            _save(upath(key, "config.json"), cfg)
+            return {"ok": True, "text": preview_text(pkg, targets) +
+                    f"\n({note}, 标题用提示词摘要)确认投发 /投稿 确认; "
+                    "想改标题重发: /投稿 " +
+                    ",".join(PLATFORMS[t]["name"] for t in targets) +
+                    " 最近 | 你的标题 | 标签"}
         if not owner:
             now = int(time.time())
             if cfg.get("fail_until", 0) > now:
@@ -711,6 +872,8 @@ def cmd(ctx, arg):
                 return {"ok": True, "text": f"今天已投满 {g['daily_limit']} 条(每人每日上限), 明天再投。"}
         pkg = make_package(video, cover, title, desc, tags, key)
         text = publish(pkg, targets, key=key)
+        if note:
+            text = f"({note})\n" + text
         if not owner:
             cfg = load_config(key)
             cfg["last_publish_ts"] = int(time.time())
@@ -758,15 +921,15 @@ def selftest():
     argv = bilibili_argv(make_package(video, "", "示例标题", "", ["唱歌"]))
     assert "upload" in argv and "--title" in argv and upath("owner", "bilibili_cookies.json") in argv, argv
     # 未开启不投 + 风险说明
-    r = cmd(owner, f"发 B站 {video} | 示例标题")["text"]
+    r = cmd(owner, f"B站 {video} | 示例标题")["text"]
     assert "未开启" in r and "风险" in r, r
-    r = cmd(owner, f"发 抖音 {video} | 示例标题")["text"]
+    r = cmd(owner, f"抖音 {video} | 示例标题")["text"]
     assert "未开启" in r and "封号" in r, r
     # 开关
     r = cmd(owner, "开关 抖音 开")["text"]
     assert "已开" in r and "风险高" in r, r
     # 开了抖音仍是骨架明说未接通
-    r = cmd(owner, f"发 抖音 {video} | 示例标题")["text"]
+    r = cmd(owner, f"抖音 {video} | 示例标题")["text"]
     assert "骨架" in r and "没接通" in r, r
     cmd(owner, "开关 抖音 关")
     # 防重投
@@ -835,7 +998,7 @@ def selftest():
     assert "私聊" in r and "风险" in r and "扫" not in r.split("风险")[0], r
     # 首次风险确认流程
     r = cmd(alice, "状态")["text"]; assert "风险提示" in r and "确认风险" in r, r
-    r = cmd(alice, f"发 B站 {video} | x")["text"]; assert "风险提示" in r, r
+    r = cmd(alice, f"B站 {video} | x")["text"]; assert "风险提示" in r, r
     r = cmd(alice, "确认风险")["text"]; assert "已启用" in r, r
     r = cmd(alice, "状态")["text"]; assert "多平台投稿" in r and "今日已投" in r, r
     # 图片菜单标题区只放短标题, 副信息在正文首行(防右边缘裁切)
@@ -854,7 +1017,7 @@ def selftest():
     recs = {"items": [{"hash": "h%d" % i, "platform": "bilibili", "status": "ok",
                        "title": "t", "ts": int(time.time())} for i in range(3)]}
     _save(upath(akey, "records.json"), recs)
-    r = cmd(alice, f"发 B站 {video} | 示例标题")["text"]
+    r = cmd(alice, f"B站 {video} | 示例标题")["text"]
     assert "上限" in r, r
     # 主人调上限/汇总/封禁解封
     assert "上限已设为 5" in cmd(owner, "上限 5")["text"]
@@ -881,6 +1044,49 @@ def selftest():
     # 关闭开放恢复只有主人
     cmd(owner, "关")
     assert cmd(alice, "状态")["text"] == ""
+    # ---- Pixiv + 生图记录联动 ----
+    import image_records
+    image_records.DATA_DIR = os.path.join(tmp, "image_records")
+    img = os.path.join(tmp, "pic.png")
+    with open(img, "wb") as f:
+        f.write(b"fake-png")
+    img2 = os.path.join(tmp, "pic2.png")
+    with open(img2, "wb") as f:
+        f.write(b"fake-png2")
+    image_records.register("owneruid", "qq", "戴墨镜的猫", img, "私信")
+    image_records.register("owneruid", "qq", "夜市霓虹少女", img2, "群")
+    # Pixiv 字段拼装(mock不真投) + AI标签自动带
+    pay = pixiv_payload(make_package(img2, "", "示例标题", "说明", ["原创"]))
+    assert "AI生成" in pay["tags"] and pay["ai_type"] == 2, pay
+    assert "pixiv" in PLATFORMS and not load_config(okey)["enabled"]["pixiv"]
+    r = cmd(owner, "开关 Pixiv 开")["text"]
+    assert "风险中" in r and "pixiv_cookies.json" in r, r
+    # 不带文件默认最后一张 + 没标题先预览确认
+    r = cmd(owner, f"Pixiv")["text"]
+    assert "dry-run" in r and "夜市霓虹少女" in r and "/投稿 确认" in r, r
+    # 确认后真投路径: 没 cookie 明说填法(mock到此, 不联网)
+    r = cmd(owner, "确认")["text"]
+    assert "没投成" in r and "PHPSESSID" in r, r
+    # 记录N 指定第2张带标题直投(没cookie明说, 且认的是第2张)
+    r = cmd(owner, f"Pixiv 记录2 | 我的标题 | 原创")["text"]
+    assert "生图记录第2张" in r and "没投成" in r, r
+    # 最近带标题
+    r = cmd(owner, f"Pixiv 最近 | 标题2")["text"]
+    assert "生图记录第1张" in r, r
+    # 其他平台同理默认最近产出(B站未登录明说, 不报文件不存在)
+    r = cmd(owner, f"B站")["text"]
+    assert "dry-run" in r or "生图记录" in r or "没投" in r, r
+    if "dry-run" in r:
+        cmd(owner, "确认")
+    # 按人隔离: alice 没记录默认投不了
+    cmd(owner, "开")
+    cmd(alice, "确认风险")
+    r = cmd(alice, f"Pixiv")["text"]
+    assert "还没有生图记录" in r, r
+    cmd(owner, "关")
+    # 旧「发」写法不保留: 落状态页不投稿
+    r = cmd(owner, "发 Pixiv")["text"]
+    assert "多平台投稿" in r and "dry-run" not in r, r
     print("publish selftest ok")
 
 
