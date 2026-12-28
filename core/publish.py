@@ -13,7 +13,7 @@
 平台分档:
   B站   接口(biliup 社区工具, 扫码登录 cookie 本地存) 风险低-中:
         非官方接口, 平台改版可能失效, 异常投稿频率可能触发风控。
-  抖音/快手 浏览器自动化 风险高: 创作者中心接口带 a_bogus/uifid
+  抖音/快手 浏览器自动化 风险高 主人私信专属(机子浏览器登录/切账号麻烦/消耗大, 不开放群里群友, 纯本地跑不了): 创作者中心接口带 a_bogus/uifid
         设备指纹签名, 纯 cookie 直连过不去, 走 Playwright 浏览器自动化
         (注入本人 cookie 打开创作者中心上传页: 传视频/填标题话题/
         勾 AI 声明/点发布), 默认关; 首次开启自动装 Playwright+Chromium
@@ -36,7 +36,7 @@
 产出登记见 output_records.py / image_records.py。
   5sing 网页接口+登录 cookie 本地存 风险中: 非官方接口可能改版;
         AI 演唱自动标注 AI 合成口径。默认关。
-  汽水音乐/网易云音乐人/QQ音乐人 浏览器自动化 风险高: 要先入驻
+  汽水音乐/网易云音乐人/QQ音乐人 浏览器自动化 风险高 主人私信专属(同上): 要先入驻
         实名认证, 走浏览器自动化打开音乐人后台传音频/填歌名文案/
         AI 标注/推进到签约页; 专辑/版权证明材料与签约短信验证码
         需本人配合(收码/补材料), 到那一步明说停在哪, 不假装成功。
@@ -360,6 +360,11 @@ PLATFORMS = {
     },
 }
 _ALIAS = {a.lower(): k for k, v in PLATFORMS.items() for a in v["aliases"]}
+# 浏览器自动化平台主人私信专属(2026-12-28 锐锐定): 要在机子浏览器
+# 直接登录、切账号麻烦、消耗大要智能体盯, 不开放群里/群友私信;
+# 接口类平台开放口径不变。群里/群友不露不用, 主人私信才显示可用。
+BROWSER_PLATFORMS = ("douyin", "kuaishou", "qishui", "netease_musician",
+                     "qq_musician")
 
 
 def _ensure_dir():
@@ -1645,10 +1650,7 @@ def is_owner_private(ctx):
 RISK_CONFIRM_TEXT = (
     "【投稿风险提示, 首次使用先确认】\n"
     "- B站走非官方接口(biliup), 平台改版可能失效, 异常频率可能触发风控;\n"
-    "- 抖音/快手/汽水/网易云/QQ音乐人走浏览器自动化打开后台投稿,\n"
-    "  风险高: 风控/限流/封号、页面改版可能失效; 音乐人签约短信\n"
-    "  验证码与版权材料需本人配合;\n"
-    "- Pixiv/5sing/小红书走非官方网页接口(小红书实验, 风险最高), 可能改版/\n"
+    "- Pixiv/5sing/小红书/niconico走非官方网页接口(小红书实验, 风险最高), 可能改版/\n"
     "  频控, AI 内容自动标注; YouTube 走官方 API;\n"
     "- 投到你自己的账号, 内容审核与账号后果算你本人; 登录态只存本地按人隔离, 各扫各的码;\n"
     "- 每人每日投稿有上限, 失败有冷却, 滥用会被封禁投稿功能。\n"
@@ -1675,7 +1677,7 @@ def _register_email():
         return ""
 
 
-def gen_bind_code(ctx, key):
+def gen_bind_code(ctx, key, owner=False):
     import secrets as _sec
     codes = _load(_bind_codes_path(), {}) or {}
     now = int(time.time())
@@ -1685,6 +1687,7 @@ def gen_bind_code(ctx, key):
         "key": key, "platform": (ctx or {}).get("platform") or "qq",
         "nickname": (ctx or {}).get("name") or "",
         "source_group": (ctx or {}).get("group_key") or "",
+        "owner": bool(owner),
         "exp": now + 1800, "used": False}
     _save(_bind_codes_path(), codes)
     mail = _register_email()
@@ -1698,8 +1701,9 @@ def gen_bind_code(ctx, key):
             "5sing: cookie名=值; 另一个=值\n"
             "小红书: web_session=值; a1=值\n"
             "niconico: user_session=值\n"
-            "抖音/快手/汽水音乐/网易云音乐人/QQ音乐人: cookie名=值(浏览器自动化注入后台)\n"
-            "一封可同时带多个平台，只写要登记的也行；"
+            + (("抖音/快手/汽水音乐/网易云音乐人/QQ音乐人: cookie名=值"
+               "(浏览器自动化主人专属, 机子浏览器登录注入后台)\n") if owner else "")
+            + "一封可同时带多个平台，只写要登记的也行；"
             "扫信巡查自动落到你自己的登录文件并回信确认。"
             "cookie 千万别发聊天里（群里私信都不认），发了作废。")
 
@@ -1783,8 +1787,13 @@ def register_from_mail(subject, body, sender=""):
     key = item["key"]
     done = []
     for plat, pairs in parsed["cookies"].items():
+        if plat in BROWSER_PLATFORMS and not item.get("owner"):
+            continue  # 浏览器类主人专属, 群友登记不落
+
         _save(cookie_path(key, plat), pairs)
         done.append(PLATFORMS[plat]["name"])
+    if not done:
+        return False, "这几个平台是主人专属, 未登记、原信已删。", None
     return True, ("投稿登记成功：" + "、".join(done) +
                   " cookie 已落到你自己的登录文件（0600，只存本地）。"
                   "发 /投稿 状态 看登录状态，开平台就能投。"), item
@@ -1821,14 +1830,19 @@ def status_text(key="owner", owner=False, group=False):
                      f"每人每日上限 {g['daily_limit']} 条 · 封禁 {len(g['banned'])} 人")
     for media, label in (("video", "视频"), ("image", "图片"),
                          ("audio", "音频")):
-        ks = [k for k, v in PLATFORMS.items() if v["media"] == media]
+        ks = [k for k, v in PLATFORMS.items() if v["media"] == media
+              and (owner or k not in BROWSER_PLATFORMS)]
         lines.append(f"{label}: " + " | ".join(_plat_tag(k, cfg) for k in ks))
+    if owner:
+        lines.append("浏览器类(抖音/快手/汽水/网易云/QQ音乐人)主人私信专属: "
+                     "要在机子浏览器直接登录、切账号麻烦、消耗大要智能体盯、"
+                     "风险高, 不开放群里/群友, 纯本地跑不了。")
     bili = ("待确认绑定" if _pending_bind(key)
             else "已登录" if os.path.exists(cookies)
             else "未登录(开B站扫码)")
     _ck = " · ".join(
         f"{PLATFORMS[k]['name']}{'已放' if has_cookie(key, k) else '未放'}"
-        for k in COOKIE_PLATFORMS)
+        for k in COOKIE_PLATFORMS if owner or k not in BROWSER_PLATFORMS)
     lines.append(f"登录: B站{bili} · cookie 登录 {_ck}")
     lines.append("cookie 邮件登记: /投稿 绑定码 拿码, 主题「投稿登记」"
                  "一封多平台; 也可自己填本地文件, 别发聊天里。")
@@ -1840,7 +1854,8 @@ def status_text(key="owner", owner=False, group=False):
         lines.append("上次扫码: " + open(login_done, encoding="utf-8").read())
     if not owner:
         lines.append(f"今日已投 {today_count(records)}/{g['daily_limit']} 条")
-    recent = records["items"][-3:]
+    recent = [r for r in records["items"]
+              if owner or r.get("platform") not in BROWSER_PLATFORMS][-3:]
     if recent:
         lines.append("你最近的投稿记录: " + "; ".join(
             f"{PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:20]}"
@@ -1853,9 +1868,13 @@ def status_text(key="owner", owner=False, group=False):
     lines.append("/投稿 niconico")
     lines.append("/投稿 预览 成片路径 | 标题 | 标签1,标签2")
     lines.append("/投稿 绑定码")
-    lines.append("不带文件: Pixiv/小红书投最近图, B站/抖音/快手/YouTube/niconico投最近视频"
-                 "(B站 音频取最近音频), 5sing/汽水/音乐人投最近音频; "
-                 "记录N/类型指定/路径写法都行, 没带标题先预览确认。")
+    lines.append("不带文件: Pixiv/小红书投最近图, "
+                 + ("B站/抖音/快手/YouTube/niconico投最近视频"
+                    "(B站 音频取最近音频), 5sing/汽水/音乐人投最近音频; "
+                    if owner else
+                    "B站/YouTube/niconico投最近视频(B站 音频取最近音频), "
+                    "5sing投最近音频; ")
+                 + "记录N/类型指定/路径写法都行, 没带标题先预览确认。")
     lines.append("B站扫码优先私信直接绑定; 私信不通发群里扫完要本人确认, "
                  "别人扫对不上清除。")
     if owner:
@@ -1977,6 +1996,14 @@ def cmd(ctx, arg):
     if key in g["banned"]:
         return {"ok": True, "text": mention + "你的投稿功能已被主人封禁, 不能用。"}
     cfg = load_config(key)
+    if not owner:
+        # 浏览器类主人私信专属: 群里(含主人群里)/群友私信开关投稿不露不生效
+        _first = re.split(r"[,，+\s]", arg, 1)[0].strip().lower() if arg else ""
+        _sw = re.match(r"(\S+?)\s*(开|关|on|off)$", arg, re.I)
+        _tgt = _ALIAS.get(_first) or (_ALIAS.get(_sw.group(1).lower())
+                                      if _sw else None)
+        if _tgt in BROWSER_PLATFORMS:
+            return {"ok": True, "text": ""}
     if not owner_person and not cfg.get("risk_confirmed") and arg not in ("确认绑定", "取消绑定", "绑定码"):
         if arg == "确认风险":
             cfg["risk_confirmed"] = True
@@ -1989,7 +2016,7 @@ def cmd(ctx, arg):
                 "建议撤回）。走邮件登记：发 /投稿 绑定码 生成绑定码，"
                 f"主题「{MAIL_SUBJECT}」把 cookie 发邮件登记，或自己填本地文件。"}
     if arg == "绑定码":
-        return {"ok": True, "text": mention + gen_bind_code(ctx, key)}
+        return {"ok": True, "text": mention + gen_bind_code(ctx, key, owner=owner)}
     # 主人管理指令
     # 开放开关: /投稿 开|关(裸开/关=全局开放, 平台名+开/关=平台开关不撞)。
     # 仅主人, 非主人落状态页不生效。
@@ -2038,7 +2065,7 @@ def cmd(ctx, arg):
         if not recs:
             return {"ok": True, "text": mention + "你还没有投稿记录。"}
         lines = ["【你的投稿记录】"]
-        for r in recs[-10:]:
+        for r in [x for x in recs if owner or x.get("platform") not in BROWSER_PLATFORMS][-10:]:
             lines.append(f"- {PLATFORMS[r['platform']]['name']} {r['status']} {r['title'][:30]}")
         return {"ok": True, "text": mention + "\n".join(lines)}
     if arg in ("确认绑定", "取消绑定"):
@@ -2064,7 +2091,9 @@ def cmd(ctx, arg):
     # 不保留兼容, 只回新写法提示不生效。
     if arg.startswith("开关"):
         return {"ok": True, "text": mention + "写法简化了: 平台开关发 /投稿 B站 开 或 /投稿 B站 关(不用带「开关」)。"
-                "平台: B站/Pixiv/抖音/快手/小红书/YouTube/niconico/5sing/汽水音乐/网易云音乐人/QQ音乐人"}
+                "平台: B站/Pixiv/" + ("抖音/快手/" if owner else "")
+                + "小红书/YouTube/niconico/5sing"
+                + ("/汽水音乐/网易云音乐人/QQ音乐人" if owner else "")}
     m = re.match(r"(\S+?)\s*(开|关|on|off)$", arg, re.I)
     if m and m.group(1).lower() in _ALIAS and len(arg.split()) <= 2:
         k = _ALIAS[m.group(1).lower()]
@@ -2107,7 +2136,7 @@ def cmd(ctx, arg):
         if not video:
             return {"ok": True, "text": "格式: /投稿 预览 成片路径 | 标题 | 标签1,标签2"}
         pkg = make_package(video, cover, title, desc, tags, key)
-        return {"ok": True, "text": mention + preview_text(pkg, list(PLATFORMS))}
+        return {"ok": True, "text": mention + preview_text(pkg, [k for k in PLATFORMS if owner or k not in BROWSER_PLATFORMS])}
     if arg == "确认":
         pend = cfg.get("pending_publish")
         if not pend:
@@ -2118,7 +2147,10 @@ def cmd(ctx, arg):
             return {"ok": True, "text": "待确认的成片文件已不存在, 没投。"}
         pkg = make_package(pend["video"], "", pend["title"], "",
                            pend.get("tags") or [], key)
-        return {"ok": True, "text": mention + publish(pkg, pend["targets"], key=key)}
+        _tg = [t for t in pend["targets"] if owner or t not in BROWSER_PLATFORMS]
+        if not _tg:
+            return {"ok": True, "text": ""}
+        return {"ok": True, "text": mention + publish(pkg, _tg, key=key)}
     # 平台名作子命令直接投: /投稿 Pixiv [文件|标题|标签], 不带文件默认
     # 最后一张; 平台名+开/关已在上面作平台开关, 这里平台名 alone/带文件=投稿。
     # 旧「发」写法不保留兼容。
@@ -2132,6 +2164,10 @@ def cmd(ctx, arg):
             for t in re.split(r"[,，+]", toks[0]):
                 if t.strip().lower() in _ALIAS:
                     targets.append(_ALIAS[t.strip().lower()])
+        if not owner:
+            targets = [t for t in targets if t not in BROWSER_PLATFORMS]
+            if not targets:
+                return {"ok": True, "text": ""}
         if not targets:
             return {"ok": True, "text": "格式: /投稿 Pixiv(不带文件默认投最后生成的图)"
                     " 或 /投稿 B站 成片路径 | 标题 | 标签1,标签2(多平台逗号隔开)"}
@@ -2311,9 +2347,24 @@ def selftest():
     # 群里状态页只显示本人, 不露主人专属行; 预览/记录群里可用
     r = cmd(galice0, "")["text"]
     assert "多平台投稿" in r and "开放给所有人" not in r and "/投稿 上限" not in r, r
-    assert "dry-run" in cmd(galice0, f"预览 {video} | 示例标题")["text"]
+    _pv = cmd(galice0, f"预览 {video} | 示例标题")["text"]
+    assert "dry-run" in _pv and "抖音" not in _pv and "汽水" not in _pv, _pv
     assert "投稿记录" in cmd(galice0, "记录")["text"]
-    assert "未开启" in cmd(galice0, f"抖音 {video} | 示例标题")["text"]  # 群里投稿流程通到平台门
+    # 浏览器类主人私信专属: 群友群里/私信、主人群里开关投稿不露不生效
+    for _ctx in (galice0, alice, {"group_kind": "group", "uid": "owneruid",
+                                  "is_owner": True, "raw_id": "o1"}):
+        for _a in ("抖音 开", "快手 开", "汽水音乐 开", "网易云音乐人 开",
+                   "QQ音乐人 开", f"抖音 {video} | 示例标题", "抖音"):
+            assert cmd(_ctx, _a)["text"] == "", (_ctx, _a)
+    assert not load_config(akey)["enabled"]["douyin"]
+    assert "抖音" not in r and "快手" not in r and "汽水" not in r, r
+    _st_alice = cmd(alice, "状态")["text"]
+    assert "抖音" not in _st_alice and "B站" in _st_alice, _st_alice
+    _st_owner = cmd(owner, "状态")["text"]
+    assert "抖音" in _st_owner and "主人私信专属" in _st_owner \
+        and "机子浏览器" in _st_owner and "纯本地跑不了" in _st_owner, _st_owner
+    assert "抖音" not in cmd(alice, "绑定码")["text"]
+    assert "抖音" in cmd(owner, "绑定码")["text"]
     _c = load_config(akey); _c.pop("fail_until", None); _c.pop("last_publish_ts", None); _save(upath(akey, "config.json"), _c)
     # 主人专属群里不露不生效(主人本人也一样)
     gowner = {"group_kind": "group", "uid": "owneruid", "is_owner": True}
@@ -2325,12 +2376,12 @@ def selftest():
     # 图片菜单标题区只放短标题, 副信息在正文首行(防右边缘裁切)
     assert r.splitlines()[0] == "【多平台投稿】", r.splitlines()[0]
     assert "默认全关" in r.splitlines()[1], r.splitlines()[1]
-    assert len(r.splitlines()) <= 22 and "视频:" in r and "浏览器" in r and "骨架" not in r, r
-    # 分人隔离: alice 开抖音不影响 bob/owner; alice 登录态不串 bob
-    cmd(alice, "抖音 开")
-    assert load_config(akey)["enabled"]["douyin"]
-    assert not load_config(bkey)["enabled"]["douyin"]
-    assert not load_config(okey)["enabled"]["douyin"]
+    assert len(r.splitlines()) <= 22 and "视频:" in r and "骨架" not in r, r
+    # 分人隔离(接口类): alice 开 Pixiv 不影响 bob/owner
+    cmd(alice, "Pixiv 开")
+    assert load_config(akey)["enabled"]["pixiv"]
+    assert not load_config(bkey)["enabled"]["pixiv"]
+    cmd(alice, "Pixiv 关")
     os.makedirs(user_dir(akey), exist_ok=True)
     with open(upath(akey, "bilibili_cookies.json"), "w") as f:
         f.write("{}")
@@ -2715,10 +2766,10 @@ def selftest():
         f"绑定码 {_code2}\n小红书: web_session=fake-ws; a1=" + "a" * 40 +
         "\n抖音: sessionid=fake-dy\n汽水音乐: sid=fake-qs",
         "b@example.com")
-    assert ok and "小红书" in note and "抖音" in note and "fake" not in note, note
-    assert has_cookie(bkey, "xiaohongshu") and has_cookie(bkey, "douyin")
-    assert has_cookie(bkey, "qishui") and not has_cookie(akey, "douyin")
-    assert oct(os.stat(cookie_path(bkey, "douyin")).st_mode)[-3:] == "600"
+    assert ok and "小红书" in note and "抖音" not in note and "fake" not in note, note
+    assert has_cookie(bkey, "xiaohongshu") and not has_cookie(bkey, "douyin")
+    assert not has_cookie(bkey, "qishui")
+    assert oct(os.stat(cookie_path(bkey, "xiaohongshu")).st_mode)[-3:] == "600"
     # YouTube 真上传路径 mock: refresh 换令牌->开会话->PUT->id
     _save(upath(okey, "youtube_oauth.json"),
           {"client_id": "cid", "client_secret": "sec", "refresh_token": "rt"})
