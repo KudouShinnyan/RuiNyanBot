@@ -1884,7 +1884,7 @@ def status_text(key="owner", owner=False, group=False):
             for r in recent))
     lines.append("常用指令(文字版 /投稿 文字):")
     lines.append("/投稿 B站 开 —— 开B站投稿(关同理, 未登录扫码)")
-    lines.append("/投稿 B站 —— 投最近视频到B站(换平台名同理)")
+    lines.append("/投稿 B站 —— 默认投最近视频(换平台名同理); /投稿 B站 音频 取最近音频(音频适配器未接通, 明说不假装)")
     lines.append("/投稿 视频|图片|音频 —— 一键投该类已开平台")
     lines.append("/投稿 资源 视频|图片|音频 —— 看自己产出列表(序号=记录N)")
     lines.append("/投稿 预览 [文件路径] | 标题 | 标签 —— 先看发布包不投, 路径可不带默认最近产出")
@@ -2598,6 +2598,7 @@ def selftest():
     assert r.splitlines()[0] == "【多平台投稿】", r.splitlines()[0]
     assert "默认全关" in r.splitlines()[1], r.splitlines()[1]
     assert len(r.splitlines()) <= 24 and "视频:" in r and "骨架" not in r, r
+    assert "/投稿 B站 音频" in r and "音频适配器未接通" in r, r
     # 分人隔离(接口类): alice 开 Pixiv 不影响 bob/owner
     cmd(alice, "Pixiv 开")
     assert load_config(akey)["enabled"]["pixiv"]
