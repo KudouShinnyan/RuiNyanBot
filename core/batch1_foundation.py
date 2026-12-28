@@ -848,7 +848,13 @@ def menu_category(ctx, catalog, cat):
             sub_entries = [e for e in entries if e.get("subcategory") == sub]
             if not sub_entries:
                 continue
-            examples = " ".join(cmd_display(e, lang) for e in sub_entries[:3])
+            # 示例优先露出开放后才可见的投稿(2026-12-28): 计数含它但
+            # 排在后面示例前3看不见, 群友以为什么都没同步。
+            _ex = sub_entries[:3]
+            for e in sub_entries:
+                if e.get("cmd") == "投稿" and e not in _ex:
+                    _ex = _ex[:2] + [e]
+            examples = " ".join(cmd_display(e, lang) for e in _ex)
             direct = sub_label(sub, lang)
             # 子分类名只出现一次(2026-12-23): 能直达的写 /音乐（9）,
             # 不再「音乐（9）/音乐」重复; 不能直达的只写名字。
