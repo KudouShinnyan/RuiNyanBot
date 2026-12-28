@@ -935,6 +935,18 @@ def menu_search(ctx, catalog, keyword):
                             + (e.get("aliases") or [])).lower()
         if kw in haystack and entry_visible(e, ctx, include_reserved=True, explicit=True):
             hits.append(e)
+    # 精确指令名优先(2026-12-28): 搜「投稿」时 /投稿 本人排第一,
+    # 不被描述里带投稿二字的生图记录/投稿箱埋到后面看不见。
+    def _rank(e):
+        names = [e.get("cmd", ""), e.get("ja", ""), e.get("en", ""),
+                 e.get("tw", "")] + (e.get("aliases") or [])
+        names = [str(n).lower() for n in names]
+        if kw in names:
+            return 0
+        if any(n.startswith(kw) for n in names):
+            return 1
+        return 2
+    hits.sort(key=_rank)
     ai_hits = [(t, d) for t, d in ai_capability_lines(ctx, lang)
                if kw in (t + d).lower() or kw in ("ai", "ai助手", "aiアシスタント")]
     if not hits and not ai_hits:

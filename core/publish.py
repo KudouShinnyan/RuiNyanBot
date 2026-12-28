@@ -1279,6 +1279,37 @@ def selftest():
     # 旧「发」写法不保留: 落状态页不投稿
     r = cmd(owner, "发 Pixiv")["text"]
     assert "多平台投稿" in r and "dry-run" not in r, r
+    # 群菜单三处可见性(2026-12-28): 开放后群 ctx 的创作分类页/
+    # 处理工具子菜单/菜单搜投稿都含 /投稿 且搜索精确匹配排第一;
+    # 关闭后三处都消失。catalog 本地与公开仓两种布局都认。
+    try:
+        import batch1_foundation as _f
+        _here = os.path.dirname(os.path.abspath(__file__))
+        _cat_path = next((q for q in (
+            os.path.join(_here, "data", "batch1", "menu_catalog.json"),
+            os.path.join(_here, "..", "data", "batch1", "menu_catalog.json"),
+        ) if os.path.exists(q)), None)
+        if _cat_path:
+            with open(_cat_path, encoding="utf-8") as _fh:
+                _catalog = json.load(_fh)
+            _gctx = {"group_kind": "acg", "platform": "qq", "is_owner": False}
+            _orig_open = _f._publish_open
+            try:
+                _f._publish_open = lambda: True
+                assert "/投稿" in _f.menu_category(_gctx, _catalog, "创作")
+                assert "/投稿" in _f.menu_subcategory(
+                    _gctx, _catalog, "创作", "处理工具")
+                _sea = _f.menu_search(_gctx, _catalog, "投稿")
+                assert _sea.index("🚀 /投稿") < _sea.index("/投稿箱"), _sea
+                _f._publish_open = lambda: False
+                assert "/投稿" not in _f.menu_category(_gctx, _catalog, "创作")
+                assert "/投稿" not in _f.menu_subcategory(
+                    _gctx, _catalog, "创作", "处理工具")
+                assert "🚀 /投稿" not in _f.menu_search(_gctx, _catalog, "投稿")
+            finally:
+                _f._publish_open = _orig_open
+    except ImportError:
+        pass
     print("publish selftest ok")
 
 
