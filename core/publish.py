@@ -404,6 +404,60 @@ def _login_paths(key):
     return upath(key, "bili_login.out"), upath(key, "bili_login.done")
 
 
+BIND_CONFIRM_TTL = 600  # 扫码后10分钟内当事人确认, 超时清登录态重扫
+
+
+def _pending_bind_path(key):
+    return upath(key, "bili_pending_bind.json")
+
+
+def _clear_bili_login(key):
+    for name in ("bilibili_cookies.json", "bili_pending_bind.json"):
+        try:
+            os.remove(upath(key, name))
+        except OSError:
+            pass
+
+
+def _extract_nickname(key):
+    """从 biliup 登录态里找昵称(能取到就显示, 取不到明说)。"""
+    d = _load(upath(key, "bilibili_cookies.json"), {})
+    found = []
+    def walk(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k.lower() in ("uname", "nickname", "username", "name") and isinstance(v, str) and v.strip():
+                    found.append(v.strip())
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(d)
+    return found[0][:30] if found else ""
+
+
+def _pending_bind(key):
+    """待确认绑定(扫码成功未确认); 超时自动清登录态。"""
+    pend = _load(_pending_bind_path(key), None)
+    if not pend:
+        return None
+    if time.time() > pend.get("expires", 0):
+        _clear_bili_login(key)
+        return None
+    return pend
+
+
+def _bind_prompt(key):
+    pend = _pending_bind(key)
+    if not pend:
+        return ""
+    nick = pend.get("nickname") or "昵称没取到"
+    return (f"B站扫码成功, 扫到的账号: {nick}。这是你的账号吗?"
+            "是发 /投稿 确认绑定 生效; 不是(别人扫的)发 /投稿 取消绑定 "
+            "立即解绑清登录态。10分钟不确认自动清掉需重扫, "
+            "确认前不能用这个登录态投稿。")
+
+
 def _bili_login_helper(key="owner"):
     """后台子进程: 跑 biliup login, 输出落本人目录供主进程取二维码。"""
     _ensure_dir()
@@ -421,7 +475,12 @@ def _bili_login_helper(key="owner"):
         ok = out.returncode == 0 and os.path.exists(cookies)
         if ok:
             os.chmod(cookies, 0o600)
-        msg = "登录成功" if ok else "登录没完成(超时或扫码取消)"
+            # 防别人扫: 先待确认, 当事人确认绑定才生效
+            _save(_pending_bind_path(key),
+                  {"created": time.time(), "expires": time.time() + BIND_CONFIRM_TTL,
+                   "nickname": _extract_nickname(key)})
+        msg = ("扫码成功, 待当事人确认绑定(发 /投稿 状态 看账号确认)"
+               if ok else "登录没完成(超时或扫码取消)")
     except subprocess.TimeoutExpired:
         msg = "登录超时(5分钟没扫), 重新发 /投稿 开关 B站 开 再试"
     except Exception as e:
@@ -435,7 +494,12 @@ def start_bili_login(key="owner", wait_qr=25):
     cookies = upath(key, "bilibili_cookies.json")
     LOGIN_OUT, LOGIN_DONE = _login_paths(key)
     if os.path.exists(cookies):
-        return {"ok": True, "text": "B站已登录, 不用再扫。"}
+        if _pending_bind(key):
+            return {"ok": True, "text": _bind_prompt(key)}
+        if os.path.exists(_pending_bind_path(key)):
+            pass  # 已超时清态, 继续拉新码
+        else:
+            return {"ok": True, "text": "B站已登录, 不用再扫。"}
     if not biliup_bin():
         return {"ok": False, "text": "biliup 还没装好, 登录没拉起。"}
     _ensure_dir()
@@ -458,7 +522,8 @@ def start_bili_login(key="owner", wait_qr=25):
         return {"ok": False, "text": "扫码登录已拉起但二维码还没出来, 稍等发 /投稿 状态 看结果;"
                 "一直没出来就重新发 /投稿 开关 B站 开。"}
     return {"ok": True, "text": "用 B站 App 扫这个码登录(只发你本人私信, 别转发):\n" + qr +
-            "\n扫完发 /投稿 状态 确认; 5分钟没扫会超时, 重发 /投稿 开关 B站 开 即可。"}
+            "\n扫完发 /投稿 状态 看扫到的账号并确认绑定(防别人扫); "
+            "5分钟没扫会超时, 重发 /投稿 开关 B站 开 即可。"}
 
 
 def bilibili_argv(pkg, dtime=0, key="owner"):
@@ -493,6 +558,9 @@ def publish_bilibili(pkg, dtime=0, key="owner"):
     if not biliup_bin():
         return {"ok": False, "text": "B站没投成: biliup 还没装。"
                 "发 /投稿 开关 B站 开 会自动装(官方仓 Release, 镜像通道)并拉扫码登录。"}
+    if _pending_bind(key):
+        return {"ok": False, "text": "B站没投成: 登录待确认绑定, 确认前不能投。\n"
+                + _bind_prompt(key)}
     if not os.path.exists(upath(key, "bilibili_cookies.json")):
         return {"ok": False, "text": "B站没投成: 还没扫码登录(各扫各的码)。"
                 "发 /投稿 开关 B站 开 拉二维码扫一次就行, 登录态只存本地(0600)不入仓。"}
@@ -736,8 +804,10 @@ def status_text(key="owner", owner=False):
         on = "开" if cfg["enabled"].get(k) else "关"
         lines.append(f"- {p['name']}: {on} · {p['method']} · 风险{p['risk']}")
     lines.append(f"B站 biliup: {'已装' if biliup_bin() else '未装(开B站自动装)'} · "
-                 f"你的登录: {'已登录' if os.path.exists(cookies) else '未登录(开B站扫码)'}")
-    if os.path.exists(login_done) and not os.path.exists(cookies):
+                 f"你的登录: {'待确认绑定' if _pending_bind(key) else '已登录' if os.path.exists(cookies) else '未登录(开B站扫码)'}")
+    if _pending_bind(key):
+        lines.append(_bind_prompt(key))
+    elif os.path.exists(login_done) and not os.path.exists(cookies):
         lines.append("上次扫码: " + open(login_done, encoding="utf-8").read())
     if not owner:
         lines.append(f"今日已投 {today_count(records)}/{g['daily_limit']} 条")
@@ -756,7 +826,8 @@ def status_text(key="owner", owner=False):
     lines.append("/投稿 5sing")
     lines.append("不带文件按平台默认投最近产出: Pixiv/小红书->最近图, B站/抖音/快手/YouTube->最近视频, 5sing/汽水/音乐人->最近音频")
     lines.append("记录N 投该类型第N个; 类型指定如 /投稿 B站 动态漫; /投稿 B站 音频 投最近音频(音频投稿骨架)"); lines.append("路径写法保留")
-    lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放(开Pixiv看填法)'}")
+    lines.append(f"Pixiv 登录: {'已放cookie' if _pixiv_cookie(key) else '未放(开Pixiv看填法)'}"
+                 "(cookie 自己填本地文件, 不走扫码, 不用确认绑定)")
     if owner:
         lines.append("/投稿 开")
         lines.append("/投稿 关")
@@ -858,11 +929,32 @@ def cmd(ctx, arg):
     g = load_global()
     owner = is_owner_private(ctx)
     if ctx and ctx.get("group_kind") not in (None, "c2c"):
-        # 群里: 开放时只引导私信+风险一句话, 不露二维码/配置; 没开放不露
+        # 群里: 开放时只引导私信+风险一句话, 不露二维码/配置; 没开放不露。
+        # 例外: 扫码确认通知私信发不了时群里 @ 本人提醒(不露昵称),
+        # 确认/取消绑定群里 @ 发也认, 只认本人账号哈希。
+        gkey = user_key(ctx)
+        mention = f"<@{ctx['raw_id']}> " if ctx.get("raw_id") else ""
+        if arg in ("确认绑定", "取消绑定") and gkey and (g["open"] or ctx.get("is_owner") or ctx.get("from_owner")):
+            pend = _pending_bind(gkey)
+            if not pend:
+                return {"ok": True, "text": mention + "你没有待确认的B站绑定。"}
+            if arg == "取消绑定":
+                _clear_bili_login(gkey)
+                return {"ok": True, "text": mention + "已取消绑定并清掉登录态。"}
+            try:
+                os.remove(_pending_bind_path(gkey))
+            except OSError:
+                pass
+            return {"ok": True, "text": mention + "B站绑定已确认生效, 可以投稿了。"}
         if not g["open"]:
             return {"ok": True, "text": ""}
-        return {"ok": True, "text": "投稿请私聊我发 /投稿 使用(各投各的账号, 配置按人隔离)。"
-                "提醒: 非官方接口/浏览器自动化有风控封号风险, 首次私信会先弹风险确认。"}
+        text = ("投稿请私聊我发 /投稿 使用(各投各的账号, 配置按人隔离)。"
+                "提醒: 非官方接口/浏览器自动化有风控封号风险, 首次私信会先弹风险确认。")
+        if gkey and _pending_bind(gkey):
+            text = (mention + "你刚扫码的B站登录待确认: 是本人扫的发 "
+                    "/投稿 确认绑定, 不是发 /投稿 取消绑定。"
+                    "(账号昵称只私信显示, 二维码不进群)")
+        return {"ok": True, "text": text}
     key = user_key(ctx)
     if not key:
         return {"ok": True, "text": ""}
@@ -919,6 +1011,22 @@ def cmd(ctx, arg):
         return {"ok": True, "text": f"已{'封禁' if ban else '解封'} {t[:8]}… 的投稿功能。"}
     if owner and arg in ("记录", "汇总"):
         return {"ok": True, "text": summary_text()}
+    if arg in ("确认绑定", "取消绑定"):
+        # 只认发起扫码的账号: 待确认存在本人目录, 别人发只动自己的(没有就明说)
+        pend = _pending_bind(key)
+        if not pend:
+            return {"ok": True, "text": "你没有待确认的B站绑定(可能已确认/已超时清掉)。"
+                    "要绑发 /投稿 开关 B站 开 扫码。"}
+        if arg == "取消绑定":
+            _clear_bili_login(key)
+            return {"ok": True, "text": "已取消绑定并清掉登录态。不是你扫的就对了, "
+                    "要绑自己的发 /投稿 开关 B站 开 重新扫。"}
+        try:
+            os.remove(_pending_bind_path(key))
+        except OSError:
+            pass
+        nick = pend.get("nickname") or "昵称没取到"
+        return {"ok": True, "text": f"B站账号({nick})已确认绑定生效, 可以投稿了。"}
     if not arg or arg in ("状态", "status"):
         return {"ok": True, "text": status_text(key, owner)}
     if arg.startswith("开关"):
@@ -1310,6 +1418,58 @@ def selftest():
                 _f._publish_open = _orig_open
     except ImportError:
         pass
+    # ---- 扫码防别人扫: 待确认绑定 ----
+    cmd(owner, "开")  # 前面关过开放, 重开供 alice/bob 用
+    # alice 扫码成功(mock 登录态+待确认), 确认前不可投
+    os.makedirs(user_dir(akey), exist_ok=True)
+    with open(upath(akey, "bilibili_cookies.json"), "w") as f:
+        json.dump({"token_info": {"uname": "示例昵称"}}, f)
+    _save(_pending_bind_path(akey),
+          {"created": time.time(), "expires": time.time() + BIND_CONFIRM_TTL,
+           "nickname": _extract_nickname(akey)})
+    cmd(alice, "开关 B站 开")  # 已装biliup+待确认: 回确认提示不重扫
+    r = status_text(akey)
+    assert "示例昵称" in r and "确认绑定" in r and "待确认" in r, r
+    r = publish_bilibili(make_package(video, "", "示例标题", "", []), key=akey)
+    assert not r["ok"] and "待确认" in r["text"], r
+    # 别人确认不生效: bob 发确认绑定不动 alice
+    cmd(bob, "确认风险")
+    r = cmd(bob, "确认绑定")["text"]
+    assert "没有待确认" in r, r
+    assert _pending_bind(akey), "bob 确认不应动 alice 待确认"
+    # 当事人取消: 立即清登录态
+    r = cmd(alice, "取消绑定")["text"]
+    assert "已取消" in r and not os.path.exists(upath(akey, "bilibili_cookies.json")), r
+    # 重新扫后确认生效: 待确认消失, 不再拦投稿(走到 biliup 报错也算过门)
+    with open(upath(akey, "bilibili_cookies.json"), "w") as f:
+        json.dump({"uname": "示例昵称"}, f)
+    _save(_pending_bind_path(akey),
+          {"created": time.time(), "expires": time.time() + BIND_CONFIRM_TTL,
+           "nickname": "示例昵称"})
+    r = cmd(alice, "确认绑定")["text"]
+    assert "已确认绑定生效" in r and not _pending_bind(akey), r
+    # 超时清态
+    _save(_pending_bind_path(akey),
+          {"created": time.time() - 700, "expires": time.time() - 100,
+           "nickname": "示例昵称"})
+    assert _pending_bind(akey) is None
+    assert not os.path.exists(upath(akey, "bilibili_cookies.json")), "超时应清登录态"
+    # 群里 @ 提醒确认(不露昵称) + 群里确认绑定只认本人
+    with open(upath(akey, "bilibili_cookies.json"), "w") as f:
+        json.dump({"uname": "示例昵称"}, f)
+    _save(_pending_bind_path(akey),
+          {"created": time.time(), "expires": time.time() + BIND_CONFIRM_TTL,
+           "nickname": "示例昵称"})
+    galice = {"group_kind": "group", "uid": "aliceuid", "platform": "qq",
+              "raw_id": "aliceopenid123"}
+    r = cmd(galice, "状态")["text"]
+    assert "<@aliceopenid123>" in r and "确认绑定" in r and "示例昵称" not in r, r
+    gbob = {"group_kind": "group", "uid": "bobuid", "platform": "qq",
+            "raw_id": "bobopenid123"}
+    r = cmd(gbob, "确认绑定")["text"]
+    assert "没有待确认" in r and _pending_bind(akey), r
+    r = cmd(galice, "确认绑定")["text"]
+    assert "已确认生效" in r and "示例昵称" not in r and not _pending_bind(akey), r
     print("publish selftest ok")
 
 
