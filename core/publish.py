@@ -1837,6 +1837,11 @@ def status_text(key="owner", owner=False, group=False):
         lines.append("浏览器类(抖音/快手/汽水/网易云/QQ音乐人)主人私信专属: "
                      "要在机子浏览器直接登录、切账号麻烦、消耗大要智能体盯、"
                      "风险高, 不开放群里/群友, 纯本地跑不了。")
+    else:
+        lines.append("抖音/快手无接口: 签名+设备指纹比较毒走不了接口, "
+                     "浏览器版主人专属不开放群里。")
+        lines.append("汽水/网易云/QQ音乐人无接口: 入驻实名+版权/签约短信"
+                     "环节走不了接口, 浏览器版主人专属不开放群里。")
     bili = ("待确认绑定" if _pending_bind(key)
             else "已登录" if os.path.exists(cookies)
             else "未登录(开B站扫码)")
@@ -2357,9 +2362,11 @@ def selftest():
                    "QQ音乐人 开", f"抖音 {video} | 示例标题", "抖音"):
             assert cmd(_ctx, _a)["text"] == "", (_ctx, _a)
     assert not load_config(akey)["enabled"]["douyin"]
-    assert "抖音" not in r and "快手" not in r and "汽水" not in r, r
+    assert "签名+设备指纹比较毒" in r and "主人专属不开放群里" in r, r
+    assert "抖音关" not in r and "汽水音乐关" not in r, r
     _st_alice = cmd(alice, "状态")["text"]
-    assert "抖音" not in _st_alice and "B站" in _st_alice, _st_alice
+    assert "B站" in _st_alice and "签名+设备指纹比较毒" in _st_alice \
+        and "入驻实名+版权/签约短信" in _st_alice, _st_alice
     _st_owner = cmd(owner, "状态")["text"]
     assert "抖音" in _st_owner and "主人私信专属" in _st_owner \
         and "机子浏览器" in _st_owner and "纯本地跑不了" in _st_owner, _st_owner
@@ -2376,7 +2383,7 @@ def selftest():
     # 图片菜单标题区只放短标题, 副信息在正文首行(防右边缘裁切)
     assert r.splitlines()[0] == "【多平台投稿】", r.splitlines()[0]
     assert "默认全关" in r.splitlines()[1], r.splitlines()[1]
-    assert len(r.splitlines()) <= 22 and "视频:" in r and "骨架" not in r, r
+    assert len(r.splitlines()) <= 24 and "视频:" in r and "骨架" not in r, r
     # 分人隔离(接口类): alice 开 Pixiv 不影响 bob/owner
     cmd(alice, "Pixiv 开")
     assert load_config(akey)["enabled"]["pixiv"]
