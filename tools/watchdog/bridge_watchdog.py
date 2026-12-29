@@ -10,6 +10,12 @@
   重启前先从 workspace 里的 unit 文件重装，unit 自愈。
 - 机器切换会造成短暂抖动，掉线先自动重启自愈，持续掉线超过
   10 分钟才喊人，恢复了只在报过警时才报恢复，防刷屏。
+- 重启本身也要限频（实测教训：新机器人被看门狗一分钟一重启、
+  每次重启重新取 token，撞接口被平台封禁）：同一渠道重启最小
+  间隔 3 分钟、30 分钟窗口内最多重启 3 次，预算用完只报警
+  不再重启，等窗口过去或人工处理。桥接侧 token 还要落盘缓存
+  跨重启复用、取 token 失败退避（见 QQ 适配器），两边一起做
+  才不会把限频打成封禁。
 
 用法：
   cp watchdog_config.example.json watchdog_config.json  # 改成自己的
@@ -35,6 +41,9 @@ DEFAULTS = {
     "alert_after_secs": 600,       # 持续掉线多久才喊人
     "alert_repeat_secs": 7200,     # 重复报警最小间隔
     "sandbox_retry_interval_secs": 300,  # 沙箱回落重试节流，防限频
+    "restart_min_interval_secs": 180,   # 同渠道两次重启最小间隔
+    "restart_max_per_window": 3,        # 窗口内最多重启次数
+    "restart_window_secs": 1800,        # 重启预算窗口
 }
 
 
@@ -67,14 +76,55 @@ class Watchdog:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.actions = []  # dry-run/日志用：本轮打算或实际执行的重启
 
+    # ---------- 重启限频（防重启循环撞平台接口被封） ----------
+    def _restart_budget_file(self):
+        return self.state_dir / "restart_budget.json"
+
+    def _restart_allowed(self, ch, now=None):
+        """返回 (允许?, 原因)。预算落盘，备用巡检/看门狗自身重启
+        也共用同一份，不会两边各重启一轮。dry-run 只判断不记账。"""
+        now = int(now or time.time())
+        try:
+            budget = json.loads(self._restart_budget_file().read_text())
+        except Exception:
+            budget = {}
+        window = int(ch.get("restart_window_secs",
+                            self.cfg["restart_window_secs"]))
+        stamps = [t for t in budget.get(ch["name"], [])
+                  if now - int(t) < window]
+        min_gap = int(ch.get("restart_min_interval_secs",
+                             self.cfg["restart_min_interval_secs"]))
+        max_n = int(ch.get("restart_max_per_window",
+                           self.cfg["restart_max_per_window"]))
+        if stamps and now - int(stamps[-1]) < min_gap:
+            return False, f"距上次重启不足{min_gap}秒"
+        if len(stamps) >= max_n:
+            return False, f"{window // 60}分钟内已重启{len(stamps)}次"
+        if not self.dry_run:
+            stamps.append(now)
+            budget[ch["name"]] = stamps
+            try:
+                self._restart_budget_file().write_text(
+                    json.dumps(budget, ensure_ascii=False))
+            except Exception:
+                pass
+        return True, ""
+
     # ---------- 重启（含 unit 自愈） ----------
     def restart(self, ch):
+        """真重启返回 True；被限频挡下返回 False（调用方别再
+        睡等复查，状态按离线走报警节流）。"""
         unit = ch.get("unit")
         if not unit:
-            return
+            return False
+        allowed, why = self._restart_allowed(ch)
+        if not allowed:
+            self.actions.append(
+                f"restart-suppressed {unit}（{why}，防重启循环撞接口）")
+            return False
         self.actions.append(f"restart {unit}")
         if self.dry_run:
-            return
+            return True
         unit_file = expand(ch.get("unit_file"))
         if unit_file and pathlib.Path(unit_file).exists():
             # 机器更换后 unit 可能已丢：每次重启前都从 workspace 重装，
@@ -84,6 +134,7 @@ class Watchdog:
         run(["systemctl", "restart", unit], 25)
         if ch.get("enable_after_restart"):
             run(["systemctl", "enable", unit], 15)
+        return True
 
     # ---------- 各类型健康判断 ----------
     def check_gateway(self, ch):
@@ -95,8 +146,7 @@ class Watchdog:
         ok = bool(h.get("gateway_connected")) and \
             (h.get("daemon_heartbeat_age_secs") or 999) < hb_max
         if h.get(ready_key) and not ok:
-            self.restart(ch)
-            if not self.dry_run:
+            if self.restart(ch) and not self.dry_run:
                 time.sleep(self.cfg["restart_wait_secs"])
                 h = health_json([expand(c) for c in ch["health_cmd"]])
                 ok = bool(h.get("gateway_connected"))
@@ -124,8 +174,7 @@ class Watchdog:
                             json.dumps(st, ensure_ascii=False))
                     except Exception:
                         pass
-                self.restart(ch)
-                if not self.dry_run:
+                if self.restart(ch) and not self.dry_run:
                     time.sleep(self.cfg["restart_wait_secs"])
                     h = health_json([expand(c) for c in ch["health_cmd"]])
                     ok = bool(h.get("gateway_connected"))
@@ -148,8 +197,7 @@ class Watchdog:
         h = health_json([expand(c) for c in ch["health_cmd"]])
         ok = tg_ok(h)
         if h.get(ch.get("ready_key", "bound")) and not ok:
-            self.restart(ch)
-            if not self.dry_run:
+            if self.restart(ch) and not self.dry_run:
                 time.sleep(self.cfg["restart_wait_secs"])
                 h = health_json([expand(c) for c in ch["health_cmd"]])
                 ok = tg_ok(h)
@@ -170,8 +218,7 @@ class Watchdog:
         unit = ch["unit"]
         ok = run(["systemctl", "is-active", unit]) == "active"
         if not ok:
-            self.restart(ch)
-            if not self.dry_run:
+            if self.restart(ch) and not self.dry_run:
                 time.sleep(3)
                 ok = run(["systemctl", "is-active", unit]) == "active"
         return ok
@@ -249,5 +296,37 @@ def main():
         print("quiet")
 
 
+def selftest():
+    import tempfile
+    ok = []
+    def check(name, cond):
+        ok.append(bool(cond)); print(("PASS " if cond else "FAIL ") + name)
+    with tempfile.TemporaryDirectory() as td:
+        wd = Watchdog({"state_dir": td})
+        ch = {"name": "QQ", "unit": "qq-bridge.service"}
+        now = int(time.time())
+        check("首次重启放行", wd._restart_allowed(ch, now)[0])
+        check("3分钟内第二次重启被挡",
+              not wd._restart_allowed(ch, now + 60)[0])
+        check("间隔够了放行第二次",
+              wd._restart_allowed(ch, now + 200)[0])
+        wd._restart_allowed(ch, now + 400)
+        check("30分钟内第4次重启被挡（预算3次）",
+              not wd._restart_allowed(ch, now + 600)[0])
+        check("窗口过去后恢复放行",
+              wd._restart_allowed(ch, now + 1900)[0])
+        wd2 = Watchdog({"state_dir": td}, dry_run=True)
+        check("dry-run 只判断不记账",
+              wd2._restart_allowed({"name": "TG", "unit": "x.service"},
+                                   now)[0]
+              and not (pathlib.Path(td) / "restart_budget.json")
+              .read_text().count("TG"))
+    print(f"selftest: {sum(ok)}/{len(ok)} passed")
+    return 0 if all(ok) else 1
+
+
 if __name__ == "__main__":
+    import sys as _sys
+    if "--selftest" in _sys.argv:
+        raise SystemExit(selftest())
     main()

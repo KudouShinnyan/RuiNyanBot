@@ -57,6 +57,7 @@ quoted_text/quoted_name/has_quote/quoted_ref_idx 连同 attachments
 import argparse
 import base64
 import hashlib
+import random
 import json
 import os
 import re
@@ -425,25 +426,171 @@ def verify_webhook_signature(app_secret, timestamp, body_bytes, sig_hex):
 
 
 # ---------------------------------------------------------------- 平台 API
-_token_cache = {"value": "", "expires_at": 0}
+# 防封/防限频（实测教训：新机器人频繁重启 + 每 5 秒重连取 token，
+# 被平台判异常封禁）：token 必须落盘缓存跨重启复用，取 token 失败
+# 必须退避且失败状态也落盘——只在内存里退避，看门狗一重启进程
+# 就又从零开始撞接口。凭证换了（指纹变）缓存与冷却自动作废。
+_token_cache = {"value": "", "expires_at": 0, "fingerprint": "",
+                "fail_count": 0, "next_try_at": 0, "last_fetch_at": 0,
+                "loaded": False}
 _token_lock = threading.Lock()
 _seq = MsgSeqAllocator()
+TOKEN_CACHE_FILE = os.path.join(HERE, "token_cache.json")  # 0600，不入仓
+# 取 token 失败退避（秒）：普通失败 30→60→…→600 封顶；
+# 凭证/封禁类致命错误直接长冷却，别拿接口试探平台。
+TOKEN_BACKOFF = (30, 60, 120, 300, 600)
+TOKEN_FATAL_COOLDOWN = 3600
+TOKEN_FORCE_MIN_INTERVAL = 60  # 401 强刷最小间隔，防连环强刷
+
+
+class TokenError(RuntimeError):
+    """取 access_token 失败。fatal=凭证无效/机器人被封这类重试
+    也没用的错误（先去开放平台后台看状态），retry_after=距下次
+    可重试的秒数（冷却期内不发网络请求）。"""
+    def __init__(self, message, code=None, fatal=False, retry_after=0):
+        super().__init__(message)
+        self.code = code
+        self.fatal = fatal
+        self.retry_after = retry_after
+
+
+def _cred_fingerprint(cfg):
+    raw = f"{cfg.get('app_id', '')}:{cfg.get('app_secret', '')}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def _token_cache_path(cfg):
+    p = cfg.get("token_cache_file") or TOKEN_CACHE_FILE
+    return p if os.path.isabs(p) else os.path.join(HERE, p)
+
+
+def _load_token_cache(cfg):
+    if _token_cache["loaded"]:
+        return
+    _token_cache["loaded"] = True
+    try:
+        with open(_token_cache_path(cfg), encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        return
+    if d.get("fingerprint") == _cred_fingerprint(cfg):
+        for k in ("value", "expires_at", "fingerprint", "fail_count",
+                  "next_try_at", "last_fetch_at"):
+            if k in d:
+                _token_cache[k] = d[k]
+
+
+def _save_token_cache(cfg):
+    path = _token_cache_path(cfg)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({k: _token_cache[k] for k in
+                       ("value", "expires_at", "fingerprint", "fail_count",
+                        "next_try_at", "last_fetch_at")}, f)
+        os.chmod(path, 0o600)
+    except Exception:
+        pass  # 落盘失败不挡发送，内存缓存仍在
+
+
+def _is_fatal_token_error(code, message):
+    if code in (100007,):  # appid invalid（机器人被封时也回这个）
+        return True
+    text = str(message or "").lower()
+    return any(w in text for w in
+               ("invalid appid", "appid invalid", "封禁", "banned",
+                "invalid secret", "clientsecret"))
+
+
+def token_backoff_secs(fail_count, fatal=False):
+    if fatal:
+        return TOKEN_FATAL_COOLDOWN
+    return TOKEN_BACKOFF[min(max(fail_count, 1), len(TOKEN_BACKOFF)) - 1]
+
+
+def reconnect_backoff_secs(fail_count, fatal=False):
+    """网关/getUpdates 重连退避：5→10→20→…→300 封顶带抖动；
+    致命错误（封禁/凭证无效）至少等 TOKEN_FATAL_COOLDOWN 量级，
+    不要 5 秒一轮死循环撞平台。"""
+    if fatal:
+        return TOKEN_FATAL_COOLDOWN
+    base = min(5 * (2 ** max(fail_count - 1, 0)), 300)
+    return base + random.uniform(0, base * 0.2)
 
 
 def access_token(cfg, force=False):
     with _token_lock:
+        _load_token_cache(cfg)
+        fp = _cred_fingerprint(cfg)
+        if _token_cache["fingerprint"] != fp:  # 换了凭证，旧缓存/冷却作废
+            _token_cache.update(value="", expires_at=0, fingerprint=fp,
+                                fail_count=0, next_try_at=0, last_fetch_at=0)
+        now = time.time()
         if not force and _token_cache["value"] and \
-                time.time() < _token_cache["expires_at"] - 60:
+                now < _token_cache["expires_at"] - 60:
             return _token_cache["value"]
+        if now < _token_cache["next_try_at"]:
+            wait = int(_token_cache["next_try_at"] - now) + 1
+            raise TokenError(
+                f"取 token 冷却中，{wait} 秒后再试（防频繁撞接口被限频/封禁；"
+                "若刚在后台处理过封禁/换了凭证，删 token_cache.json 再启动）",
+                retry_after=wait)
+        if force and now - _token_cache["last_fetch_at"] \
+                < TOKEN_FORCE_MIN_INTERVAL:
+            wait = int(TOKEN_FORCE_MIN_INTERVAL
+                       - (now - _token_cache["last_fetch_at"])) + 1
+            raise TokenError(f"token 强刷太频繁，{wait} 秒后再试",
+                             retry_after=wait)
+        _token_cache["last_fetch_at"] = now
         body = json.dumps({"appId": cfg["app_id"],
                            "clientSecret": cfg["app_secret"]}).encode()
         req = urllib.request.Request(
             TOKEN_URL, data=body, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            d = json.load(r)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                d = json.load(r)
+        except urllib.error.HTTPError as e:
+            try:
+                d = json.loads(e.read() or b"{}")
+            except Exception:
+                d = {}
+            code = d.get("code")
+            msg = d.get("message") or d.get("msg") or f"HTTP {e.code}"
+            fatal = _is_fatal_token_error(code, msg) or e.code in (401, 403)
+            _note_token_failure(cfg, fatal)
+            raise TokenError(f"取 token 失败 code={code} {msg}",
+                             code=code, fatal=fatal,
+                             retry_after=token_backoff_secs(
+                                 _token_cache["fail_count"], fatal))
+        except Exception as e:  # 网络错误同样退避，别 5 秒一轮
+            _note_token_failure(cfg, False)
+            raise TokenError(f"取 token 网络失败：{e}",
+                             retry_after=token_backoff_secs(
+                                 _token_cache["fail_count"]))
+        if not d.get("access_token"):
+            code = d.get("code")
+            msg = d.get("message") or d.get("msg") or str(d)[:200]
+            fatal = _is_fatal_token_error(code, msg)
+            _note_token_failure(cfg, fatal)
+            hint = ("；这通常是机器人被封/凭证无效，先去 q.qq.com 后台"
+                    "看机器人状态，不要反复重启试探" if fatal else "")
+            raise TokenError(f"取 token 失败 code={code} {msg}{hint}",
+                             code=code, fatal=fatal,
+                             retry_after=token_backoff_secs(
+                                 _token_cache["fail_count"], fatal))
         _token_cache["value"] = d["access_token"]
-        _token_cache["expires_at"] = time.time() + int(d.get("expires_in", 7200))
+        _token_cache["expires_at"] = now + int(d.get("expires_in", 7200))
+        _token_cache["fail_count"] = 0
+        _token_cache["next_try_at"] = 0
+        _save_token_cache(cfg)
         return _token_cache["value"]
+
+
+def _note_token_failure(cfg, fatal):
+    _token_cache["fail_count"] += 1
+    _token_cache["next_try_at"] = time.time() + token_backoff_secs(
+        _token_cache["fail_count"], fatal)
+    _save_token_cache(cfg)
 
 
 def api(cfg, method, path, body=None, timeout=20):
@@ -808,6 +955,7 @@ def serve_websocket(cfg, log):
 
     async def run():
         session_id, last_seq = None, None
+        fail_count = 0
         while True:
             heartbeat = None
             try:
@@ -843,6 +991,7 @@ def serve_websocket(cfg, log):
                         elif op == 0:
                             if t == "READY":
                                 session_id = (d or {}).get("session_id")
+                                fail_count = 0
                                 print("QQ 网关 READY")
                             elif t in ("GROUP_AT_MESSAGE_CREATE",
                                        "GROUP_MESSAGE_CREATE",
@@ -856,8 +1005,15 @@ def serve_websocket(cfg, log):
                                 session_id = None
                             break
             except Exception as e:
-                print("网关断开，5 秒后重连：", e, file=sys.stderr)
-                await asyncio.sleep(5)
+                fail_count += 1
+                fatal = isinstance(e, TokenError) and e.fatal
+                wait = reconnect_backoff_secs(fail_count, fatal)
+                if isinstance(e, TokenError) and e.retry_after:
+                    wait = max(wait, e.retry_after)
+                print(f"网关断开，{int(wait)} 秒后重连"
+                      f"（连续失败 {fail_count} 次，退避防限频/封禁）：{e}",
+                      file=sys.stderr)
+                await asyncio.sleep(wait)
             finally:
                 if heartbeat:
                     heartbeat.cancel()
@@ -978,6 +1134,50 @@ def selftest():
           classify_send_error(urllib.error.HTTPError(
               "u", 500, "e", None, None)) == "not_delivered"
           and classify_send_error(TimeoutError()) == "unknown")
+    check("token 退避递增封顶、致命错误长冷却",
+          [token_backoff_secs(i) for i in (1, 2, 3, 9)] == [30, 60, 120, 600]
+          and token_backoff_secs(1, fatal=True) == TOKEN_FATAL_COOLDOWN
+          and _is_fatal_token_error(100007, "appid invalid")
+          and not _is_fatal_token_error(123, "rate limited"))
+    check("重连退避不是固定5秒、致命错误长等",
+          reconnect_backoff_secs(1) >= 5
+          and reconnect_backoff_secs(10) <= 360
+          and reconnect_backoff_secs(1, fatal=True)
+          == TOKEN_FATAL_COOLDOWN)
+    # token 落盘缓存+失败冷却跨重启（临时目录，不连平台）
+    import tempfile
+    _saved = dict(_token_cache)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            tcfg = dict(cfg, app_id="APP", app_secret="SECRET",
+                        token_cache_file=os.path.join(td, "token_cache.json"))
+            _token_cache.update(value="TOK", expires_at=time.time() + 3600,
+                                fingerprint=_cred_fingerprint(tcfg),
+                                fail_count=0, next_try_at=0,
+                                last_fetch_at=0, loaded=True)
+            _save_token_cache(tcfg)
+            _token_cache.update(value="", expires_at=0, loaded=False)
+            check("token 落盘缓存跨重启复用、不重新取",
+                  access_token(tcfg) == "TOK"
+                  and oct(os.stat(tcfg["token_cache_file"]).st_mode)[-3:]
+                  == "600")
+            _note_token_failure(tcfg, fatal=True)
+            _token_cache.update(loaded=False)  # 模拟进程重启
+            try:
+                access_token(tcfg, force=True)
+                _cool = False
+            except TokenError as e:
+                _cool = e.retry_after > 0
+            check("取token失败冷却落盘、重启也不撞接口", _cool)
+            tcfg2 = dict(tcfg, app_secret="OTHER")
+            _token_cache.update(loaded=False)
+            _load_token_cache(tcfg2)
+            check("换凭证后旧缓存不串用",
+                  _token_cache["value"] in ("", "TOK")
+                  and _cred_fingerprint(tcfg2) != _cred_fingerprint(tcfg))
+    finally:
+        _token_cache.clear()
+        _token_cache.update(_saved)
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

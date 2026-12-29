@@ -36,6 +36,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import random
 import re
 import subprocess
 import sys
@@ -75,6 +76,16 @@ def load_cfg(path=None):
             cfg.update(json.load(f))
     cfg["bot_token"] = os.environ.get("TELEGRAM_BOT_TOKEN") or cfg["bot_token"]
     return cfg
+
+
+def poll_backoff_secs(fail_count, retry_after=None):
+    """getUpdates 失败退避：5→10→20→…→300 封顶带抖动；
+    平台给了 retry_after（429）就按它等。不要固定 5 秒死循环
+    撞接口，QQ 官方机器人已有因此被封的实测教训。"""
+    if retry_after:
+        return max(float(retry_after), 1)
+    base = min(5 * (2 ** max(fail_count - 1, 0)), 300)
+    return base + random.uniform(0, base * 0.2)
 
 
 # ---------------------------------------------------------------- 纯逻辑
@@ -589,6 +600,7 @@ def main():
             print("getMe 失败（@BotName 剥离退化为全剥）：", e, file=sys.stderr)
     log = DeliveryLog(cfg.get("delivery_log") or "delivery_log.jsonl")
     offset = load_offset(cfg)
+    fail_count = 0
     print("Telegram 适配器长轮询中，Ctrl-C 退出")
     while True:
         try:
@@ -598,9 +610,15 @@ def main():
                 params["offset"] = offset
             updates = api(cfg, "getUpdates", params, timeout=40) or []
         except Exception as e:
-            print("getUpdates 失败，5 秒后重试：", e, file=sys.stderr)
-            time.sleep(5)
+            fail_count += 1
+            retry_after = getattr(e, "retry_after", None)
+            wait = poll_backoff_secs(fail_count, retry_after)
+            print(f"getUpdates 失败，{int(wait)} 秒后重试"
+                  f"（连续失败 {fail_count} 次，退避防限频）：{e}",
+                  file=sys.stderr)
+            time.sleep(wait)
             continue
+        fail_count = 0
         for upd in updates:
             offset = upd["update_id"] + 1
             save_offset(cfg, offset)
@@ -686,6 +704,9 @@ def selftest():
     except ImportError:
         check("TG长图压720宽/普通图不动（无Pillow退原图）",
               tg_photo_path("menu.png") == "menu.png")
+    check("getUpdates 退避递增封顶、retry_after 优先",
+          poll_backoff_secs(1) >= 5 and poll_backoff_secs(10) <= 360
+          and poll_backoff_secs(3, retry_after=42) == 42)
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

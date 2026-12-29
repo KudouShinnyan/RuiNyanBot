@@ -10,6 +10,7 @@ data/uid_bindings.json
 data/mys_master.json
 data/whiteoutstats_key.txt
 data/onebot_token.txt
+**/token_cache.json
 
 # 私有配置覆盖层（真实配置与状态放这里，见 docs/private-overlay.md）
 private/
