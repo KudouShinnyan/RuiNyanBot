@@ -25,7 +25,19 @@ sendMessage / sendPhoto / sendMediaGroup / sendVoice / sendDocument
     重试；网络超时结果不明不盲目重发，先查日志确认。
   - B站链接自动解析默认关闭，显式 /B站解析 链接 才解析，失败必须
     回失败说明；按群开关主人/管理员 /B站解析 开/关/状态。
-  - offset 落盘（offset_file），重启不重复处理旧消息。
+  - offset 落盘（offset_file），重启不重复处理旧消息。offset 只在
+    消息处理完并记入 processed 去重表后推进（原子写）；崩溃重放
+    靠 update_id/message_id 去重，至少一次不丢、不重复回复。
+  - 未批准群只记 pending（群 id/时间/触发类型，不存正文，过期
+    清理）不回复；私聊主人+信任名单可自由对话，普通人只走秒回
+    指令。精确指令本地直回，异步指令先秒回等待提示，自然语言
+    @/自由对话才进上层队列（智能体模式口径见 COMMON.md）。
+  - 发送按群限速（每群最小间隔，等待提示优先），429 只暂停出事
+    的群；错误码分类：401 停机、429 按 retry_after、409 双实例/
+    webhook 未删退避+报警、403 被踢/拉黑标记失效不重试、400
+    migrate_to_chat_id 更新白名单 id。重试只限平台明确拒绝。
+  - 健康文件 health_file：心跳、连接状态、最后成功轮询、断联
+    起始，供看门狗 1 分钟级巡检（见 tools/watchdog）。
 
 用法：cp config.example.json config.json 填 bot_token 后
   python3 forward_telegram.py
@@ -65,6 +77,16 @@ DEFAULTS = {
     "bilibili_switch_file": "bilibili_switches.json",
     "delivery_log": "delivery_log.jsonl",
     "offset_file": "offset.json",
+    "trusted_ids": [],             # 信任名单 user id（私聊自由对话）
+    "pending_file": "pending_groups.json",
+    "pending_ttl_days": 7,         # 未批准群 pending 过期清理
+    "processed_file": "processed_updates.json",
+    "health_file": "health.json",
+    "dead_chats_file": "dead_chats.json",
+    "migrations_file": "chat_migrations.json",
+    "proxy_url": "",               # 出口代理（与 bot token 分开管理，
+                                   # 也可环境变量 TELEGRAM_PROXY_URL）
+    "send_min_interval_secs": 1.0, # 按群发送最小间隔
 }
 
 
@@ -75,17 +97,179 @@ def load_cfg(path=None):
         with open(p, encoding="utf-8") as f:
             cfg.update(json.load(f))
     cfg["bot_token"] = os.environ.get("TELEGRAM_BOT_TOKEN") or cfg["bot_token"]
+    cfg["proxy_url"] = os.environ.get("TELEGRAM_PROXY_URL") or cfg.get("proxy_url", "")
     return cfg
 
 
 def poll_backoff_secs(fail_count, retry_after=None):
-    """getUpdates 失败退避：5→10→20→…→300 封顶带抖动；
-    平台给了 retry_after（429）就按它等。不要固定 5 秒死循环
-    撞接口，QQ 官方机器人已有因此被封的实测教训。"""
+    """getUpdates 失败退避：1→2→4→8→16→30 秒封顶带抖动，成功清零；
+    平台给了 retry_after（429）就按它等。长轮询恢复要快（封顶 30），
+    网关类重连封顶更长，见 COMMON.md。不要固定间隔死循环撞接口。"""
     if retry_after:
         return max(float(retry_after), 1)
-    base = min(5 * (2 ** max(fail_count - 1, 0)), 300)
+    base = min(2 ** max(fail_count - 1, 0), 30)
     return base + random.uniform(0, base * 0.2)
+
+
+class ApiError(RuntimeError):
+    """Telegram API 明确拒绝：带 error_code / retry_after /
+    migrate_to_chat_id，供分类处置（不是网络不明错误）。"""
+    def __init__(self, method, payload):
+        self.method = method
+        self.code = (payload or {}).get("error_code")
+        params = (payload or {}).get("parameters") or {}
+        self.retry_after = params.get("retry_after")
+        self.migrate_to_chat_id = params.get("migrate_to_chat_id")
+        super().__init__(
+            f"ok=false {method}: code={self.code} "
+            f"{(payload or {}).get('description', '')}")
+
+
+def classify_api_error(exc):
+    """错误码 -> 处置动作。401 停机查 token；429 按 retry_after
+    只暂停出事的群；409 多半双实例或 webhook 没删，退避+报警排查；
+    403 被踢/拉黑标记失效不重试；400 带 migrate_to_chat_id 是群
+    升级超级群，更新白名单 id 后重发；其余明确拒绝可重试一次；
+    网络超时等结果不明不重试。"""
+    if isinstance(exc, ApiError):
+        if exc.code == 401:
+            return "stop"
+        if exc.code == 429:
+            return "pause_chat"
+        if exc.code == 409:
+            return "conflict"
+        if exc.code == 403:
+            return "mark_dead"
+        if exc.migrate_to_chat_id:
+            return "migrate"
+        return "not_delivered"
+    if isinstance(exc, urllib.error.HTTPError):
+        return "not_delivered"
+    return "unknown"
+
+
+def _state_path(cfg, key, default):
+    p = cfg.get(key) or default
+    return p if os.path.isabs(p) else os.path.join(HERE, p)
+
+
+def atomic_write_json(path, data):
+    """原子写 JSON（临时文件+rename），进程被杀不写坏状态文件。"""
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+class PendingGroups:
+    """未批准群 pending：只记群 id/时间/触发类型，不存正文，
+    过期清理。主人批准后把群 id 加进 chat_whitelist 即可。"""
+    def __init__(self, cfg):
+        self.path = _state_path(cfg, "pending_file", "pending_groups.json")
+        self.ttl = float(cfg.get("pending_ttl_days", 7)) * 86400
+
+    def record(self, chat_id, trigger, now=None):
+        now = time.time() if now is None else now
+        data = _read_json(self.path, {})
+        data = {k: v for k, v in data.items()
+                if now - float(v.get("last_seen", 0)) <= self.ttl}
+        ent = data.get(str(chat_id), {"first_seen": now})
+        ent.update(last_seen=now, trigger=trigger)
+        data[str(chat_id)] = ent
+        atomic_write_json(self.path, data)
+        return data
+
+
+class ProcessedUpdates:
+    """已处理 update 去重表：offset 推进前先落这里，崩溃重放
+    靠 update_id（无则 message_id）跳过，不重复回复。封顶裁剪。"""
+    def __init__(self, cfg, cap=2000):
+        self.path = _state_path(cfg, "processed_file",
+                                "processed_updates.json")
+        self.cap = cap
+        self.keys = list(_read_json(self.path, []))
+
+    def seen(self, key):
+        return key in self.keys
+
+    def mark(self, key):
+        if key not in self.keys:
+            self.keys.append(key)
+            self.keys = self.keys[-self.cap:]
+            atomic_write_json(self.path, self.keys)
+
+
+class ChatState:
+    """失效群（403）与群升级迁移（migrate_to_chat_id）落盘。"""
+    def __init__(self, cfg):
+        self.dead_path = _state_path(cfg, "dead_chats_file",
+                                     "dead_chats.json")
+        self.mig_path = _state_path(cfg, "migrations_file",
+                                    "chat_migrations.json")
+        self.dead = set(str(x) for x in _read_json(self.dead_path, []))
+        self.migrations = {str(k): v for k, v in
+                           _read_json(self.mig_path, {}).items()}
+
+    def resolve(self, chat_id):
+        return self.migrations.get(str(chat_id), chat_id)
+
+    def is_dead(self, chat_id):
+        return str(self.resolve(chat_id)) in self.dead
+
+    def mark_dead(self, chat_id):
+        self.dead.add(str(self.resolve(chat_id)))
+        atomic_write_json(self.dead_path, sorted(self.dead))
+
+    def migrate(self, old_id, new_id):
+        self.migrations[str(old_id)] = new_id
+        atomic_write_json(self.mig_path, self.migrations)
+        return new_id
+
+
+class RateLimiter:
+    """按群限速：每群最小发送间隔，一个群被 429 暂停不堵其他群；
+    等待提示 priority=True 跳过间隔排队（仍受 429 暂停约束）。"""
+    def __init__(self, min_interval=1.0):
+        self.min_interval = float(min_interval)
+        self.next_at = {}
+        self.paused_until = {}
+        self._lock = threading.Lock()
+
+    def pause(self, chat_id, secs, now=None):
+        now = time.time() if now is None else now
+        with self._lock:
+            self.paused_until[str(chat_id)] = max(
+                self.paused_until.get(str(chat_id), 0), now + float(secs))
+
+    def wait_secs(self, chat_id, priority=False, now=None):
+        now = time.time() if now is None else now
+        with self._lock:
+            wait = self.paused_until.get(str(chat_id), 0) - now
+            if not priority:
+                wait = max(wait, self.next_at.get(str(chat_id), 0) - now)
+            return max(wait, 0)
+
+    def acquire(self, chat_id, priority=False, sleep_fn=time.sleep):
+        wait = self.wait_secs(chat_id, priority)
+        if wait > 0:
+            sleep_fn(wait)
+        with self._lock:
+            self.next_at[str(chat_id)] = time.time() + self.min_interval
+
+
+# 进程内单例（main 初始化；自测可替换）
+RATE_LIMITER = RateLimiter()
+CHAT_STATE = None
 
 
 # ---------------------------------------------------------------- 纯逻辑
@@ -248,25 +432,42 @@ class DeliveryLog:
 
 
 def classify_send_error(exc):
-    """HTTP 错误/平台 ok=false = 确认没送达可重试；超时等 = 不明。"""
-    if isinstance(exc, urllib.error.HTTPError):
-        return "not_delivered"
-    if isinstance(exc, RuntimeError) and "ok=false" in str(exc):
-        return "not_delivered"
-    return "unknown"
+    """兼容旧名：处置分类见 classify_api_error。"""
+    return classify_api_error(exc)
 
 
 # ---------------------------------------------------------------- 平台 API
+def _open(cfg, req, timeout):
+    """出口代理与 bot token 分开管理：proxy_url/TELEGRAM_PROXY_URL
+    单独配置，代理凭证过期单独分类报警，不当 token 失效。"""
+    proxy = cfg.get("proxy_url") or ""
+    if proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _api_result(method, resp):
+    try:
+        d = json.load(resp)
+    except Exception:
+        d = {}
+    if not d.get("ok"):
+        raise ApiError(method, d)
+    return d.get("result")
+
+
 def api(cfg, method, params=None, timeout=35):
     url = f"https://api.telegram.org/bot{cfg['bot_token']}/{method}"
     body = json.dumps(params or {}).encode()
     req = urllib.request.Request(
         url, data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        d = json.load(r)
-    if not d.get("ok"):
-        raise RuntimeError(f"ok=false {method}: {d.get('description')}")
-    return d.get("result")
+    try:
+        with _open(cfg, req, timeout) as r:
+            return _api_result(method, r)
+    except urllib.error.HTTPError as e:
+        return _api_result(method, e)  # 错误体里有 error_code/parameters
 
 
 def api_multipart(cfg, method, fields, files, timeout=120):
@@ -274,11 +475,11 @@ def api_multipart(cfg, method, fields, files, timeout=120):
     body, ctype = build_multipart(fields, files)
     req = urllib.request.Request(url, data=body,
                                  headers={"Content-Type": ctype})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        d = json.load(r)
-    if not d.get("ok"):
-        raise RuntimeError(f"ok=false {method}: {d.get('description')}")
-    return d.get("result")
+    try:
+        with _open(cfg, req, timeout) as r:
+            return _api_result(method, r)
+    except urllib.error.HTTPError as e:
+        return _api_result(method, e)
 
 
 
@@ -337,17 +538,39 @@ def _file_tuple(path):
     return os.path.basename(path), data, ctype
 
 
-def _send(cfg, log, dedup_key, fn):
-    """发送 + 投递记录 + 不重不丢重试口径。"""
+def _send(cfg, log, dedup_key, fn, chat_id=None, priority=False):
+    """发送 + 按群限速 + 投递记录 + 不重不丢重试口径。
+    429 只暂停出事的群并按 retry_after 重试一次；403 标记失效
+    不重试；migrate 更新群 id 后由调用方用新 id 重发（fn 闭包
+    里的 chat_id 已旧，这里只登记迁移并抛出让上层换 id）。
+    结果不明（超时等）不盲目重发。"""
     if log and log.seen(dedup_key):
         return {"skipped": "duplicate"}
+    if chat_id is not None and CHAT_STATE is not None \
+            and CHAT_STATE.is_dead(chat_id):
+        return {"skipped": "dead_chat"}
+    if chat_id is not None:
+        RATE_LIMITER.acquire(chat_id, priority=priority)
     try:
         resp = fn()
     except Exception as e:
-        kind = classify_send_error(e)
+        kind = classify_api_error(e)
         if log:
             log.record(dedup_key=dedup_key, status=kind, error=str(e)[:300])
-        if kind == "not_delivered":
+        if kind == "pause_chat" and chat_id is not None:
+            wait = max(float(getattr(e, "retry_after", None) or 1), 1)
+            RATE_LIMITER.pause(chat_id, wait)
+            time.sleep(wait)
+            resp = fn()
+        elif kind == "mark_dead" and chat_id is not None \
+                and CHAT_STATE is not None:
+            CHAT_STATE.mark_dead(chat_id)
+            raise
+        elif kind == "migrate" and chat_id is not None \
+                and CHAT_STATE is not None:
+            CHAT_STATE.migrate(chat_id, e.migrate_to_chat_id)
+            raise
+        elif kind == "not_delivered":
             resp = fn()  # 确认没送达，重试一次
         else:
             raise
@@ -359,12 +582,21 @@ def _send(cfg, log, dedup_key, fn):
     return resp
 
 
-def send_text(cfg, log, chat_id, text, reply_to=None):
+def send_text(cfg, log, chat_id, text, reply_to=None, priority=False):
+    if CHAT_STATE is not None:
+        chat_id = CHAT_STATE.resolve(chat_id)
     params = {"chat_id": chat_id, "text": text[:4000]}
     if reply_to:
         params["reply_parameters"] = {"message_id": reply_to}
     key = f"tg:{chat_id}:{reply_to}:{hash(text) & 0xffffffff:x}"
-    return _send(cfg, log, key, lambda: api(cfg, "sendMessage", params))
+    try:
+        return _send(cfg, log, key, lambda: api(cfg, "sendMessage", params),
+                     chat_id=chat_id, priority=priority)
+    except ApiError as e:
+        if classify_api_error(e) == "migrate":
+            return send_text(cfg, log, e.migrate_to_chat_id, text,
+                             reply_to, priority)
+        raise
 
 
 def send_images(cfg, log, chat_id, image_paths, caption=""):
@@ -378,7 +610,8 @@ def send_images(cfg, log, chat_id, image_paths, caption=""):
             files = {"photo": _file_tuple(tg_photo_path(batch[0]))}
             key = f"tg-photo:{chat_id}:{batch[0]}"
             out.append(_send(cfg, log, key, lambda f=fields, fl=files:
-                             api_multipart(cfg, "sendPhoto", f, fl)))
+                             api_multipart(cfg, "sendPhoto", f, fl),
+                             chat_id=chat_id))
         else:
             media, files = [], {}
             for i, p in enumerate(batch):
@@ -391,7 +624,8 @@ def send_images(cfg, log, chat_id, image_paths, caption=""):
                       "media": json.dumps(media, ensure_ascii=False)}
             key = f"tg-album:{chat_id}:{'|'.join(batch)}"
             out.append(_send(cfg, log, key, lambda f=fields, fl=files:
-                             api_multipart(cfg, "sendMediaGroup", f, fl)))
+                             api_multipart(cfg, "sendMediaGroup", f, fl),
+                             chat_id=chat_id))
         caption = ""  # 说明只带第一批
     return out
 
@@ -403,7 +637,7 @@ def send_voice(cfg, log, chat_id, voice_path, caption=""):
     files = {"voice": _file_tuple(voice_path)}  # ogg/opus 才是真语音条
     key = f"tg-voice:{chat_id}:{voice_path}"
     return _send(cfg, log, key, lambda: api_multipart(
-        cfg, "sendVoice", fields, files))
+        cfg, "sendVoice", fields, files), chat_id=chat_id)
 
 
 def send_document(cfg, log, chat_id, file_path, caption=""):
@@ -413,7 +647,7 @@ def send_document(cfg, log, chat_id, file_path, caption=""):
     files = {"document": _file_tuple(file_path)}
     key = f"tg-doc:{chat_id}:{file_path}"
     return _send(cfg, log, key, lambda: api_multipart(
-        cfg, "sendDocument", fields, files))
+        cfg, "sendDocument", fields, files), chat_id=chat_id)
 
 
 # ---------------------------------------------------------------- 核心调用
@@ -453,7 +687,13 @@ def parse_message(cfg, msg):
     chat_id = (msg.get("chat") or {}).get("id")
     if chat_id is None:
         return None
+    if CHAT_STATE is not None:
+        chat_id = CHAT_STATE.resolve(chat_id)
+        if CHAT_STATE.is_dead(chat_id):
+            return None
     wl = [str(c) for c in cfg.get("chat_whitelist", [])]
+    if CHAT_STATE is not None:
+        wl = [str(CHAT_STATE.resolve(c)) for c in wl]
     is_group = (msg.get("chat") or {}).get("type") in ("group", "supergroup")
     if is_group and wl and str(chat_id) not in wl:
         return None
@@ -501,8 +741,26 @@ def _reply_result(cfg, log, ev, r):
 
 def handle_message(cfg, log, msg):
     ev = parse_message(cfg, msg)
-    if not ev or not ev["text"]:
+    if ev is None:
+        # 未批准群：只记 pending（不存正文）不回复，等主人批准
+        chat = (msg or {}).get("chat") or {}
+        if chat.get("type") in ("group", "supergroup") and chat.get("id"):
+            raw = (msg.get("text") or msg.get("caption") or "").strip()
+            trigger = "command" if raw[:1] in ("/", "#") else "message"
+            try:
+                PendingGroups(cfg).record(chat["id"], trigger)
+            except Exception as e:
+                print("pending 记录失败：", e, file=sys.stderr)
         return None
+    if not ev["text"]:
+        return None
+    # 私聊门卫：主人+信任名单自由对话，普通人只走秒回指令防刷
+    if not ev["is_group"]:
+        uid = str(ev["user_id"])
+        privileged = uid in [str(a) for a in cfg.get("admin_ids", [])] \
+            or uid in [str(a) for a in cfg.get("trusted_ids", [])]
+        if not privileged and not should_forward(ev["text"], cfg):
+            return None
     switches = load_switches(cfg)
     action, reply = bilibili_action(ev["text"], ev["chat_id"], cfg, switches,
                                     ev["user_id"])
@@ -524,7 +782,7 @@ def handle_message(cfg, log, msg):
         return None
     if is_async_command(ev["text"]):
         try:
-            send_text(cfg, log, ev["chat_id"], wait_hint_text(True))
+            send_text(cfg, log, ev["chat_id"], wait_hint_text(True), priority=True)
         except Exception as e:
             print("等待提示发送失败（继续做）：", e, file=sys.stderr)
     try:
@@ -576,10 +834,19 @@ def load_offset(cfg):
 
 
 def save_offset(cfg, offset):
-    p = cfg.get("offset_file") or "offset.json"
-    p = p if os.path.isabs(p) else os.path.join(HERE, p)
-    with open(p, "w", encoding="utf-8") as f:
-        json.dump({"offset": offset}, f)
+    atomic_write_json(_state_path(cfg, "offset_file", "offset.json"),
+                      {"offset": offset})
+
+
+def write_health(cfg, connected, last_poll_at=None,
+                 disconnected_since=None, last_error=""):
+    """健康文件供看门狗巡检：心跳/连接/最后成功轮询/断联起始。
+    只看进程活着不够，轮询失败时心跳照样刷新会盖住掉线。"""
+    atomic_write_json(_state_path(cfg, "health_file", "health.json"), {
+        "heartbeat_at": int(time.time()), "connected": bool(connected),
+        "last_poll_at": last_poll_at,
+        "disconnected_since": disconnected_since,
+        "last_error": str(last_error)[:200]})
 
 
 def main():
@@ -598,37 +865,70 @@ def main():
             cfg["bot_username"] = (api(cfg, "getMe") or {}).get("username", "")
         except Exception as e:
             print("getMe 失败（@BotName 剥离退化为全剥）：", e, file=sys.stderr)
+    global CHAT_STATE, RATE_LIMITER
+    CHAT_STATE = ChatState(cfg)
+    RATE_LIMITER = RateLimiter(cfg.get("send_min_interval_secs", 1.0))
     log = DeliveryLog(cfg.get("delivery_log") or "delivery_log.jsonl")
+    processed = ProcessedUpdates(cfg)
     offset = load_offset(cfg)
     fail_count = 0
+    last_poll_at = None
+    disconnected_since = int(time.time())
     print("Telegram 适配器长轮询中，Ctrl-C 退出")
     while True:
         try:
-            params = {"timeout": 30,
+            params = {"timeout": 25,
                       "allowed_updates": ["message", "callback_query"]}
             if offset:
                 params["offset"] = offset
             updates = api(cfg, "getUpdates", params, timeout=40) or []
         except Exception as e:
+            kind = classify_api_error(e)
+            if kind == "stop":
+                write_health(cfg, False, last_poll_at,
+                             disconnected_since, "401 token rejected")
+                print("token 被拒（401），停机查 BotFather，不要反复重试",
+                      file=sys.stderr)
+                return 1
             fail_count += 1
-            retry_after = getattr(e, "retry_after", None)
-            wait = poll_backoff_secs(fail_count, retry_after)
+            if kind == "conflict":
+                print("409 冲突：多半双实例在跑或 webhook 没删，"
+                      "退避并报警排查，不要无限退避装没事",
+                      file=sys.stderr)
+            wait = poll_backoff_secs(
+                fail_count, getattr(e, "retry_after", None))
+            write_health(cfg, False, last_poll_at, disconnected_since, e)
             print(f"getUpdates 失败，{int(wait)} 秒后重试"
                   f"（连续失败 {fail_count} 次，退避防限频）：{e}",
                   file=sys.stderr)
             time.sleep(wait)
             continue
+        if disconnected_since and last_poll_at and \
+                time.time() - disconnected_since > 300:
+            # 恢复汇报设门槛：断联超 5 分钟才报，短闪断不刷屏；
+            # 汇报走 stderr/看门狗唤醒发主人私聊，不发群里刷运维信息
+            print(f"Telegram 恢复连接（断联约 "
+                  f"{int(time.time() - disconnected_since)} 秒）",
+                  file=sys.stderr)
         fail_count = 0
+        last_poll_at = int(time.time())
+        disconnected_since = None
+        write_health(cfg, True, last_poll_at)
         for upd in updates:
+            msg = upd.get("message") or {}
+            key = f"u:{upd.get('update_id')}" if upd.get("update_id") \
+                is not None else f"m:{msg.get('message_id')}"
+            if not processed.seen(key):
+                try:
+                    if upd.get("callback_query"):
+                        handle_callback(cfg, log, upd["callback_query"])
+                    elif upd.get("message"):
+                        handle_message(cfg, log, upd["message"])
+                except Exception as e:
+                    print("处理失败：", e, file=sys.stderr)
+                processed.mark(key)  # 先落去重表，再推进 offset
             offset = upd["update_id"] + 1
             save_offset(cfg, offset)
-            try:
-                if upd.get("callback_query"):
-                    handle_callback(cfg, log, upd["callback_query"])
-                elif upd.get("message"):
-                    handle_message(cfg, log, upd["message"])
-            except Exception as e:
-                print("处理失败：", e, file=sys.stderr)
 
 
 # ---------------------------------------------------------------- 自测
@@ -685,9 +985,22 @@ def selftest():
           and bilibili_action("/B站解析 开", -1001, cfg, sw, 42)[0]
           == "switch_on")
     check("发送异常分类",
-          classify_send_error(RuntimeError("ok=false sendMessage: x"))
-          == "not_delivered"
-          and classify_send_error(TimeoutError()) == "unknown")
+          classify_api_error(ApiError("sendMessage",
+              {"error_code": 400, "description": "bad"})) == "not_delivered"
+          and classify_api_error(TimeoutError()) == "unknown")
+    check("错误码分类 401/429/409/403/migrate",
+          classify_api_error(ApiError("getUpdates",
+              {"error_code": 401})) == "stop"
+          and classify_api_error(ApiError("sendMessage",
+              {"error_code": 429,
+               "parameters": {"retry_after": 7}})) == "pause_chat"
+          and classify_api_error(ApiError("getUpdates",
+              {"error_code": 409})) == "conflict"
+          and classify_api_error(ApiError("sendMessage",
+              {"error_code": 403})) == "mark_dead"
+          and classify_api_error(ApiError("sendMessage",
+              {"error_code": 400, "parameters":
+               {"migrate_to_chat_id": -100999}})) == "migrate")
     # TG 长图降分辨率: 无 Pillow 时退原图也算过 (可选依赖)
     try:
         from PIL import Image as _Im
@@ -704,9 +1017,54 @@ def selftest():
     except ImportError:
         check("TG长图压720宽/普通图不动（无Pillow退原图）",
               tg_photo_path("menu.png") == "menu.png")
-    check("getUpdates 退避递增封顶、retry_after 优先",
-          poll_backoff_secs(1) >= 5 and poll_backoff_secs(10) <= 360
+    check("getUpdates 退避 1→30 封顶、retry_after 优先",
+          1 <= poll_backoff_secs(1) <= 1.2
+          and poll_backoff_secs(10) <= 36
           and poll_backoff_secs(3, retry_after=42) == 42)
+    # offset 顺序/去重、pending 过期、按群限速/429 隔离（隔离目录）
+    import tempfile as _tf2
+    with _tf2.TemporaryDirectory() as _d:
+        _cfg = dict(cfg, offset_file=os.path.join(_d, "offset.json"),
+                    processed_file=os.path.join(_d, "processed.json"),
+                    pending_file=os.path.join(_d, "pending.json"),
+                    pending_ttl_days=7,
+                    dead_chats_file=os.path.join(_d, "dead.json"),
+                    migrations_file=os.path.join(_d, "mig.json"),
+                    health_file=os.path.join(_d, "health.json"))
+        _proc = ProcessedUpdates(_cfg)
+        _proc.mark("u:1")
+        save_offset(_cfg, 2)
+        check("offset 原子写+去重表落盘重放跳过",
+              load_offset(_cfg) == 2
+              and ProcessedUpdates(_cfg).seen("u:1")
+              and not ProcessedUpdates(_cfg).seen("u:2"))
+        _pend = PendingGroups(_cfg)
+        _pend.record(-2002, "command", now=1000)
+        _data = _pend.record(-3003, "message", now=1000 + 8 * 86400)
+        check("pending 只记群/时间/触发、过期清理不存正文",
+              "-2002" not in _data and "-3003" in _data
+              and "text" not in _data["-3003"])
+        _rl = RateLimiter(1.0)
+        _rl.pause(-1001, 30, now=1000)
+        check("429 只暂停出事群、等待提示优先跳间隔",
+              _rl.wait_secs(-1001, now=1000) == 30
+              and _rl.wait_secs(-1002, now=1000) == 0)
+        _rl.next_at["-1002"] = 1005
+        check("等待提示 priority 跳过发送间隔",
+              _rl.wait_secs(-1002, priority=True, now=1000) == 0
+              and _rl.wait_secs(-1002, now=1000) == 5)
+        _cs = ChatState(_cfg)
+        _cs.migrate(-1001, -100999)
+        _cs.mark_dead(-4004)
+        check("migrate 更新 id、403 标记失效落盘",
+              ChatState(_cfg).resolve(-1001) == -100999
+              and ChatState(_cfg).is_dead(-4004))
+        write_health(_cfg, True, last_poll_at=123)
+        _h = _read_json(_cfg["health_file"], {})
+        check("健康文件字段齐", _h.get("connected") is True
+              and _h.get("last_poll_at") == 123
+              and "heartbeat_at" in _h
+              and "disconnected_since" in _h)
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

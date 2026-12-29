@@ -95,3 +95,10 @@ data/midi_cache/
 data/midi_channels.json
 data/sing_pending_file.json
 data/arrange_reference.json
+**/pending_groups.json
+**/processed_updates.json
+**/dead_chats.json
+**/chat_migrations.json
+adapters/telegram/health.json
+adapters/telegram/offset.json
+adapters/telegram/delivery_log.jsonl

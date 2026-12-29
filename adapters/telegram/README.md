@@ -19,8 +19,8 @@
 
 ## 能力
 
-- 长轮询 `getUpdates`（message + callback_query），offset
-  落盘，重启不重复处理。
+- 长轮询 `getUpdates`（message + callback_query，25 秒，
+  单实例），offset 落盘，重启不重复处理。
 - 指令 `@BotName` 剥离：`/菜单@YourBot` → `/菜单`；@ 的是
   别的机器人直接忽略（bot_username 留空时启动自动 getMe 学）。
 - 引用消息透传：`reply_to_message` 文本与引用图片/文件
@@ -40,13 +40,49 @@
   B站链接默认不自动解析（`/B站解析 链接` 显式解析，
   主人/管理员 `/B站解析 开/关/状态`），见 COMMON.md。
 
+## 可靠性口径（细节只在这里写全）
+
+- **offset 顺序**：消息处理完、先记入 processed 去重表
+  （`processed_file`），再推进 offset，两者都原子写。崩溃
+  重放靠 update_id/message_id 去重，至少一次不丢、不重复回。
+- **门卫**：未批准群只记 pending（`pending_file`，只记群
+  id/时间/触发类型，不存正文，`pending_ttl_days` 过期清理）
+  不回复，主人批准后把群 id 加进 `chat_whitelist`。私聊
+  主人+信任名单（`trusted_ids`）自由对话，普通人只走秒回
+  指令。精确指令本地直回，异步指令先秒回等待提示再慢慢
+  做，自然语言 @/自由对话才进上层队列（claim 口径见
+  COMMON.md）。
+- **发送限速**：按群最小间隔 `send_min_interval_secs`
+  （默认 1 秒），等待提示优先跳间隔；429 只暂停出事的群
+  并按 `retry_after` 重试，不堵其他群。投递日志防重复，
+  网络超时结果不明不盲目重发，平台明确拒绝才重试。
+- **断线退避**：1→2→4→8→16→30 秒封顶带抖动，成功清零。
+  恢复汇报设门槛（断联超 5 分钟才报），走 stderr/看门狗
+  唤醒发主人私聊，不发群里刷运维信息。
+- **错误码**：401 停机查 token；429 按 `retry_after`；
+  409 多半双实例或 webhook 没删，退避+报警排查；403 被
+  踢/拉黑标记失效（`dead_chats_file`）不重试；400 带
+  `migrate_to_chat_id` 是群升级超级群，登记迁移
+  （`migrations_file`）更新白名单 id 后重发。
+- **健康文件** `health_file`：心跳时间、连接状态、最后
+  成功轮询、断联起始、最后错误，供看门狗巡检判活
+  （见 `tools/watchdog`）。状态/队列/凭证放持久目录，
+  靠守护+开机自启拉起；出口代理 `proxy_url`（或环境变量
+  `TELEGRAM_PROXY_URL`）与 bot token 分开管理，代理凭证
+  过期单独分类报警，不当 token 失效。
+
 ## 配置项
 
 - `bot_token` / `bot_username`：令牌与机器人用户名（可留空）。
 - `chat_whitelist`：批准群 chat id，空 = 全部（仅测试）。
 - `admin_ids`：主人/管理员 user id（示例 0 换成你的）。
+- `trusted_ids`：信任名单 user id（私聊自由对话）。
 - `keywords` / `core_path` / `bilibili_auto_parse`（默认关）/
   `delivery_log` / `offset_file`：同其他适配器。
+- `pending_file` / `pending_ttl_days` / `processed_file` /
+  `health_file` / `dead_chats_file` / `migrations_file` /
+  `proxy_url` / `send_min_interval_secs`：见上「可靠性口径」，
+  运行时文件不入仓。
 
 未在真实 BotFather 账号上全量真机验证（自测为离线纯逻辑）；
 上线前在自己的机器人上试指令、引用图、album、语音条。
