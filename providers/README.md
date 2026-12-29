@@ -76,7 +76,7 @@ key / cookie 只存本地私有配置，不进仓（见
   本层只管抓取闭环；成品先下载转存本地再发群，链接过期重试
   拿新链接，实在不行如实报错不装成功。
 - 全部骨架离线可测、未绑死任何一家；真接哪家，按该家当前接口
-  改字段映射后自行验证，再打开 enabled。
+  改字段映射后自行验证，再切换 brain 启用。
 
 ## 官方 API 真测状态
 
@@ -127,7 +127,7 @@ id/时间/query/headers 全原样，只发一发、失败不自动重试）。
   或 `a_bogus`/`msToken` 逐请求绑定、换 body/query/id 即失效，
   只能说可能这样，不直接断定站点变严。
 - **用法**：可牺牲小号低频单发；现有会话刚发一条，
-  F12 过滤 `completion` 复制新鲜 cURL覆盖 `paste.txt` 后立刻
+  F12 过滤 `completion` 复制新鲜 cURL覆盖 `paste.doubao.txt` 后立刻
   只跑一条。本地限速冷却落盘 `providers/doubao_state.local.json`
   （不进仓，默认间隔 60 秒、限流冷却 600 秒，期内不真发，
   别删文件绕冷却）。不要连发试错、不要多号轮换；
@@ -189,11 +189,14 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    cp providers/config.example.json providers/config.json
    ```
 
-2. 改 `capabilities.chat` 段，只动三处：`provider` 是
-   `"cookie_web"`，`site` 填 `doubao` / `kimi` /
-   `deepseek` / `qwen` / `yuanbao` 之一，`enabled` 改 `true`，剩下cURL 粘贴。示例里内置的
-   `api_key`/`base_url`/`model` 是官方 API 档用的，cookie 档留空
-   （切 API 档填法见上「官方 API 真测状态」）。
+2. 现行格式：`config.json` 只装状态，把 `brain` 设为
+   `cookie:<site>`（site 是 `doubao` / `kimi` / `deepseek` /
+   `qwen` / `yuanbao` 之一，或用 `/大脑 <站名>` 切换写回）；
+   cURL 一站一份存 `providers/paste.<site>.txt`（备用
+   `paste.<site>.2.txt`）。**不要往 config 里填 cookie/api_key**
+   （官方 API 档填 `providers/api.<name>.txt`，见上
+   「官方 API 真测状态」；旧 `capabilities.chat` 格式仅作
+   兼容迁移读取，新装不要再按旧格式填）。
 
    豆包模式/限流/去重口径见上「豆包：实验不稳定」，此处不重复。
    种子/已存 section/index 落盘 `doubao_session.local.json`；
@@ -204,7 +207,7 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
    种子优先、不会串号，新号cURL是新会话时脚本也不会
    把旧号已存注入模板。但最干净还是换号前先删（或
    改名备份）`providers/doubao_session.local.json`，
-   `paste.txt` 用新号现有会话刚发的 `completion` cURL
+   `paste.doubao.txt` 用新号现有会话刚发的 `completion` cURL
    覆盖，并确认 `config.json` 里没手动留旧号的
    `bot_id`/`conversation_id`/`section_id`（cURL抽到
    的会覆盖，抽不到时旧值会残留）；启动行应是
@@ -225,8 +228,8 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
       copy(JSON.stringify({access_token:localStorage.getItem('access_token'),refresh_token:localStorage.getItem('refresh_token')}))
       ```
 
-   3. 把剪贴板cURL贴进 `providers/paste.txt` **覆盖**保存
-      （不是追加；config 里不用填 paste），然后直接跳到
+   3. 把剪贴板内容贴进 `providers/paste.kimi.txt` **覆盖**保存
+      （不是追加；config 里不用填 paste，brain 设 cookie:kimi），然后直接跳到
       第 3 步跑 probe。启动行 `auth=认到了`、`refresh=认到了`
       就是带上了；token 对里本来没有 cookie，启动时那句
       「paste 没拆出 cookie」的注意行可以不管。
@@ -234,8 +237,8 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
       时会自动用 refresh_token 换新 token 对、存到
       `providers/kimi_token.local.json`（不进仓）并重试一次，
       直到 refresh 也过期（约 90 天）才按上面重新复制一次；
-      不想自动刷新在 `capabilities.chat` 里加
-      `"auto_refresh": false`。token 对只贴本地文件、
+      不想自动刷新在本地私有配置里加
+      `"auto_refresh": false`（旧 capabilities 兼容字段）。token 对只贴本地文件、
       不要发给任何人。
    5. 会话默认复用、不每次新建：响应里的 `chat.id` 存到
       `providers/kimi_session.local.json`（不进仓），之后每次
@@ -247,15 +250,14 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
    Kimi 兜底路（控制台拿不到 token 对时才用）：F12「网络」页
    过滤 `chat` 找名字叫 `Chat` 的请求，右键「复制为 cURL」
-   cURL贴 `paste.txt`——鉴权靠它的 `Authorization: Bearer`
+   cURL贴 `paste.kimi.txt`——鉴权靠它的 `Authorization: Bearer`
    JWT 加 cookie 里 `kimi-auth` 同一个值，自动拆好；只贴
    普通 cookie 会回 HTTP 401 `unauthenticated`。这条路没有
    refresh_token，约 15 分钟过期就得重新复制，所以全新弄
-   优先上面的控制台 token 对。也可以在 `capabilities.chat`
-   里单独填 `"refresh_token"`。
+   优先上面的控制台 token 对。
 
    DeepSeek 走「网络」页：过滤 `completion` 复制发消息的
-   请求cURL贴 `paste.txt`（`site` 填 `deepseek`），
+   请求cURL贴 `paste.deepseek.txt`（brain 设 `cookie:deepseek`），
    `Authorization` userToken 和 cookie 自动拆，启动行
    `auth=认到了，pow=本地求解` 就是对的；cURL里的旧
    `X-Ds-Pow-Response` 不用管、会被丢弃，每发 completion
@@ -278,17 +280,17 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
    其他站（豆包等）：浏览器登录网页版发一句话，F12「网络」页
    找到发消息的请求（豆包过滤 `completion`），右键「复制为 cURL」
-   cURL存进 `paste.txt` 覆盖保存，复制完立刻跑（签名参数会过期）。
+   cURL存进 `paste.<site>.txt` 覆盖保存，复制完立刻跑（签名参数会过期）。
    cookie、原请求 query、请求体里的 `bot_id`/`agentId`、浏览器
    `User-Agent`、各站签名头、`Authorization` 都自动拆好，不用逐个抄；
    只贴 Cookie 头、只贴 URL、PowerShell `Invoke-WebRequest`、fetch
    cURL也认，cmd 的 `^"` 转义、记事本 UTF-16 保存也认。旧字段
    `cookie`/`extra_query`/`extra_headers`/`auth_token` 仍可单独填，
-   粘贴解析出的值优先。`paste.txt` 已在 .gitignore 里不进仓，
-   config 里旧 `paste` 没留空也不怕，`paste.txt` 最新cURL优先覆盖。
+   粘贴解析出的值优先。`paste.<site>.txt` 已在 .gitignore 里
+   不进仓；旧 `paste.txt` 仅作兜底兼容，会提示改名。
 
-3. 只发一发看回复（cookie 不回显；enabled 没开、没填 cookie、
-   site 写错都在发请求前报错，不会乱发）：
+3. 只发一发看回复（cookie 不回显；brain 没切到该站、没填
+   paste 文件、site 写错都在发请求前报错，不会乱发）：
 
    ```bash
    python3 providers/cookie_web.py --probe "你好，请只回一句：收到"
@@ -306,13 +308,13 @@ python providers/cookie_web.py --probe-yuanbao-diag "你好"
 
    `providers/prompt.txt` 已在 .gitignore 里，不进仓；自己写多行 prompt 也是存这个文件（记事本存的 BOM 也认）。回复里标记前有一句话、末尾有完整的 `[[action:sing]]...[[/action]]`（含 title/tempo/style/chords/notes 逐字音符），就是催眠词动作标记验通；只有标记没前文、或 notes 格式乱，就是半通过。豆包回复是 SSE 增量下发（`STREAM_CHUNK` 补丁片段 + `CHUNK_DELTA` 裸片段），适配器按序拼接、完整消息快照只补尾不重复拼，长回复不会只剩一片。
 
-   启动先打认到哪几项（site/enabled/cookie/bot_id 等，只报头名
+   启动先打认到哪几项（site/cookie/bot_id 等，只报头名
    不回显值）；填了却报没认到 cookie 时，报错会说清
-   是 paste 没拆出 cookie、还是填错段（要填 `capabilities.chat`，
-   不是 image 段）、还是改错文件（改 `config.json` 不是
-   `config.example.json`）。回复打出来就是这站当前能通；发完还会打响应状态和前 200 字脱敏摘要（`probe：HTTP 200，响应前200字（脱敏）：…`，不含 cookie），抽不到回复时靠它看站点到底回了什么。报错会写停在哪一步（没配置 /
+   是 paste 文件没拆出 cookie、还是 brain 没切到该站、还是
+   改错文件（改 `config.json` 不是 `config.example.json`；
+   旧 capabilities 填错段也会指出）。回复打出来就是这站当前能通；发完还会打响应状态和前 200 字脱敏摘要（`probe：HTTP 200，响应前200字（脱敏）：…`，不含 cookie），抽不到回复时靠它看站点到底回了什么。报错会写停在哪一步（没配置 /
    默认关 / 风控 / 过期 / 抽不到回复），遇风控或过期停下人工确认，
-   不要连发重试。测完把 `enabled` 改回 `false` 并删掉 `paste.txt`，真要用再开，
+   不要连发重试。测完把 brain 切回智能体/纯本地并删掉 `paste.<site>.txt`，真要用再放回，
    建议可牺牲小号、低频。
 
 ## 大脑切换与凭证管理（专属菜单）
@@ -367,8 +369,9 @@ API > DeepSeek > Kimi > 豆包 > 纯本地，`/自动切换 顺序 ...` 可调�
 取 cookie：豆包 F12 过滤 `completion` 复制 cURL；DeepSeek 同样过滤
 `completion`；Kimi 控制台 copy token 对；千问过滤 `completions`
 （实验不可用）；元宝实验不可用。智谱 API：open.bigmodel.cn 控制台
-右上角 API Key → 标准 API Key，config 填 api_key（只填本地不发
-聊天）/ base_url / model 三项。细节发 `/大脑帮助` 看原样。
+右上角 API Key → 标准 API Key，三项填进本地
+`providers/api.zhipu.txt`（只填本地不发聊天，config 只装状态
+不填 api_key）。细节发 `/大脑帮助` 看原样。
 
 ## 自测（全部离线，不联网、不登录任何站）
 

@@ -1,0 +1,6 @@
+{
+  "_说明": "巡检三项开关位示例：复制为 data/watch_switches.json（0600）。抄作业默认全关，填好对应守护进程配置、确认要跑再逐项改 true；守护进程每轮读 enabled，false 跳过本轮（不查不推）。",
+  "codes": {"enabled": false},
+  "stock": {"enabled": false},
+  "mail": {"enabled": false}
+}

@@ -6,6 +6,10 @@
 *credential*
 *cookie*
 **/config.local.json
+api.*.txt
+paste.*.txt
+paste.txt
+providers/config.json
 
 # 高频写入的运行时状态不进代码仓狂提交；state/ 只放定期备份，
 # 备份文件本身若含用户数据，确认私有仓权限后再决定是否提交。

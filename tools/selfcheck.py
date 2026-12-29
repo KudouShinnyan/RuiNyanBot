@@ -9,6 +9,9 @@
 - 可选项（pip 包、音源/音色库、ffmpeg/fluidsynth）：缺了只列明
   影响哪个功能，退出码仍为 0；加 --strict 时可选项缺失也退出码 1。
 
+装完再跑首次搭建验收（示例原样实测+默认关审计+脱敏扫描）：
+  python3 tools/acceptance.py
+
 用法：
   python3 tools/selfcheck.py                 查本仓
   python3 tools/selfcheck.py --root /path    查指定目录（空目录会列明缺失）
@@ -132,7 +135,7 @@ def main(argv):
         print("核心可跑；可选项按需补（python3 tools/install.py --dry-run "
               "看自动/手动清单）。")
     else:
-        print("全部齐全。")
+        print("全部齐全。再跑 python3 tools/acceptance.py 做首次搭建验收。")
     return 0
 
 

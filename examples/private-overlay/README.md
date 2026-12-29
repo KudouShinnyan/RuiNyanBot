@@ -15,7 +15,7 @@ private-overlay/
     │   ├── trust.example.json        信任名单（只存哈希）
     │   ├── diss.example.json         怼人目标（格式详见 examples/diss_config.example.json）
     │   ├── generation.example.json   生成设置（谁能用/冷却/每日上限）
-    │   ├── providers.example.json    provider 选择（key/cookie 只填部署机器本地）
+    │   ├── providers.example.json    provider 状态（brain 等；凭证 api.<name>.txt/paste.<site>.txt 只填部署机器本地）
     │   └── schedule.example.json     定时任务口径
     └── state/
         └── README.md          状态文件（账本等）备份说明
@@ -24,5 +24,7 @@ private-overlay/
 用法：把 `private.example/` 复制到仓外或仓内 `private/`，
 逐项改占位符，`RUINYAN_PRIVATE_DIR` 指向它；
 凭证真值只填部署机器本地文件（0600），不进任何仓。
+注意：overlay.py 是示例加载器，core 不自动读私有覆盖目录，
+需接进桥接/启动脚本才生效（见 docs/private-overlay.md）。
 
 自测：`python3 examples/private-overlay/overlay.py --selftest`

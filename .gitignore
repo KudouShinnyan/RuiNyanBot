@@ -157,3 +157,6 @@ tools/watchdog/watchdog_config.json
 providers/api.*.txt
 !providers/api.example.txt
 **/owner_notify_log.jsonl
+adapters/wechat/data/
+adapters/wechat/login_qr.txt
+agent/public-context.md

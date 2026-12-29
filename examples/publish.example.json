@@ -1,0 +1,10 @@
+{
+  "_说明": "多平台投稿开关示例（默认全关）：global.open=false 表示不开放给所有人（主人私信专属）；platforms 各平台默认关，逐个确认风险后再开。真实配置由 core/publish.py 在 data/publish/ 下维护（global.json + 按人 config.json，含 cookie 的文件 0600 不进仓），本文件只示意开关形状，不要把 cookie 填进来提交。口径见 core/publish.md。",
+  "global": {"open": false, "daily_limit": 3, "group_on": {}, "group_off": {}},
+  "platforms": {
+    "bilibili": false, "douyin": false, "kuaishou": false,
+    "xiaohongshu": false, "pixiv": false, "youtube": false,
+    "niconico": false, "5sing": false, "qishui": false,
+    "netease_musician": false, "qq_musician": false
+  }
+}

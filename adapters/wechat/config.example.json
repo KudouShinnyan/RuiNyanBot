@@ -1,0 +1,4 @@
+{
+  "_说明": "微信 ClawBot 私聊适配器配置示例：复制为同目录 config.json，确认要接再把 enabled 改 true（默认关，占位配置拒绝启动）。登录凭证不在这里填：enabled 后跑 ilink.py qrcode 扫码绑定，bot_token 只存本地 data/session.json（0600，不进仓；数据目录可用环境变量 ILINK_DATA_DIR 改）。只能绑定账号单聊，进不了普通群。",
+  "enabled": false
+}

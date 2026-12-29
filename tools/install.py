@@ -40,7 +40,19 @@ PIP_GROUPS = {
 # 放到别处也可以，改这里或用环境变量指过去，自检认文件不认来源。
 MANUAL_ASSETS = [
     {
-        "name": "OpenUtau-Chiaki 引擎 + CHiAKi 音源（唱歌默认音源）",
+        "name": "绮萱 Qixuan 音源（唱歌默认音源，DiffSinger 中/日/英）",
+        "get": "GitHub yqzhishen/qixuan-diffsinger releases 下 "
+               "Qixuan_v2.7.0_DiffSinger_OpenUtau.zip（详见 core/music.md，"
+               "含声码器干净链做法）",
+        "target": "engines/singing-prototype/singers/qixuan/",
+        "license": "可商用、利润不计额度；公开平台须署名「绮萱」+"
+                   "「DiffSinger」并标注 AI 合成；人物形象图不可商用"
+                   "（以音源包内 terms 为准）",
+        "check_paths": ["engines/singing-prototype/singers/qixuan",
+                        "singers/qixuan", "assets/singers/qixuan"],
+    },
+    {
+        "name": "OpenUtau-Chiaki 引擎 + CHiAKi 音源（回退音源）",
         "get": "https://github.com/chiakich/OpenUtau-chiaki/releases"
                "（下 CLI 包，内含 CHiAKi 音源；官方站 https://chiaki.ch ）",
         "target": "assets/openutau/（引擎）与 assets/singers/Chiaki/（音源）",

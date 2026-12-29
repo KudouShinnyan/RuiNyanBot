@@ -6,7 +6,8 @@
 - 使用者把真实配置（群路由、信任名单、怼人目标、生成设置、
   定时任务口径等）和状态文件（经济账本等）放进约定的本地私有
   目录，.gitignore 挡住，不进公开仓；
-- core 启动时私有覆盖默认：字典深合并，列表/标量整项替换；
+- 这是示例加载器：core 不自动读私有覆盖目录，需接进桥接/启动
+  脚本（合并后写到各模块实际读的位置）；深合并/列表整项替换；
 - 私有目录不存在或某个文件缺失时，逐项回退默认，不报错；
 - 覆盖报告只列被覆盖的键路径，不打印值（防凭证进日志）。
 
@@ -86,7 +87,7 @@ def _selftest():
             "groups": {"push_codes": True},
             "trust": {"user_hashes": ["YOUR_HASH_1", "YOUR_HASH_2"]},
             "generation": {"video": {"daily_limit": 2}},
-            "providers": {"chat": {"api_key": "YOUR_API_KEY"}},
+            "providers": {"brain": "api:zhipu", "upload_enabled": False},
         }
         with open(os.path.join(tmp, "config.json"), "w",
                   encoding="utf-8") as f:
@@ -102,6 +103,8 @@ def _selftest():
     assert "providers" in overridden
     # 覆盖报告只有键路径，不带值（防凭证进日志）
     assert all("YOUR_" not in o for o in overridden)
+    assert cfg["providers"] == {"brain": "api:zhipu",
+                                "upload_enabled": False}
 
     print("overlay selftest OK：无私有目录默认跑通、有私有目录覆盖生效、"
           "深合并/列表替换/报告不带值")

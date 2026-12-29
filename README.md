@@ -14,8 +14,10 @@
   加音效/环境音合成、转文字/字幕/压缩视频、OCR/文档转换/
   图片处理/图表等本地轻量工具。
 
-菜单目录 288 条指令（四语别名等价），batch1-5 玩法、群管、
-经济等都在仓里。
+菜单目录 306 条指令（可见 305 条，隐藏转发 1 条；四语别名等价），
+batch1-5 玩法、群管、经济等都在仓里。条数以
+`data/batch1/menu_catalog.json` 实际计数为准，数法与复核见
+`tools/acceptance.py`（打印目录/可见/隐藏三数）。
 
 四类模式，按「谁当大脑」分。共同点：本地掌握身份/记忆/群规矩/
 账本/权限并负责执行与拍板，模型只是被本地标签喂上下文、出主意
@@ -45,7 +47,9 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 > 指令原样实测过，含无参子菜单）；QQ官方（webhook+WS 网关）/
 > Telegram / Discord / OneBot（HTTP/正向 WS/反向 WS）/ NoneBot /
 > Webhook 适配器配置好就能用，未真机验证的路径在各适配器 README
-> 里如实标了。微信接入未通、默认关，不声称已通。音源/音色库/
+> 里如实标了。微信分两条：ClawBot 私聊适配器已通（只能绑定账号单聊，见
+`adapters/wechat/`）；微信小号群机器人（Agent WeChat 路线）未登录
+成功、标实验未验、默认关，不声称已通。音源/音色库/
 > 图库真图等授权或大文件不打包本体，给获取方式与目录（见
 > `core/music.md`、`data/gallery/`）；熊坑布局成品图+Excel 随仓
 > 分发（GitHub 文本通道带 `.b64` 版、安装时解码，Gitee 带二进制）。
@@ -53,11 +57,11 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 ## 功能一览
 
 核心指令（`/`、`#` 前缀、粘连参数如 `/材料芙宁娜`，或直接发
-指令词都可以；完整 285 条发 `/菜单` 按分类看）：
+指令词都可以；完整目录 306 条、菜单可见 305 条，发 `/菜单` 按分类看）：
 
 | 指令 | 说明 |
 |---|---|
-| `/菜单` | 功能菜单可见 284 条（目录 285 条，隐藏转发指令不进菜单；分类展开/搜索；创作三级菜单（音乐/语音/图像视频/处理工具），文案并入整活；开头说明可自由对话、指令只是快捷方式） |
+| `/菜单` | 功能菜单可见 305 条（目录 306 条，隐藏转发指令 1 条不进菜单；分类展开/搜索；创作三级菜单（音乐/语音/图像视频/处理工具），文案并入整活；开头说明可自由对话、指令只是快捷方式） |
 | `/材料 [角色名]` | 无参=今日能刷材料，带角色=该角色材料（认别名，如王小美=甘雨） |
 | `/攻略 角色名`（不带游戏名跨四款对，撞名追问；也可带游戏名） | 角色攻略/材料（本地数据） |
 | `/面板 UID [角色]`、`/面板 星铁 UID` | 展柜面板，带角色出卡图（需联网 + Pillow） |
@@ -84,7 +88,7 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 
 | 功能 | 智能体 | 半智能体（官方 API） | 半智能体（cookie 网页版） | 纯本地 |
 |---|---|---|---|---|
-| 秒回指令（285 条） | ✅ 本地核心 | ✅ 本地核心 | ✅ 本地核心 | ✅ 本地核心 |
+| 秒回指令（目录 306 条） | ✅ 本地核心 | ✅ 本地核心 | ✅ 本地核心 | ✅ 本地核心 |
 | 聊天/上下文 | ✅ agent 思考 | ✅ 官方 API+本地标签 | ✅ 网页版+催眠词/本地标签 | ⚠️ 模板库随机抽（`core/templates.py`） |
 | 认人 | ✅ | ✅ 本地身份标签协议 | ✅ 本地身份标签协议 | ✅ 本地账号标识 |
 | 无@插话 | ✅ 上下文判断 | ⚠️ 本地预筛收紧防吵 | ⚠️ 本地预筛收紧防吵 | ⚠️ 关键词/模板，默认克制 |
@@ -224,6 +228,24 @@ config（0600）不入仓；没内置机器，家里电脑/NAS 也能跑。
 > 凭证不经你手），并做首次验收（示例原样实测、默认关审计）；
 > 主人拒绝就记下不反复催。
 
+### 凭证边界（四条路线通用）
+
+智能体/维护者**不向主人索要 cookie/key**，主人也不要把凭证经
+聊天、txt、邮件、FTP/隧道/控制台发过来——过聊天服务器就等于
+多一份泄露面。正确做法：使用者自己把凭证填进部署机器的本地
+文件（`providers/api.<name>.txt`、`providers/paste.<site>.txt`、
+各适配器 `config.json` 等，权限 0600，不进任何仓，私有仓也不行）；
+能扫码绑定的走扫码绑定（如 QQ 官方 `qq_bind`、微信 ClawBot
+扫码），凭证不经聊天。例外只有自动兑换的邮箱登记：主人按
+绑定码 + 邮件主题「自动兑换登记」发到自己配置的扫信邮箱，
+本地脚本扫信登记、处理后删原信（见 `core/auto-redeem.md`）；
+这条例外不扩大到其他凭证。
+
+首次搭建验收：`python3 tools/acceptance.py`（隔离临时目录跑
+菜单示例抽样 + 示例配置默认关断言 + 脱敏扫描，打印实际菜单
+条数；`--full` 跑全部菜单 example）。`tools/selfcheck.py` 查
+依赖齐不齐，acceptance 查「拉下来会不会自己动、示例跑不跑得通」。
+
 ### 路线 A：智能体（推荐）
 
 1. clone 到 agent 工作区，桥接跑 agent 内置机器，不用另买服务器。
@@ -233,17 +255,28 @@ config（0600）不入仓；没内置机器，家里电脑/NAS 也能跑。
 
 ### 路线 B：半智能体（官方 API）
 
-路线 D 核心 + `providers/config.json`（复制 example）：填
-`api_key`+`base_url`+`model` 并开 `enabled`，规则走 system
-不用催眠，key 只存本地。零成本试智谱免费档（已真测通）：
-`base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`。
+路线 D 核心 + 官方 API 文件：一份一个文件，复制
+`providers/api.example.txt` 为 `providers/api.<name>.txt`
+（如 `api.zhipu.txt`，备用 `api.zhipu.2.txt`），在文件里填
+`api_key`/`base_url`/`model` 三项（key=value 或 JSON，任意顺序）；
+`providers/config.json`（复制 `config.example.json`）只装状态
+（`brain`/`fallback_order`/`upload_enabled` 等），**不装凭证、
+不要往 config 里填 api_key**。规则走 system 不用催眠，key 只存
+本地 0600。零成本试智谱免费档（已真测通）：
+`base_url=https://open.bigmodel.cn/api/paas/v4`、`model=glm-4-flash`，
+文件存为 `providers/api.zhipu.txt`，再用 `/大脑 智谱` 切换
+（或把 config 的 `brain` 设为 `api:zhipu`）。
 
 ### 路线 C：半智能体（cookie 网页版）
 
-路线 D 核心 + `providers/config.json` 选 cookie 网页版，靠催眠词
-喂规矩。默认关、标实验，有过期/风控风险，小号低频试，cookie
-只存本地。真测：Kimi/DeepSeek 通过，豆包实验不稳定，千问/元宝
-不可用，明细见 [`providers/README.md`](providers/README.md)；
+路线 D 核心 + cookie 文件：一站一份，浏览器复制的 cURL 存为
+`providers/paste.<site>.txt`（如 `paste.deepseek.txt`，备用
+`paste.<site>.2.txt`），靠催眠词喂规矩；`providers/config.json`
+只装状态（`brain` 设 `cookie:<site>` 或 `/大脑 <站名>` 切换），
+**不要往 config 里填 cookie**。默认关、标实验，有过期/风控风险，
+小号低频试，cookie 只存本地 0600。真测：Kimi/DeepSeek 通过，
+豆包实验不稳定，千问/元宝不可用，明细见
+[`providers/README.md`](providers/README.md)；
 填完先 `python3 providers/cookie_web.py --probe "你好"` 验一发。
 
 ### 路线 D：纯本地（自托管）
@@ -316,6 +349,8 @@ id 等）：运势种子、签到记账、抽卡垫抽都按它记，改昵称�
 | NoneBot2 | 插件形态 | ✅ 可直接用（`adapters/nonebot/`） |
 | NoneBot2 第三方插件 | 兼容层（按需加装、默认关） | ✅ 规格+骨架（`adapters/nonebot-compat/`） |
 | 通用系统 | Webhook POST JSON | ✅ 可直接用 |
+| 微信 ClawBot | iLink 私聊长轮询 | ✅ 已通（只能绑定账号单聊，进不了普通群，见 `adapters/wechat/`） |
+| 微信小号群机器人 | Agent WeChat 协议端 | ⚠️ 实验未验、默认关（未登录成功，不给半成品包装能用，见 `adapters/wechat/README.md`） |
 
 <details>
 <summary><b>go-cqhttp / NapCat / Gensokyo（OneBot v11）</b></summary>
@@ -505,6 +540,39 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
 </details>
 
 <details>
+<summary><b>订阅标灰与共享口径实现状态（如实标注）</b></summary>
+
+- **订阅 412 标灰**：B站动态接口易触发 412 风控（请求被拦），
+  未验证通过前在订阅菜单标灰、加了也可能推不了；不绕风控、
+  不带 cookie 硬冲。B站直播/番剧等其他源按各自验证状态显示，
+  番剧加源后首次轮询验证、同样可能受 412 影响。Twitch 为预留
+  标灰。降级原因写在菜单条目里，不冒充可用。
+- **引用媒体校验**：引用消息的附件透传与类型识别在桥接层做
+  （图片/文件/语音分别处理、多图不拼图）；引用图说翻译默认
+  改图回图。媒体真伪/大小校验按平台适配器实现程度走，未在
+  某平台真机验证的路径在该适配器 README 标明，不夸大。
+- **无 @ 插话（ambient）默认克制**：明显喊名字/@机器人/短跟问
+  才入队，普通闲聊不接，带冷却攒批合并回复；半智能体/纯本地
+  本地预筛更严。抄作业默认关或空配置，填私有配置才开
+  （见 `providers/ambient.py` 与 `adapters/COMMON.md`）。
+- **语言规则**：能确定对方语言按对方语言（文字、语音、介绍
+  指令名都一样），不确定用频道默认语言；明确要求某语言只管
+  这一条。实现状态按渠道走，Discord 日文频道已真机验证，
+  其他渠道以各自 README 为准。
+- **看门狗保活**：主看门狗本地定时每分钟巡检桥接真实连接状态
+  并重启、备用巡检双层（见上「看门狗」与 `tools/watchdog/`）；
+  进程活着不等于在线，心跳不作唯一判据。
+- **单实例锁**：同一渠道只跑一个桥接实例，避免双实例重复回复/
+  抢 offset；各适配器以锁文件/offset 落盘等方式实现，程度见
+  各适配器 README，未实现的渠道不要双开。
+- **OneBot 实现漂移**：go-cqhttp / NapCat / Gensokyo 的接口
+  细节不完全一致（如 get_updates 长轮询只有 go-cqhttp 有、
+  表情 face 表高 id 映射未完全对齐），适配器按实现分模式
+  （HTTP/正向 WS/反向 WS/长轮询），缺接口如实报错不假装已发。
+
+</details>
+
+<details>
 <summary><b>配置说明</b></summary>
 
 核心本身无配置文件，靠参数与数据文件工作；可调项：
@@ -536,7 +604,9 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
   指令（`/菜单`、`/材料 芙宁娜`、`#签到`）通过再启用，
   私人配置不要被覆盖，出问题回滚到 pull 前的版本。
 - 角色数据：`python3 tools/sync_data.py` 从哔哩哔哩游戏 Wiki
-  同步原神（124 角色）/星铁（94 角色）数据集与别名表，建议每周一次；
+  同步四款数据集与别名表（当前本地：原神 128 / 星铁 105 /
+  绝区零 65 / 崩坏三 124 角色，以 `data/plugin/*.json` 的
+  `characters` 实际计数为准，周更后以文件为准），建议每周一次；
   `--check` 只看本地规模。同步保留运行时学到的别名，角色数异常
   跌幅拒绝覆盖。详见 `tools/README.md`、`data/README.md`。
 - 寒霜/无尽活动与熔炉数据是手工核实的静态 JSON，来源与置信度
@@ -653,9 +723,16 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 审核后合并。细则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 提交入口只有 GitHub，Gitee 同名仓是同步镜像。
 
-## 许可证
+## 许可证与品牌声明
 
-MIT，见 [LICENSE](LICENSE)。署名 KudouShinnyan。
+代码采用 Apache-2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+署名：Copyright © KudouShinnyan (RuiNyan / 锐喵)，再分发请保留
+LICENSE 与 NOTICE 中的署名与声明。
+
+品牌不随代码授权：「锐喵 / RuiNyan / 鋭にゃん」的名称、头像与
+形象品牌不随 Apache-2.0 一并授权。代码可以抄、可以改、可以商用
+（按 Apache-2.0 条款留署名），但不要用同一名字/头像冒充原作者
+或原机器人对外运营；抄作业请换自己的名字与头像。
 
 ## 支持作者
 

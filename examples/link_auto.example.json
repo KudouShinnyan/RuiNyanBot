@@ -1,0 +1,4 @@
+{
+  "_说明": "B站链接自动解析开关示例：默认关（空列表=所有群关），主人/管理员在群里发 /B站解析 开 后该群 key 进 bili_enabled_groups；显式 /B站解析 链接 一直可用。复制为 data/link_auto_parse.json 再改，真实群 key 不提交。",
+  "bili_enabled_groups": []
+}

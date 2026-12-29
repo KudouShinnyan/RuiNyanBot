@@ -1,5 +1,5 @@
 {
- "_comment": "复制为 data/codes_routing.json；真实群名/ID 只填本地配置不入仓。微信未通默认关，wechat_enabled 改 true 前先确认自己接通。",
+ "_comment": "复制为 data/codes_routing.json；真实群名/ID 只填本地配置不入仓。微信小号群路线实验未验、默认关（ClawBot 私聊不走群推码），wechat_enabled 改 true 前先确认自己接通群收发。",
  "wechat_enabled": false,
  "bridge": {
   "qq_script": "bridges/qq/qq.mjs",
@@ -54,7 +54,7 @@
   },
   {
    "channel": "wechat",
-   "name": "示例微信群（未通默认关）",
+   "name": "示例微信群（小号群路线实验未验、默认关）",
    "games": [
     "wujin"
    ]
