@@ -10,6 +10,8 @@ data/uid_bindings.json
 data/mys_master.json
 data/whiteoutstats_key.txt
 data/onebot_token.txt
+data/router.json
+data/router_ssh_key*
 **/token_cache.json
 **/qq_age_state.json
 

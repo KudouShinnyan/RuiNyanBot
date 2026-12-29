@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "host": "<路由器 tailnet 名或 100.x 地址>",
+  "user": "root",
+  "port": 22,
+  "identity_file": "~/.ssh/ruinyan-router",
+  "script": "/data/tailscale-start.sh",
+  "timeout": 30
+}
