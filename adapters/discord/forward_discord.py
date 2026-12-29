@@ -363,6 +363,30 @@ def channel_allowed(cfg, channel_id, guild_id, user_id):
     return True
 
 
+def should_register_unapproved(cfg, *, guild_id, channel_id,
+                               mentioned_bot=False, explicit=False,
+                               guild_channel_ids=None):
+    """未批准登记判定：已批准服务器的其他频道普通说话不登记
+    （如介绍频道有人打招呼），只有 @机器人/显式调用（斜杠），
+    或整个服务器还没有批准频道（新服务器）才登记待批准。
+    guild_channel_ids 传该服务器全部频道 id 用于认已批准服务器；
+    拿不到时退 guild_whitelist 判定，都没有按新服务器处理。"""
+    if guild_id is None:
+        return False
+    approved = _contract.approved_keys(cfg, HERE, "dc", "discord",
+                                       cfg.get("channel_whitelist", []))
+    if str(channel_id) in approved:
+        return False
+    if mentioned_bot or explicit:
+        return True
+    if str(guild_id) in [str(g) for g in cfg.get("guild_whitelist", [])]:
+        return False
+    if guild_channel_ids is not None and approved.intersection(
+            str(c) for c in guild_channel_ids):
+        return False
+    return True
+
+
 def build_dc_context(cfg, *, user_id, name, channel_id, guild_id,
                      message_id="", quoted=None, attachments=None,
                      mentions=None):
@@ -537,7 +561,11 @@ def main():
                     if not channel_allowed(cfg, interaction.channel_id,
                                            interaction.guild_id,
                                            interaction.user.id):
-                        if interaction.guild_id is not None:
+                        # 斜杠是显式调用, 等同 @: 登记待批准
+                        if should_register_unapproved(
+                                cfg, guild_id=interaction.guild_id,
+                                channel_id=interaction.channel_id,
+                                explicit=True):
                             _contract.register_unapproved(
                                 cfg, HERE, "dc", "discord",
                                 interaction.channel_id,
@@ -630,10 +658,12 @@ def main():
 
     @client.event
     async def on_guild_channel_create(channel):
-        # 新频道未批准登记（已批准的不登记），频道里安静
-        if not channel_allowed(cfg, channel.id,
-                               channel.guild.id if channel.guild else None,
-                               0):
+        # 新频道只在新服务器才登记；已批准服务器新建频道不登记，
+        # 等有人 @ 再说，频道里安静
+        guild = channel.guild
+        if guild is not None and should_register_unapproved(
+                cfg, guild_id=guild.id, channel_id=channel.id,
+                guild_channel_ids=[c.id for c in guild.channels]):
             _contract.register_unapproved(
                 cfg, HERE, "dc", "discord", channel.id,
                 getattr(channel, "name", ""))
@@ -646,10 +676,20 @@ def main():
                                message.guild.id if message.guild else None,
                                message.author.id):
             if message.guild is not None:
-                _contract.register_unapproved(
-                    cfg, HERE, "dc", "discord", message.channel.id,
-                    getattr(message.channel, "name", ""))
-            return  # 未批准频道/陌生人 DM 直接丢弃，登记后安静
+                _self_id = client.user.id if client.user else ""
+                _mentioned = bool(_self_id) and any(
+                    str(m.id) == str(_self_id) for m in message.mentions)
+                # 已批准服务器其他频道普通说话不登记；@ 或新服务器才登记
+                if should_register_unapproved(
+                        cfg, guild_id=message.guild.id,
+                        channel_id=message.channel.id,
+                        mentioned_bot=_mentioned,
+                        guild_channel_ids=[c.id for c in
+                                           message.guild.channels]):
+                    _contract.register_unapproved(
+                        cfg, HERE, "dc", "discord", message.channel.id,
+                        getattr(message.channel, "name", ""))
+            return  # 未批准频道/陌生人 DM 直接丢弃，安静
         store = _seen.store_for(cfg, HERE)
         if store.check_and_mark("discord", "message",
                                 message.channel.id, message.id):
@@ -827,6 +867,26 @@ def selftest():
         check("追问后@走AI不被吞",
               prompt_step(pcfg, pctx, 9, "@锐喵 看看",
                           mentioned_bot=True)["action"] == "ai")
+    _rcfg = dict(DEFAULTS, channel_whitelist=[1])
+    check("未批准登记只认@/显式/新服务器，已批准服务器普通说话不登记",
+          not should_register_unapproved(_rcfg, guild_id=10, channel_id=2,
+                                         guild_channel_ids=[1, 2])
+          and should_register_unapproved(_rcfg, guild_id=10, channel_id=2,
+                                         mentioned_bot=True,
+                                         guild_channel_ids=[1, 2])
+          and should_register_unapproved(_rcfg, guild_id=10, channel_id=2,
+                                         explicit=True,
+                                         guild_channel_ids=[1, 2])
+          and should_register_unapproved(_rcfg, guild_id=99, channel_id=2,
+                                         guild_channel_ids=[2, 3])
+          and not should_register_unapproved(
+              dict(_rcfg, guild_whitelist=[10]), guild_id=10, channel_id=2)
+          and not should_register_unapproved(_rcfg, guild_id=10,
+                                             channel_id=1,
+                                             mentioned_bot=True)
+          and not should_register_unapproved(_rcfg, guild_id=None,
+                                             channel_id=2,
+                                             mentioned_bot=True))
     check("斜杠 contexts=[0,1] 显式", SLASH_CONTEXTS == [0, 1])
     import tempfile as _tf2
     with _tf2.TemporaryDirectory() as _td:

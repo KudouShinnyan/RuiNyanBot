@@ -49,8 +49,10 @@
 - `--health`：只读健康契约 JSON（不联网，见 COMMON.md）；
   `health_file` 状态原子写，ready/resumed/disconnect+周期心跳。
 - `channel_whitelist`：批准频道 id，**空=没有批准频道、服务器
-  消息全部无视**（默认关；批准账本 approved 即时生效，
-  未批准频道首条/新建频道登记后安静）；
+  消息全部无视**（默认关；批准账本 approved 即时生效；
+  未批准频道只有 @机器人/斜杠显式调用、或整个服务器还没有
+  批准频道（新服务器）才登记待批准，已批准服务器其他频道
+  普通说话不登记，登记后也安静）；
   `guild_whitelist` 非空再叠过滤。
   DM 只主人/管理员/信任名单放行。`seen_file` 入站去重。
   原生斜杠显式 contexts=[0,1]（服务器+DM），followup 按

@@ -38,9 +38,14 @@ QQ 官方 WebSocket 网关与 Telegram 长轮询都是主动向外连，
   Discord DM 只主人/管理员/信任名单；webhook 靠 secret 必填，
   secret 持有者即受信（能冒充任意 user_id 发指令，secret 只给
   可信调用方、不要发进群/公开仓）。
-- 未批准群登记：各适配器首条未批准群消息/入群事件调共享登记
+- 未批准群登记：被拉进新群/新服务器、或在未批准处明确找
+  机器人（@机器人/斜杠、callback 等显式调用）调共享登记
   （`core/owner_ops.register_group`，带 platform+adapter+群键+
-  群名），群里安静不回复；同群通知 1 小时节流，拒绝后 7 天
+  群名），群里安静不回复。Discord 例外收紧：已批准服务器
+  （已有批准频道）的其他未批准频道里普通说话不登记（如介绍
+  频道打招呼），只有 @/显式调用、或整个服务器还没有批准
+  频道（新服务器）才登记；被移出群不登记。
+  同群通知 1 小时节流，拒绝后 7 天
   抑制期。批准即时生效：适配器每次判定查配置白名单∪账本
   approved（`group_approvals_file` 配置化，默认
   `core/data/group_approvals.json`），不用重启。通知出口
