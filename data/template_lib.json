@@ -414,6 +414,108 @@
     "id": "2faf6f36b34210d0",
     "source": "weekly-2026-W51",
     "added": "2026-12-23"
+   },
+   {
+    "name": "冬日暖阳调",
+    "style": "抒情慢歌",
+    "bpm": 78,
+    "contour": [
+     0,
+     2,
+     3,
+     2,
+     1,
+     2,
+     3,
+     5
+    ],
+    "rhythm": [
+     "1/4",
+     "1/4",
+     "1/2",
+     "1/4"
+    ],
+    "mood": "温暖",
+    "id": "67a3179cd1b201ad",
+    "source": "agent",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "雨后铃铛调",
+    "style": "中国风小调",
+    "bpm": 148,
+    "contour": [
+     0,
+     1,
+     0,
+     2,
+     0,
+     1,
+     -1,
+     -2
+    ],
+    "rhythm": [
+     "1/8",
+     "1/8",
+     "1/4",
+     "1/4",
+     "1/2"
+    ],
+    "mood": "热血",
+    "id": "3c2a347bf1171675",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "山间纸飞机调",
+    "style": "中国风小调",
+    "bpm": 148,
+    "contour": [
+     0,
+     1,
+     0,
+     -1,
+     0,
+     1,
+     3,
+     2
+    ],
+    "rhythm": [
+     "3/8",
+     "1/8",
+     "1/4",
+     "1/2"
+    ],
+    "mood": "清新",
+    "id": "0ab4d4297d2400d5",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "清晨列车调",
+    "style": "流行副歌",
+    "bpm": 92,
+    "contour": [
+     0,
+     0,
+     -1,
+     1,
+     0,
+     1,
+     1,
+     0
+    ],
+    "rhythm": [
+     "1/8",
+     "1/8",
+     "1/4",
+     "1/4",
+     "1/2"
+    ],
+    "mood": "悠远",
+    "id": "36c0b76405b5476e",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
    }
   ],
   "sing_lyrics": [
@@ -918,6 +1020,118 @@
     "id": "61199a39a128c048",
     "source": "seed",
     "added": "2026-12-23"
+   },
+   {
+    "name": "跨年倒数歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的钟声快敲响",
+     "{name}举着{thing}望远方",
+     "旧年的烦恼先放一放",
+     "新年的愿望写满纸上",
+     "倒数三二一一起唱",
+     "明年也要闪闪发光"
+    ],
+    "mood": "cheerful",
+    "tags": [
+     "跨年",
+     "新年",
+     "倒数",
+     "愿望"
+    ],
+    "rhyme": "ang",
+    "id": "8167a622edce1d1f",
+    "source": "agent",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "田野油纸伞·cheerful歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的阳光正好",
+     "{name}笑着走过来",
+     "哼着小调慢慢走",
+     "快乐一起盛开",
+     "啦啦啦一起唱吧",
+     "好运马上就来"
+    ],
+    "mood": "cheerful",
+    "tags": [
+     "夏",
+     "朋友",
+     "油纸伞",
+     "海",
+     "生日",
+     "田野"
+    ],
+    "rhyme": "ai",
+    "id": "b5b2bb0847a72549",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "操场油纸伞·fiery歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的脚步铿锵",
+     "{name}慢慢走过来，有光",
+     "握紧{thing}不退让",
+     "梦想就在前方",
+     "啦啦啦一起唱吧",
+     "站起来就是赢家，有光"
+    ],
+    "mood": "fiery",
+    "tags": [
+     "战斗",
+     "操场",
+     "油纸伞"
+    ],
+    "rhyme": "ang",
+    "id": "aecea443b107e32e",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "操场桃花·lyrical歌",
+    "structure": "主歌4行+副歌2行",
+    "slots": [
+     "scene",
+     "name",
+     "thing"
+    ],
+    "lines": [
+     "{scene}的阳光正好",
+     "{name}慢慢走过来，在眉眼间",
+     "口袋里装着{thing}",
+     "把日子过成一首歌，在眉眼间",
+     "啦啦啦一起唱吧",
+     "明天也会有好天气，在眉眼间"
+    ],
+    "mood": "lyrical",
+    "tags": [
+     "操场",
+     "桃花",
+     "江湖"
+    ],
+    "rhyme": "ian",
+    "id": "2b8a15ae74f3b038",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
    }
   ],
   "arrange_style": [
@@ -1176,6 +1390,70 @@
     "id": "f4b46a7608450614",
     "source": "weekly-2026-W51",
     "added": "2026-12-23"
+   },
+   {
+    "name": "雪夜钢琴版",
+    "base_style": "lyrical",
+    "bpm": 72,
+    "prog": [
+     "Cmaj7",
+     "Am7",
+     "Fmaj7",
+     "G6"
+    ],
+    "instruments": "钢琴+弦乐垫底",
+    "drums": "none",
+    "id": "a3da92096057192e",
+    "source": "agent",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "午后抒情版",
+    "base_style": "ballad",
+    "bpm": 132,
+    "prog": [
+     "F",
+     "G",
+     "Em",
+     "Am"
+    ],
+    "instruments": "电钢+氛围垫",
+    "drums": "dance",
+    "id": "70878d6eef888185",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "星空抒情版",
+    "base_style": "ballad",
+    "bpm": 144,
+    "prog": [
+     "Dm",
+     "G",
+     "C",
+     "Am"
+    ],
+    "instruments": "合成器主音+贝斯",
+    "drums": "dance",
+    "id": "3002361c1482ff26",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "星空抒情版",
+    "base_style": "ballad",
+    "bpm": 96,
+    "prog": [
+     "Dm",
+     "G",
+     "C",
+     "Am"
+    ],
+    "instruments": "电钢+氛围垫",
+    "drums": "dance",
+    "id": "37df25750a0ae3b7",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
    }
   ],
   "interactive_story": [
@@ -1699,6 +1977,150 @@
     "id": "8b09efce783e2ca4",
     "source": "weekly-2026-W51",
     "added": "2026-12-23"
+   },
+   {
+    "name": "年末集市的摊位",
+    "genre": "经营",
+    "stats": [
+     "金币",
+     "好感",
+     "运气"
+    ],
+    "opening": "年末集市只开三天，你临时接手了一个空摊位，货架上只有一箱没标价的小玩意儿。",
+    "choices": [
+     {
+      "text": "先把摊位布置得亮眼一点",
+      "effects": {
+       "好感": 1
+      },
+      "result": "暖黄的灯串一挂，路过的人都忍不住多看两眼。"
+     },
+     {
+      "text": "挨个问邻摊什么最好卖",
+      "effects": {
+       "运气": 1
+      },
+      "result": "卖糖画的老人悄悄告诉你，今晚会有夜游的人潮。"
+     },
+     {
+      "text": "定个亲民价先开张",
+      "effects": {
+       "金币": 1
+      },
+      "result": "第一单很快成交，摊位前慢慢聚起了人。"
+     }
+    ],
+    "id": "10d622b4ba60412f",
+    "source": "agent",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "车站的一本笔记",
+    "genre": "日常",
+    "stats": [
+     "好感",
+     "勇气",
+     "运气"
+    ],
+    "opening": "你在车站偶然发现一本笔记，故事从这里开始。",
+    "choices": [
+     {
+      "text": "仔细查看",
+      "effects": {
+       "勇气": 1
+      },
+      "result": "你发现了意想不到的线索，故事继续展开。"
+     },
+     {
+      "text": "找人商量",
+      "effects": {
+       "好感": 1
+      },
+      "result": "对方很感兴趣，决定和你一起行动。"
+     },
+     {
+      "text": "先收好再说",
+      "effects": {
+       "运气": 1
+      },
+      "result": "你把东西收好，总觉得之后会派上用场。"
+     }
+    ],
+    "id": "e5bcce80d3527e69",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "海边的一台旧相机",
+    "genre": "探险",
+    "stats": [
+     "好感",
+     "勇气",
+     "运气"
+    ],
+    "opening": "你在海边偶然发现一台旧相机，故事从这里开始。",
+    "choices": [
+     {
+      "text": "仔细查看",
+      "effects": {
+       "勇气": 1
+      },
+      "result": "你发现了意想不到的线索，故事继续展开。"
+     },
+     {
+      "text": "找人商量",
+      "effects": {
+       "好感": 1
+      },
+      "result": "对方很感兴趣，决定和你一起行动。"
+     },
+     {
+      "text": "先收好再说",
+      "effects": {
+       "运气": 1
+      },
+      "result": "你把东西收好，总觉得之后会派上用场。"
+     }
+    ],
+    "id": "133a60df57fc35b2",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "旧城区的一张地图",
+    "genre": "校园",
+    "stats": [
+     "好感",
+     "勇气",
+     "运气"
+    ],
+    "opening": "你在旧城区偶然发现一张地图，故事从这里开始。",
+    "choices": [
+     {
+      "text": "仔细查看",
+      "effects": {
+       "勇气": 1
+      },
+      "result": "你发现了意想不到的线索，故事继续展开。"
+     },
+     {
+      "text": "找人商量",
+      "effects": {
+       "好感": 1
+      },
+      "result": "对方很感兴趣，决定和你一起行动。"
+     },
+     {
+      "text": "先收好再说",
+      "effects": {
+       "运气": 1
+      },
+      "result": "你把东西收好，总觉得之后会派上用场。"
+     }
+    ],
+    "id": "6b81a524e1192b3d",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
    }
   ],
   "chat": [
@@ -1861,6 +2283,38 @@
     "id": "09b96ad8e414b2e4",
     "source": "weekly-2026-W51",
     "added": "2026-12-23"
+   },
+   {
+    "name": "encourage:年末收尾",
+    "kind": "encourage",
+    "text": "今年剩下的日子不多啦，能收尾的收尾，收不了的就留给明年的自己，别硬撑。",
+    "id": "9d64abb60f9cf3e2",
+    "source": "agent",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "diss:嘴硬一时爽，点歌的时候还",
+    "kind": "diss",
+    "text": "嘴硬一时爽，点歌的时候还不是得求我。",
+    "id": "e837f1a6a7193d6d",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "goodnight:早点睡，星星替我看着你。",
+    "kind": "goodnight",
+    "text": "早点睡，星星替我看着你。",
+    "id": "74da08d80d07eb17",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "greeting:在呢在呢，刚热完身，今天",
+    "kind": "greeting",
+    "text": "在呢在呢，刚热完身，今天玩什么？",
+    "id": "fd412bb53e8d25f7",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
    }
   ],
   "motion_comic_script": [
@@ -2235,10 +2689,143 @@
     "id": "cd1d23ebcc406038",
     "source": "weekly-2026-W51",
     "added": "2026-12-23"
+   },
+   {
+    "name": "锐喵的日常·冬日火锅",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "冬夜小屋",
+      "camera": "推近",
+      "action": "搓手哈气",
+      "dialogue": "外面好冷，今天必须吃火锅暖一暖！"
+     },
+     {
+      "bg": "厨房",
+      "camera": "固定",
+      "action": "切菜摆盘",
+      "dialogue": "毛肚、肥牛、娃娃菜，排队下锅啦。"
+     },
+     {
+      "bg": "餐桌边",
+      "camera": "特写",
+      "action": "夹菜吹气",
+      "dialogue": "第一口先给最冷的我，呼——烫烫烫。"
+     },
+     {
+      "bg": "窗边夜景",
+      "camera": "拉远",
+      "action": "满足靠椅",
+      "dialogue": "吃饱了，冬天好像也没那么难熬。"
+     }
+    ],
+    "id": "43c3e15106a94cca",
+    "source": "agent",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "锐喵的日常·晨跑",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "校门口樱花街道",
+      "camera": "横摇",
+      "action": "走路",
+      "dialogue": "今天的主题是晨跑，出发！"
+     },
+     {
+      "bg": "河边夕阳",
+      "camera": "固定",
+      "action": "开心挥手",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "推近",
+      "action": "挥手",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "拉远",
+      "action": "得意叉腰",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "3bdfd5f82b1c0fbe",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "锐喵的日常·拼拼图",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "校门口樱花街道",
+      "camera": "推近",
+      "action": "开心挥手",
+      "dialogue": "今天的主题是拼拼图，出发！"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "固定",
+      "action": "开心挥手",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "推近",
+      "action": "跑动",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "黄昏教室",
+      "camera": "固定",
+      "action": "惊讶",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "78adf5f4455c678c",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
+   },
+   {
+    "name": "锐喵的日常·晨跑",
+    "genre": "日常",
+    "shots": [
+     {
+      "bg": "河边夕阳",
+      "camera": "推近",
+      "action": "跑动",
+      "dialogue": "今天的主题是晨跑，出发！"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "推近",
+      "action": "走路",
+      "dialogue": "咦，好像比想象中难一点。"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "固定",
+      "action": "思考",
+      "dialogue": "没关系，慢慢来，我可以的。"
+     },
+     {
+      "bg": "校门口樱花街道",
+      "camera": "拉远",
+      "action": "惊讶",
+      "dialogue": "完成啦，成就感满满！"
+     }
+    ],
+    "id": "bf02a8b89c7e83e0",
+    "source": "weekly-2026-W52",
+    "added": "2026-12-29"
    }
   ]
  },
  "replenished_weeks": [
-  "2026-W51"
+  "2026-W51",
+  "2026-W52"
  ]
 }

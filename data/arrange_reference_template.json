@@ -1,9 +1,9 @@
 {
  "version": 2,
  "samples_used": 19,
- "samples_skipped": 2,
+ "samples_skipped": 3,
  "skip_reasons": {
-  "单轨无伴奏": 2
+  "单轨无伴奏": 3
  },
  "bpm_median": 100,
  "density_median": 6.42,
