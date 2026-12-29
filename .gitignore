@@ -162,3 +162,7 @@ providers/api.*.txt
 adapters/wechat/data/
 adapters/wechat/login_qr.txt
 agent/public-context.md
+
+adapters/discord/voice_data/
+
+adapters/discord/vendor/

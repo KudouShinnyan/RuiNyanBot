@@ -97,6 +97,10 @@ DEFAULTS = {
     "health_file": "health_state.json",
     "group_approvals_file": "",
     "owner_notify_file": "",
+    # 语音频道互动（默认关）：{"guilds": {"<guild_id>": {"enabled": true,
+    #   "text_channel_id": "...", "channels": [{"id": "...", "name": "雑談",
+    #   "lang": "ja"}]}}, "tts_cmd": [...]}，见 voice_channel.py
+    "voice_channel": {},
 }
 # 原生斜杠显式 contexts=[0,1]（服务器+私信 DM），guild 命令私信不出现
 SLASH_CONTEXTS = [0, 1]
@@ -416,6 +420,69 @@ def note_prompt(cfg, context, user_id, result):
 
 
 # ---------------------------------------------------------------- 主程序
+
+# ---------------------------------------------------------------- 语音频道
+# 语音本体在 voice_channel.py 侧车（DAVE 强制加密）；本适配器管
+# 开关/指令/事件回路，IPC 走 voice_data/ 下 jsonl。默认关：
+# config voice_channel.guilds.<id>.enabled 没开不启动侧车，
+# 只进白名单语音频道。频道语言按频道定，转写/TTS 跟频道走；
+# 喊锐喵/问锐喵才接，闲聊不接（判定在侧车）。
+VC_CMDS = {"语音频道", "語音頻道", "ボイスチャンネル", "ボイス",
+           "voice-channel", "voicechannel", "vc"}
+VC_DATA = os.path.join(HERE, "voice_data")
+
+
+def vc_channel_lang(name, configured=None):
+    if configured:
+        return configured
+    return "zh" if re.search(r"中文|汉语|漢語|chinese", str(name or ""),
+                             re.I) else "ja"
+
+
+def vc_parse_command(text):
+    """'/语音频道 进 雑談' -> ('进', '雑談')；不是语音指令回 None。"""
+    t = (text or "").strip().replace("／", "/")
+    if t[:1] in ("/", "#"):
+        t = t[1:].strip()
+    parts = t.split(None, 1)
+    if not parts or parts[0] not in VC_CMDS:
+        return None
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    sub = arg.split(None, 1)
+    return ((sub[0].lower() if sub else "状态"),
+            sub[1].strip() if len(sub) > 1 else "")
+
+
+def vc_write_config(cfg):
+    os.makedirs(VC_DATA, exist_ok=True)
+    vc = dict(cfg.get("voice_channel") or {})
+    owners = cfg.get("owner_ids") or cfg.get("admin_ids") or []
+    if owners:
+        vc["owner_id"] = str(owners[0])
+    path = os.path.join(VC_DATA, "voice_channel.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(vc, fh, ensure_ascii=False)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return vc
+
+
+def vc_any_enabled(cfg):
+    guilds = (cfg.get("voice_channel") or {}).get("guilds") or {}
+    return any(isinstance(g, dict) and g.get("enabled")
+               for g in guilds.values())
+
+
+def vc_control(ctrl):
+    d = os.path.join(VC_DATA, "voice_channel")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "control.jsonl"), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({**ctrl, "at": int(time.time())},
+                            ensure_ascii=False) + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
@@ -630,6 +697,148 @@ def main():
             await asyncio.sleep(30)
             update_health(cfg, gateway_connected=True, connected=True)
 
+    _vc = {"child": None, "offset": None, "hold": set(),
+           "bot_channel": {}, "tasks": {}}
+
+    def _vc_supervise():
+        want = vc_any_enabled(cfg)
+        child = _vc["child"]
+        if want and (child is None or child.poll() is not None):
+            vc_write_config(cfg)
+            env = dict(os.environ, DISCORD_DATA_DIR=VC_DATA,
+                       DISCORD_BOT_TOKEN=cfg["bot_token"])
+            logf = open(os.path.join(VC_DATA, "voice_channel",
+                                     "sidecar.log"), "a")
+            _vc["child"] = subprocess.Popen(
+                [sys.executable, os.path.join(HERE, "voice_channel.py")],
+                cwd=HERE, env=env, stdout=logf, stderr=logf)
+        elif not want and child is not None and child.poll() is None:
+            child.terminate()
+            _vc["child"] = None
+
+    async def _vc_events():
+        events = os.path.join(VC_DATA, "voice_channel", "events.jsonl")
+        while True:
+            await asyncio.sleep(1)
+            _vc_supervise()
+            try:
+                if not os.path.exists(events):
+                    continue
+                size = os.path.getsize(events)
+                if _vc["offset"] is None:
+                    _vc["offset"] = size
+                    continue
+                if size < _vc["offset"]:
+                    _vc["offset"] = 0
+                if size == _vc["offset"]:
+                    continue
+                with open(events, "rb") as fh:
+                    fh.seek(_vc["offset"])
+                    chunk = fh.read()
+                _vc["offset"] = size
+                for line in chunk.decode("utf-8", "ignore").splitlines():
+                    if not line.strip():
+                        continue
+                    ev = json.loads(line)
+                    if ev.get("type") != "utterance":
+                        continue
+                    ch = client.get_channel(
+                        int(ev.get("text_channel_id") or 0))
+                    if ch is None:
+                        continue
+                    lang = ev.get("lang") or "ja"
+                    await ch.send(
+                        f"🎙️ {ev.get('user_name')}："
+                        f"{str(ev.get('transcript'))[:500]}")
+                    ctx = build_dc_context(
+                        cfg, user_id=ev.get("user_id"),
+                        name=ev.get("user_name"),
+                        channel_id=ch.id, guild_id=ev.get("guild_id"))
+                    text = (f"【语音频道】{ev.get('user_name')} 在语音频道"
+                            f"「{ev.get('voice_channel_name')}」对你说："
+                            f"{ev.get('transcript')}\n【语音回复】回复会用 "
+                            f"TTS 在语音频道念出来：口语化简短（150字内）、"
+                            f"不要 markdown，按频道语言回答。")
+                    r = await asyncio.to_thread(
+                        call_core, cfg, text, ev.get("user_name"),
+                        ev.get("user_id"), ch.id, ctx)
+                    reply = (r or {}).get("text") or ""
+                    if reply:
+                        await send_result(ch, r, f"vc-{int(time.time())}")
+                        vc_control({"action": "say",
+                                    "guild_id": str(ev.get("guild_id")),
+                                    "text": re.sub(r"[*_`#>\[\]]", "",
+                                                   reply)[:300],
+                                    "lang": lang})
+            except Exception as e:
+                print("语音事件回路错误：", e, file=sys.stderr)
+
+
+    def _vc_follow_eval(guild):
+        """跟人上麦：有人进批准频道自动跟、没人自动退、多人优先
+        跟主人所在频道；手动退后本轮不跟回（全空恢复）。"""
+        gid = str(guild.id)
+        g = ((cfg.get("voice_channel") or {}).get("guilds") or {}).get(gid)
+        if not g or not g.get("enabled") or g.get("follow") is False:
+            return
+        approved = {str(c["id"]) for c in g.get("channels") or []}
+        occ = {}
+        for ch in guild.voice_channels:
+            if str(ch.id) not in approved:
+                continue
+            humans = [m for m in ch.members if not m.bot]
+            if humans:
+                occ[str(ch.id)] = humans
+        bot_ch = _vc["bot_channel"].get(gid)
+        if not occ:
+            _vc["hold"].discard(gid)
+            if bot_ch:
+                _vc["bot_channel"].pop(gid, None)
+                vc_control({"action": "leave", "guild_id": gid})
+            return
+        if gid in _vc["hold"]:
+            return
+        owners = {str(x) for x in (cfg.get("owner_ids")
+                                   or cfg.get("admin_ids") or [])}
+        preferred = next((ch for ch, ms in occ.items()
+                          if any(str(m.id) in owners for m in ms)), None)
+        if not preferred:
+            if bot_ch in occ:
+                return
+            preferred = max(occ, key=lambda c: len(occ[c]))
+        if bot_ch == preferred:
+            return
+        _vc_supervise()
+        _vc["bot_channel"][gid] = preferred
+        vc_control({"action": "join", "guild_id": gid,
+                    "voice_channel_id": preferred,
+                    "text_channel_id": g.get("text_channel_id")})
+
+    def _vc_follow_schedule(guild):
+        gid = str(guild.id)
+        g = ((cfg.get("voice_channel") or {}).get("guilds") or {}).get(gid)
+        if not g or not g.get("enabled") or g.get("follow") is False:
+            return
+        old = _vc["tasks"].get(gid)
+        if old and not old.done():
+            old.cancel()
+        approved = {str(c["id"]) for c in g.get("channels") or []}
+        occupied = any(str(ch.id) in approved
+                       and any(not m.bot for m in ch.members)
+                       for ch in guild.voice_channels)
+
+        async def _later():
+            await asyncio.sleep(3 if occupied else 10)
+            _vc_follow_eval(guild)
+        _vc["tasks"][gid] = asyncio.ensure_future(_later())
+
+    @client.event
+    async def on_voice_state_update(member, before, after):
+        if member.bot or member.guild is None:
+            return
+        if before.channel is not after.channel:
+            _vc_follow_schedule(member.guild)
+
     @client.event
     async def on_ready():
         nonlocal _heartbeat_task
@@ -638,6 +847,10 @@ def main():
                       last_event_at=int(time.time()))
         if _heartbeat_task is None or _heartbeat_task.done():
             _heartbeat_task = asyncio.ensure_future(_heartbeat())
+        if not _vc.get("task") or _vc["task"].done():
+            _vc["task"] = asyncio.ensure_future(_vc_events())
+        for _guild in client.guilds:
+            _vc_follow_schedule(_guild)
         print(f"Discord 已登录：{client.user}")
         if cfg.get("enable_slash_commands"):
             try:
@@ -738,6 +951,136 @@ def main():
             return
         if pr["action"] == "answer":
             text = pr["text"]
+        _vc_cmd = vc_parse_command(text) if message.guild else None
+        if _vc_cmd:
+            sub, rest = _vc_cmd
+            gid = str(message.guild.id)
+            vc = dict(cfg.get("voice_channel") or {})
+            guilds = dict(vc.get("guilds") or {})
+            g = dict(guilds.get(gid) or {"enabled": False, "channels": []})
+            is_admin = message.author.id in (
+                list(cfg.get("owner_ids") or [])
+                + list(cfg.get("admin_ids") or []))
+            ja = (cfg.get("default_language") or "ja") == "ja"
+            if sub in ("开", "開啟", "开启", "オン", "on", "enable"):
+                if not is_admin:
+                    await message.channel.send(
+                        "オン/オフは管理人だけだよ。" if ja
+                        else "开关只有主人/管理员能改。")
+                    return
+                voice = [c for c in message.guild.channels
+                         if str(getattr(c, "type", "")) == "voice"]
+                g.update(enabled=True, follow=True,
+                         text_channel_id=str(message.channel.id),
+                         channels=[{"id": str(c.id), "name": c.name,
+                                    "lang": vc_channel_lang(c.name)}
+                                   for c in voice])
+                guilds[gid] = g
+                vc["guilds"] = guilds
+                cfg["voice_channel"] = vc
+                vc_write_config(cfg)
+                _vc_supervise()
+                lst = "、".join(f"{c['name']}({c['lang']})"
+                                 for c in g["channels"])
+                await message.channel.send(
+                    f"ボイス機能オン。承認：{lst}。/ボイスチャンネル 入る で入るよ。"
+                    if ja else
+                    f"语音频道功能开了。批准频道：{lst}。发 /语音频道 进 让我进你所在的频道。")
+                return
+            if sub in ("关", "關閉", "关闭", "オフ", "off", "disable"):
+                if not is_admin:
+                    await message.channel.send(
+                        "オン/オフは管理人だけだよ。" if ja
+                        else "开关只有主人/管理员能改。")
+                    return
+                vc_control({"action": "leave", "guild_id": gid})
+                g["enabled"] = False
+                guilds[gid] = g
+                vc["guilds"] = guilds
+                cfg["voice_channel"] = vc
+                vc_write_config(cfg)
+                await message.channel.send(
+                    "ボイス機能オフにしたよ。" if ja else "语音频道功能关了。")
+                return
+            if not g.get("enabled"):
+                await message.channel.send(
+                    "ボイス機能はまだオフ（既定オフ）。管理人が /ボイスチャンネル オン で有効化してね。"
+                    if ja else
+                    "语音频道功能还没开（默认关），主人/管理员发 /语音频道 开 启用。")
+                return
+            if sub in ("进", "進", "入る", "join", "来", "来て"):
+                target = None
+                if rest:
+                    target = next((c for c in g.get("channels") or []
+                                   if c["name"] == rest
+                                   or rest in c["name"]), None)
+                elif getattr(message.author, "voice", None) \
+                        and message.author.voice.channel:
+                    cur = str(message.author.voice.channel.id)
+                    target = next((c for c in g.get("channels") or []
+                                   if str(c["id"]) == cur), None)
+                if not target:
+                    await message.channel.send(
+                        "先に承認済みボイスに入るか名前を指定してね。" if ja
+                        else "你先进一个批准的语音频道，或者带频道名。")
+                    return
+                _vc["hold"].discard(gid)
+                _vc_supervise()
+                vc_control({"action": "join", "guild_id": gid,
+                            "voice_channel_id": str(target["id"]),
+                            "text_channel_id": str(message.channel.id)})
+                await message.channel.send(
+                    f"「{target['name']}」に入るね…" if ja
+                    else f"好，进「{target['name']}」…")
+                return
+            if sub in ("退", "出る", "leave", "出去", "离开"):
+                _vc["hold"].add(gid)
+                _vc["bot_channel"].pop(gid, None)
+                vc_control({"action": "leave", "guild_id": gid})
+                await message.channel.send(
+                    "ボイスから出るね。" if ja else "好，退出语音频道。")
+                return
+            if sub in ("停", "止める", "stop", "停止"):
+                vc_control({"action": "stop", "guild_id": gid})
+                await message.channel.send("止めたよ。" if ja else "停了。")
+                return
+            if sub in ("说", "說", "言う", "say", "读", "読む"):
+                if rest:
+                    vc_control({"action": "say", "guild_id": gid,
+                                "text": rest[:300]})
+                await message.channel.send(
+                    "ボイスで言うね。" if ja and rest else
+                    "何て言ってほしい？" if ja else
+                    "好，在语音频道说。" if rest else "想让我说什么？")
+                return
+            if sub in ("放歌", "歌を流す", "流す", "play", "播放"):
+                att = next((a for a in message.attachments
+                            if re.search(r"\.(mp3|wav|ogg|opus|m4a|flac)$",
+                                         a.filename or "", re.I)), None)
+                if att is None:
+                    await message.channel.send(
+                        "音声ファイルを添付してね。" if ja
+                        else "带音频附件发我就能放。")
+                    return
+                os.makedirs(os.path.join(VC_DATA, "voice_channel"),
+                            exist_ok=True)
+                dest = os.path.join(VC_DATA, "voice_channel",
+                                    f"play-{message.id}-"
+                                    + os.path.basename(att.filename))
+                await att.save(dest)
+                vc_control({"action": "play_file", "guild_id": gid,
+                            "path": dest, "title": att.filename})
+                await message.channel.send(
+                    f"「{att.filename}」を流すね。" if ja
+                    else f"好，放「{att.filename}」。")
+                return
+            lst = "、".join(f"{c['name']}({c['lang']})"
+                             for c in g.get("channels") or [])
+            await message.channel.send(
+                f"ボイス：オン、承認：{lst}。使い方：/ボイスチャンネル 入る/出る/止める/言う 文章/歌を流す"
+                if ja else
+                f"语音频道：开，批准：{lst}。有人进自动跟上、没人自动退，多人优先跟主人，喊我才接。用法：/语音频道 进/退/停/说 文字/放歌")
+            return
         switches = load_switches(cfg)
         action, reply = bilibili_action(text, message.channel.id, cfg,
                                         switches, message.author.id)
@@ -888,6 +1231,14 @@ def selftest():
                                              channel_id=2,
                                              mentioned_bot=True))
     check("斜杠 contexts=[0,1] 显式", SLASH_CONTEXTS == [0, 1])
+    check("语音频道指令解析/频道语言/默认关",
+          vc_parse_command("/语音频道 进 雑談") == ("进", "雑談")
+          and vc_parse_command("/ボイスチャンネル 入る") == ("入る", "")
+          and vc_parse_command("/菜单") is None
+          and vc_channel_lang("雑談") == "ja"
+          and vc_channel_lang("イベント") == "ja"
+          and vc_channel_lang("VC中文聊天频") == "zh"
+          and not vc_any_enabled(dict(DEFAULTS)))
     import tempfile as _tf2
     with _tf2.TemporaryDirectory() as _td:
         _ap = os.path.join(_td, "appr.json")

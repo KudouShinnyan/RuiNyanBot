@@ -30,5 +30,32 @@
   "seen_file": "seen.json",
   "health_file": "health_state.json",
   "group_approvals_file": "",
-  "owner_notify_file": ""
+  "owner_notify_file": "",
+  "voice_channel": {
+    "_说明": "语音频道互动默认关；主人/管理员在频道发 /语音频道 开 会自动登记本服务器语音频道，也可手填。channels 只进白名单，lang 按频道定（中文频 zh、其余 ja）",
+    "guilds": {
+      "0": {
+        "enabled": false,
+        "follow": true,
+        "text_channel_id": "0",
+        "channels": [
+          {
+            "id": "0",
+            "name": "雑談",
+            "lang": "ja"
+          }
+        ],
+        "listen": true,
+        "reply_cooldown_secs": 45
+      }
+    },
+    "tts_cmd": [
+      "your-tts",
+      "--language",
+      "{lang}",
+      "--text-stdin",
+      "--output",
+      "{out}"
+    ]
+  }
 }

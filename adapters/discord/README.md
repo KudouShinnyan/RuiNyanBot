@@ -35,6 +35,22 @@
 - 语音条：ogg/opus + `flags=8192`（IS_VOICE_MESSAGE）+
   waveform/duration 走原始 API 发送，是真语音条不是
   音频附件；核心回 `voice_path`/`voice_duration` 时走这条。
+- 语音频道互动（默认关，`voice_channel.py` 侧车）：进/退批准
+  的语音频道、放歌（带音频附件）、TTS 说话、听人说话本地
+  转写回复。有人进批准频道自动跟上、没人自动退，多个频道
+  有人优先跟主人所在频道；手动退后本轮不自动跟回。语音里
+  喊机器人名字/明显跟它说话才接，普通闲聊不接也不记录，
+  冷却防抢话；频道语言按频道定（如雑談/イベント日文、
+  中文频中文），转写与 TTS 跟频道走。主人/管理员发
+  `/语音频道 开`（日文 `/ボイスチャンネル オン`）登记本
+  服务器全部语音频道为白名单并启用，`/语音频道 进/退/停/
+  说 文字/放歌` 日常控制。依赖单独装：
+  `pip install "discord.py[voice]==2.7.1" "discord-ext-voice-recv==0.5.2a179" "davey==0.1.6" faster-whisper`
+  并需系统 ffmpeg 与 libopus。Discord 语音自 2026-03-01
+  强制 DAVE 端到端加密，收音要给 voice-recv 的解码器补
+  DAVE 解密（侧车已内置补丁）；版本钉死别随手升，升了先
+  在自己服务器实测听/说。TTS 命令在 `voice_channel.tts_cmd`
+  配置（`{lang}`/`{out}` 占位、文本走 stdin）。
 - 慢任务等待提示（typing + 文案）、投递日志（message_id、
   不重不丢）、B站链接默认不自动解析（`/B站解析 链接`
   显式解析，主人/管理员 `/B站解析 开/关/状态`）。
@@ -65,7 +81,9 @@
 - `enable_slash_commands`：原生斜杠命令开关（默认关）。
 - `keywords` / `core_path` / `bilibili_auto_parse`（默认关）/
   `delivery_log`：同其他适配器。
+- `voice_channel`：语音频道互动配置（默认关，结构见
+  config.example.json；运行时状态在 `voice_data/`，不入仓）。
 
 未在真实 Discord 服务器上全量真机验证（自测为离线纯逻辑）；
-斜杠命令注册、语音条 flags 上线前请在自己的服务器实测。
+斜杠命令注册、语音条 flags、语音频道听/说上线前请在自己的服务器实测。
 机器人只能删自己发的消息（撤重复靠投递日志里的 id）。
