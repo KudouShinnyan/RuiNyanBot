@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""唱歌: 本地音源档(2026-12-22 锐锐批准对所有人开放) + Suno 档(指定的人)。
+"""唱歌: 本地音源档(2026-12-22 主人批准对所有人开放) + Suno 档(指定的人)。
 
 本地档 local_sing.py: OpenUtau+本地音源(默认/回退在专属 /音源设置, 出厂绮萱/CHiAKi),
 确定性编曲+简单伴奏, 工程 .ustx/MIDI 存档按需发(/唱歌 工程|MIDI)。
@@ -33,7 +33,7 @@ TEXTS = {
     "zh": {
         "usage": ("想听我唱什么？直接回我就行（10分钟内有效）：\n"
                   "直接 @我把想唱的说清楚效果最好；/唱歌 是快捷方式，回得快，走本地模板。\n"
-                  "· 回主题，比如「怼飛龍」「生日快乐」\n"
+                  "· 回主题，比如「怼某人」「生日快乐」\n"
                   "· 回歌名，比如「东风破」，我用原旋律唱标志性段落\n"
                   "· 回「歌词:xxx」唱你给的词\n"
                   "· 可带风格：中国风/古风/儿歌/抒情/摇滚/流行/电子/爵士/8bit，比如「古风 江南」；中国风带伴奏时民乐主奏按主题在古筝/二胡/琵琶/竹笛里选\n"
@@ -176,7 +176,7 @@ def lang_of(ctx):
     lang = ctx.get("menu_lang") or trigger or "zh"
     return lang if lang in TEXTS else "zh"
 
-# 慢任务超时说明(2026-12-22 锐锐定): 只对不确定能主动发言的 QQ 群
+# 慢任务超时说明(2026-12-22 主人定): 只对不确定能主动发言的 QQ 群
 # (proactive=no/unknown) 的等待提示加——被动回复窗口 60 分钟, 生成
 # 太久结果可能发不出, 先说清超过一小时没出来就重新 @。能主动发言的
 # 群、私聊、TG/DC 不加。唱歌/编曲共用, 生图/生视频口径在 qq.mjs
@@ -240,7 +240,7 @@ STYLE_RULES = [
 ]
 DEFAULT_STYLE = "萌系二次元少女清唱 a cappella 无伴奏 短歌"
 
-# ---------------- 跨语种明确本地参数 (2026-12-22 锐锐定) ----------------
+# ---------------- 跨语种明确本地参数 (2026-12-22 主人定) ----------------
 # 纯本地模式没有「直接跟我说」: 斜杠参数里带明确音源语种词就本地
 # 解析 target_lang 走近音映射, 不进 AI 队列; 智能体模式 @ 自由发挥
 # 仍可自然语言提。正常唱歌不带这类词=不映射, 默认口径不变。
@@ -415,7 +415,7 @@ def resolve_archive(ctx, title, pick, lang, cmd):
 
 
 
-# 撞名选歌状态: 按人存 10 分钟, 回序号选 (2026-12-27 锐锐定)
+# 撞名选歌状态: 按人存 10 分钟, 回序号选 (2026-12-27 主人定)
 _PICK_PATH = os.path.join(DATA, "sing_archive_pick.json")
 def _pick_key(ctx):
     raw = "|".join([str(ctx.get("platform") or "qq"),
@@ -452,7 +452,7 @@ def _pop_archive_pick(ctx):
         return None
     return v
 
-# ---------------- 音频文件索取 (2026-12-23 锐锐定) ----------------
+# ---------------- 音频文件索取 (2026-12-23 主人定) ----------------
 # 默认发语音条; 索取音频走工程/MIDI 那套: /唱歌 音频 [干声|伴奏|混音]。
 # 带伴奏没说形态就追问三选一(prompt_cmd 带空格, 各桥拼回
 # /唱歌 音频 <答案>); 没伴奏不追问直接发干声。旧存档浅律非商用索取音频
@@ -830,7 +830,7 @@ def make_lyrics(theme, lang, desc=None, title=None, moods=None):
     desc=描述原文(描述句时按画面写进歌词, 标题另行凝练)。"""
     t = theme.strip()
     if desc and len(desc.strip()) >= 7 and lang == "zh" \
-            and not re.search(r"飛龍|飞龙|生日|birthday", desc, re.I):
+            and not re.search(r"怼|吐槽|生日|birthday", desc, re.I):
         # 描述句也走模板适配(主题词/情绪/韵脚), 不再固定四句套所有描述
         try:
             import template_lib as _tl
@@ -843,9 +843,11 @@ def make_lyrics(theme, lang, desc=None, title=None, moods=None):
         name = (title or t).strip()
         return (f"{d}，风把心事吹远。{name}在心里，慢慢亮起来。"
                 f"锐喵唱给你听，烦恼都走远。啦啦啦啦啦，陪你走过这一段，喵呜！")
-    if re.search(r"飛龍|飞龙|飛竜|dragon", t, re.I):
-        return ("飛龍在天别逞强，嘴巴辣辣像辣椒。欺负锐锐不可以，锐喵唱歌笑你啦。"
-                "大叔大叔别嘴硬，脸红还说没动心。斜眼笑也掩不住，听得认真我都懂，喵呜！")
+    _tease = re.match(r"(?:怼|吐槽)\s*(.+)", t)
+    if _tease:
+        _who = _tease.group(1).strip(" ，,、") or "你"
+        return (f"{_who}别逞强，嘴巴辣辣像辣椒。欺负主人不可以，锐喵唱歌笑你啦。"
+                "嘴硬别逞强，脸红还说没动心。斜眼笑也掩不住，听得认真我都懂，喵呜！")
     if re.search(r"生日|birthday|誕生日", t, re.I):
         return ("生日快乐呀，今天你最大。蜡烛吹一吹，愿望都开花。"
                 "锐喵唱给你听，笑容别落下。岁岁有今朝，年年都顺遂，"
@@ -879,11 +881,13 @@ def make_lyrics(theme, lang, desc=None, title=None, moods=None):
     return templates[idx].format(t=t[:20])
 
 def desensitize(lyrics):
-    return (lyrics.replace("飛龍在天", "飞龙大叔").replace("飞龙在天", "飞龙大叔")
-                  .replace("飛龍", "飞龙大叔").replace("飞龙", "飞龙大叔"))
+    # Suno 敏感重试: 去昵称装饰括号 + 常见繁体转简体, 不写死具体昵称
+    _t2s = str.maketrans("鳳龜鶴鷹鵬鯨獅貓豬雞鴨鵝馬愛國華語樂歡慶夢雲風電霧時來運轉發財進寶萬順長壽無這裡們個為麼還遠邊達選適過連書畫詩詞賦劍俠義氣節禮",
+                         "凤龟鹤鹰鹏鲸狮猫猪鸡鸭鹅马爱国华语乐欢庆梦云风电雾时来运转发财进宝万顺长寿无这里们个为么还远边达选适过连书画诗词赋剑侠义气节礼")
+    return (lyrics or "").translate(_t2s).replace("【", "").replace("】", "")
 
 def render_lyrics_of(lyrics, lang, pron_map=None):
-    """展示歌词与演唱发音分离 (2026-12-22 锐锐纠正): 人名/昵称在
+    """展示歌词与演唱发音分离 (2026-12-22 主人纠正): 人名/昵称在
     展示歌词里原样保留 (naoto 就是 naoto、小新就是小新, 不翻译
     不音译成 しんちゃん 之类), 只在实际演唱时映射成目标语种
     phonemizer 能唱的近音。pron_map={"naoto":"なおと","丶小新":"しゃおしん"}
@@ -907,7 +911,7 @@ def render_lyrics_of(lyrics, lang, pron_map=None):
                      lambda m: pm.romaji_to_kana(m.group(0)), out)
         out = "".join(pm.zh_char_to_kana(c) or "" if "\u4e00" <= c <= "\u9fff"
                       else c for c in out)
-        # 助词读音 (2026-12-22 锐锐纠正): は作助词读 wa 不是 ha,
+        # 助词读音 (2026-12-22 主人纠正): は作助词读 wa 不是 ha,
         # へ作助词读 e, を读 o。phonemizer 按字面唱 ha, 渲染层先换
         # 成读音假名, 展示歌词仍写 は/へ/を。词内は不误改: 句首、
         # 前面是助词(のではくしゅ/のはしゃ)或は本身时保留 ha。
@@ -931,10 +935,10 @@ def render_lyrics_of(lyrics, lang, pron_map=None):
         out = (out.replace("てぃ", "てい").replace("でぃ", "でい")
                   .replace("ティ", "テイ").replace("ディ", "デイ"))
     elif lang in ("zh", "zh-tw"):
-        # 繁体字绮萱词典多半没有, 【飛龍在天】直接 phoneme_errors
+        # 繁体字绮萱词典多半没有, 带繁体昵称直接 phoneme_errors
         # 整首失败(2026-12-27 萌ACG群大叔歌): 渲染层繁->简+去
         # 昵称括号, 展示歌词原样。只映射常见繁体, 不冒充全量转换。
-        _t2s = str.maketrans('飛龍鳳龜鶴鷹鵬鯨獅貓豬雞鴨鵝馬愛國華語樂歡慶夢雲風電霧時來運轉發財進寶萬順長壽無這裡們個為麼還遠邊達選適過連書畫詩詞賦劍俠義氣節禮', '飞龙凤龟鹤鹰鹏鲸狮猫猪鸡鸭鹅马爱国华语乐欢庆梦云风电雾时来运转发财进宝万顺长寿无这里们个为么还远边达选适过连书画诗词赋剑侠义气节礼')
+        _t2s = str.maketrans('鳳龜鶴鷹鵬鯨獅貓豬雞鴨鵝馬愛國華語樂歡慶夢雲風電霧時來運轉發財進寶萬順長壽無這裡們個為麼還遠邊達選適過連書畫詩詞賦劍俠義氣節禮', '凤龟鹤鹰鹏鲸狮猫猪鸡鸭鹅马爱国华语乐欢庆梦云风电雾时来运转发财进宝万顺长寿无这里们个为么还远边达选适过连书画诗词赋剑侠义气节礼')
         out = out.translate(_t2s).replace("【", "").replace("】", "")
         out = re.sub(r"[\u3040-\u30ff]+",
                      lambda m: " ".join(
@@ -957,7 +961,7 @@ def _designated(ctx):
     import generation_gate as gg
     return gg.is_designated(ctx.get("uid"), ctx)
 
-# ---------------- 连发追加条件合并 (2026-12-27 锐锐定) ----------------
+# ---------------- 连发追加条件合并 (2026-12-27 主人定) ----------------
 # 「@锐喵 唱若溪是太监」紧跟「@锐喵 要带伴奏」应合并成一首带伴奏,
 # 不是发两首。现状根因: 首条入队即 spawn worker 渲染, 追加条件到时
 # 存档还没生成, 伴奏复用查不到上一首 -> 被当新主题另编一首(主题还
@@ -1261,11 +1265,11 @@ def _existing_render(job):
         return None
 
 
-# ---------------- 支持格式列表子页 (2026-12-26 锐锐: 菜单弄个额外的列表) ----------------
+# ---------------- 支持格式列表子页 (2026-12-26 主人: 菜单弄个额外的列表) ----------------
 # /唱歌 格式 回这张额外列表, 主菜单只留一行入口不挤。能认的都列,
 # 认不了的二进制工程明说导出 MIDI/MusicXML, 不冒充能读。
 SUPPORTED_FORMATS = [
-    # 可输出的排前面(2026-12-27锐锐定), 只读排后面
+    # 可输出的排前面(2026-12-27主人定), 只读排后面
     ("MIDI", ".mid/.midi", "可输出", "自动挑主旋律轨（带 mainline 的轨优先认）, 带歌词 meta 照词唱"),
     ("UTAU/OpenUtau 工程", ".ust/.ustx", "可输出(.ustx)", "认音符+歌词, R 休止跳过"),
     ("音频", ".mp3/.wav/.m4a/.flac/.ogg/.opus/.aac", "可输出", "先认歌名找工程/MIDI 照谱唱, 找不到再粗扒音高走向 (节奏装饰音靠补, 不冒充原曲)"),
@@ -1308,7 +1312,7 @@ def format_list_text(lang):
         lines.append(f"· {n} {e} [{io}] — {d}")
     return heads[lang] + "\n" + "\n".join(lines) + "\n" + tails[lang]
 
-# ---------------- 换音源列表 (2026-12-23 锐锐问 /唱歌 换音源 是否回列表) ----------------
+# ---------------- 换音源列表 (2026-12-23 主人问 /唱歌 换音源 是否回列表) ----------------
 # 参数恰好是换音源类词才回列表+进追问(prompt_cmd=唱歌, 各桥存10分钟,
 # 直接回音源名/「音源名 主题」/「音源名 带伴奏 主题」接着唱, 不加斜杠
 # 不@、不算冷却——列表本身不入队不吃生成门禁)。带主题的正常点歌
@@ -1390,7 +1394,7 @@ def voice_list_text(lang):
 def sing_wait_text(lang, title, lyrics, ahead, ctx, engine="local",
                    accompaniment=False, pv_mode=None, notes=None,
                    theme=""):
-    """等待提示按实际阶段适配 (2026-12-26 锐锐定): 不套「在唱了」模板。
+    """等待提示按实际阶段适配 (2026-12-26 主人定): 不套「在唱了」模板。
     翻唱/文件路径的 info 已交代查谱/读轨结果, 这里只说下一步渲染;
     普通点唱按现编/音符/伴奏/PV/Suno 实际形态说。"""
     kind = str((ctx or {}).get("wait_kind") or "")
@@ -1571,7 +1575,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     target_lang, arg = parse_cross_lang(arg)
     if target_lang:
         engine = "local"
-    # 结合模式(2026-12-22锐锐定): 带伴奏显式选项, 默认纯干声。
+    # 结合模式(2026-12-22主人定): 带伴奏显式选项, 默认纯干声。
     # /唱歌 带伴奏 主题 或自然语言「带伴奏唱」; Suno档本身完整编曲不叠。
     accompaniment = bool(ctx.get("accompaniment_file") or ctx.get("accompaniment"))  # 默认纯干声(2026-12-27定版取代文件/PV默认带): 明确说带伴奏或发了伴奏文件才带
     accompaniment_density = ctx.get("accompaniment_density")
@@ -1605,7 +1609,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
         accompaniment = True
         arg = re.sub(r"带伴奏|帶伴奏|有伴奏|伴奏版|伴奏付き|with accompaniment|(?:^|\s)伴奏(?=\s|$)",
                      " ", arg, flags=re.I).strip(" ，,、")
-    # 纯干声追加版 (2026-12-22 锐锐定): 上一首带伴奏时说干声版,
+    # 纯干声追加版 (2026-12-22 主人定): 上一首带伴奏时说干声版,
     # 复用上一首人声轨直接发, 不重唱。
     dry_request = False
     if engine == "local" and re.search(
@@ -1682,7 +1686,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                         f"按{_bit}重渲，只发这一首~")
             return {"ok": True, "text": _txt,
                     "sing_job": _brief.get("id"), "merged": _where}
-    # 伴奏加减法复用 (2026-12-22 锐锐定): 没给新主题/歌词、只追加
+    # 伴奏加减法复用 (2026-12-22 主人定): 没给新主题/歌词、只追加
     # 带伴奏版或纯干声版, 且上一首配置不同 -> 复用上一首人声叠/去
     # 伴奏, 不重编词曲不重渲人声, 等待提示不重发歌词。同配置重唱
     # (两次都带/都不带伴奏) 不复用, 那是新歌全新生成。
@@ -1699,7 +1703,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
     # 描述处理(2026-12-22 最优解): 修饰词调速/情绪, 描述凝练标题,
     # 明确主题/歌名原样, 描述原文作歌词素材不上书名号。
     # 只给风格/音源/带伴奏没给主题(/唱歌 古风、追问只回「三色零歌」
-    # 或「带伴奏」): 随意发挥直接唱, 不要重发子菜单(2026-12-22 锐锐定)。
+    # 或「带伴奏」): 随意发挥直接唱, 不要重发子菜单(2026-12-22 主人定)。
     import desc_title
     _style_mood = {"erge": "cheerful", "rock": "fiery",
                    "shuqing": "lyrical"}.get(local_style) \
@@ -1872,7 +1876,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                                   accompaniment=job["accompaniment"],
                                   pv_mode=pv_mode, notes=notes,
                                   theme=theme)
-    # 2026-12-22 锐锐改: 不能主动发言的群也发等待提示(被动回复占1次,
+    # 2026-12-22 主人改: 不能主动发言的群也发等待提示(被动回复占1次,
     # 结果预留1次), 不再清空 accepted; 同日补超时说明(只 proactive
     # !=ok 的 QQ 群, 见 wait_timeout_note)。
     if target_lang:
@@ -1894,7 +1898,7 @@ def spawn_worker():
                      start_new_session=True, cwd=BASE)
 
 
-# ---------------- 唱歌 PV (2026-12-26 锐锐批准) ----------------
+# ---------------- 唱歌 PV (2026-12-26 主人批准) ----------------
 # /唱歌 PV [歌名] [字幕档] [角色 名]: 存档做 PV 异步合成补发;
 # 点唱带 PV: job 带 pv_mode/pv_role, 音频先发, run_job 后补 PV。
 # 组合/律动/歌词MV纯视觉不叠角色背景, 显式角色/背景才叠; 立绘版保留角色 (pv.py)。
@@ -2259,7 +2263,7 @@ def _qq_verify_voice_sent(group_key, since):
 def qq_voice_deliver(args, group_key):
     """语音投递: 尽量不发重也不要丢。uncertain 先核查送达记录,
     等 45 秒再查, 确认没送达才重试一次, 仍不确定记日志按已受理
-    返回 True 不再发失败文案刷屏(2026-12-22锐锐定)。"""
+    返回 True 不再发失败文案刷屏(2026-12-22主人定)。"""
     import time as _t
     since = _t.time()
     st = qq_cli_status(args)
@@ -2303,7 +2307,7 @@ def deliver(job, audio_path, lyrics):
             return qq_cli(["send-owner-voice", "--file", audio_path])
         # 主动发言未确认: 直接被动回复原消息; 已确认 ok 但主动失败也降级被动
         if job.get("proactive") != "ok" and job.get("msg_id"):
-            # 被动群也补完成提示与主动群对齐 (2026-12-22 锐锐定):
+            # 被动群也补完成提示与主动群对齐 (2026-12-22 主人定):
             # 等待+完成+语音共占 3 次被动回复名额 (上限 5), 够用。
             # 复用版仍不发完成提示 (等待提示已说明版本)。
             if not job.get("reuse_from"):
@@ -2314,7 +2318,7 @@ def deliver(job, audio_path, lyrics):
                 return True
             return qq_cli(["send-group-reply", job["group_key"], job["msg_id"]],
                           stdin_text=T["voice_fail"].format(title=job["title"], lyrics=lyrics))
-        # 复用版不单独发完成提示 (2026-12-22 锐锐指出多了条):
+        # 复用版不单独发完成提示 (2026-12-22 主人指出多了条):
         # 等待提示已说明版本, 直接发语音即可。
         if not job.get("reuse_from"):
             qq_cli(["send-group", job["group_key"]], stdin_text=done)
@@ -2540,11 +2544,11 @@ def worker(job_path):
     delivered = run_job(job)
     finish_job(job, delivered)
 
-# ---------------- 带文件唱歌 (2026-12-26 Yumeyo ciqing2.mid 变傻修复) ----------------
+# ---------------- 带文件唱歌 (2026-12-26 群友 ciqing2.mid 变傻修复) ----------------
 # @唱歌 带 MIDI/mp3(或刚发过文件再 @唱歌): 直接读文件唱, 不回通用追问。
 # MIDI: 列轨道挑主旋律(非鼓轨/音符数/音域/单音性), 歌词 meta 优先,
 # 其次 arg 歌词, 都没有用「啦」哼唱并一句问歌名。mp3 优先级降低
-# (2026-12-27 锐锐定): 先认歌名(文件名/ID3/话里歌名)找工程/MIDI
+# (2026-12-27 主人定): 先认歌名(文件名/ID3/话里歌名)找工程/MIDI
 # 照谱唱, 找不到带歌词的谱再降级音高跟踪粗扒; 明说直接扒才跳过找谱。
 
 def _vlq(buf, i):
@@ -2645,7 +2649,7 @@ def _split_tracks_by_channel(tracks):
 _MAINLINE_RE = re.compile(r"main[\s_-]?line|主旋律线", re.I)
 
 def _is_mainline_name(name):
-    """mainline=主旋律轨/主旋律文件(2026-12-26 Yumeyo《明月天涯》有
+    """mainline=主旋律轨/主旋律文件(2026-12-26 群友《明月天涯》有
     mainline 没 vsqx): 文件名或轨道名带 mainline 优先认作主旋律。"""
     return bool(_MAINLINE_RE.search(name or ""))
 
@@ -2654,7 +2658,7 @@ _BASS_PROGRAMS = set(range(32, 40))
 _PAD_PROGRAMS = set(range(88, 96)) | set(range(48, 56))
 
 def score_melody_tracks(tracks, filename=""):
-    """主旋律轨判定 (2026-12-26 锐锐定音轨尽量用准): 每轨打分带理由,
+    """主旋律轨判定 (2026-12-26 主人定音轨尽量用准): 每轨打分带理由,
     mainline 优先, 歌词 meta/旋律名强信号, 单音性/音域中位/覆盖时长/
     音高变化加分, 贝斯音色/低音区/和弦叠音/同音重复扣分。
     返回 [(score, idx, track, reasons)] 降序。"""
@@ -2904,7 +2908,7 @@ def _note_name_to_midi(name):
     return (int(m.group(3)) + 1) * 12 + base + acc
 
 def merge_project_tracks(tracks):
-    """分轨工程合并 (2026-12-27 锐锐定): 有些工程主唱分几轨,
+    """分轨工程合并 (2026-12-27 主人定): 有些工程主唱分几轨,
     几个音符在另一轨, 只渲染一轨听感像漏了; 但多个人唱同一旋律
     每轨差不多、只是声源不同, 合并没必要还会叠音。按时间重叠率判:
     - 其它轨音符大多落在主轨音符时段内 (重叠率>=0.5): 同旋律副本/
@@ -3489,7 +3493,7 @@ def _align_note(lyric_chars, n_notes):
             "多的字没硬塞。")
 
 def accompaniment_quality(tracks, melody_idx):
-    """MIDI 伴奏质量判定 (2026-12-27 锐锐定: MIDI 本身伴奏不太行
+    """MIDI 伴奏质量判定 (2026-12-27 主人定: MIDI 本身伴奏不太行
     就不直接用, 如皓神元宝版贝斯几乎只弹一个音、持续音机械
     轮换; 江南全曲版通道齐全跟和声走就复用)。全本地计算,
     纯本地模式同样能判。返回 dict(ok, strikes, reasons, metrics)。
@@ -3561,7 +3565,7 @@ _FORCE_MIDI_ACC_RE = re.compile(
 
 def accompaniment_plan(tracks, melody_idx, acc_file=None, bpm=120,
                        force_midi=False):
-    """伴奏来源自洽优先级 (2026-12-26 锐锐定, 12-27 加质量判定):
+    """伴奏来源自洽优先级 (2026-12-26 主人定, 12-27 加质量判定):
     1) 群友给了伴奏音频文件 -> 用文件 (明确给的照用不判定);
     2) 多轨 MIDI 伴奏质量合格 -> 抽掉主旋律轨复用其余轨;
        质量不行 (贝斯钉死/持续音机械/太稀等) -> 不硬用, 现编;
@@ -3638,7 +3642,7 @@ def accompaniment_plan(tracks, melody_idx, acc_file=None, bpm=120,
 
 
 
-# ---------------- 谱面缓存管理 (2026-12-27 锐锐定) ----------------
+# ---------------- 谱面缓存管理 (2026-12-27 主人定) ----------------
 # 找到的工程/MIDI 不完美不想被复用: /唱歌 缓存 换一份|删除|不用|
 # 恢复|列表 [歌名] [工程|MIDI]。纯本地适配: 全是本地索引操作,
 # 渠道关着(纯本地)也能删/标记, 之后发新文件登记; 换一份在纯本地
@@ -3842,7 +3846,7 @@ def _sing_project_entry(ctx, arg, title, proj, bpm, label, raw, voice,
 
 def cmd_sing_cover(ctx, arg, mp3_fallback=False, refresh=False):
     """翻唱: 本地工程 -> 工程渠道轮询 -> MIDI(本地缓存/渠道),
-    本地只有 MIDI 缓存也不跳过工程渠道(2026-12-27 锐锐定:
+    本地只有 MIDI 缓存也不跳过工程渠道(2026-12-27 主人定:
     本地 MIDI 命中也要先找工程, 找不到再用本地 MIDI 并明说)。
     mp3_fallback=True(发 mp3 优先找谱): 没找到带歌词的谱返回 None,
     调用方降级 mp3 粗扒, 不把「请发歌词」当结果发出去。"""
@@ -3866,7 +3870,7 @@ def cmd_sing_cover(ctx, arg, mp3_fallback=False, refresh=False):
         if _rm:
             _swapped_note = ("旧的" + str(len(_rm)) + "份缓存已删、同一份"
                              "标记不再回来，重新找一份。\n")
-    # 优先级: 工程文件 > MIDI (2026-12-27 锐锐定, 工程逐音符歌词
+    # 优先级: 工程文件 > MIDI (2026-12-27 主人定, 工程逐音符歌词
     # +延音转音唱得更准); 工程先判断有没歌词: 有歌词/用户给了
     # 歌词就照工程唱; 没歌词先看 MIDI 带不带歌词, 带就降级 MIDI,
     # 都没歌词才照工程音符用啦哼唱并明说配词。
@@ -3994,7 +3998,7 @@ def cmd_sing_cover(ctx, arg, mp3_fallback=False, refresh=False):
         r["text"] = info + "\n" + r["text"]
     return r
 
-# ---------------- mp3 先认歌名找工程/MIDI (2026-12-27 锐锐定) ----------------
+# ---------------- mp3 先认歌名找工程/MIDI (2026-12-27 主人定) ----------------
 # 发 mp3 不再直接粗扒: 先从话里歌名/ID3 标签/文件名认出歌名,
 # 走翻唱找谱 (工程 > MIDI) 照谱唱更准; 认不出或没找到带歌词的谱
 # 才降级 mp3 粗扒。明说「直接扒/别找谱」才跳过找谱照音频扒。

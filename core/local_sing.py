@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """本地唱歌渲染 (2026-12-22 项目口径对所有人开放; 同日旋律多样化改造)。
 
-OpenUtau CLI + 本地音源: 默认绮萱 Qixuan(2026-12-27 锐锐定回绮萱,
+OpenUtau CLI + 本地音源: 默认绮萱 Qixuan(2026-12-27 主人定回绮萱,
 DiffSinger 中/日/英少女音中文稳, 须署名「绮萱」+「DiffSinger」并标注AI合成;
 Awata Weak/笔音クミ/CHiAKi稚嫩保留候选, 均可商用、授权不要求标AI(CHiAKi须标credit);
 官方社区声码器非商用, 改用 CHiAKi Apache-2.0 声码器走干净链;
@@ -65,7 +65,7 @@ VOICES = {
                  "en": "DiffSinger zh/ja/en · commercial, credit + AI label required"},
         "rest_lyric": "SP",  # DiffSinger 全局休止 SP, 引擎乐谱里换 SP
     },
-    # CHiAKi 稚嫩版 (2026-12-27 锐锐定保留候选): 同 CHiAKi 声库,
+    # CHiAKi 稚嫩版 (2026-12-27 主人定保留候选): 同 CHiAKi 声库,
     # GENC 曲线 -40 调稚嫩少女向(原版偏御姐); 授权同 CHiAKi。
     # 必须排在 chiaki 前面, 否则「CHiAKi稚嫩」先被 chiaki 别名吃掉。
     "chiaki_young": {
@@ -130,7 +130,7 @@ VOICES = {
                  "ja": "UTAU 中国語 · 非商用 · 非AI高速",
                  "en": "UTAU Chinese · non-commercial · non-AI fast"},
     },
-    # 候选声源 (2026-12-27 锐锐定): UTAU 听感差一截不设默认; 可商用 DiffSinger(波音リツ/CHiAKi)与 UTAU
+    # 候选声源 (2026-12-27 主人定): UTAU 听感差一截不设默认; 可商用 DiffSinger(波音リツ/CHiAKi)与 UTAU
     # 三款(波音リツ/重音テト/つくよみちゃん)保留候选可切换, UTAU
     # 标非AI快档(拼接合成约5秒出歌)。日文专用音源唱中/英歌词时
     # 自动近音映射到日语演唱(见 render langs 处理)。
@@ -194,9 +194,9 @@ VOICES = {
                  "ja": "UTAU 日本語 · 商用可・クレジット要 · 非AI高速",
                  "en": "UTAU Japanese · commercial, credit required · non-AI fast"},
     },
-    # 少女音候选 (2026-12-27 锐锐定保留备用): Awata Weak/Hoshino
+    # 少女音候选 (2026-12-27 主人定保留备用): Awata Weak/Hoshino
     # Hanami 均 DiffSinger 可商用、授权不要求标 AI (本身是 AI,
-    # 平台口径另算); 2026-12-27 锐锐定默认回绮萱、Awata 保留候选。Awata 中文词典上游整音节与
+    # 平台口径另算); 2026-12-27 主人定默认回绮萱、Awata 保留候选。Awata 中文词典上游整音节与
     # 主模型拆分音素对不上, 本地副本 dsdict(-zh).yaml 已改拆分
     # (601 拼音条目声母+韵母, 见 core/music.md), 中/日/英可唱。
     "awata": {
@@ -241,7 +241,7 @@ VOICES = {
                  "ja": "DiffSinger 中/日/英 · 商用可・クレジット要、AI表記要求なし",
                  "en": "DiffSinger zh/ja/en · commercial, credit required, no AI label required by license"},
     },
-    # 笔音クミ Hitsune Kumi (2026-12-27 锐锐定保留候选): DiffSinger
+    # 笔音クミ Hitsune Kumi (2026-12-27 主人定保留候选): DiffSinger
     # 少女音多语含普通话, 官方规约商用免许可、未要求署名/标 AI
     # (本身是 AI, 平台口径另算)。声库结构 singers/kumi/Hitsune_Kumi
     # + 同级 0_CORE(dsconfig 相对路径 ../0_CORE), 中文词典本地副本
@@ -268,7 +268,7 @@ VOICES = {
                  "en": "DiffSinger zh/ja/en · commercial, no permission or AI label required by license"},
     },
 }
-DEFAULT_VOICE = "qixuan"  # 出厂默认(2026-12-27 锐锐定回绮萱, 少女音中文稳; Awata/笔音クミ/CHiAKi稚嫩保留候选); 主人可在专属 /音源设置 改
+DEFAULT_VOICE = "qixuan"  # 出厂默认(2026-12-27 主人定回绮萱, 少女音中文稳; Awata/笔音クミ/CHiAKi稚嫩保留候选); 主人可在专属 /音源设置 改
 FALLBACK_VOICE = "chiaki"  # 出厂默认回退(可商用); 主人可在专属 /音源设置 改
 SING_CONFIG_PATH = os.environ.get("SING_CONFIG_PATH") or os.path.join(
     DATA, "sing_config.json")
@@ -767,7 +767,7 @@ def split_lyrics(lyrics):
             if t.isspace():
                 pending_space = bool(raw)
                 continue
-            # 昵称/歌词里的装饰符号不占拍 (2026-12-27 【飛龍在天】
+            # 昵称/歌词里的装饰符号不占拍 (2026-12-27 带【】的昵称
             # 断句错位): 【】「」《》☆♡★() 等标点/符号/格式字符
             # (含昵称里的不可见隔离符) 一律不进乐句, 否则每个符号
             # 被当一个音符 token 占一拍、还可能 phoneme_errors 整首
@@ -1329,7 +1329,7 @@ def _chunk_wav_ok(path, expected_sec):
     dur = _wav_duration(path)
     return bool(dur and dur >= max(0.5, expected_sec * 0.75))
 
-# Awata 中文 -n 韵尾上下文收尾 (2026-12-27 锐锐听感: 「晚风晚安
+# Awata 中文 -n 韵尾上下文收尾 (2026-12-27 主人听感: 「晚风晚安
 # 温暖」修复后后三字变怪)。词典给 -n 韵尾加显式 zh/n 段救了
 # 「晚风」像 wa 风, 但 dur 模型在句尾长音符把 n 拉到 526ms
 # (暖字一半在哼鼻音)、温->暖 n 韵尾+n 声母连哼 269ms、
@@ -1342,7 +1342,7 @@ def _nasal_split_targets(phon, bpm):
     末段 (un/uan 拆出的 en/an), -2=倒数第二段 (uang/iang/iong
     拆出的 ang/ong, 末段是 en/ng 鼻尾)。
 
-    温像们/暖像满 (2026-12-27 锐锐听感): un 元音弱、uan 滑音弱,
+    温像们/暖像满 (2026-12-27 主人听感): un 元音弱、uan 滑音弱,
     显式 zh/n 段又让鼻音占主导。拆成 u 滑音 + en/an 主元音
     (温 w+u+en、暖 n+u+an), 主元音给足音符四到五成, u 只作
     过渡。窗像 chua 同理: 词典把 uang 拆 ua+ang+en/ng,
@@ -1371,7 +1371,7 @@ def _nasal_split_targets(phon, bpm):
 def _nasal_overrides(phon, bpm):
     """phonemize 结果 -> {note序号: [(音素序号, 音素, offset tick)]}。
 
-    串字修复 (2026-12-27 锐锐听感「晚风晚 nan 嗯 nan」+
+    串字修复 (2026-12-27 主人听感「晚风晚 nan 嗯 nan」+
     「窗 chua」): 安是元音起头无声母, 前字尾 n 收短到 35ms
     仍被听成安的声母 (wan.nan), 改尾 n 换 cl 喉塞间隔段
     (45ms) 把两字切开; 温 w 弱+un 鼻化听成嗯, 拆 u+en 外
@@ -2268,7 +2268,7 @@ def japanese_phrasing_selftest():
                if b[0] == "R" and a[0] != "ね"), "促音休止应占一拍"
     # 装饰符号不占拍: 带符号昵称与纯文字版拆句完全一致
     for _decorated, _plain in (
-            ("【飛龍在天】别逞强，嘴巴辣辣像辣椒", "飛龍在天别逞强，嘴巴辣辣像辣椒"),
+            ("【示例角色】别逞强，嘴巴辣辣像辣椒", "示例角色别逞强，嘴巴辣辣像辣椒"),
             ("♡萌のACG♡一起唱", "萌のACG一起唱"),
             ("☆BGMの和弦★响起来", "BGMの和弦响起来"),
             ("「若溪」你好（笑）", "若溪你好笑"),

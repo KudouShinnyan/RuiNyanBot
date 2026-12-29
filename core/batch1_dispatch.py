@@ -16,6 +16,11 @@ import ja_content as _jac  # 攻略/材料/敌人/攒抽/刷取/截图 日文映
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 CATALOG = os.path.join(BASE, "data", "batch1", "menu_catalog.json")
+if not os.path.exists(CATALOG):  # 公开仓布局: core/ 下脚本, 目录在仓根 data/
+    _alt_catalog = os.path.join(os.path.dirname(BASE), "data", "batch1",
+                                "menu_catalog.json")
+    if os.path.exists(_alt_catalog):
+        CATALOG = _alt_catalog
 STATE_PATH = os.environ.get("BATCH1_DISPATCH_STATE_PATH") or os.path.join(BASE, "data", "batch1_dispatch_state.json")
 TZ = ZoneInfo("Asia/Shanghai")
 TW_DISTINCT = set("動態單兌換簽悶澀龜麼這們個為與國時會後來對開關門問間點線餘運檢轉壓縮錄聽寫圖畫濾膠彈檔隨機險詞聯詩證調節變聲輯")
@@ -23,7 +28,7 @@ TW_DISTINCT = set("動態單兌換簽悶澀龜麼這們個為與國時會後來�
 CURRENT_CTX = {}
 CURRENT_CMD = ""
 CURRENT_ARG = ""
-# 无参必带参指令的追问(2026-12-19锐锐定): TG原生命令点选即发没法带参,
+# 无参必带参指令的追问(2026-12-19主人定): TG原生命令点选即发没法带参,
 # QQ/DC文字指令同理——无参回追问+prompt_cmd, 各桥按群+发送者存10分钟,
 # 下一条不带斜杠/@的消息作参数。无参有默认行为的不在此列(材料今日/
 # 兑换码/图片随机/塔罗抽牌/敲闷砖敲楼上/提醒列表/订阅列表/状态类等)。
@@ -219,7 +224,7 @@ _MENTION_HEAD_RE = re.compile(r"^\s*((?:<@!?[^>\s]+>|\[CQ:at,[^\]]+\])\s*)+")
 def _strip_mention_head(text):
     """图片页首行@标记剥掉, 不进标题渲染也不作配文。
 
-    图片版菜单/状态页/usage页只发图不附带文字(2026-12-28锐锐定):
+    图片版菜单/状态页/usage页只发图不附带文字(2026-12-28主人定):
     @本人、提示句都不塞图片配文, 像翻车@那样不好看; 需要@提醒的
     场景(扫码确认/投稿结果等非菜单页)走单独文字消息。"""
     m = _MENTION_HEAD_RE.match(text or "")
@@ -354,7 +359,7 @@ def _usage_image_result(obj):
     return obj
 
 def sing_image_result(ctx, result):
-    """唱歌/编曲无参追问页跟随显示模式(2026-12-27锐锐定): 菜单
+    """唱歌/编曲无参追问页跟随显示模式(2026-12-27主人定): 菜单
     图片模式出图片版(底部不加文字子命令提示, 无复制需求),
     文字模式/渲染失败退文字; prompt_cmd 保留追问状态不断。"""
     try:
@@ -451,11 +456,11 @@ def with_state(fn):
         os.close(fd)
 
 def today():
-    # 游戏日界凌晨4点(2026-12-18审计待定锐锐批准): 4点前算前一天
+    # 游戏日界凌晨4点(2026-12-18审计待定主人批准): 4点前算前一天
     from datetime import timedelta
     return (datetime.now(TZ) - timedelta(hours=4)).strftime("%Y-%m-%d")
 
-# 禁言文案分层(2026-12-18锐锐定): 判定顺序 平台/协议支不支持 -> 机器人有没有权限 -> 目标是否免疫
+# 禁言文案分层(2026-12-18主人定): 判定顺序 平台/协议支不支持 -> 机器人有没有权限 -> 目标是否免疫
 MUTE_HINT_NO_PERM = {  # 平台支持但机器人没管理员/禁言权限
     "zh": "可惜我不是管理员，禁言不了，只能口头敲晕。",
     "zh-tw": "可惜我不是管理員，禁言不了，只能口頭敲暈。",
@@ -798,14 +803,14 @@ BATCH4_ROUTES = {c: ("batch4_revive.py", sub, "") for c, sub in {
   "欢迎": "welcome", "群周报": "weekly", "确认回执": "rsvp", "稀有目标": "rare"}.items()}
 ROUTES.update(BATCH4_ROUTES)
 
-# 群管(2026-12-18锐锐定: 默认关按群开; 踢人单独开关默认关, 双开才踢)
+# 群管(2026-12-18主人定: 默认关按群开; 踢人单独开关默认关, 双开才踢)
 GROUP_ADMIN_ROUTES = {c: ("group_admin.py", sub, "") for c, sub in {
   "群管": "overview", "禁言": "mute", "解禁": "unmute", "敏感词": "sensitive",
   "刷屏监控": "spam", "入群审核": "join", "全员禁言": "muteall",
   "踢人": "kick"}.items()}
 ROUTES.update(GROUP_ADMIN_ROUTES)
 
-# 看氛围6项(2026-12-18锐锐定: 能默认关就复刻, 按群开启)
+# 看氛围6项(2026-12-18主人定: 能默认关就复刻, 按群开启)
 BATCH5_ROUTES = {c: ("batch5_atmosphere.py", sub, "") for c, sub in {
   "计数接龙": "count", "表情宾果": "bingo", "联谊房": "relay",
   "MiniApp": "miniapp", "高分榜": "score", "雇佣战队": "merc"}.items()}
@@ -1320,7 +1325,7 @@ def native_cmd(cmd, ctx, arg):
         elif ctx.get("group_kind") == "c2c":
             target, only = "all", None
         else:
-            # 与寒霜/无尽无关的群默认原神+星铁套 (2026-12-18 锐锐定)
+            # 与寒霜/无尽无关的群默认原神+星铁套 (2026-12-18 主人定)
             target, only = "all", None
         r = run_args("codes_latest.py", [target] + ([only] if only else []))
         if isinstance(r, dict) and target == "all" and not only \
@@ -2004,7 +2009,7 @@ def _redeem_mask(pid):
     return "****" + pid[-4:] if len(pid) > 4 else "****"
 
 
-# ---------- 自动兑换通知跟随(2026-12-24 锐锐定) ----------
+# ---------- 自动兑换通知跟随(2026-12-24 主人定) ----------
 # 结果/验证码提醒发到本人最后查状态的地方; 按人+游戏系+登记号分开
 # 记: 私信号默认固定私信、各群号默认跟随各自登记群, 不合并拽走;
 # 私信开启跟随/固定私信才统一该系全部号; 群里「固定」只固定当前通知在本群的号。
@@ -2470,7 +2475,7 @@ def _redeem_all_games(ctx):
 
 def _redeem_is_mixed(ctx, games):
     """兼顾多个游戏系(原神/星铁系 + 寒霜/无尽系)或私聊:
-    只展示绑定状态+子命令, 不堆说明(2026-12-24 锐锐定)。
+    只展示绑定状态+子命令, 不堆说明(2026-12-24 主人定)。
     单系群(只有原神星铁/只有寒霜无尽)直接说明、省子命令。"""
     if ctx.get("group_kind") == "c2c":
         return True
@@ -2572,7 +2577,7 @@ def _redeem_game_name(player_id, kid):
 
 
 def _redeem_source_group(ctx, platform):
-    """登记来源存具体群/频道, 结果才能发回登记处(2026-12-19 锐锐定):
+    """登记来源存具体群/频道, 结果才能发回登记处(2026-12-19 主人定):
     dc:<频道ID> / qq:<group_openid> / tg:<chat_id>; 私聊只存 qq:c2c
     不存 openid 原值。"""
     if ctx.get("group_kind") == "c2c":
@@ -2707,7 +2712,7 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
 
 
 def _redeem_site_note(game, ja):
-    """寒霜两个兑换码源站本身也能自动兑换(2026-12-24 锐锐定):
+    """寒霜两个兑换码源站本身也能自动兑换(2026-12-24 主人定):
     /自动兑换 回复里提一句, 不想在这边登记的可以直接去那边兑。
     只寒霜带, 无尽不带(两站都是寒霜的)。"""
     if game != "hanshuang":
@@ -2991,7 +2996,23 @@ def main():
         ctx["redeem_followup"] = True
         ctx["redeem_prompt_game"] = REDEEM_PROMPT_CMDS[a.cmd.strip().lstrip("/")]
         CURRENT_CTX.clear(); CURRENT_CTX.update(ctx)
-    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单", "专属功能", "专属菜单", "怼人设置", "夺舍", "生成设置", "巡检", "显示模式", "图片模式"]:
+    # 兜底名单: handler 在 main 里直写的规范名(不在 ROUTES/FAMILIES,
+    # 目录文件缺失时 resolve 也认不出, 靠这里放行到 handler; 目录在时
+    # resolve 先命中, 这里不抢)。新增直写 handler 记得同步补进来。
+    _HANDLER_CMDS = ["天选之人", "我要自闭", "赎身", "代码", "模仿", "菜单",
+                     "专属功能", "专属菜单", "怼人设置", "夺舍", "生成设置",
+                     "巡检", "显示模式", "图片模式", "生图", "生视频",
+                     "唱歌编曲", "投稿", "唱歌", "编曲", "音效", "环境音",
+                     "转文字", "字幕", "压缩视频", "像素画", "滤镜", "表情包",
+                     "动图", "互动剧情", "动态漫", "猜歌", "说", "说话",
+                     "语音回", "群风格", "学我", "兑换码巡检", "股票巡检",
+                     "邮箱巡检", "音源设置", "生图记录", "产出清理",
+                     "米游社签到", "便签", "树脂", "体力", "自动兑换",
+                     "无尽自动兑换", "寒霜自动兑换", "玩家查询", "玩家英雄",
+                     "玩家装备", "玩家兵种", "玩家排名", "战力构成",
+                     "联盟查询", "联盟成员", "区排行榜", "熊坑", "熔炉",
+                     "面板", "深渊", "全部角色", "签到", "订阅"]
+    if cmd is None and a.cmd.strip().lstrip("/") in list(ROUTES) + list(FAMILIES) + _HANDLER_CMDS:
         cmd = a.cmd.strip().lstrip("/")
     if cmd is None and a.cmd.strip().lstrip("/") == "巡查":
         cmd = "巡检"  # 巡查=巡检别名(2026-12-24: /兑换码巡查曾被拆成兑换码+巡查)
@@ -3089,7 +3110,7 @@ def main():
                          "圖片表情", "互動整活", "報名抽獎"):
             lang = "zh-tw"
     if cmd is None and raw_cmd in ("漫剧", "漫劇"):
-        # 漫剧改名动态漫(2026-12-23锐锐定): 现版是立绘分层动态漫,
+        # 漫剧改名动态漫(2026-12-23主人定): 现版是立绘分层动态漫,
         # 真漫剧后续另做; /漫剧 只指引, 带主题直接给 /动态漫 主题。
         _mj_arg = (a.arg or "").strip()
         if raw_cmd == "漫劇":
@@ -3134,7 +3155,7 @@ def main():
         if a.cmd in plain:
             cmd = plain[a.cmd]
         elif ctx.get("slash"):
-            # 不存在指令安静不报错(2026-12-23锐锐定): 群里常有其他bot
+            # 不存在指令安静不报错(2026-12-23主人定): 群里常有其他bot
             # 的指令(如 /startgame@werewolfbot), 回「没有这个指令」是
             # 抢话。各桥见 unknown+slash 直接吞掉不回、不进AI队列。
             emit({"ok": True, "unknown": True, "silent": True})
@@ -3157,7 +3178,7 @@ def main():
     if cmd != "绑定账号":
         ctx = canonicalize(ctx)
         # 跨平台绑定算同一人: 绑定主账号是信任名单(QQ member_openid 哈希)时
-        # 补 rule_break, TG/DC 上的鼻毛与 QQ 同权(唱歌点歌/菜单展示等)
+        # 补 rule_break, TG/DC 上的指定的人与 QQ 同权(唱歌点歌/菜单展示等)
         if not ctx.get("rule_break"):
             try:
                 trusted = (json.load(open(os.path.join(
@@ -3179,7 +3200,7 @@ def main():
     if native is not None:
         if cmd in ("面板", "深渊", "全部角色") and native.get("ok") \
                 and native.get("text") and not native.get("prompt_cmd"):
-            # 显示模式管住面板(2026-12-24 锐锐截图: 图+文字摘要混合):
+            # 显示模式管住面板(2026-12-24 主人截图: 图+文字摘要混合):
             # 图片模式只发图不附文字, 文本模式只发文字不发图(角色
             # 详细卡也一样); 渲染失败才退回文本。菜单设置不影响这里。
             try:
@@ -3260,7 +3281,7 @@ def main():
                             f"要求：开头带「🎭模仿秀·学{r.get('target_name','')}：」标记，只模仿语气不冒充本人表态，不代办改数据/金钱/决定。")
         emit(r)
     if cmd in ("米游社签到", "便签", "树脂", "体力"):
-        # 私人数据只私聊本人看, 不进群(2026-12-22锐锐定)
+        # 私人数据只私聊本人看, 不进群(2026-12-22主人定)
         if ctx.get("group_kind") != "c2c":
             emit({"ok": True, "text": "这个是私人数据，私聊我看，群里不发。"})
         platform = str(ctx.get("platform") or "qq").lower()
@@ -3293,7 +3314,7 @@ def main():
                   "/米游社签到 关闭 停。先邮箱登记 cookie，办法发 /自动兑换 原神。"})
         emit({"ok": True, "text": _run_mys("note", *base_args)})
     if cmd in ("自动兑换", "无尽自动兑换", "寒霜自动兑换"):
-        # 按群类型分游戏(2026-12-20 锐锐定): 单游戏群直接登记该游戏,
+        # 按群类型分游戏(2026-12-20 主人定): 单游戏群直接登记该游戏,
         # 兼顾群/私聊没带游戏名追问选哪个, 带游戏名按游戏名。
         # 查看: 兼顾群/私聊同时显示两款; 无参/添加进连续添加追问;
         # 玩家ID+区号/王国直达本地登记; 取消登记等走AI思考。
@@ -3395,7 +3416,7 @@ def main():
         _ex = run("diss.py", "show" if cmd == "怼人设置" else "exclusive", ctx, arg)
         emit(page_image_result(ctx, _ex))
     if cmd == "夺舍":
-        # 夺舍子菜单(2026-12-20): 只认主人本人 QQ 私聊, 鼻毛/普通人/
+        # 夺舍子菜单(2026-12-20): 只认主人本人 QQ 私聊, 指定的人/普通人/
         # 群里不露不执行. 身份核 allow.json owner_openids, 不只信 ctx.
         if ctx.get("group_kind") != "c2c" or (ctx.get("platform") or "qq") != "qq":
             emit({"ok": True, "text": "这个在私聊里设置，群里不聊这个。"})
@@ -3645,11 +3666,11 @@ def main():
                 ctx["force_text"] = True
         script, sub, prefix = ROUTES[cmd]
         _r = run(script, sub, ctx, (prefix + arg).strip() if prefix else arg)
-        # 订阅图片覆盖(2026-12-24锐锐定): 图片模式只管成页内容,
+        # 订阅图片覆盖(2026-12-24主人定): 图片模式只管成页内容,
         # 订阅列表/状态/可加走图片; 开关这类短确认直接文本不走图片。
         _sub_parts = (arg or "").strip().split()
         _sub_head = _sub_parts[0] if _sub_parts else ""
-        # 改名/显示名/类型无参用法页同口径跟随显示模式(2026-12-24锐锐定);
+        # 改名/显示名/类型无参用法页同口径跟随显示模式(2026-12-24主人定);
         # 带参是短确认/报错, 仍文本。
         _sub_usage_page = len(_sub_parts) == 1 and _sub_head in (
             "改名", "名前変更", "rename", "显示名", "顯示名", "表示名",

@@ -317,7 +317,7 @@ LEAD_EXTRA = {"二胡": "erhu", "竹笛": "dizi", "琵琶": "pipa",
               "木吉他": "guitar", "电吉他": "eguitar",
               "吉他": "eguitar", "太鼓": "taiko"}
 
-# 中国风主奏池 (2026-12-27 锐锐定): 不限古筝, 不写主音色时在
+# 中国风主奏池 (2026-12-27 主人定): 不限古筝, 不写主音色时在
 # 古筝/二胡/琵琶/竹笛真采样里按主题情绪选, 无情绪词按主题种子
 # 轮换; 显式指定优先; 选中的采样缺失顺位回退池内其他, 全缺
 # 回退 GM program。唱歌中国风伴奏琶音轨共用同一套选择。
@@ -427,7 +427,7 @@ def _extract_earliest(arg, aliases, suffix):
     rest = (arg[:m.start()] + " " + arg[m.end():]).strip(" ，,、")
     return val, re.sub(r"\s+", " ", rest)
 
-# 伴奏密度(2026-12-25 锐锐批准): 清淡=旋律突出/伴奏减薄,
+# 伴奏密度(2026-12-25 主人批准): 清淡=旋律突出/伴奏减薄,
 # 丰富=满编。带「伴奏」前缀的写法任何位置都认(含粘连); 裸别名
 # (清淡/丰富等)只在参数开头/结尾摘, 主题中间的同名词作意境保留。
 _DENSITY_PREFIXED = [
@@ -476,7 +476,7 @@ def extract_density(arg):
             return val, ""
     return None, arg
 
-# 选音源(2026-12-27 锐锐批准): /编曲 认「音源 GeneralUser」
+# 选音源(2026-12-27 主人批准): /编曲 认「音源 GeneralUser」
 # 「音源 FluidR3」, 大小写/别名宽松(generaluser/fluid 等);
 # 不写走默认 GeneralUser。唱歌带伴奏同样认(见 sing.py)。
 # 裸 generaluser/fluidr3 也认; 裸 fluid 可能是主题词, 须带
@@ -1833,7 +1833,7 @@ def render(job):
     if job.get("source_midi") and os.path.exists(job["source_midi"]):
         return _render_source_midi(job)
     # 中国风不写主音色: 古筝/二胡/琵琶/竹笛按主题情绪选或轮换
-    # (2026-12-27 锐锐定, 不限古筝); 显式指定优先不强换
+    # (2026-12-27 主人定, 不限古筝); 显式指定优先不强换
     if style_key in ("guofeng", "gufeng") and job.get("lead_program") is None:
         _prog, _name = pick_guofeng_lead(
             job.get("theme") or job.get("title") or "")
@@ -1988,14 +1988,14 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
     if density_override in ("light", "rich"):
         density = density_override
     # 只给风格/音色没给主题(/编曲 8bit、追问只回「钢琴」): 按该风格/
-    # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 锐锐截图纠正)。
+    # 音色随意发挥直接编, 不要重发子菜单(2026-12-22 主人截图纠正)。
     if not desc and not ai_notes and not (style_key or lead or density or soundfont):
         return {"ok": True, "text": T["usage"], "prompt_cmd": "编曲",
                 "page": "arrange_usage", "lang": lang}
     source_midi = source_label = None
     explicit_style = style_key
     if desc and not ai_notes and looks_like_existing_song(desc):
-        # 已有曲子先找 MIDI 照谱渲染(2026-12-27锐锐定): 本地缓存->
+        # 已有曲子先找 MIDI 照谱渲染(2026-12-27主人定): 本地缓存->
         # MIDI渠道, 找到直接渲染, 显式带风格才换风格(换配器不换音符),
         # 没说风格照原曲; 找不到才转AI扒谱, 不拿模板顶替。
         _title = extract_existing_title(desc)
@@ -2101,7 +2101,7 @@ def cmd_arrange(ctx, arg, ai_notes=None, style_override=None, lead_override=None
         accepted = (f"🎹 《{title}》找到 MIDI 了（{source_label}），照谱"
                     + (f"换{STYLES[explicit_style]['name']}风格" if explicit_style else "原样")
                     + "渲染，好了发语音条~")
-    # 2026-12-22 锐锐改: 不能主动发言的群也发等待提示(被动回复占1次,
+    # 2026-12-22 主人改: 不能主动发言的群也发等待提示(被动回复占1次,
     # 结果预留1次), 不再清空 accepted; 同日补超时说明(只 proactive
     # !=ok 的 QQ 群, 与唱歌共用 sing.wait_timeout_note 同一句)。
     import sing as _sing

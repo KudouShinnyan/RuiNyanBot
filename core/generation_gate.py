@@ -41,7 +41,7 @@ TYPES = {"sing_local": "本地唱歌", "sing_suno": "Suno唱歌",
          "video": "生视频", "image": "生图"}
 TYPE_ALIASES = {"sing": "sing_local"}  # 旧 type/旧配置 sing = 本地唱歌档
 DEFAULTS = {
-    # 唱歌分两档(2026-12-24锐锐定): 本地音源所有人冷却3分;
+    # 唱歌分两档(2026-12-24主人定): 本地音源所有人冷却3分;
     # Suno完整编曲指定的人不限次(积分硬额度), 两档分别配/分别记账。
     "sing_local": {"who": "all", "cooldown_min": 3,
                    "daily_limit": 0, "daily_scope": "user"},

@@ -1559,8 +1559,8 @@
   "desc_ja": "ローカル音源で歌唱、伴奏/音源指定可；詳しくは /歌う",
   "desc_en": "Local voicebank singing, accompaniment/voicebank options; details: /sing",
   "desc_tw": "本地音源唱歌，可帶伴奏/換音源；細則發 /唱歌",
-  "example": "/唱歌 怼飛龍",
-  "example_ja": "/歌う 飛龍をからかう",
+  "example": "/唱歌 怼某人",
+  "example_ja": "/歌う 誰かをからかう",
   "groups": [
    "all"
   ],

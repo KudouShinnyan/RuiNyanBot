@@ -64,7 +64,7 @@ JA_CATEGORY = {"AI助手": "AIアシスタント", "创作": "クリエイティ
                "查询": "調べもの", "整活": "ネタ", "活动": "イベント",
                "攻略": "miHoYo", "寒霜": "ホワサバ",
                "订阅": "購読", "群功能": "グループ機能", "群管": "モデレーション", "平台独占": "プラットフォーム限定"}
-# 三级菜单(2026-12-18锐锐定): 只拆长分类, 短分类保持二级
+# 三级菜单(2026-12-18主人定): 只拆长分类, 短分类保持二级
 # 菜单重构(2026-12-22): 文案创作独立成「创作」(指令入口; AI助手是能力说明,
 # 两者不重复: 想直接用指令进创作, 想看能聊什么进AI助手); 互动整活拆
 # 闷砖/呆毛/互动关系; 词云/发言榜归群功能。旧子分类名走 SUB_ALIASES 指引。
@@ -254,7 +254,7 @@ TW_CATEGORY = {"AI助手": "AI助手", "创作": "創作", "游戏": "遊戲", "
 LANGS = ("zh", "zh-tw", "ja", "en")
 
 
-# AI助手分类(2026-12-18锐锐定): 菜单不局限于复刻插件指令, 锐喵本身能做的也列。
+# AI助手分类(2026-12-18主人定): 菜单不局限于复刻插件指令, 锐喵本身能做的也列。
 # 这些不是斜杠指令, 是 @说人话就能做的事, 所以不进 catalog(免得被当假指令触发),
 # 只在菜单渲染层特殊处理。文案口径: 包括但不限于, 没写的也可以@问。
 AI_CAPABILITIES = [
@@ -491,7 +491,7 @@ def cmd_display(entry, lang):
         disp = "/" + entry["tw"]
     else:
         disp = "/" + entry["cmd"]
-    # 唱歌/编曲菜单行带图标(2026-12-22锐锐看过样子): 🎤 /唱歌　…
+    # 唱歌/编曲菜单行带图标(2026-12-22主人看过样子): 🎤 /唱歌　…
     if entry.get("icon"):
         disp = entry["icon"] + " " + disp
     return disp
@@ -507,7 +507,7 @@ def cat_label(cat, lang):
     return CATEGORY_LABEL.get(cat, cat)
 
 
-# 菜单说明按群裁剪(2026-12-24锐锐指出露馅): 跨游戏系条目在单系群
+# 菜单说明按群裁剪(2026-12-24主人指出露馅): 跨游戏系条目在单系群
 # 只写本系口径, mixed/私聊写全, unknown不写游戏名。key=cmd,
 # 内层 key=(lang, kind类): acg/wos/generic(unknown)/full(mixed/c2c)。
 DESC_BY_KIND = {
@@ -797,7 +797,7 @@ def menu_main(ctx, catalog):
     # 群菜单/普通人私聊不出现。/专属功能 进子菜单。
     if (ctx.get("group_kind") or "") == "c2c" and (
             ctx.get("is_owner") or ctx.get("rule_break")):
-        # 夺舍只给主人本人 (2026-12-20): 鼻毛版不露 /夺舍
+        # 夺舍只给主人本人 (2026-12-20): 指定的人版不露 /夺舍
         if ctx.get("from_owner") and (ctx.get("platform") or "qq") == "qq":
             lines.append("专属功能：/怼人设置 /夺舍 /生成设置 /音源设置 /显示模式")
         else:
@@ -1097,7 +1097,7 @@ def cmd_lexicon_list(ctx, arg):
             lines.append(f"· {e['term']}：{e.get('definition', '')}{mark}")
     if not group["entries"]:
         lines.append("群里自建词条还空着。加词条：/词条 加 <词> <释义>；"
-                     "普通群友加的先进候选，锐锐批了才进库。")
+                     "普通群友加的先进候选，主人批了才进库。")
     emit({"ok": True, "text": "\n".join(lines),
           "entries": group["entries"], "builtins": builtins})
 
@@ -1131,7 +1131,7 @@ def cmd_lexicon_add(ctx, arg):
     if dup:
         dup["count"] = dup.get("count", 1) + 1
         save_json(LEXICON_PATH, state)
-        emit({"ok": True, "text": f"📖 「{term}」已经在候选里了（#{dup['id']}），支持数 +1，等锐锐批。"})
+        emit({"ok": True, "text": f"📖 「{term}」已经在候选里了（#{dup['id']}），支持数 +1，等主人批。"})
     cand = {"id": group["next_candidate_id"], "term": term,
             "definition": definition, "kind": kind, "source": "member",
             "status": "pending", "count": 1,
@@ -1140,7 +1140,7 @@ def cmd_lexicon_add(ctx, arg):
     group["next_candidate_id"] += 1
     group["candidates"].append(cand)
     save_json(LEXICON_PATH, state)
-    emit({"ok": True, "text": f"📖 「{term}」已进候选（#{cand['id']}），锐锐批了才进库。"})
+    emit({"ok": True, "text": f"📖 「{term}」已进候选（#{cand['id']}），主人批了才进库。"})
 
 
 def pending_candidates(group):
@@ -1149,7 +1149,7 @@ def pending_candidates(group):
 
 def cmd_lexicon_candidates(ctx, arg):
     if not can_manage(ctx):
-        emit({"ok": True, "text": "候选词条只有锐锐能看能批。"})
+        emit({"ok": True, "text": "候选词条只有主人能看能批。"})
     state = load_lexicon()
     group = lexicon_group(state, ctx)
     pending = pending_candidates(group)
@@ -1177,7 +1177,7 @@ def _find_candidate(group, arg):
 
 def cmd_lexicon_approve(ctx, arg):
     if not can_manage(ctx):
-        emit({"ok": True, "text": "批词条只有锐锐能来。"})
+        emit({"ok": True, "text": "批词条只有主人能来。"})
     _lock = locked(LEXICON_PATH)
     state = load_lexicon()
     group = lexicon_group(state, ctx)
@@ -1206,7 +1206,7 @@ def cmd_lexicon_approve(ctx, arg):
 
 def cmd_lexicon_reject(ctx, arg):
     if not can_manage(ctx):
-        emit({"ok": True, "text": "拒词条只有锐锐能来。"})
+        emit({"ok": True, "text": "拒词条只有主人能来。"})
     _lock = locked(LEXICON_PATH)
     state = load_lexicon()
     group = lexicon_group(state, ctx)
@@ -1231,7 +1231,7 @@ def cmd_lexicon_del(ctx, arg):
     if not existing:
         emit({"ok": True, "text": f"词条库里没有「{term}」。"})
     if not can_manage(ctx) and existing.get("added_by") != str(ctx.get("uid") or ""):
-        emit({"ok": True, "text": "只能删自己加的词条，其他的找锐锐。"})
+        emit({"ok": True, "text": "只能删自己加的词条，其他的找主人。"})
     group["entries"] = [e for e in group["entries"] if e["term"] != term]
     save_json(LEXICON_PATH, state)
     emit({"ok": True, "text": f"📖 词条「{term}」已删除（回滚完成）。"})
@@ -1320,7 +1320,7 @@ def cmd_lexicon_extract(ctx, arg):
              "（只进候选，不自动进库）："]
     for c in added:
         lines.append(f"#{c['id']} {c['term']}（出现 {c['count']} 条）")
-    lines.append("锐锐批的时候补释义：/词条 批 <编号> <释义>")
+    lines.append("主人批的时候补释义：/词条 批 <编号> <释义>")
     emit({"ok": True, "text": "\n".join(lines), "candidates": added})
 
 
@@ -1573,7 +1573,7 @@ def cmd_group_style(ctx, arg):
     if word not in GROUP_STYLE_WORDS:
         emit({"ok": True, "text": "用法：/群风格 开|关|轻微|明显|状态"})
     if not can_manage(ctx):
-        emit({"ok": True, "text": "群风格只有锐锐能调。"})
+        emit({"ok": True, "text": "群风格只有主人能调。"})
     intensity = GROUP_STYLE_WORDS[word]
     _lock = locked(STYLE_PATH)
     state = load_style()

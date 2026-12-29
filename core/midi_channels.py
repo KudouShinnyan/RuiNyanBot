@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MIDI 渠道 + 本地缓存索引 (2026-12-26 锐锐定: 能接的渠道尽量接上,
+"""MIDI 渠道 + 本地缓存索引 (2026-12-26 主人定: 能接的渠道尽量接上,
 本地逻辑自洽)。点唱翻唱找谱: 本地 midi_cache -> 多渠道按需单首
 查询轮询(限频, 不批量爬) -> 查不到明说, 不拿模板旋律冒充。
 版权档: public_domain(公有领域/CC) / personal(流行歌渠道无逐文件
@@ -64,7 +64,7 @@ def alias_title(title):
                              TITLE_ALIASES.get((title or "").strip(), title))
 
 
-# 工程文件渠道 (2026-12-27 锐锐定: 能接入的都接入, 工程 > MIDI,
+# 工程文件渠道 (2026-12-27 主人定: 能接入的都接入, 工程 > MIDI,
 # 工程逐音符歌词+延音更准)。按需单首查询限频不批量爬, 只读音符
 # 歌词自己渲染, 署名来源, 不套参/不上仓/不投稿变现。无参优先。
 # 搜索入口: Vocaloader /search?query=&type=sequence 已核; UTAU.forum

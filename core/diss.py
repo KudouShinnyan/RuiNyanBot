@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""怼人模板化(2026-12-19锐锐定): 配置 data/diss_config.json(0600)。
+"""怼人模板化(2026-12-19主人定): 配置 data/diss_config.json(0600)。
 
 目标名单/骂词表/指代词/形式比例/按群开关都在配置里, 不再写死某个人。
-设置只走私信自然语言: 锐锐/人已魔私信说「以后某某骂你就怼回去」,
+设置只走私信自然语言: 主人/指定的人私信说「以后某某骂你就怼回去」,
 AI 理解是谁后调本脚本 CLI 落配置; 对不上账号就追问, 不硬猜。
 群里不露设置过程, 普通人无权。
 
@@ -39,6 +39,19 @@ DEFAULT_INSULT = ["笨", "蠢", "废物", "垃圾", "傻逼", "傻子", "弱智"
                   "不会唱歌", "唱歌难听"]
 DEFAULT_REF = ["AI", "muse", "缪斯", "机器人", "耗子", "老鼠", "模型"]
 
+# 主人称呼可配置: diss_config.json 里 "owner_names": ["<主人昵称>", ...]
+# 默认空 = 只认通用「主人/群主」; 本地部署把主人实际昵称填进配置,
+# 作息触发与先判对象都会带上(不写死任何具体人名进仓)。
+DEFAULT_OWNER_NAMES = ("主人", "群主")
+
+def owner_names_from(cfg=None):
+    names = list(DEFAULT_OWNER_NAMES)
+    for n in (cfg or {}).get("owner_names") or []:
+        n = str(n or "").strip()
+        if n and n not in names:
+            names.append(n)
+    return tuple(names)
+
 # 作息查房型 watch(2026-12-23): 独立于骂词的语义触发——某人总盯着
 # 主人作息/催睡觉/阴阳白天出现时怼。patterns 粗筛入队, AI 精准判断
 # 是不是在阴阳主人作息, 是才按 reply_templates 抽一句改口吻怼,
@@ -48,23 +61,23 @@ SCHEDULE_WATCH = {
     "cooldown_seconds": 300,
     "form": "text",
     "patterns": [
-        r"(群主|锐锐|他|你).{0,6}(还不睡|怎么还不睡|不睡觉|没睡觉|还没睡|睡不睡)",
+        r"(群主|主人|他|你).{0,6}(还不睡|怎么还不睡|不睡觉|没睡觉|还没睡|睡不睡)",
         r"(还不睡觉|还不睡|怎么还没睡|还没睡啊|还没睡呢|还没睡吗|不睡觉吗|睡不睡觉)",
         r"白天.{0,8}(还醒着|没睡|不睡|出现|冒泡|在群里|还在线)",
         r"(不是|以为|还以为).{0,6}白天.{0,4}睡",
-        r"(作息|熬夜|通宵).{0,6}(群主|锐锐|他|你)",
-        r"(群主|锐锐).{0,6}(作息|熬夜|通宵|白天睡)",
-        # 播报起床变体(2026-12-26): 指向群主/锐锐说又起床了/起床了/
-        # 醒了也算查房; 必须带群主/锐锐指向, 自述起床/聊别人不命中,
+        r"(作息|熬夜|通宵).{0,6}(群主|主人|他|你)",
+        r"(群主|主人).{0,6}(作息|熬夜|通宵|白天睡)",
+        # 播报起床变体(2026-12-26): 指向群主/主人说又起床了/起床了/
+        # 醒了也算查房; 必须带群主/主人指向, 自述起床/聊别人不命中,
         # 且触发本身只认配置目标账号哈希, 普通人说同样的话不入队。
-        r"(群主|锐锐).{0,4}(又起床了|起床了|起床啦|睡醒了|醒了|醒啦)",
-        r"(又起床了|起床了|醒了).{0,4}(群主|锐锐)",
-        # 固定话术变体(2026-12-26): 指向群主/锐锐问做什么工作也算查房式
-        # 盯人; 必须带群主/锐锐指向, 普通问职业/修空调梗讨论不命中,
+        r"(群主|主人).{0,4}(又起床了|起床了|起床啦|睡醒了|醒了|醒啦)",
+        r"(又起床了|起床了|醒了).{0,4}(群主|主人)",
+        # 固定话术变体(2026-12-26): 指向群主/主人问做什么工作也算查房式
+        # 盯人; 必须带群主/主人指向, 普通问职业/修空调梗讨论不命中,
         # 且触发本身只认配置目标账号哈希, 普通人说同样的话不入队。
-        r"(群主|锐锐).{0,8}(做什么工作|干什么工作|什么工作|做什么的|干啥的|干什么的)",
-        r"(感兴趣|好奇).{0,6}(群主|锐锐).{0,8}(工作|做什么|干什么|干啥)",
-        r"(做什么工作的|干什么工作的).{0,4}(群主|锐锐)",
+        r"(群主|主人).{0,8}(做什么工作|干什么工作|什么工作|做什么的|干啥的|干什么的)",
+        r"(感兴趣|好奇).{0,6}(群主|主人).{0,8}(工作|做什么|干什么|干啥)",
+        r"(做什么工作的|干什么工作的).{0,4}(群主|主人)",
         # 无「感兴趣」版(2026-12-26补充): 裸问也算, 因触发只认目标
         # 账号哈希, 普通人说不入队; 修空调梗语境在 match 里排除。
         r"(做什么工作|干什么工作|做什么工作的|干什么工作的)",
@@ -95,14 +108,23 @@ SCHEDULE_WATCH = {
     "note": "只怼盯作息/催睡觉/阴阳白天出现/播报群主起床/指向群主问做什么工作的固定话术, 不提具体旧事; 一句收, 冷却内不连怼",
 }
 
-def match_schedule_watch(text, watch=None):
-    """作息查房语义粗筛: 命中返回 True。自述没睡不算。"""
+def match_schedule_watch(text, watch=None, owner_names=None):
+    """作息查房语义粗筛: 命中返回 True。自述没睡不算。
+
+    patterns 里的「主人」是占位: owner_names(配置 owner_names, 默认空)
+    里的每个实际昵称都会替换占位再试一遍, 指向昵称的查房话术同样命中。
+    """
     t = str(text or "").strip()
     if not t or re.match(r"^(我|俺|咱)(还)?(没睡|不睡|睡不着|熬夜|通宵)", t):
         return False
     if re.search(r"师傅|空调|修空调", t):  # 修空调梗正常讨论不算查房
         return False
-    pats = (watch or SCHEDULE_WATCH).get("patterns") or []
+    pats = list((watch or SCHEDULE_WATCH).get("patterns") or [])
+    for name in owner_names or ():
+        name = str(name or "").strip()
+        if name and name not in DEFAULT_OWNER_NAMES:
+            pats += [p.replace("主人", re.escape(name)) for p in pats
+                     if "主人" in p]
     return any(re.search(pat, t) for pat in pats)
 
 
@@ -111,7 +133,7 @@ OTHER_AI_NAMES = ("大肥鱼", "deepseek", "claude", "gpt", "gemini", "grok",
 
 def addressee_guard(text, mentions=None, quoted_name=None, recent=None,
                     bot_names=("锐喵", "RuiNyan"),
-                    owner_names=("锐锐", "主人", "群主")):
+                    owner_names=DEFAULT_OWNER_NAMES):
     """先判对象再怼: 这句话是冲别人去的就返回 True(不怼/不入队)。
 
     @别人(含别的机器人)、引用别人、点名别的AI, 且没提机器人/主人
@@ -164,6 +186,7 @@ def addressee_guard(text, mentions=None, quoted_name=None, recent=None,
 def default_config():
     cfg = {
         "enabled": True,
+        "owner_names": [],
         "targets": [],
         "insult_words": list(DEFAULT_INSULT),
         "ref_words": list(DEFAULT_REF),
@@ -207,7 +230,7 @@ BUILTIN_POOLS = [
                    "close": ["下次换句新鲜的。", "记住了没？"]}},
     {"id": "schedule", "name": "作息", "trigger": "盯作息/催睡觉/阴阳白天出现/播报群主起床",
      "keywords": ["还不睡", "不睡觉", "白天睡", "作息", "熬夜", "通宵",
-                  "群主又起床", "群主起床了", "群主醒了", "锐锐起床了", "锐锐醒了"],
+                  "群主又起床", "群主起床了", "群主醒了", "主人起床了", "主人醒了"],
      "patterns": SCHEDULE_WATCH["patterns"][:8],
      "semantic_tags": ["盯作息", "催睡觉", "阴阳白天出现", "播报群主起床"],
      "fragments": {"open": ["又来了，{昵称}，", "查房的来了，"],
@@ -492,11 +515,19 @@ def match_pools(cfg, text, nickname=None):
     if re.search(r"师傅|空调|修空调", t):
         return []
     out = []
+    _owners = [n for n in owner_names_from(cfg)
+               if n not in DEFAULT_OWNER_NAMES]
     for pool in cfg.get("pools") or []:
         if nickname and nickname not in (pool.get("bound") or []):
             continue
-        kw_hit = next((k for k in pool.get("keywords") or [] if k and k in t), "")
-        pat_hit = any(_safe_search(pat, t) for pat in pool.get("patterns") or [])
+        _kws = list(pool.get("keywords") or [])
+        _pats = list(pool.get("patterns") or [])
+        for _n in _owners:  # 「主人」占位展开成配置的实际昵称
+            _kws += [k.replace("主人", _n) for k in _kws if "主人" in k]
+            _pats += [p.replace("主人", re.escape(_n)) for p in _pats
+                      if "主人" in p]
+        kw_hit = next((k for k in _kws if k and k in t), "")
+        pat_hit = any(_safe_search(pat, t) for pat in _pats)
         if kw_hit or pat_hit:
             out.append({"pool": pool.get("name"), "pool_id": pool.get("id"),
                         "keyword": kw_hit, "score": 2 if kw_hit else 1,
@@ -984,7 +1015,7 @@ def render_exclusive(owner=False):
         "/唱歌 suno 主题　Suno完整编曲版点歌（默认指定的人，生成设置可改；本地音源版所有人可点）",
         "/怼人设置　怼人目标/关键词/开关（私信设置）",
     ]
-    if owner:  # 夺舍/大脑只给主人本人, 鼻毛版不露 (2026-12-20/26/28)
+    if owner:  # 夺舍/大脑只给主人本人, 指定的人版不露 (2026-12-20/26/28)
         # 投稿开关不在专属菜单: 私信 /投稿 开|关 管全局, 群里管本群
         try:
             import json as _json2
@@ -1214,6 +1245,13 @@ def main():
                    for m in match_pools(cfg2, "群主醒了")), "woke match"
         assert not match_pools(cfg2, "我起床了"), "self wake excluded"
         assert match_schedule_watch("群主又起床了"), "watch wake match"
+        assert match_schedule_watch("小明又起床了",
+                                    owner_names=["小明"]), "owner name wake"
+        assert not match_schedule_watch("小明又起床了"), "owner name default empty"
+        cfg2["owner_names"] = ["小明"]
+        assert any(m["pool_id"] == "schedule"
+                   for m in match_pools(cfg2, "小明醒了")), "pool owner name"
+        cfg2["owner_names"] = []
         assert match_pools(cfg2, "感兴趣群主是做什么工作的"), "job match"
         assert not match_pools(cfg2, "师傅你是做什么工作的"), "ac meme excluded"
         assert any(m["pool_id"] == "singing"

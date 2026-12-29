@@ -18,8 +18,10 @@
 开关位写 data/watch_switches.json(0600, 原子写):
     {"codes": {"enabled": true, "updated_at": epoch, "by": "owner|trusted"},
      "stock": {...}, "mail": {...}}
-  缺文件/缺项 = 默认开。守护进程读取方式: 每轮开跑前读本文件对应项
-  enabled, false 就跳过本轮(不查不推)。本模块只写开关位, 不停进程、
+  缺文件/缺项 = 默认关(与 codes_daemon 等守护进程一致, 抄作业拉下来
+  不会自己巡检); 本地部署靠显式写 watch_switches.json 逐项 enabled
+  打开。守护进程读取方式: 每轮开跑前读本文件对应项 enabled, false
+  就跳过本轮(不查不推)。本模块只写开关位, 不停进程、
   不改 cron/hook; 进程没读开关位前, 回复里如实说「下一轮读到后生效」。
 
 数据目录: 本文件在 qq-bridge/ 下读 ./data; 在公开仓 core/ 下读 ../data;
@@ -196,7 +198,7 @@ def switch_enabled(item):
     rec = data.get(item)
     if isinstance(rec, dict) and isinstance(rec.get("enabled"), bool):
         return rec["enabled"]
-    return True  # 缺文件/缺项默认开
+    return False  # 缺文件/缺项默认关, 显式 enabled=true 才开
 
 
 def set_switch(item, enabled, ctx):

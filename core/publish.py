@@ -371,7 +371,7 @@ PLATFORMS = {
     },
 }
 _ALIAS = {a.lower(): k for k, v in PLATFORMS.items() for a in v["aliases"]}
-# 浏览器自动化平台主人私信专属(2026-12-28 锐锐定): 要在机子浏览器
+# 浏览器自动化平台主人私信专属(2026-12-28 主人定): 要在机子浏览器
 # 直接登录、切账号麻烦、消耗大要智能体盯, 不开放群里/群友私信;
 # 接口类平台开放口径不变。群里/群友不露不用, 主人私信才显示可用。
 BROWSER_PLATFORMS = ("douyin", "kuaishou", "qishui", "netease_musician",
@@ -1838,7 +1838,7 @@ def status_text(key="owner", owner=False, group=False):
     cookies = upath(key, "bilibili_cookies.json")
     _, login_done = _login_paths(key)
     # 标题只留短名(图片标题区放不下长句); 平台按媒体合并一行,
-    # 指令只留常用, 一屏看清(2026-12-28 锐锐截图太长没同步)。
+    # 指令只留常用, 一屏看清(2026-12-28 主人截图太长没同步)。
     lines = ["【多平台投稿】",
              "默认全关, 逐个开才投; 按人隔离, 不带文件投最近产出。"]
     if owner:
@@ -2095,7 +2095,12 @@ def cmd(ctx, arg):
         save_global(g)
         return {"ok": True, "text": mention + f"本群投稿已{_st}。"}
     if in_group and not publish_group_on(ctx, g):
-        return {"ok": True, "text": ""}  # 本群关/跟随全局关: 群里不露
+        # 本群关/跟随全局关: 群里不露状态页; 但显式查状态给一句通用
+        # 未开放提示(菜单示例原样实测也要有回话, 不露任何配置/账号)
+        if arg in ("状态", "status"):
+            return {"ok": True, "text": mention + "投稿功能当前还没开放"
+                    "（默认关），主人私信 /投稿 状态 看状态；开放后群里也能用。"}
+        return {"ok": True, "text": ""}
     if in_group and (arg.startswith(("上限", "封禁", "解封", "群开关")) or arg == "汇总"):
         return {"ok": True, "text": ""}  # 主人专属群里不露不生效(群开关旧写法只私信兼容)
     key = user_key(ctx)
@@ -2104,7 +2109,11 @@ def cmd(ctx, arg):
     if owner_person:
         migrate_owner(key)
     elif not g["open"] and not (in_group and publish_group_on(ctx, g)):
-        return {"ok": True, "text": ""}  # 没开放: 只有主人能用(本群单独开的群除外)
+        # 没开放: 只有主人能用(本群单独开的群除外); 显式查状态同上给通用提示
+        if arg in ("状态", "status"):
+            return {"ok": True, "text": mention + "投稿功能当前还没开放"
+                    "（默认关），主人私信 /投稿 状态 看状态；开放后群里也能用。"}
+        return {"ok": True, "text": ""}
     if key in g["banned"]:
         return {"ok": True, "text": mention + "你的投稿功能已被主人封禁, 不能用。"}
     cfg = load_config(key)
@@ -2447,8 +2456,8 @@ def selftest():
     # 默认全关
     cfg = load_config()
     assert not any(cfg["enabled"].values()), cfg
-    # 群里不露
-    assert cmd({"is_owner": True, "group_kind": "group"}, "状态")["text"] == ""
+    # 群里不露状态页, 显式查状态只回通用未开放提示
+    assert "还没开放" in cmd({"is_owner": True, "group_kind": "group"}, "状态")["text"]
     assert cmd({"group_kind": "c2c"}, "状态")["text"] == ""
     # 状态/预览(dry-run 示例原样)
     st = cmd(owner, "状态")["text"]
@@ -2537,9 +2546,9 @@ def selftest():
     bob = {"group_kind": "c2c", "uid": "bobuid", "platform": "tg"}
     akey, bkey = user_key(alice), user_key(bob)
     assert akey != bkey and akey != okey
-    # 默认关: 他人私信不露, 群里不露
-    assert cmd(alice, "状态")["text"] == ""
-    assert cmd({"group_kind": "group", "uid": "aliceuid"}, "状态")["text"] == ""
+    # 默认关: 他人查状态只回通用未开放提示, 不露状态页
+    assert "还没开放" in cmd(alice, "状态")["text"]
+    assert "还没开放" in cmd({"group_kind": "group", "uid": "aliceuid"}, "状态")["text"]
     # 主人开放: 新写法 /投稿 开
     r = cmd(owner, "开")["text"]; assert "开放给所有人" in r, r
     assert load_global()["open"]
@@ -2638,7 +2647,7 @@ def selftest():
     cmd(owner, "开"); assert load_global()["open"]
     # 关闭开放恢复只有主人
     cmd(owner, "关")
-    assert cmd(alice, "状态")["text"] == ""
+    assert "还没开放" in cmd(alice, "状态")["text"]
     # ---- Pixiv + 生图记录联动 ----
     import image_records
     image_records.DATA_DIR = os.path.join(tmp, "image_records")
@@ -2878,7 +2887,7 @@ def selftest():
     # 消歧: 片段撞两个群列候选不生效
     r = cmd(owner, "群开关 示例萌群 关")["text"]
     assert "单独关" in r, r  # 全名精确命中优先
-    assert cmd(gq, "状态")["text"] == ""  # 分群关不露
+    assert "还没开放" in cmd(gq, "状态")["text"]  # 分群关不露
     assert "多平台投稿" in cmd(gq2, "状态")["text"]  # 别群不受影响
     assert "多平台投稿" in cmd(alice, "状态")["text"]  # 私信照用
     r = cmd(owner, "群开关 萌群 关")["text"]
@@ -2887,14 +2896,14 @@ def selftest():
     assert "没找到" in r, r
     # 群里发群开关不露不生效; 非主人私信不生效
     assert cmd({**gq2, "is_owner": True}, "群开关 示例萌群 开")["text"] == ""
-    assert cmd(gq, "状态")["text"] == ""
+    assert "还没开放" in cmd(gq, "状态")["text"]
     # 全局关全不露, 分群设置保留; 重开总闸分群关仍关
     cmd(owner, "关")
-    assert cmd(gq2, "状态")["text"] == ""
+    assert "还没开放" in cmd(gq2, "状态")["text"]
     assert load_global()["group_off"], "全局关分群设置应保留"
     r = cmd(owner, "开")["text"]
     assert "分群单独关" in r, r
-    assert cmd(gq, "状态")["text"] == "" and "多平台投稿" in cmd(gq2, "状态")["text"]
+    assert "还没开放" in cmd(gq, "状态")["text"] and "多平台投稿" in cmd(gq2, "状态")["text"]
     # 开回来恢复
     r = cmd(owner, "群开关 示例萌群 默认")["text"]
     assert "跟随全局" in r and "多平台投稿" in cmd(gq, "状态")["text"], r
@@ -2914,18 +2923,18 @@ def selftest():
     # ---- 新开关口径: 群里开/关/默认管本群, 群里不管全局 ----
     _gadmin = {**gq, "uid": "adminuid", "is_admin": True, "raw_id": "adm1"}
     r = cmd(_gadmin, "关")["text"]; assert "本群单独关" in r, r
-    assert cmd(gq, "状态")["text"] == "" and load_global()["open"]
+    assert "还没开放" in cmd(gq, "状态")["text"] and load_global()["open"]
     assert cmd(gq, "开")["text"] == "" and cmd(gq, "默认")["text"] == ""  # 群友不生效
-    assert cmd(gq, "状态")["text"] == ""
+    assert "还没开放" in cmd(gq, "状态")["text"]
     r = cmd(_gadmin, "默认")["text"]; assert "跟随全局" in r, r
     assert "多平台投稿" in cmd(gq, "状态")["text"]  # 全局开, 默认跟随开
     r = cmd(_gadmin, "全局 关")["text"]; assert "群里不管全局" in r and load_global()["open"], r
     cmd(owner, "关")  # 私信管全局
-    assert cmd(gq, "状态")["text"] == ""  # 默认跟随全局关
+    assert "还没开放" in cmd(gq, "状态")["text"]  # 默认跟随全局关
     r = cmd(_gadmin, "开")["text"]; assert "本群单独开" in r, r
     assert "多平台投稿" in cmd(gq, "状态")["text"]  # 本群开覆盖全局关
     r = cmd(_gadmin, "默认")["text"]; assert "跟随全局" in r, r
-    assert cmd(gq, "状态")["text"] == ""
+    assert "还没开放" in cmd(gq, "状态")["text"]
     cmd(owner, "开")
     assert "开|关|默认" in cmd(gq, "状态")["text"]  # 状态页新示例
     assert "私信管全局" in cmd(owner, "状态")["text"]

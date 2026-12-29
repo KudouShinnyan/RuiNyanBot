@@ -4802,7 +4802,13 @@ SITE_FACTORIES = {
 
 
 def load_chat_config(path):
-    """读本地私有配置，返回 capabilities.chat 那一段 dict。
+    """读本地私有配置，返回合成的 chat dict。
+
+    现行格式: config.json 只装状态(brain/auto_switch/fallback_order/
+    upload_enabled/display), 凭证拆同目录 paste.<site>.txt(cookie
+    cURL 一站一份, 备用 paste.<site>.2.txt)与 api.<name>.txt(API
+    三项 api_key/base_url/model); 旧 capabilities.chat 段仍兼容读,
+    但报错文案一律指现行格式。
 
     只读文件、不回显任何字段值；文件不存在或 JSON 坏了如实报错，
     并指出该复制哪份模板。cookie 本身不在这里校验，交给适配器
@@ -4812,8 +4818,9 @@ def load_chat_config(path):
     if not os.path.exists(path):
         raise ProviderError(
             f"找不到本地配置 {path}：先复制 providers/config.example.json"
-            " 为 providers/config.json，再在 capabilities.chat 里填"
-            " provider=cookie_web、site、cookie，并把 enabled 打开。",
+            " 为 providers/config.json（只装状态），凭证另存同目录"
+            " paste.<site>.txt（cookie cURL）或 api.<name>.txt（API 三项），"
+            "再用 /大脑 切到对应 cookie:<site> / api:<name>。",
             kind="not_configured")
     try:
         with open(path, encoding="utf-8-sig") as f:
@@ -4856,8 +4863,9 @@ def load_chat_config(path):
                     if str(other.get(key) or "").strip() and \
                             not _is_placeholder(other.get(key)):
                         diag.append(
-                            f"{key} 好像填在 capabilities.{sec} 段了，"
-                            "要填 capabilities.chat 段")
+                            f"{key} 好像填在旧 capabilities.{sec} 段了，"
+                            "现行格式存同目录 paste.<site>.txt"
+                            "（cookie cURL）/ api.<name>.txt（API 三项）")
         if diag:
             cfg = dict(cfg, _diag=diag)
     if isinstance(cfg, dict) and cfg:
@@ -4918,8 +4926,10 @@ def load_chat_config(path):
         cfg = normalize_chat_config(cfg)
     if not isinstance(cfg, dict) or not cfg:
         raise ProviderError(
-            f"本地配置 {path} 里没有 capabilities.chat 段，"
-            "照 providers/config.example.json 的结构补齐。",
+            f"本地配置 {path} 没合成出可用大脑：config.json 只装状态，"
+            "凭证要另存同目录 paste.<site>.txt（cookie cURL）或"
+            " api.<name>.txt（API 三项），并用 /大脑 切过去；"
+            "结构照 providers/config.example.json。",
             kind="not_configured")
     return cfg
 
@@ -5057,8 +5067,8 @@ def probe_doubao_diag(cfg, prompt_text, transport=None, out=None):
             kind="not_configured")
     if not cfg.get("enabled"):
         raise ProviderError(
-            "cookie 网页版 provider（doubao）默认关：确认风险后在"
-            " capabilities.chat 里把 enabled 打开（true）再用。",
+            "cookie 网页版 provider（doubao）默认关：确认风险后把 cURL"
+            " 存 paste.doubao.txt、用 /大脑 切到 cookie:doubao 再用。",
             kind="not_configured")
     if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
         raise ProviderError(
@@ -5190,8 +5200,8 @@ def probe_qwen_diag(cfg, prompt_text, transport=None, out=None):
             kind="not_configured")
     if not cfg.get("enabled"):
         raise ProviderError(
-            "cookie 网页版 provider（qwen）默认关：确认风险后在"
-            " capabilities.chat 里把 enabled 打开（true）再用。",
+            "cookie 网页版 provider（qwen）默认关：确认风险后把 cURL"
+            " 存 paste.qwen.txt、用 /大脑 切到 cookie:qwen 再用。",
             kind="not_configured")
     if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
         raise ProviderError(
@@ -5282,8 +5292,8 @@ def probe_yuanbao_diag(cfg, prompt_text, transport=None, out=None):
             kind="not_configured")
     if not cfg.get("enabled"):
         raise ProviderError(
-            "cookie 网页版 provider（yuanbao）默认关：确认风险后在"
-            " capabilities.chat 里把 enabled 打开（true）再用。",
+            "cookie 网页版 provider（yuanbao）默认关：确认风险后把 cURL"
+            " 存 paste.yuanbao.txt、用 /大脑 切到 cookie:yuanbao 再用。",
             kind="not_configured")
     if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
         raise ProviderError(
@@ -5346,7 +5356,7 @@ def probe_yuanbao_diag(cfg, prompt_text, transport=None, out=None):
 
 
 def _api_probe_cfg(cfg):
-    """capabilities.chat 填了 api_key（或 provider=openai_compat）
+    """api.<name>.txt 填了 api_key（或 provider=openai_compat）
     就走官方 API 档，优先于 cookie 档的 provider/site 默认值：
     复制模板只填 api_key/base_url/model + enabled 就能 probe，
     不用再改 provider/site、也不用 paste.txt。api_key 没填且
@@ -5363,15 +5373,15 @@ def _probe_api_once(cfg, prompt_text, transport=None, diag_out=None):
     key 不回显；base_url/model 缺哪项报哪项，不回落 cookie 档。"""
     if not cfg.get("enabled"):
         raise ProviderError(
-            "官方 API 档默认关：确认费用后在 capabilities.chat 里"
-            "把 enabled 打开（true）再用。", kind="not_configured")
+            "官方 API 档默认关：确认费用后把三项存 api.<name>.txt、"
+            "用 /大脑 切到 api:<name> 再用。", kind="not_configured")
     missing = [k for k in ("api_key", "base_url", "model")
                if _is_placeholder(cfg.get(k))]
     if missing:
         raise ProviderError(
             "官方 API 档还没填好：" + "、".join(missing) +
-            "。在 capabilities.chat 里填 api_key/base_url/model"
-            "（key 只存本地 config.json，不要发给任何人）。",
+            "。在同目录 api.<name>.txt 里填 api_key/base_url/model"
+            "（key 只存本地该文件，不要发给任何人）。",
             kind="not_configured")
     try:
         from .openai_compat import OpenAICompatChatProvider
@@ -5418,7 +5428,7 @@ def _probe_api_once(cfg, prompt_text, transport=None, diag_out=None):
 def probe_once(cfg, prompt_text, transport=None, diag_out=None):
     """按本地配置真发一发：建对应站适配器、发一条、返回回复文本。
 
-    capabilities.chat 填了 api_key 就优先走官方 API 档
+    api.<name>.txt 填了 api_key 就优先走官方 API 档
     （OpenAI 兼容，provider/site 还是模板默认也不影响）；
     没填 api_key 才走 cookie 档。enabled 没开、必填项没填或
     还是占位符、site 不认识，都在发请求前报错；遇风控/过期
@@ -5432,10 +5442,10 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
     provider = cfg.get("provider", "cookie_web")
     if provider != "cookie_web":
         raise ProviderError(
-            f"capabilities.chat.provider 现在是 {provider!r}，"
-            "一发测试只测 cookie 档和官方 API 档：cookie 档改成 "
-            "\"cookie_web\"，官方 API 档填 api_key/base_url/model"
-            " 再试。", kind="not_configured")
+            f"当前大脑 provider 是 {provider!r}，"
+            "一发测试只测 cookie 档和官方 API 档：用 /大脑 切到"
+            " cookie:<site>（凭证 paste.<site>.txt）或 api:<name>"
+            "（api.<name>.txt 三项）再试。", kind="not_configured")
     site = (cfg.get("site") or "").strip().lower()
     factory = SITE_FACTORIES.get(site)
     if factory is None:
@@ -5444,17 +5454,16 @@ def probe_once(cfg, prompt_text, transport=None, diag_out=None):
             kind="not_configured")
     if not cfg.get("enabled"):
         raise ProviderError(
-            f"cookie 网页版 provider（{site}）默认关：确认风险后在"
-            " capabilities.chat 里把 enabled 打开（true）再用。"
+            f"cookie 网页版 provider（{site}）默认关：确认风险后把 cURL"
+            f" 存 paste.{site}.txt、用 /大脑 切到 cookie:{site} 再用。"
             + ("；".join(cfg.get("_diag") or [])), kind="not_configured")
     if not cfg.get("cookie") or _is_placeholder(cfg.get("cookie")):
         detail = "；".join(cfg.get("_diag") or []) or "没认到 cookie"
         raise ProviderError(
             f"cookie 网页版 provider（{site}）没认到 cookie：{detail}。"
-            "检查：①改的是 providers/config.json 不是 config.example.json；"
-            "②paste/cookie 在 capabilities.chat 段（键名大小写都认）；"
-            "③paste cURL里带 cookie 头，或 cookie 字段填 "
-            "name=value; name=value 串。值不用发给任何人。",
+            "检查：①providers/config.json 只装状态、当前大脑是"
+            f" cookie:{site}（/大脑 看）；②同目录 paste.{site}.txt"
+            " 存在且是该站 cURL；③cURL 里带 cookie 头。值不用发给任何人。",
             kind="not_configured")
     adapter = factory(cfg)
     if transport is not None:
@@ -7239,7 +7248,7 @@ def _selftest():
                    "hi", transport=lambda *a: (200, sse))
         raise AssertionError("只贴 URL 应报没认到 cookie")
     except ProviderError as e:
-        assert "没拆出 cookie" in str(e) and "capabilities.chat" in str(e)
+        assert "没拆出 cookie" in str(e) and "paste." in str(e)
 
     # 豆包新旧响应形状 + 错误 JSON + 脱敏摘要（不联网）
     _d = DoubaoAdapter(cookie=test_ck, enabled=True,
@@ -7268,10 +7277,10 @@ def _selftest():
     _stream = (_chunk("想一下", bt=10040)
                + _chunk("思考正文", parent="b10040")
                + _chunk("[[action:sing]]\ntitle", v2=True)
-               + _chunk(": 夸锐锐\ntempo: 120\n")
+               + _chunk(": 夸主人\ntempo: 120\n")
                + _chunk("notes:\n锐 E4 1\n[[/action]]"))
     assert _d.extract_reply(200, _stream)[0] == (
-        "[[action:sing]]\ntitle: 夸锐锐\ntempo: 120\n"
+        "[[action:sing]]\ntitle: 夸主人\ntempo: 120\n"
         "notes:\n锐 E4 1\n[[/action]]")
     # 累计快照式下发：后片以已拼全文为前缀，只补后缀不重复
     _snap_stream = _chunk("你好") + _chunk("你好呀") + _chunk("你好呀～")

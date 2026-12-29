@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""唱歌 PV (2026-12-26 锐锐批准): 唱歌存档 + 动态漫镜头语言, 无 Galgame 对话框。
+"""唱歌 PV (2026-12-26 主人批准): 唱歌存档 + 动态漫镜头语言, 无 Galgame 对话框。
 
 入口 (sing.py 转发): /唱歌 PV [歌名] [形态] [PV字幕|卡拉OK|普通字幕|无字幕] [横屏|竖屏] [角色 <名>] (默认竖屏9:16, 横屏16:9; 素材复用只重合成)
   形态 (2026-12-27 音乐视频全形态, music_video.py 本地频谱渲染):
@@ -411,13 +411,14 @@ _SPRITE_SETS = {
     # 只用透明差分; ruimiao_front 是三视图抠图带参考线, 不作素材
     "锐喵": ["expr_happy.png", "expr_proud.png", "expr_thinking.png",
              "expr_surprised.png", "expr_shy.png"],
-    "飛龍在天": ["cp_feilong_happy.png", "cp_feilong_proud.png",
-                 "cp_feilong_angry.png", "cp_feilong_thinking.png"],
-    "调戏闺蜜": ["cp_tiaoxi_neutral.png", "cp_tiaoxi_happy.png",
-                 "cp_tiaoxi_proud.png", "cp_tiaoxi_thinking.png"],
+    # 示例占位: 本地部署把示例角色换成自己存的差分素材名/角色名
+    "示例角色甲": ["cp_role_a_happy.png", "cp_role_a_proud.png",
+                 "cp_role_a_angry.png", "cp_role_a_thinking.png"],
+    "示例角色乙": ["cp_role_b_neutral.png", "cp_role_b_happy.png",
+                 "cp_role_b_proud.png", "cp_role_b_thinking.png"],
 }
-_ROLE_ALIASES = {"飞龙在天": "飛龍在天", "飛龍": "飛龍在天", "飞龙": "飛龍在天",
-                 "大叔": "飛龍在天", "闺蜜": "调戏闺蜜", "ruimiao": "锐喵"}
+_ROLE_ALIASES = {"角色甲": "示例角色甲", "角色乙": "示例角色乙",
+                 "ruimiao": "锐喵"}
 
 
 def resolve_role(role, archive_dir):
@@ -816,7 +817,7 @@ def selftest():
     assert SUB_MODES["pv"] == "PV字幕"  # 默认档
     assert parse_pv_arg("PV 夜幕 卡拉OK") == ("夜幕", "karaoke", "锐喵", "portrait", "combo", "")
     assert parse_pv_arg("PV 角色 芙宁娜") == ("", "pv", "芙宁娜", "portrait", "combo", "character")
-    assert parse_pv_arg("PV 夜幕 普通字幕 角色 飛龍") == ("夜幕", "plain", "飛龍", "portrait", "combo", "character")
+    assert parse_pv_arg("PV 夜幕 普通字幕 角色 示例角色甲") == ("夜幕", "plain", "示例角色甲", "portrait", "combo", "character")
     assert parse_pv_arg("PV 普通字幕") == ("", "plain", "锐喵", "portrait", "combo", "")
     assert parse_pv_arg("古风 江南") is None
     assert parse_pv_arg("PV 律动")[4] == "visualizer"

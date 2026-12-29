@@ -53,6 +53,12 @@ NAME_BLACKLIST = [
     "*.bak", "*.bak-*", "*.orig", "*.rej", "*~",
     "*/tg_photo_cache/*", "tg_photo_cache/*",
     "config.json", "*/config.json",
+    "prompt_state.json", "*/prompt_state.json",
+    "claim_queue.json", "*/claim_queue.json",
+    "data/menu_image/*", "core/data/migration.json",
+    "adapters/wechat/data/*", "*/adapters/wechat/data/*",
+    "session.json", "*/session.json",
+    "login_qr*", "*/login_qr*",
 ]
 
 

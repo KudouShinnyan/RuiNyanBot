@@ -4,7 +4,7 @@
 主指令 /显示模式，旧名 /图片模式 保留别名（内部文件名 image_mode.py 不变）。
 
 专属切换: 指定的人(is_owner/rule_break)私聊可看, 只有主人能改;
-群里/普通人不露。菜单默认图片(2026-12-27锐锐定, 主菜单图底有/菜单 文字提示保底),
+群里/普通人不露。菜单默认图片(2026-12-27主人定, 主菜单图底有/菜单 文字提示保底),
 面板独立默认文本不跟随菜单; 已手动改过的配置不被默认值覆盖。
 图片显示本地 Pillow 模板渲染秒出,
 纯本地可兼容(只需 Pillow, 缺了自动退回文本不报错)。
@@ -659,13 +659,13 @@ def render_menu_page(ctx, text, title_override=None,
     W, pad = 1080, 44
     inner_x, inner_w = pad + 28, W - 2 * pad - 56
     probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    # 命令列按页自适应(2026-12-24 锐锐截图: 固定330太宽, 说明离命令
+    # 命令列按页自适应(2026-12-24 主人截图: 固定330太宽, 说明离命令
     # 太远): 宽度=本页最长命令实测宽+8, 说明紧贴; 超过440的超长
     # 命令头不硬撑列宽, 该行改上下排(命令一行说明一行)不截断不重叠。
     _head_font = _font(30, True)
     # 状态行(订阅已开/未开这类短状态): 状态靠右同行, 不参与命令列宽
     # 计算, 也不因名字长于命令列就上下排——右边明明够(2026-12-24
-    # 锐锐截图)。只有名字+状态真超内宽才折名字, 状态仍靠右首行。
+    # 主人截图)。只有名字+状态真超内宽才折名字, 状态仍靠右首行。
     _status_re = re.compile(
         r"^[✓✔]?\s*(已开|未开|已開|未開|オン|オフ|on|off)$", re.I)
 
@@ -822,7 +822,7 @@ def render_menu_page(ctx, text, title_override=None,
 
 
 def render_sing_usage(ctx, text):
-    """唱歌无参追问页图片版(2026-12-27锐锐定): 跟随显示模式菜单
+    """唱歌无参追问页图片版(2026-12-27主人定): 跟随显示模式菜单
     图片设置; 这一页基本不需要复制, 底部不加文字子命令提示(例外)。
     按 usage 文本真实内容分区渲染, 四语同结构(首行副标题, 其后
     怎么点/风格音源伴奏/翻唱/唱完之后四段(翻唱发文件不放最前, 免得以为只能这样)), 不另维护一份文案。"""
@@ -861,7 +861,7 @@ def render_sing_usage(ctx, text):
         footer_override=footers[lang], note_size=29)
 
 def render_sing_formats(ctx, text):
-    """/唱歌 格式 图片版(2026-12-27锐锐定): 跟随显示模式, 可输出
+    """/唱歌 格式 图片版(2026-12-27主人定): 跟随显示模式, 可输出
     优先分区已在文本里; 扩展名短无复制需求, 底部不加文字子命令。"""
     lang = ctx.get("sing_lang") or ctx.get("menu_lang") or "zh"
     if lang not in ("zh", "zh-tw", "ja", "en"):
@@ -879,7 +879,7 @@ def render_sing_formats(ctx, text):
         footer_override=footers[lang], note_size=28)
 
 def render_arrange_usage(ctx, text):
-    """编曲无参追问页图片版(2026-12-27锐锐定): 跟随显示模式菜单
+    """编曲无参追问页图片版(2026-12-27主人定): 跟随显示模式菜单
     图片设置; 无复制需求, 底部不加文字子命令。按 usage 真实内容
     分区: 怎么点/风格·音色·伴奏·音源/编完之后, 四语同结构。"""
     lang = ctx.get("sing_lang") or ctx.get("menu_lang") or \
@@ -964,7 +964,7 @@ def render_panel(text, avatar_url="", avatar_candidates=None):
         d.line([(0, y), (W, y)], fill=(int(38 + 30 * t), int(32 + 10 * t),
                                        int(84 + 40 * (1 - t))))
     _rounded(d, (pad, 44, W - pad, 240), 36, fill=(255, 255, 255))
-    # 头像优先级(2026-12-24锐锐定): 游戏头像>米游社>QQ库存/TG·DC头像
+    # 头像优先级(2026-12-24主人定): 游戏头像>米游社>QQ库存/TG·DC头像
     # >展柜首角色>锐喵。candidates 按序逐级试, 失败退下一级不报错。
     _cands = list(avatar_candidates or ([avatar_url] if avatar_url else []))
     _av_path = None
