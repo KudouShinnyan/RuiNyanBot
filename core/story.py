@@ -297,8 +297,6 @@ TEXTS = {
 
 def lang_of(ctx):
     lang = ctx.get("trigger_lang") or ctx.get("menu_lang") or "zh"
-    if ctx.get("is_owner") and str(ctx.get("platform") or "").lower() == "dc":
-        lang = "ja"
     return lang if lang in TEXTS else "zh"
 
 

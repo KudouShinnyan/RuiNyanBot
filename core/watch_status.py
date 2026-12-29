@@ -156,9 +156,7 @@ def emit(obj):
 
 
 def lang_of(ctx):
-    # 与 dispatch _prompt_lang 同口径: owner 在 Discord 回日文; 私聊/DC 跟触发语言
-    if ctx.get("is_owner") and str(ctx.get("platform") or "").lower() == "dc":
-        return "ja"
+    # 与 dispatch _prompt_lang 同口径: 按对方语言, 不设主人例外
     trigger = ctx.get("trigger_lang")
     if trigger in TEXTS and (ctx.get("group_kind") == "c2c"
                               or str(ctx.get("platform") or "").lower() == "dc"):

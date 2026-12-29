@@ -70,11 +70,9 @@ _NO_ARG_TEMPLATES = {
               "en": "Just send the state number, e.g. 1548."},
 }
 def _prompt_lang():
-    """追问文案语言按对方语言: owner在Discord例外日文; TG原生命令名被迫
+    """追问文案语言按对方语言; TG原生命令名被迫
     英文不算英文证据, 按频道语言; QQ/DC主动打英文指令算英文。"""
     ctx = CURRENT_CTX
-    if ctx.get("is_owner") and str(ctx.get("platform") or "").lower() == "dc":
-        return "ja"
     trigger = ctx.get("trigger_lang")
     if trigger in ("zh", "zh-tw", "ja"):
         return trigger
@@ -3162,10 +3160,10 @@ def main():
         else:
             emit({"ok": False, "unknown": True})
     ctx["trigger_lang"] = lang
-    # 回复语言(menu_lang): Discord群跟随触发者语言, 只有owner本人用中文也回日文
-    # (迁就频道大多数人); 其他群菜单跟群默认语言, 桥未给时中文。
+    # 回复语言(menu_lang): Discord群跟随触发者语言（主人也一样，
+    # 不设主人例外）；其他群菜单跟群默认语言, 桥未给时中文。
     if ctx.get("platform") == "dc" and ctx.get("group_kind") != "c2c":
-        ctx["menu_lang"] = "ja" if ctx.get("is_owner") else lang
+        ctx["menu_lang"] = lang
     elif ctx.get("group_kind") == "c2c":
         ctx["menu_lang"] = lang
     elif not ctx.get("menu_lang"):
@@ -3262,7 +3260,7 @@ def main():
         if not arg:
             emit({"ok": True, "text": "想让我写什么代码？比如 /代码 Python批量改文件名，或者把报错贴出来 /代码 这段报错什么意思。我只写不执行。"})
         emit({"ok": True, "needs_ai": True,
-              "ai_text": f"【代码助手】{ctx.get('name','群友')} 请你帮忙：{arg}\n要求：直接给代码+简短说明，只写不执行、不跑远程命令；危险代码（删库/爬凭证/攻击等）拒绝并说明；长代码分段或发文件；按回复语言说明(Discord: 跟随触发者语言, owner中文触发也用日文, 介绍指令用对应语言的指令名)。"})
+              "ai_text": f"【代码助手】{ctx.get('name','群友')} 请你帮忙：{arg}\n要求：直接给代码+简短说明，只写不执行、不跑远程命令；危险代码（删库/爬凭证/攻击等）拒绝并说明；长代码分段或发文件；按回复语言说明(Discord: 跟随触发者语言, 介绍指令用对应语言的指令名)。"})
     if cmd == "模仿":
         # 模仿图片/pose/姿势生成类不是学说话(2026-12-19修误触发),走AI生图思考不拦截
         if re.search(r"(图片|pose|姿势|生图|画一|生成.*图|照片|拍照|动作|构图)", arg or "", re.I) \

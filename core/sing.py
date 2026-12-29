@@ -158,13 +158,10 @@ def explicit_lang(text):
 
 def lang_of(ctx):
     # 优先级: 明确要求语言 > 对方语言(trigger) > 频道默认(menu_lang);
-    # owner在Discord例外日文(明确要求时以明确为准);
     # TG原生命令名被迫英文不算英文证据
     exp = ctx.get("explicit_lang")
     if exp in ("zh", "zh-tw", "ja", "en"):
         return exp
-    if ctx.get("is_owner") and str(ctx.get("platform") or "").lower() == "dc":
-        return "ja"
     trigger = ctx.get("trigger_lang")
     if trigger in ("zh", "zh-tw", "ja"):
         return trigger

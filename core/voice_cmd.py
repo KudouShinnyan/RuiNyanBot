@@ -89,7 +89,7 @@ def detect_text_lang(text):
     return None
 
 # 明确要求语言识别(2026-12-19项目口径): 对方明说用某语言回/说时, 要求语言
-# 优先于 owner 日文例外和对方语言/频道语言。只认带要求语境的说法
+# 优先于对方语言/频道语言。只认带要求语境的说法
 # (用X语回/说几句X语/X语说一句/X語で話して/in English), 不认单纯提及
 # (学英语/英语考试不触发)。
 LANG_REQ_NAMES = [
@@ -136,8 +136,8 @@ def _norm_lang(lang):
     return lang if lang in TEXTS else None
 
 def speaker_lang(ctx, text=None):
-    """对方(触发者)语言, 与回复语言逻辑一致(2026-12-19项目口径):
-    只有 owner 在 Discord 是例外(中文触发也日文); 否则按对方语言——
+    """对方(触发者)语言, 与回复语言逻辑一致:
+    按对方语言（主人也一样，不设主人例外）——
     参数文本判定优先(dispatch 的 trigger_lang 是指令别名语言, 如 /読み上げ
     恒 ja、/say 恒 en, 不能代表对方), 其次 trigger_lang, menu_lang 兜底。
     例外: TG 原生命令名被迫英文(/voice /say 点选即发), 别名 en 不是对方
@@ -146,8 +146,6 @@ def speaker_lang(ctx, text=None):
     req = requested_lang(text) or ctx.get("requested_lang") or ctx.get("voice_lang")
     if req:
         return req
-    if ctx.get("is_owner") and str(ctx.get("platform") or "").lower() == "dc":
-        return "ja"
     detected = detect_text_lang(text)
     if detected:
         return detected
@@ -164,7 +162,7 @@ def lang_of(ctx, text=None):
 def say_tts_lang(text, ctx):
     # 朗读例外(2026-12-19项目口径): 按实际发的文本语言读——中文读中文、
     # 日文读日文、英文读英文, owner 在 Discord 发中文也读中文(日语汉字
-    # 读法读中文很怪), 不适用 owner 例外。文本判不出(纯数字/符号/太短)
+    # 读法读中文很怪)。文本判不出(纯数字/符号/太短)
     # 才兜底频道(menu_lang)/对方(trigger_lang)语言。
     if isinstance(ctx, str):
         ctx = {"trigger_lang": ctx}
@@ -173,18 +171,15 @@ def say_tts_lang(text, ctx):
     return "zh" if lang == "zh-tw" else lang
 
 def tts_lang(text, ctx):
-    # 语种按对方语言: owner+Discord->ja; 否则 trigger_lang(对方语言)优先,
+    # 语种按对方语言: trigger_lang(对方语言)优先,
     # menu_lang/群默认兜底, 都没有才文本检测。ctx 也可传旧式语言字符串。
     if isinstance(ctx, str):
         ctx = {"trigger_lang": ctx}
-    # 明确要求语言/桥接层已定语言优先于 owner 例外(2026-12-19):
-    # 各桥 deliver ctx 的 trigger/menu 即回复语言(owner无要求时DC为ja),
-    # 直接信任; 都没有才 owner+DC 兜底 ja。
+    # 明确要求语言/桥接层已定语言优先:
+    # 各桥 deliver ctx 的 trigger/menu 即回复语言, 直接信任; 都没有才中文兜底。
     lang = (ctx.get("requested_lang") or ctx.get("voice_lang")
             or ctx.get("trigger_lang") or ctx.get("menu_lang")
-            or detect_text_lang(text)
-            or ("ja" if ctx.get("is_owner")
-                and str(ctx.get("platform") or "").lower() == "dc" else "zh"))
+            or detect_text_lang(text) or "zh")
     return "zh" if lang == "zh-tw" else lang
 
 
@@ -277,7 +272,7 @@ def cmd_voice_reply(ctx, arg):
         f"要求：像正常 @ 对话一样回答，但回复要适合朗读——口语化、简短（150字内）、"
         f"不要 markdown/链接/列表符号。直接用普通文字回复即可，桥接层会自动把回复"
         f"转成语音条发送（不要跑任何脚本、不要另发文字确认）。"
-        f"按回复语言回答（明确要求某语言时按要求语言；否则 Discord 跟随触发者语言，owner 中文触发也用日文）。"
+        f"按回复语言回答（明确要求某语言时按要求语言；否则 Discord 跟随触发者语言）。"
     )
     return {"ok": True, "needs_ai": True, "voice_reply": True,
             "voice_lang": lang, "ai_text": ai_text}

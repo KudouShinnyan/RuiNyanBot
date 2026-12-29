@@ -128,7 +128,7 @@ L = {
 
 
 def lang_of(ctx):
-    lang = (ctx.get("menu_lang") or ctx.get("trigger_lang") or "").lower()  # menu_lang=回复语言优先(owner中文触发也日文)
+    lang = (ctx.get("menu_lang") or ctx.get("trigger_lang") or "").lower()  # menu_lang=回复语言优先
     if lang in ("zh", "zh-tw", "ja", "en"):
         return lang
     return "ja" if ctx.get("platform") == "dc" else "zh"
