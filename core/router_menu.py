@@ -292,7 +292,7 @@ def cmd(ctx, arg):
         ssh_note = "" if configured(cfg) else "（SSH 还没填 host/user/identity_file，先装 Tailscale 并补配置）\n"
         return {"ok": True, "text": (
             "/路由器 子菜单（固定动作，不接受自由命令）\n"
-            "/路由器 安装tailscale　本机没装时下载校验并启动 Tailscale，给登录链接授权；已装显示状态\n"
+            "/路由器 安装tailscale　本机没装时按架构(arm64/armv7/mips/x86_64)拉精简版 tailscale-small 校验启动，给登录链接；已装显示状态\n"
             + ssh_note +
             "/路由器 状态　路由器 tailscale-start.sh status\n"
             "/路由器 查更新　check-update\n"
