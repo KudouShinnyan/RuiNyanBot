@@ -245,10 +245,53 @@ def at_tag(openid):
     return f'<qqbot-at-user id="{openid}" />'
 
 
-def wait_hint_text(can_proactive):
+_SLOW_PATTERNS = [
+    ("video", r"生视频|做个?视频|做一段视频|动态漫|漫剧|让.{0,12}动起来|make (a |me a )?video|動画を作|ビデオを作"),
+    ("image", r"【生图】|生图|改图|画(一|个|张|幅|一下)|帮.{0,8}画|给.{0,12}画|生成.{0,8}(图|图片|插画|壁纸|头像)|draw (me|a|an|us)|generate.{0,12}image|絵を描|描いて"),
+    ("arrange", r"编曲|作曲|配乐|编一首|编个曲|arrange|compose|作曲して|編曲して"),
+    ("sing", r"唱首歌|唱一首|来一首|点唱|翻唱|照着唱|唱给|给.{0,16}唱|帮.{0,10}唱|唱《|唱一下|唱出来|想听.{0,10}唱|要听.{0,10}唱|(帮我|给我|请|来|要|想听).{0,10}唱歌|歌って|歌を歌|sing (a|me|us|for)|sing a song"),
+    ("media", r"转文字|出字幕|加字幕|压缩视频|合成音效|做个音效|transcribe|subtitle"),
+    ("generic", r"查资料|搜资料|找资料|写代码|帮我写.{0,10}(文章|代码|脚本|程序|文档|表格)|做个(表格|PPT|文档|海龟汤)|research (this|that)"),
+]
+def slow_task_kind(text):
+    """自由说法慢任务判定(入队/转发核心前秒回等待提示, 避免干等像
+    掉线): 只认明确祈使说法, 提问/吐槽/否定不发, 普通闲聊不发。"""
+    t = (text or "").strip()
+    if not t:
+        return None
+    if re.search(r"不会唱|别唱|不要唱|不用唱|别画|不要画|不用画|别生成|不要生成|不用生成", t):
+        return None
+    if re.search(r"(会不会|能不能|可以吗|会唱歌吗|会画画吗|能唱吗|能画吗)[?？]?\s*$", t) \
+            and not re.search(r"帮我|给我|来一|唱一|画一|唱首|画张", t):
+        return None
+    for kind, pat in _SLOW_PATTERNS:
+        if re.search(pat, t, re.I):
+            return kind
+    return None
+
+def wait_hint_text(can_proactive=True, kind=None, lang="zh"):
     """慢任务等待提示。can_proactive True=已确认能主动发言；
-    False/None=不能或不确定，多一句回复窗口说明。"""
-    base = "收到啦，这个要花一点时间，做好了马上发出来，稍等一下哦。"
+    False/None=不能或不确定，多一句回复窗口说明。kind 为自由说法
+    慢任务类别时按实际任务说(在唱/在画…), 语言跟随对方。"""
+    L = lang if lang in ("ja", "en") else "zh"
+    M = {
+        "sing": {"zh": "🎤 收到，在准备唱了，稍等一下，好了发语音条~",
+                 "ja": "🎤 受け取ったよ、歌の準備中。少し待ってね、できたらボイスで送るね~",
+                 "en": "🎤 Got it, getting the song ready — hang tight, I'll send the voice note when it's done~"},
+        "arrange": {"zh": "🎹 收到，在编了，稍等一下，好了发语音条~",
+                    "ja": "🎹 受け取ったよ、編曲中。少し待ってね、できたらボイスで送るね~",
+                    "en": "🎹 Got it, arranging now — hang tight, I'll send it when it's done~"},
+        "image": {"zh": "🎨 收到，在画啦，可能有点慢，好了马上发~",
+                  "ja": "🎨 受け取ったよ、描いてる最中。少し時間がかかるかも、できたらすぐ送るね~",
+                  "en": "🎨 Got it, drawing now — it may take a bit, I'll send it as soon as it's ready~"},
+        "video": {"zh": "🎬 收到，在做视频啦，可能有点慢，好了马上发~",
+                  "ja": "🎬 受け取ったよ、動画を作ってる最中。少し時間がかかるかも、できたらすぐ送るね~",
+                  "en": "🎬 Got it, making the video now — it may take a bit, I'll send it when it's ready~"},
+        "media": {"zh": "🎧 收到，处理中，稍等一下，好了发你~",
+                  "ja": "🎧 受け取ったよ、処理中。少し待ってね、できたら送るね~",
+                  "en": "🎧 Got it, processing now — hang tight, I'll send it when it's done~"},
+    }
+    base = M.get(kind, {}).get(L) or "收到啦，这个要花一点时间，做好了马上发出来，稍等一下哦。"
     if can_proactive:
         return base
     return base + "要是等太久还没发出来就是回复窗口过了，再 @ 我一下就行。"
@@ -1149,11 +1192,12 @@ def _handle_event_inner(cfg, log, event_type, d, ev=None):
     if pr["action"] != "answer" and not should_forward(
             ev["text"], cfg, ev["context"].get("attachments")):
         return None
-    if is_async_command(ev["text"]):
+    _sk = slow_task_kind(ev["text"])
+    if is_async_command(ev["text"]) or _sk:
         can = can_proactive(cfg, ev["group_openid"]) \
             if ev["is_group"] else True
         try:
-            _reply_text(cfg, log, ev, wait_hint_text(can))
+            _reply_text(cfg, log, ev, wait_hint_text(can, _sk))
         except Exception as e:
             print("等待提示发送失败（继续做）：", e, file=sys.stderr)
     try:
@@ -1447,6 +1491,13 @@ def selftest():
     check("异步指令名单（唱歌/说/编曲）",
           is_async_command("/唱歌 主题") and is_async_command("/ 唱歌") and is_async_command("/ 唱歌 江南") and is_async_command("/说 你好")
           and is_async_command("/编曲") and not is_async_command("/菜单"))
+    check("自由说法慢任务秒回判定（唱歌命中、提问闲聊不误发）",
+          slow_task_kind("给某人也唱一首，用中文，要带伴奏") == "sing"
+          and slow_task_kind("帮我画一张猫") == "image"
+          and slow_task_kind("你会唱歌吗") is None
+          and slow_task_kind("他唱歌很好听") is None
+          and slow_task_kind("今天天气怎么样") is None
+          and "在准备唱了" in wait_hint_text(True, "sing"))
     check("等待提示：不确定主动发言多一句窗口说明、不写一小时",
           "再 @ 我一下" in wait_hint_text(None)
           and "一小时" not in wait_hint_text(False)
