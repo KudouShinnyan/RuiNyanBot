@@ -29,7 +29,7 @@ DEFAULTS = {
     "listen_host": "127.0.0.1",
     "listen_port": 5701,
     "self_id": "",
-    "group_whitelist": [],          # 空=全部群；填群号列表则只处理这些群
+    "group_whitelist": [],          # 批准群号列表；空=没有批准群，群消息全部无视（默认关）
     "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
     "trigger_prefix": "/",          # 斜杠指令前缀；空字符串=任意文本都转发
     "core_path": "",                # 留空=包内核心入口
@@ -141,8 +141,8 @@ def handle_event(cfg, event):
     group_id = event.get("group_id")
     if event.get("message_type") == "group":
         wl = [str(g) for g in cfg.get("group_whitelist", [])]
-        if wl and str(group_id) not in wl:
-            return None
+        if str(group_id) not in wl:
+            return None  # 未批准群无视；白名单为空=全部群未批准
     reply = call_core(cfg, text, name, user_id, group_id)
     try:
         sys.path.insert(0, os.path.dirname(CORE)); import reserved_qq
@@ -207,7 +207,26 @@ def selftest():
     ev = {"message": [{"type": "at", "data": {"qq": "10000"}},
                       {"type": "text", "data": {"text": "/敲 "}},
                       {"type": "at", "data": {"qq": "20001"}}]}
-    checks = [
+    # 白名单默认关：空名单群消息无视、批准群放行、私聊不受影响（桩掉核心与 API）
+    global call_core, api_call
+    _cc, _ac = call_core, api_call
+    call_core = lambda *a: {"ok": True, "text": "好"}
+    api_call = lambda cfg_, act, params: {"action": act, "params": params}
+    gev = {"post_type": "message", "message_type": "group", "group_id": 555,
+           "user_id": 20001, "message": "/菜单", "sender": {"nickname": "阿明"}}
+    pev = dict(gev, message_type="private")
+    try:
+        wl_checks = [
+            ("空白名单群消息无视", handle_event(dict(DEFAULTS), gev) is None),
+            ("批准群放行", (handle_event(dict(DEFAULTS, group_whitelist=[555]), gev)
+                            or {}).get("action") == "send_group_msg"),
+            ("未批准群无视", handle_event(dict(DEFAULTS, group_whitelist=[999]), gev) is None),
+            ("私聊不受白名单影响", (handle_event(dict(DEFAULTS), pev)
+                                     or {}).get("action") == "send_private_msg"),
+        ]
+    finally:
+        call_core, api_call = _cc, _ac
+    checks = wl_checks + [
         ("@自己删掉+昵称", extract_text(ev, "10000", cfg["nickname_map"])
          == "/敲 @阿明"),
         ("指令识别", should_forward("/菜单", cfg)

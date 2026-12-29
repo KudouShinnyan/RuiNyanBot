@@ -58,6 +58,10 @@ python3 tools/codes_daemon.py --live            # 常驻真发
 这也是纯本地模式定期抓取三类的样板：数据同步（低频）、时效
 巡检（中频、前瞻加密）、实时查询（指令触发现查，不预抓）；
 频率开关可配，全关（`--enabled 0`）只剩本地数据秒回。
+三巡检（兑换码/邮箱/股票）共用开关文件 `data/watch_switches.json`，
+**缺文件/缺项默认关**：常驻守护不会自己巡检，要开写
+`{"codes": {"enabled": true}, "mail": {"enabled": true}, "stock": {"enabled": true}}`
+（按需只开用到的）；手动 `--once` 是显式动作、不受开关限制。
 
 
 ## install.py / selfcheck.py —— 纯本地安装与自检

@@ -48,18 +48,15 @@ def resolve_path(path, default_rel):
 
 
 def default_config_path():
-    for cand in (os.path.join(BASE, "data", "stock_watch_config.json"),
-                 os.path.join(BASE, "tools", "stock_watch_config.example.json"),
-                 os.path.join(SCRIPT_DIR, "stock_watch_config.example.json")):
-        if os.path.exists(cand):
-            return cand
+    # 只认真实配置；找不到就返回真实配置路径（不存在），绝不回退到
+    # 示例模板——示例带演示持仓且默认关，回退等于拿演示数据真查价。
     return os.path.join(BASE, "data", "stock_watch_config.json")
 
 
 def load_config(path):
     with open(path, encoding="utf-8") as f:
         cfg = json.load(f)
-    cfg.setdefault("enabled", True)
+    cfg.setdefault("enabled", False)  # 没写 enabled 就当关
     cfg.setdefault("interval_seconds", 300)
     cfg.setdefault("timezone", "Asia/Shanghai")
     cfg.setdefault("weekdays", [0, 1, 2, 3, 4])  # 周一=0
@@ -260,6 +257,19 @@ def selftest():
         ok.append(bool(cond))
         print(f"{'PASS' if cond else 'FAIL'} {name}")
 
+    with tempfile.TemporaryDirectory() as td:
+        check("switch missing file = off", not watch_switch_enabled(td, "stock"))
+        _sw = os.path.join(td, "watch_switches.json")
+        json.dump({"stock": {"enabled": True}}, open(_sw, "w", encoding="utf-8"))
+        check("switch explicit on", watch_switch_enabled(td, "stock"))
+        check("switch missing key = off", not watch_switch_enabled(td, "codes"))
+    check("default config path is not example",
+          not default_config_path().endswith(".example.json"))
+    _ex = json.load(open(os.path.join(SCRIPT_DIR,
+                                      "stock_watch_config.example.json"),
+                         encoding="utf-8"))
+    check("example config disabled by default", _ex.get("enabled") is False)
+
     mock = ('var hq_str_sz000001="示例甲,10.00,10.00,9.40,10.10,9.35,'
             '9.40,9.41,1000,9400,100,9.40,0,0,0,0,0,0,0,0,100,9.41,'
             '0,0,0,0,0,0,0,0,2026-01-05,10:00:00,00";\n'
@@ -342,12 +352,16 @@ def selftest():
 
 
 def watch_switch_enabled(data_dir, key):
-    """读菜单开关位 data/watch_switches.json，缺文件/缺项默认开。"""
+    """读菜单开关位 data/watch_switches.json；缺文件/缺项/读不了默认关。
+
+    默认关：陌生人拉下仓库直接跑守护也不会自己巡检；要开就在
+    data/watch_switches.json 里写 {"<key>": {"enabled": true}}。
+    手动 --once 是显式动作，不受此开关限制（mail 无 --once 除外）。"""
     try:
         d = json.load(open(os.path.join(data_dir, "watch_switches.json"), encoding="utf-8"))
-        return bool((d.get(key) or {}).get("enabled", True))
+        return bool((d.get(key) or {}).get("enabled", False))
     except Exception:
-        return True
+        return False
 
 def main():
     ap = argparse.ArgumentParser(description="股票盯盘本地守护进程")
@@ -359,13 +373,18 @@ def main():
                     help="只查一轮就退出（时段外也查、但不触发）")
     ap.add_argument("--config", default=None,
                     help="配置文件路径（默认 data/stock_watch_config.json，"
-                         "缺失时用仓内示例模板）")
+                         "缺失则不查价退出；示例模板不会被自动启用）")
     ap.add_argument("--selftest", action="store_true", help="离线自测后退出")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
 
     cfg_path = a.config or default_config_path()
+    if not os.path.exists(cfg_path):
+        log(f"stock_watch 未找到配置 {cfg_path}，不查价退出（默认关）。"
+            "要启用：复制 tools/stock_watch_config.example.json 到该路径，"
+            "改成自己的持仓并把 enabled 改 true。")
+        return 1 if a.once else 0
     cfg = load_config(cfg_path)
     tz = ZoneInfo(cfg["timezone"])
     status_path = resolve_path(cfg.get("status_path"), "data/stock_watch_status.json")

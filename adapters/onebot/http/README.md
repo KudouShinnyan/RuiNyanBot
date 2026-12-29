@@ -14,7 +14,7 @@
 - `api_base` / `access_token`：OneBot HTTP API 地址与令牌
 - `listen_host` / `listen_port`：模式 A 监听地址
 - `self_id`：机器人 QQ 号（剥 @机器人 用；留空自动从事件取）
-- `group_whitelist`：群号列表，空=全部群
+- `group_whitelist`：批准群号列表，**空=没有批准群、群消息全部无视**（默认关，填了才服务对应群；私聊不受影响）
 - `keywords`：不加斜杠也触发的指令词
 - `trigger_prefix`：指令前缀，默认 `/`
 - `core_path`：核心入口路径，留空用包内 `../../../core/ruimiao_plugin.py`

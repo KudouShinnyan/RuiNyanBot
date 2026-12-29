@@ -356,12 +356,16 @@ def next_run_delay(cfg, state, now=None):
 
 
 def watch_switch_enabled(data_dir, key):
-    """读菜单开关位 data/watch_switches.json，缺文件/缺项默认开。"""
+    """读菜单开关位 data/watch_switches.json；缺文件/缺项/读不了默认关。
+
+    默认关：陌生人拉下仓库直接跑守护也不会自己巡检；要开就在
+    data/watch_switches.json 里写 {"<key>": {"enabled": true}}。
+    手动 --once 是显式动作，不受此开关限制（mail 无 --once 除外）。"""
     try:
         d = json.load(open(os.path.join(data_dir, "watch_switches.json"), encoding="utf-8"))
-        return bool((d.get(key) or {}).get("enabled", True))
+        return bool((d.get(key) or {}).get("enabled", False))
     except Exception:
-        return True
+        return False
 
 def serve(cfg):
     log_file = cfg.get("log_file")
@@ -388,6 +392,12 @@ def serve(cfg):
 def selftest():
     """离线 mock：不联网、不读真实配置，验证解析/去重/唤醒/排程。"""
     with tempfile.TemporaryDirectory() as td:
+        assert not watch_switch_enabled(td, "mail"), "开关文件缺失应默认关"
+        json.dump({"mail": {"enabled": True}},
+                  open(os.path.join(td, "watch_switches.json"), "w",
+                       encoding="utf-8"))
+        assert watch_switch_enabled(td, "mail"), "显式开应放行"
+        assert not watch_switch_enabled(td, "codes"), "缺项应默认关"
         cfg = {
             "check_command_template": ["mock-mail", "--json", "search", "{keyword}"],
             "keywords": ["example.com",

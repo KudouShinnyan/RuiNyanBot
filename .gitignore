@@ -102,3 +102,27 @@ data/arrange_reference.json
 adapters/telegram/health.json
 adapters/telegram/offset.json
 adapters/telegram/delivery_log.jsonl
+
+# 投稿/自动兑换/扫码绑定凭证与登记（真实账号数据，绝不入仓）
+data/publish/
+**/mys_redeem_registry.json
+**/pending_bind.json
+**/bili_pending_bind.json
+**/bind_qr_url.txt
+data/watch_switches.json
+data/stock_watch_config.json
+data/stock_watch_status.json
+data/mail_watch_config.json
+
+# 填好的人设/渠道配置（仓内只留 .example 模板）
+agent/persona.md
+agent/AGENT.md
+
+# 编辑器/同步残留与图片缓存（曾被整目录枚举推送带上远端，见 tools/scan_secrets.py 黑名单）
+*.bak
+*.bak-*
+*.orig
+*.rej
+*~
+**/tg_photo_cache/
+adapters/telegram/data/

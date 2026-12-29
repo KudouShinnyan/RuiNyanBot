@@ -22,7 +22,7 @@ nohup python3 tools/stock_watch_daemon.py --live >> data/stock_watch_daemon.log 
 
 复制 `tools/stock_watch_config.example.json` 到 `data/stock_watch_config.json`（权限 0600）再改真实值。**真实持仓代码/阈值/网格只放私有配置，不要写进公开仓**；仓内模板只有示例代码。
 
-- `enabled`：总开关，`false` 时写状态后退出、不查价。
+- `enabled`：总开关，模板默认 `false`；`false` 时写状态后退出、不查价。真实配置缺失时直接退出说明、**不会回退用示例模板查价**。常驻还要 `data/watch_switches.json` 里 `stock.enabled=true`（缺文件默认关）。
 - `interval_seconds`：交易时段内查价间隔（默认 300 秒）；查价失败指数退避、封顶 30 分钟。
 - `timezone` / `weekdays`（周一=0）/ `trading_sessions`：只在工作日交易时段查价（默认 9:30-11:30、13:00-15:00 Asia/Shanghai），时段外每分钟醒来更新心跳、**不查价**。
 - `wake_queue` / `status_path`：唤醒队列与状态文件路径，相对路径按仓库/桥接根目录解析。

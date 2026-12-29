@@ -27,7 +27,7 @@ DEFAULTS = {
     "ws_url": "ws://127.0.0.1:3001",
     "access_token": "",
     "self_id": "",
-    "group_whitelist": [],
+    "group_whitelist": [],          # 批准群号列表；空=没有批准群，群消息全部无视（默认关）
     "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
     "trigger_prefix": "/",
     "core_path": "",
@@ -239,8 +239,8 @@ def handle_event(cfg, ws, event):
     group_id = event.get("group_id")
     if event.get("message_type") == "group":
         wl = [str(g) for g in cfg.get("group_whitelist", [])]
-        if wl and str(group_id) not in wl:
-            return
+        if str(group_id) not in wl:
+            return  # 未批准群无视；白名单为空=全部群未批准
     sender = event.get("sender", {}) or {}
     name = sender.get("card") or sender.get("nickname") or str(event.get("user_id"))
     reply = call_core(cfg, text, name, event.get("user_id"), group_id)
@@ -271,7 +271,30 @@ def selftest():
                       {"type": "at", "data": {"qq": "20001"}}]}
     frame = encode_frame("hello", mask_key=b"\x01\x02\x03\x04")
     fin, opcode, payload, rest = decode_frame(frame)
+    # 白名单默认关：空名单群消息无视、批准群放行、私聊不受影响（桩掉核心与 WS）
+    global call_core
+    _cc = call_core
+    call_core = lambda *a: {"ok": True, "text": "好"}
+    sent = []
+    class _FakeWS:
+        def send_text(self, t):
+            sent.append(json.loads(t))
+    gev = {"post_type": "message", "message_type": "group", "group_id": 555,
+           "user_id": 20001, "message": "/菜单", "sender": {"nickname": "阿明"}}
+    try:
+        handle_event(dict(DEFAULTS), _FakeWS(), gev)
+        n_empty = len(sent)
+        handle_event(dict(DEFAULTS, group_whitelist=[555]), _FakeWS(), gev)
+        n_ok = len(sent)
+        handle_event(dict(DEFAULTS), _FakeWS(), dict(gev, message_type="private"))
+        n_priv = len(sent)
+    finally:
+        call_core = _cc
     checks = [
+        ("空白名单群消息无视", n_empty == 0),
+        ("批准群放行", n_ok == 1 and sent[0]["action"] == "send_group_msg"),
+        ("私聊不受白名单影响", n_priv == 2
+         and sent[1]["action"] == "send_private_msg"),
         ("@自己删掉+昵称", extract_text(ev, "10000", cfg["nickname_map"])
          == "/敲 @阿明"),
         ("WS 帧编解码", fin and opcode == 1 and payload == b"hello"

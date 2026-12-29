@@ -217,12 +217,16 @@ def wake_agent(summary):
 
 
 def watch_switch_enabled(data_dir, key):
-    """读菜单开关位 data/watch_switches.json，缺文件/缺项默认开。"""
+    """读菜单开关位 data/watch_switches.json；缺文件/缺项/读不了默认关。
+
+    默认关：陌生人拉下仓库直接跑守护也不会自己巡检；要开就在
+    data/watch_switches.json 里写 {"<key>": {"enabled": true}}。
+    手动 --once 是显式动作，不受此开关限制（mail 无 --once 除外）。"""
     try:
         d = json.load(open(os.path.join(data_dir, "watch_switches.json"), encoding="utf-8"))
-        return bool((d.get(key) or {}).get("enabled", True))
+        return bool((d.get(key) or {}).get("enabled", False))
     except Exception:
-        return True
+        return False
 
 def main():
     ap = argparse.ArgumentParser(description="兑换码巡检本地守护进程")
