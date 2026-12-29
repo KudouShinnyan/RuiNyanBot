@@ -38,6 +38,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.request
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE) if os.path.basename(_HERE) == "core" else _HERE
@@ -58,7 +60,9 @@ _HOST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _USER_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 SETUP_GUIDE = """路由器还没配置（默认关，没填私有配置专属菜单不显示这一行）。
-公钥授权全流程：
+先建 data/router.json 写 {"enabled": true}（0600，不入仓），专属菜单出现 /路由器；
+发 /路由器 安装tailscale 本机按架构下载校验并启动 Tailscale、给登录链接授权加入 tailnet。
+公钥授权全流程（登录后填 host/user/identity_file，SSH 动作才可用）：
 1) 本机生成专用密钥对（不复用个人主密钥）：
 ssh-keygen -t ed25519 -f ~/.ssh/ruinyan-router -N "" -C ruinyan-router
 2) 公钥加到路由器（先用现有方式登路由器）：
@@ -82,7 +86,13 @@ def load_config(path=None):
         return {}
 
 
+def enabled(cfg=None):
+    cfg = load_config() if cfg is None else cfg
+    return bool(cfg.get("enabled"))
+
+
 def configured(cfg=None):
+    """SSH 动作就绪：enabled 且 host/user/identity_file 齐。"""
     cfg = load_config() if cfg is None else cfg
     return bool(cfg.get("enabled") and cfg.get("host") and cfg.get("user")
                 and cfg.get("identity_file"))
@@ -90,9 +100,9 @@ def configured(cfg=None):
 
 def menu_line(cfg=None):
     """专属菜单行：没配置返回空串（不显示）。"""
-    if not configured(cfg):
+    if not enabled(cfg):
         return ""
-    return "/路由器　路由器 Tailscale 状态/查更新/更新/自启/重启（SSH 固定动作）"
+    return "/路由器　本机 Tailscale 安装/状态 + 路由器 SSH 固定动作"
 
 
 def _validate(cfg):
@@ -140,6 +150,132 @@ def run_action(action, cfg=None, ssh_bin=None):
     return {"ok": True, "text": f"{head}：\n{body}"}
 
 
+DEFAULT_SCRIPT_URL = ("https://raw.githubusercontent.com/KudouShinnyan/"
+                      "router-tailscale/main/tailscale-start.sh")
+_AUTH_URL_RE = re.compile(r"https://login\.tailscale\.com/a/[A-Za-z0-9_-]+")
+
+
+def _local_script(cfg):
+    return os.path.expanduser(str(cfg.get("local_script")
+                                  or os.path.join(DATA_DIR, "tailscale-start.sh")))
+
+
+def _script_env(cfg):
+    env = dict(os.environ)
+    env.setdefault("TAILSCALE_START_FOREGROUND", "1")
+    env.setdefault("TAILSCALE_BIN_DIR", os.path.join(DATA_DIR, "tailscale-bin"))
+    env.setdefault("TAILSCALE_STATE_DIR", os.path.join(DATA_DIR, "tailscale-state"))
+    env.setdefault("TAILSCALE_LOG", os.path.join(DATA_DIR, "tailscale-start.log"))
+    for k, v in (cfg.get("env") or {}).items():
+        if re.match(r"^TAILSCALE_[A-Z_]+$", str(k)):
+            env[str(k)] = str(v)
+    return env
+
+
+def _local_status(cfg):
+    """已装脚本的 status --json；没装/读不出返回 {}。"""
+    script = _local_script(cfg)
+    if not os.path.isfile(script):
+        return {}
+    try:
+        r = subprocess.run(["sh", script, "status", "--json"],
+                           capture_output=True, text=True, timeout=15,
+                           env=_script_env(cfg))
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {}
+
+
+def _download_script(cfg):
+    """下载 tailscale-start.sh 本体（下载/校验二进制的逻辑在脚本里，不另写）。
+    返回 (ok, 说明)。"""
+    url = str(cfg.get("script_url") or DEFAULT_SCRIPT_URL)
+    script = _local_script(cfg)
+    os.makedirs(os.path.dirname(script) or ".", exist_ok=True)
+    tmp = script + ".tmp"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            data = resp.read(2 * 1024 * 1024)
+    except Exception as e:
+        return False, f"下载 tailscale-start.sh 失败（{url}）：{e}。没装上，网络通了再试。"
+    text = data.decode("utf-8", "replace")
+    if "tailscale-small" not in text or "SCRIPT_VERSION" not in text:
+        return False, "下载到的不是 tailscale-start.sh（内容校验不过），不安装。"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    chk = subprocess.run(["sh", "-n", tmp], capture_output=True, text=True)
+    if chk.returncode != 0:
+        os.unlink(tmp)
+        return False, "下载的脚本语法校验不过，不安装。"
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, script)
+    return True, ""
+
+
+def install_tailscale(cfg=None):
+    """Bot 机器没装 Tailscale 时按需拉取并运行：复用 router-tailscale
+    的 tailscale-start.sh（按架构下载+sha256 校验二进制、启动、打印
+    登录链接都在脚本里）。已装运行中只报状态不重复装。登录链接出现
+    即返回让主人授权，脚本留后台继续等授权完成。"""
+    cfg = load_config() if cfg is None else cfg
+    st = _local_status(cfg)
+    if st.get("running"):
+        return {"ok": True, "text": (
+            f"本机 Tailscale 已装并运行中，不重复装。版本 {st.get('version') or '?'}"
+            f"，设备名 {st.get('hostname') or '?'}。/路由器 状态 查路由器那边。")}
+    script = _local_script(cfg)
+    if not os.path.isfile(script):
+        ok, msg = _download_script(cfg)
+        if not ok:
+            return {"ok": True, "text": msg}
+    os.makedirs(DATA_DIR, exist_ok=True)
+    log_path = os.path.join(DATA_DIR, "router-install.log")
+    wait_s = int(cfg.get("install_wait_seconds") or 90)
+    with open(log_path, "w", encoding="utf-8") as logf:
+        proc = subprocess.Popen(["sh", script], stdout=logf,
+                                stderr=subprocess.STDOUT,
+                                env=_script_env(cfg), start_new_session=True)
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        try:
+            log_text = open(log_path, encoding="utf-8", errors="replace").read()
+        except Exception:
+            log_text = ""
+        m = _AUTH_URL_RE.search(log_text)
+        if m and proc.poll() is None:
+            return {"ok": True, "text": (
+                "Tailscale 已下载校验并启动，等你授权加入 tailnet：\n"
+                f"{m.group(0)}\n"
+                "打开链接批准这台设备；授权完发 /路由器 安装tailscale 看状态，"
+                "登录后 SSH 动作才可用。")}
+        if proc.poll() is not None:
+            break
+        time.sleep(0.3)
+    try:
+        log_text = open(log_path, encoding="utf-8", errors="replace").read()
+    except Exception:
+        log_text = ""
+    m = _AUTH_URL_RE.search(log_text)
+    if proc.poll() is None:
+        tail = log_text.strip()[-800:]
+        return {"ok": True, "text": (
+            "Tailscale 安装还在后台跑（下载/启动中），稍后发 /路由器 安装tailscale 看结果。"
+            + (f"\n登录链接：{m.group(0)}" if m else f"\n最近输出：{tail}"))}
+    if proc.returncode == 0:
+        st = _local_status(cfg)
+        return {"ok": True, "text": (
+            f"Tailscale 已装好并登录。版本 {st.get('version') or '?'}"
+            f"，设备名 {st.get('hostname') or '?'}。填好 host/user/identity_file 后 SSH 动作可用。")}
+    tail = log_text.strip()[-1200:]
+    if "sha256" in log_text or "校验" in log_text:
+        head = "Tailscale 二进制下载校验失败，没装上（脚本已回滚/未替换）。"
+    elif "download" in log_text.lower() or "下载" in log_text:
+        head = "Tailscale 下载失败，没装上。"
+    else:
+        head = f"Tailscale 安装失败（退出码 {proc.returncode}），没装上。"
+    return {"ok": True, "text": f"{head}\n最近输出：{tail}"}
+
+
 def cmd(ctx, arg):
     # 主人私聊专属：群里/普通人不露不生效（与夺舍同档）
     if (ctx.get("group_kind") or "") != "c2c":
@@ -148,17 +284,24 @@ def cmd(ctx, arg):
         return {"ok": True, "text": "这个暂时只给指定的人用哦。"}
     arg = (arg or "").strip()
     cfg = load_config()
-    if not configured(cfg):
+    if not enabled(cfg):
         return {"ok": True, "text": SETUP_GUIDE}
+    if arg in ("安装tailscale", "安装Tailscale", "install-tailscale", "装tailscale"):
+        return install_tailscale(cfg)
     if not arg or arg in ("帮助", "help", "菜单"):
+        ssh_note = "" if configured(cfg) else "（SSH 还没填 host/user/identity_file，先装 Tailscale 并补配置）\n"
         return {"ok": True, "text": (
-            "/路由器 子菜单（SSH 固定动作，不接受自由命令）\n"
-            "/路由器 状态　tailscale-start.sh status\n"
+            "/路由器 子菜单（固定动作，不接受自由命令）\n"
+            "/路由器 安装tailscale　本机没装时下载校验并启动 Tailscale，给登录链接授权；已装显示状态\n"
+            + ssh_note +
+            "/路由器 状态　路由器 tailscale-start.sh status\n"
             "/路由器 查更新　check-update\n"
             "/路由器 更新 确认　update（须带确认）\n"
             "/路由器 持久化　persist status（开机自启状态）\n"
             "/路由器 重启 确认　restart（须带确认）\n"
             "英文 status/check-update/update/persist/restart 同义。")}
+    if not configured(cfg):
+        return {"ok": True, "text": "SSH 还没填齐 host/user/identity_file，先 /路由器 安装tailscale 登录，再按帮助补配置。"}
     confirm = False
     for suf in (" 确认", " --yes", " yes"):
         if arg.endswith(suf):
@@ -230,6 +373,45 @@ def selftest():
         with open(CONFIG_PATH, "w") as f:
             json.dump(cfg, f)
         check("enabled=false 不显示", menu_line() == "")
+        # --- 安装 Tailscale：离线假下载 ---
+        fake_script = os.path.join(tmp, "fake-tailscale-start.sh")
+        with open(fake_script, "w") as f:
+            f.write('#!/bin/sh\n# tailscale-small SCRIPT_VERSION="9.9.9"\n'
+                    'if [ "$1" = "status" ]; then echo \'{"running":false,"version":null}\'; exit 0; fi\n'
+                    'echo "请打开链接授权 https://login.tailscale.com/a/faketoken123"\n'
+                    'sleep 5\n')
+        cfg = {"enabled": True, "local_script": os.path.join(tmp, "local", "tailscale-start.sh"),
+               "script_url": "file://" + fake_script, "install_wait_seconds": 10}
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg, f)
+        check("enabled 未填 SSH 也显示菜单", "/路由器" in menu_line())
+        r = cmd(owner, "安装tailscale")
+        check("假下载给登录链接", "login.tailscale.com/a/faketoken123" in r["text"])
+        check("脚本已下载落盘", os.path.isfile(cfg["local_script"]))
+        # 已装运行中不重复装
+        with open(cfg["local_script"], "w") as f:
+            f.write('#!/bin/sh\n# tailscale-small SCRIPT_VERSION="9.9.9"\n'
+                    'echo \'{"running":true,"version":"1.106.7","hostname":"bot-node"}\'\n')
+        r = cmd(owner, "安装tailscale")
+        check("已装显示状态不重复装", "已装并运行中" in r["text"] and "bot-node" in r["text"])
+        # 下载失败明说
+        cfg2 = {"enabled": True, "local_script": os.path.join(tmp, "local2", "tailscale-start.sh"),
+                "script_url": "file:///nonexistent/tailscale-start.sh"}
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg2, f)
+        r = cmd(owner, "安装tailscale")
+        check("下载失败明说", "下载" in r["text"] and "失败" in r["text"])
+        # 二进制校验失败明说
+        bad_script = os.path.join(tmp, "bad-tailscale-start.sh")
+        with open(bad_script, "w") as f:
+            f.write('#!/bin/sh\n# tailscale-small SCRIPT_VERSION="9.9.9"\n'
+                    'echo "sha256 mismatch" >&2\nexit 1\n')
+        cfg3 = {"enabled": True, "local_script": os.path.join(tmp, "local3", "tailscale-start.sh"),
+                "script_url": "file://" + bad_script, "install_wait_seconds": 10}
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg3, f)
+        r = cmd(owner, "安装tailscale")
+        check("校验失败明说", "校验失败" in r["text"])
     print(f"selftest: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 

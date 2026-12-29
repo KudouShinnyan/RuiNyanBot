@@ -8,8 +8,20 @@
 
 固定动作（不接受自由命令，用户输入不拼进远程命令）：
 
+Bot 机器没装 Tailscale 时，先在 `data/router.json` 写
+`{"enabled": true}`（默认关，没填专属菜单不显示），发
+`/路由器 安装tailscale`：本地脚本下载 router-tailscale 的
+`tailscale-start.sh`（内容/语法校验后落盘），由它按架构下载
+sha256 校验二进制、启动并打印登录链接，菜单把链接给主人授权
+加入 tailnet；脚本留后台等授权完成。已装运行中只显示状态不
+重复装。下载/校验失败明说没装上。登录后填 host/user/
+identity_file，SSH 动作才可用。本机二进制/状态默认放
+`data/tailscale-bin/`、`data/tailscale-state/`（配置
+`local_script`/`script_url`/`env` 可改，env 只认 `TAILSCALE_*`）。
+
 | 指令 | 远程动作 |
 |---|---|
+| `/路由器 安装tailscale` | 本机下载校验启动 Tailscale，给登录链接 |
 | `/路由器 状态`（status） | `tailscale-start.sh status` |
 | `/路由器 查更新`（check-update） | `check-update` |
 | `/路由器 更新 确认`（update） | `update`，须带确认 |

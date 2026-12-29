@@ -5,5 +5,6 @@
   "port": 22,
   "identity_file": "~/.ssh/ruinyan-router",
   "script": "/data/tailscale-start.sh",
-  "timeout": 30
+  "timeout": 30,
+  "_comment": "只写 enabled:true 也可先装本机 Tailscale；host/user/identity_file 填齐后 SSH 动作可用"
 }

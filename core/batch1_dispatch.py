@@ -3521,7 +3521,7 @@ def main():
         # 路由器子菜单(纯本地): 主人私聊专属, 经 Tailscale SSH 执行
         # tailscale-start.sh 固定动作; 默认关, 没填 data/router.json
         # 专属菜单不显示、直达给公钥授权流程(权限/校验在 router_menu.py 内)。
-        emit(run("router_menu.py", "cmd", ctx, arg, timeout=60))
+        emit(run("router_menu.py", "cmd", ctx, arg, timeout=180))
     if cmd == "生图记录":
         # 生图记录(2026-12-28): 按人登记谁生了哪些图, 只看自己的;
         # 最近/N 直接发图, 主人汇总只条数。登记在生图产出时由生成方调 register。
