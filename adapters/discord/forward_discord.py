@@ -425,7 +425,8 @@ def note_prompt(cfg, context, user_id, result):
 # 语音本体在 voice_channel.py 侧车（DAVE 强制加密）；本适配器管
 # 开关/指令/事件回路，IPC 走 voice_data/ 下 jsonl。默认关：
 # config voice_channel.guilds.<id>.enabled 没开不启动侧车，
-# 只进白名单语音频道。频道语言按频道定，转写/TTS 跟频道走；
+# 只进白名单语音频道。回复语言按说话人定（日文频道说中文
+# 接中文、中文频道说日文接日文），频道语言只作兜底；
 # 喊锐喵/问锐喵才接，闲聊不接（判定在侧车）。
 VC_CMDS = {"语音频道", "語音頻道", "ボイスチャンネル", "ボイス",
            "voice-channel", "voicechannel", "vc"}
@@ -437,6 +438,20 @@ def vc_channel_lang(name, configured=None):
         return configured
     return "zh" if re.search(r"中文|汉语|漢語|chinese", str(name or ""),
                              re.I) else "ja"
+
+
+def vc_reply_lang(ev):
+    """说话人语言优先于频道语言；明确要求某种语言再优先一层。"""
+    text = str((ev or {}).get("transcript") or "")
+    for code, names in (
+            ("zh", r"中文|汉语|漢語|普通话|中国語|chinese"),
+            ("ja", r"日语|日文|日本语|日本語|japanese"),
+            ("en", r"英语|英文|英語|english")):
+        if re.search(rf"(用|以|改用|换成|說|说|讲|講).{{0,4}}(?:{names})"
+                     rf"|(?:{names})(说|講|讲|回|回复|回答|で話|で答|で言)",
+                     text, re.I):
+            return code
+    return (ev or {}).get("lang") or (ev or {}).get("channel_lang") or "ja"
 
 
 def vc_parse_command(text):
@@ -746,7 +761,7 @@ def main():
                         int(ev.get("text_channel_id") or 0))
                     if ch is None:
                         continue
-                    lang = ev.get("lang") or "ja"
+                    lang = vc_reply_lang(ev)
                     await ch.send(
                         f"🎙️ {ev.get('user_name')}："
                         f"{str(ev.get('transcript'))[:500]}")
@@ -758,7 +773,8 @@ def main():
                             f"「{ev.get('voice_channel_name')}」对你说："
                             f"{ev.get('transcript')}\n【语音回复】回复会用 "
                             f"TTS 在语音频道念出来：口语化简短（150字内）、"
-                            f"不要 markdown，按频道语言回答。")
+                            f"不要 markdown，按说话人语言（{lang}）回答，"
+                            f"不要因为频道默认语言改口。")
                     r = await asyncio.to_thread(
                         call_core, cfg, text, ev.get("user_name"),
                         ev.get("user_id"), ch.id, ctx)
@@ -1231,13 +1247,22 @@ def selftest():
                                              channel_id=2,
                                              mentioned_bot=True))
     check("斜杠 contexts=[0,1] 显式", SLASH_CONTEXTS == [0, 1])
-    check("语音频道指令解析/频道语言/默认关",
+    check("语音频道指令解析/说话人语言/默认关",
           vc_parse_command("/语音频道 进 雑談") == ("进", "雑談")
           and vc_parse_command("/ボイスチャンネル 入る") == ("入る", "")
           and vc_parse_command("/菜单") is None
           and vc_channel_lang("雑談") == "ja"
           and vc_channel_lang("イベント") == "ja"
           and vc_channel_lang("VC中文聊天频") == "zh"
+          and vc_reply_lang({"transcript": "锐喵，今天天气怎么样",
+                             "lang": "zh",
+                             "channel_lang": "ja"}) == "zh"
+          and vc_reply_lang({"transcript": "鋭にゃん、今日の天気はどう",
+                             "lang": "ja",
+                             "channel_lang": "zh"}) == "ja"
+          and vc_reply_lang({"transcript": "鋭にゃん、中国語で答えて",
+                             "lang": "ja",
+                             "channel_lang": "ja"}) == "zh"
           and not vc_any_enabled(dict(DEFAULTS)))
     import tempfile as _tf2
     with _tf2.TemporaryDirectory() as _td:

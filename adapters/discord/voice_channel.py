@@ -19,8 +19,11 @@ discord-ext-voice-recv==0.5.2a179 / davey==0.1.6, 升级前先
 
 接话口径 (锐锐定): 喊锐喵/问锐喵/明显跟锐喵说话才接,
 普通闲聊不接、不记录、不出侧车; 回复冷却防抢话, 播放中
-不接新话 (喊停除外)。频道语言按频道定 (如 JRX 雑談/
-イベント日文、VC中文聊天频中文), 转写与 TTS 都跟频道走。
+不接新话 (喊停除外)。回复语言按说话人定: 日文频道里
+有人说中文就用中文接, 中文频道里有人说日文就用日文接;
+频道语言 (如 JRX 雑談/イベント日文、VC中文聊天频中文)
+只是听不清/判不出时的兜底。转写自动识别语言, TTS 跟
+说话人语言走。
 
 依赖装法 (本地 vendor, 不进仓):
   pip install --target vendor "discord.py[voice]==2.7.1" \
@@ -71,7 +74,7 @@ USER_COOLDOWN_SECS = 20
 
 # 喊名变体: 正名 + 常见转写误听 (瑞喵/睿喵/锐秒) + 日文名
 NAME_RE = re.compile(
-    r"(锐喵|銳喵|瑞喵|睿喵|锐秒|鋭にゃん|锐にゃん|ルイニャン|"
+    r"(锐喵|銳喵|瑞喵|睿喵|锐秒|瑞苗|锐苗|鋭にゃん|锐にゃん|ルイニャン|"
     r"ruinyan|rui\s*nyan)", re.IGNORECASE)
 # 问句/祈使标记 (有喊名或明显对话语境时才算问锐喵)
 ASK_RE = re.compile(
@@ -96,6 +99,60 @@ def channel_lang(name, configured=None, default="ja"):
     if name and re.search(r"(中文|汉语|漢語|chinese)", str(name), re.I):
         return "zh"
     return default
+
+
+# 中文口语/简体字线索: 汉字本身中日共用, 只靠汉字判会把日文
+# 汉字句误判中文, 所以汉字句先看这些强线索, 再看 ASR 识别。
+_ZH_MARKERS = re.compile(
+    r"(的|了|吗|呢|吧|啊|呀|请问|能不能|可以吗|怎么|什么|为什么|"
+    r"今天|明天|昨天|天气|唱一首|中文|汉语|普通话|谢谢|你好|您好|"
+    r"早上好|晚上好|锐喵|瑞喵|睿喵|这|国|语|说|听|谁|么|为|还|"
+    r"过|进|远|运|达|选|适|遗|欢|乐|爱|书|长|门|问|间|开|关|"
+    r"来|时|会|个|们|里|后|现|实|应|该|让|给|把|被|对|从|到)")
+
+
+def speaker_lang(transcript, detected=None, probability=None,
+                 channel_default="ja"):
+    """按说话人实际语言定回复语言, 频道语言只兜底。
+
+    假名是日文强线索 (中文句子里偶尔带一个日文词不算, 看占比);
+    谚文韩文; 拉丁字母成句英文; 纯汉字句先看中文口语/简体强
+    线索, 没有再信 ASR 自动识别 (置信度太低不信), 最后才用
+    频道默认。这样日文频道说中文接中文、中文频道说日文接日文。
+    """
+    text = (transcript or "").strip()
+    fallback = channel_default if channel_default in (
+        "ja", "zh", "en", "ko") else "ja"
+    if not text:
+        return fallback
+    kana = len(re.findall(r"[ぁ-んァ-ヶー]", text))
+    han = len(re.findall(r"[\u4e00-\u9fff]", text))
+    hangul = len(re.findall(r"[\uac00-\ud7a3]", text))
+    latin_words = re.findall(r"[A-Za-z]{2,}", text)
+    if hangul >= 2 and hangul >= kana:
+        return "ko"
+    if kana >= 2 and kana / max(1, kana + han) >= 0.15:
+        return "ja"
+    if kana and not han:
+        return "ja"
+    if len(latin_words) >= 2 and not han and not kana:
+        return "en"
+    if han and _ZH_MARKERS.search(text):
+        return "zh"
+    det = str(detected or "").lower()[:2]
+    try:
+        prob = float(probability) if probability is not None else None
+    except (TypeError, ValueError):
+        prob = None
+    if det in ("ja", "zh", "en", "ko") and (prob is None or prob >= 0.35):
+        return det
+    if han:
+        # 纯汉字又无强线索/ASR 不可信: 频道兜底 (日文频道汉字句
+        # 多半日文, 中文频道多半中文), 不硬猜。
+        return fallback
+    if latin_words:
+        return "en"
+    return fallback
 
 
 def should_reply(transcript, *, humans=2, followup=False,
@@ -237,12 +294,45 @@ def _load_asr(cfg):
     return _asr_model
 
 
-def transcribe_wav(path, lang, cfg):
+def _read_wav_samples(path):
+    """读侧车自己写的 16kHz 单声道 s16 WAV -> float32 采样。
+
+    直接喂采样给 faster-whisper, 不走它内部 PyAV 解码:
+    vendor 里 faster-whisper 与 av 版本对不上时 av.open 会因
+    metadata_errors 参数直接报错, 听人说话整条链会哑掉。
+    不是预期格式回 None, 调用方退回传路径。
+    """
+    try:
+        import numpy as np
+        with wave.open(path, "rb") as w:
+            if (w.getnchannels() != 1 or w.getsampwidth() != 2
+                    or w.getframerate() != 16000):
+                return None
+            frames = w.readframes(w.getnframes())
+        return np.frombuffer(frames, dtype=np.int16).astype(
+            np.float32) / 32768.0
+    except Exception:
+        return None
+
+
+def transcribe_wav(path, channel_default, cfg):
+    """自动识别说话人语言转写 (不锁频道语言)。
+
+    返回 (transcript, reply_lang, detected_lang, probability)。
+    频道语言只在判不出时兜底, 所以日文频道说中文能转中文、
+    中文频道说日文能转日文。
+    """
     model = _load_asr(cfg)
-    segments, _info = model.transcribe(
-        path, language=lang if lang in ("ja", "zh", "en") else None,
-        vad_filter=True, beam_size=1)
-    return "".join(s.text for s in segments).strip()
+    audio = _read_wav_samples(path)
+    segments, info = model.transcribe(
+        audio if audio is not None else path,
+        language=None, vad_filter=True, beam_size=1)
+    transcript = "".join(s.text for s in segments).strip()
+    detected = getattr(info, "language", None)
+    probability = getattr(info, "language_probability", None)
+    lang = speaker_lang(transcript, detected, probability,
+                        channel_default or "ja")
+    return transcript, lang, detected, probability
 
 
 # ------------------------------------------------------------ 侧车
@@ -764,7 +854,8 @@ def run_sidecar():
                 w.setframerate(16000)
                 w.writeframes(stereo48k_to_mono16k(pcm))
             async with _asr_lock:
-                transcript = await asyncio.get_running_loop() \
+                transcript, reply_lang, detected_lang, lang_prob = \
+                    await asyncio.get_running_loop() \
                     .run_in_executor(None, transcribe_wav,
                                      wav_path, sess["lang"], cfg)
         except Exception as e:
@@ -813,7 +904,10 @@ def run_sidecar():
               "voice_channel_name": sess["name"],
               "text_channel_id": sess["text_channel_id"],
               "user_id": uid, "user_name": name,
-              "transcript": transcript, "lang": sess["lang"],
+              "transcript": transcript, "lang": reply_lang,
+              "channel_lang": sess["lang"],
+              "detected_lang": detected_lang,
+              "lang_probability": lang_prob,
               "reason": reason})
 
     @client.event
@@ -846,6 +940,23 @@ def selftest():
     check("lang ja event", channel_lang("イベント") == "ja")
     check("lang configured wins",
           channel_lang("雑談", configured="zh") == "zh")
+    check("speaker zh in ja channel",
+          speaker_lang("锐喵，今天天气怎么样", "zh", 0.9, "ja") == "zh")
+    check("speaker ja in zh channel",
+          speaker_lang("鋭にゃん、今日の天気はどう", "ja", 0.9, "zh")
+          == "ja")
+    check("speaker zh markers beat bad asr",
+          speaker_lang("锐喵，你能唱一首中文歌吗", "ja", 0.8, "ja")
+          == "zh")
+    check("speaker ja kana beat bad asr",
+          speaker_lang("鋭にゃん、歌ってください", "zh", 0.8, "zh")
+          == "ja")
+    check("speaker kanji-only trusts asr ja",
+          speaker_lang("今日天気如何", "ja", 0.8, "zh") == "ja")
+    check("speaker ambiguous falls back channel",
+          speaker_lang("今日天気", "ja", 0.1, "zh") == "zh")
+    check("speaker en", speaker_lang("RuiNyan sing a song", "en", 0.9,
+                                     "ja") == "en")
     check("called zh", should_reply("锐喵，今天天气怎么样")[0])
     check("called ja", should_reply("鋭にゃん、歌って")[0])
     check("asked zh", should_reply("能不能让锐喵唱一首")[0])
