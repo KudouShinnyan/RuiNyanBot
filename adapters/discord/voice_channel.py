@@ -408,6 +408,9 @@ def run_sidecar():
             def sendto(self, data, addr=None):
                 return self.send(data)
 
+            def sendall(self, data, flags=0):
+                return self.send(data)
+
             def _read_exact(self, n):
                 while len(self._buf) < n:
                     chunk = self._tcp.recv(65536)
@@ -563,12 +566,19 @@ def run_sidecar():
             done = asyncio.Event()
             loop = asyncio.get_running_loop()
             source = discord.FFmpegPCMAudio(path)
-            sess["vc"].play(
-                source,
-                after=lambda e: loop.call_soon_threadsafe(done.set))
+            play_err = []
+
+            def _after(e):
+                if e is not None:
+                    play_err.append(f"{type(e).__name__}: {e}")
+                loop.call_soon_threadsafe(done.set)
+            sess["vc"].play(source, after=_after)
             emit({"type": "play_started", "guild_id": guild_id,
                   "kind": item.get("kind"), "title": item.get("title")})
             await done.wait()
+            if play_err:
+                emit({"type": "error", "guild_id": guild_id,
+                      "where": "play", "detail": play_err[0][:200]})
             emit({"type": "play_done", "guild_id": guild_id,
                   "kind": item.get("kind"), "title": item.get("title")})
         except Exception as e:
