@@ -1011,9 +1011,9 @@ def main():
             if sub in ("进", "進", "入る", "join", "来", "来て"):
                 target = None
                 if rest:
+                    # 精准匹配: 白名单内按 id 定位, 名字只认全等
                     target = next((c for c in g.get("channels") or []
-                                   if c["name"] == rest
-                                   or rest in c["name"]), None)
+                                   if c["name"] == rest), None)
                 elif getattr(message.author, "voice", None) \
                         and message.author.voice.channel:
                     cur = str(message.author.voice.channel.id)
