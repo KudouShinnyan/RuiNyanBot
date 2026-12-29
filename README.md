@@ -54,6 +54,12 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 > `core/music.md`、`data/gallery/`）；熊坑布局成品图+Excel 随仓
 > 分发（GitHub 文本通道带 `.b64` 版、安装时解码，Gitee 带二进制）。
 
+配套仓库：[RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter)
+（能 SSH 的路由器的轻量工具全家桶，Tailscale 卡片、SSH 自动恢复等，
+专属菜单里的路由器入口调它）与
+[router-tailscale](https://github.com/KudouShinnyan/router-tailscale)
+（路由器/NAS 上跑 Tailscale 精简版当出口，微信等走它的 SOCKS5）。
+
 ## 功能一览
 
 核心指令（`/`、`#` 前缀、粘连参数如 `/材料芙宁娜`，或直接发
