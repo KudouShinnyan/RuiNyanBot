@@ -69,7 +69,9 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE := os.path.dirname(os.path.abspath(__file__)))
+import qq_age_profile  # noqa: E402  新机器人三天慢档：一套机制按年龄选参数
+
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.py"))
 API_BASE = "https://api.sgroup.qq.com"
 TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
@@ -97,6 +99,8 @@ DEFAULTS = {
     "bilibili_switch_file": "bilibili_switches.json",
     "delivery_log": "delivery_log.jsonl",
     "intents": 1 << 25,              # GROUP_AND_C2C_EVENT
+    "qq_age_mode": "auto",           # 新机器人三天慢档：auto|new|mature
+    "qq_age_state_file": "qq_age_state.json",  # 首次 READY 记录，0600 不入仓
 }
 
 
@@ -426,8 +430,9 @@ def verify_webhook_signature(app_secret, timestamp, body_bytes, sig_hex):
 
 
 # ---------------------------------------------------------------- 平台 API
-# 防封/防限频（实测教训：新机器人频繁重启 + 每 5 秒重连取 token，
-# 被平台判异常封禁）：token 必须落盘缓存跨重启复用，取 token 失败
+# 防封/防限频（教训：新机器人频繁重启 + 每 5 秒重连取 token，
+# 第二天被平台封禁；封禁原因未实锤，慢档只是保守保险不保证不封）：
+# token 必须落盘缓存跨重启复用，取 token 失败
 # 必须退避且失败状态也落盘——只在内存里退避，看门狗一重启进程
 # 就又从零开始撞接口。凭证换了（指纹变）缓存与冷却自动作废。
 _token_cache = {"value": "", "expires_at": 0, "fingerprint": "",
@@ -440,7 +445,7 @@ TOKEN_CACHE_FILE = os.path.join(HERE, "token_cache.json")  # 0600，不入仓
 # 凭证/封禁类致命错误直接长冷却，别拿接口试探平台。
 TOKEN_BACKOFF = (30, 60, 120, 300, 600)
 TOKEN_FATAL_COOLDOWN = 3600
-TOKEN_FORCE_MIN_INTERVAL = 60  # 401 强刷最小间隔，防连环强刷
+TOKEN_FORCE_MIN_INTERVAL = 60  # 成熟档 401 强刷最小间隔；新号档 300，见 qq_age_profile
 
 
 class TokenError(RuntimeError):
@@ -508,14 +513,36 @@ def token_backoff_secs(fail_count, fatal=False):
     return TOKEN_BACKOFF[min(max(fail_count, 1), len(TOKEN_BACKOFF)) - 1]
 
 
-def reconnect_backoff_secs(fail_count, fatal=False):
-    """网关/getUpdates 重连退避：5→10→20→…→300 封顶带抖动；
-    致命错误（封禁/凭证无效）至少等 TOKEN_FATAL_COOLDOWN 量级，
-    不要 5 秒一轮死循环撞平台。"""
-    if fatal:
-        return TOKEN_FATAL_COOLDOWN
-    base = min(5 * (2 ** max(fail_count - 1, 0)), 300)
-    return base + random.uniform(0, base * 0.2)
+def _age_state_path(cfg):
+    p = cfg.get("qq_age_state_file") or "qq_age_state.json"
+    return p if os.path.isabs(p) else os.path.join(HERE, p)
+
+
+def age_info(cfg, healthy_since=None, now=None):
+    """当前档位（与看门狗共用 qq_age_profile 同一个判断/同一状态文件）。"""
+    state = qq_age_profile.load_state(_age_state_path(cfg))
+    info = qq_age_profile.resolve_profile(
+        state, mode=cfg.get("qq_age_mode", "auto"), now=now,
+        healthy_since=healthy_since, app_id=cfg.get("app_id"))
+    return qq_age_profile.graduate_if_stable(
+        _age_state_path(cfg), state, info, now=now)
+
+
+def ensure_age_state(cfg):
+    """启动登记：无 token 缓存=新装 pending；已有缓存=老号成熟档。"""
+    return qq_age_profile.ensure_state(
+        _age_state_path(cfg), cfg.get("app_id"),
+        had_token_cache=os.path.exists(_token_cache_path(cfg)))
+
+
+def reconnect_backoff_secs(fail_count, fatal=False, profile="mature"):
+    """网关重连退避：成熟档 5→10→20→…→300，新号档（首次 READY
+    起 72 小时）30→60→120→300，都带抖动；致命错误（封禁/凭证
+    无效）至少等 TOKEN_FATAL_COOLDOWN，不要短间隔死循环撞平台。"""
+    return qq_age_profile.reconnect_backoff_secs(
+        fail_count, profile=profile, fatal=fatal,
+        fatal_cooldown=TOKEN_FATAL_COOLDOWN,
+        jitter=random.uniform(0, 0.2))
 
 
 def access_token(cfg, force=False):
@@ -535,10 +562,9 @@ def access_token(cfg, force=False):
                 f"取 token 冷却中，{wait} 秒后再试（防频繁撞接口被限频/封禁；"
                 "若刚在后台处理过封禁/换了凭证，删 token_cache.json 再启动）",
                 retry_after=wait)
-        if force and now - _token_cache["last_fetch_at"] \
-                < TOKEN_FORCE_MIN_INTERVAL:
-            wait = int(TOKEN_FORCE_MIN_INTERVAL
-                       - (now - _token_cache["last_fetch_at"])) + 1
+        force_min = age_info(cfg)["params"]["token_force_min_interval_secs"]
+        if force and now - _token_cache["last_fetch_at"] < force_min:
+            wait = int(force_min - (now - _token_cache["last_fetch_at"])) + 1
             raise TokenError(f"token 强刷太频繁，{wait} 秒后再试",
                              retry_after=wait)
         _token_cache["last_fetch_at"] = now
@@ -583,6 +609,11 @@ def access_token(cfg, force=False):
         _token_cache["fail_count"] = 0
         _token_cache["next_try_at"] = 0
         _save_token_cache(cfg)
+        if cfg.get("mode") == "webhook":
+            # webhook 没有 READY 事件：首次成功取 token 视为接通，
+            # 三天慢档从这一刻算（WS 模式在网关 READY 时记）。
+            qq_age_profile.record_ready(_age_state_path(cfg),
+                                        cfg.get("app_id"))
         return _token_cache["value"]
 
 
@@ -956,6 +987,7 @@ def serve_websocket(cfg, log):
     async def run():
         session_id, last_seq = None, None
         fail_count = 0
+        ready_since = None  # 本次连续 READY 起始，满72h稳定30m才切成熟档
         while True:
             heartbeat = None
             try:
@@ -989,10 +1021,17 @@ def serve_websocket(cfg, log):
                                         {"op": 1, "d": last_seq}))
                             heartbeat = asyncio.ensure_future(beat())
                         elif op == 0:
-                            if t == "READY":
-                                session_id = (d or {}).get("session_id")
+                            if t in ("READY", "RESUMED"):
+                                if t == "READY":
+                                    session_id = (d or {}).get("session_id")
+                                    qq_age_profile.record_ready(
+                                        _age_state_path(cfg),
+                                        cfg.get("app_id"))
                                 fail_count = 0
-                                print("QQ 网关 READY")
+                                if ready_since is None:
+                                    ready_since = time.time()
+                                print(f"QQ 网关 {t}（档位 "
+                                      f"{age_info(cfg, ready_since)['profile']}）")
                             elif t in ("GROUP_AT_MESSAGE_CREATE",
                                        "GROUP_MESSAGE_CREATE",
                                        "C2C_MESSAGE_CREATE",
@@ -1007,7 +1046,10 @@ def serve_websocket(cfg, log):
             except Exception as e:
                 fail_count += 1
                 fatal = isinstance(e, TokenError) and e.fatal
-                wait = reconnect_backoff_secs(fail_count, fatal)
+                wait = reconnect_backoff_secs(
+                    fail_count, fatal,
+                    profile=age_info(cfg, ready_since)["profile"])
+                ready_since = None
                 if isinstance(e, TokenError) and e.retry_after:
                     wait = max(wait, e.retry_after)
                 print(f"网关断开，{int(wait)} 秒后重连"
@@ -1017,6 +1059,7 @@ def serve_websocket(cfg, log):
             finally:
                 if heartbeat:
                     heartbeat.cancel()
+                ready_since = None
 
     asyncio.run(run())
     return 0
@@ -1178,6 +1221,75 @@ def selftest():
     finally:
         _token_cache.clear()
         _token_cache.update(_saved)
+    # 新机器人三天慢档：一套机制按年龄选参数（临时目录，不连平台）
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as td:
+        sp = os.path.join(td, "qq_age_state.json")
+        t0 = 1_700_000_000
+        st = qq_age_profile.ensure_state(sp, "APP_A", had_token_cache=False,
+                                         now=t0)
+        check("新装无token缓存记pending、READY前新号档",
+              st["kind"] == "pending"
+              and qq_age_profile.resolve_profile(st, now=t0)["profile"] == "new"
+              and oct(os.stat(sp).st_mode)[-3:] == "600")
+        st = qq_age_profile.record_ready(sp, "APP_A", now=t0 + 3600)
+        info = qq_age_profile.resolve_profile(st, now=t0 + 3600)
+        check("首次READY起72小时新号档参数",
+              st["first_ready_at"] == t0 + 3600
+              and info["profile"] == "new"
+              and info["remaining_secs"] == 72 * 3600
+              and info["params"]["restart_min_interval_secs"] == 600
+              and info["params"]["restart_window_secs"] == 6 * 3600
+              and info["params"]["unhealthy_confirm_secs"] == 300
+              and info["params"]["token_force_min_interval_secs"] == 300
+              and qq_age_profile.reconnect_backoff_secs(1, profile="new") == 30
+              and qq_age_profile.reconnect_backoff_secs(4, profile="new") == 240
+              and qq_age_profile.reconnect_backoff_secs(9, profile="new") == 300)
+        check("重复READY不重置首次时间、更新不重置记录",
+              qq_age_profile.record_ready(sp, "APP_A", now=t0 + 7200)
+              ["first_ready_at"] == t0 + 3600
+              and qq_age_profile.ensure_state(sp, "APP_A", True, now=t0 + 7200)
+              ["first_ready_at"] == t0 + 3600)
+        past = t0 + 3600 + 72 * 3600
+        check("满72小时正掉线不立刻切快、稳定30分钟才成熟",
+              qq_age_profile.resolve_profile(st, now=past + 60)["profile"]
+              == "new"
+              and qq_age_profile.resolve_profile(
+                  st, now=past + 60, healthy_since=past + 60)["profile"]
+              == "new"
+              and qq_age_profile.resolve_profile(
+                  st, now=past + 1800, healthy_since=past)["profile"]
+              == "mature")
+        info = qq_age_profile.resolve_profile(st, now=past + 1800,
+                                              healthy_since=past)
+        qq_age_profile.graduate_if_stable(sp, st, info, now=past + 1800)
+        check("毕业落盘后断线不退回新号档、成熟参数即原有套",
+              qq_age_profile.resolve_profile(
+                  qq_age_profile.load_state(sp), now=past + 9999)["profile"]
+              == "mature"
+              and info["params"]["restart_min_interval_secs"] == 180
+              and info["params"]["restart_window_secs"] == 1800
+              and info["params"]["token_force_min_interval_secs"] == 60
+              and qq_age_profile.reconnect_backoff_secs(1) == 5)
+        sp2 = os.path.join(td, "old.json")
+        st_old = qq_age_profile.ensure_state(sp2, "APP_OLD", True, now=t0)
+        check("老号升级有token缓存默认成熟档、无记录也成熟",
+              st_old["kind"] == "mature"
+              and qq_age_profile.resolve_profile(st_old, now=t0)["profile"]
+              == "mature"
+              and qq_age_profile.resolve_profile({}, now=t0)["profile"]
+              == "mature")
+        st_new_app = qq_age_profile.ensure_state(sp, "APP_B", False, now=past)
+        check("换appid重新新号档",
+              st_new_app["kind"] == "pending"
+              and qq_age_profile.resolve_profile(
+                  st_new_app, now=past)["profile"] == "new")
+        check("手动档位覆盖年龄判断",
+              qq_age_profile.resolve_profile(st_old, mode="new", now=t0)
+              ["profile"] == "new"
+              and qq_age_profile.resolve_profile(st_new_app, mode="mature",
+                                                 now=past)["profile"]
+              == "mature")
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 
@@ -1186,6 +1298,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
     ap.add_argument("--selftest", action="store_true", help="离线自测")
+    ap.add_argument("--qq-age-status", action="store_true",
+                    help="看新机器人三天慢档当前档位/剩余时间")
+    ap.add_argument("--qq-age-init-new", action="store_true",
+                    help="首次启动前显式登记新号（手动填凭证时用）")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
@@ -1194,6 +1310,15 @@ def main():
         print("先在 config.json 填 app_id / app_secret"
               "（或设环境变量 QQ_BOT_APP_ID / QQ_BOT_APP_SECRET）")
         return 1
+    if args.qq_age_init_new:
+        print(json.dumps(qq_age_profile.init_new(
+            _age_state_path(cfg), cfg["app_id"]), ensure_ascii=False))
+        return 0
+    if args.qq_age_status:
+        print(json.dumps({"state": qq_age_profile.load_state(
+            _age_state_path(cfg)), **age_info(cfg)}, ensure_ascii=False))
+        return 0
+    ensure_age_state(cfg)  # 新装记 pending / 老号记 mature，不重置已有记录
     log = DeliveryLog(cfg.get("delivery_log") or "delivery_log.jsonl")
     if cfg.get("mode") == "websocket":
         return serve_websocket(cfg, log)

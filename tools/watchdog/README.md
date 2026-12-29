@@ -114,6 +114,7 @@ cron 版：
    10 分钟才喊，短测试不该喊）。
 3. 沙箱回落：QQ health 的 `api_base` 含 sandbox 时，5 分钟内
    最多重启一次，重启后 `api_base` 应切回正式环境。
-4. 重启限频：`python3 bridge_watchdog.py --selftest` 看预算
-   判断；真机连停两次桥，第二次应在 3 分钟内被挡下
-   （dry-run 的 actions 里出现 `restart-suppressed`）。
+4. 重启限频：`python3 bridge_watchdog.py --selftest` 看预算与
+   新号档判断；真机连停两次桥，第二次应在 3 分钟内被挡下
+   （dry-run 的 actions 里出现 `restart-suppressed`，QQ 年龄
+   档位看 dry-run 输出的 `qq_age`）。
