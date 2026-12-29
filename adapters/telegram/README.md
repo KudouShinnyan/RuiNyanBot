@@ -74,7 +74,11 @@
 ## 配置项
 
 - `bot_token` / `bot_username`：令牌与机器人用户名（可留空）。
-- `chat_whitelist`：批准群 chat id，空 = 全部（仅测试）。
+- `chat_whitelist`：批准群 chat id，**空=没有批准群、群消息
+  全部无视**（默认关，未批准群只登记 pending 不回复）。
+- `owner_ids` / `group_kinds` / `default_group_kind` /
+  `default_language` / `prompt_state_file`：契约主人判定、群类型、
+  菜单语言与追问状态，见 COMMON.md「上下文契约」。
 - `admin_ids`：主人/管理员 user id（示例 0 换成你的）。
 - `trusted_ids`：信任名单 user id（私聊自由对话）。
 - `keywords` / `core_path` / `bilibili_auto_parse`（默认关）/

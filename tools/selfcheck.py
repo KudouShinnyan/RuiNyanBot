@@ -44,6 +44,8 @@ BINARIES = {
     "pdftotext": "pdf 提字/合并/拆分（poppler-utils）",
 }
 CORE_FILES = ["core/ruimiao_plugin.py", "core/templates.py",
+              "core/context_contract.py", "core/prompt_state.py",
+              "core/claim_queue.py",
               "providers/base.py", "providers/action_parse.py"]
 
 

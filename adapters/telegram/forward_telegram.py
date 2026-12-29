@@ -17,7 +17,8 @@ sendMessage / sendPhoto / sendMediaGroup / sendVoice / sendDocument
   - 语音条 sendVoice（ogg/opus）、文件 sendDocument（工程文件等）。
   - 按钮回调 callback_query：data 当指令文本转发核心，先
     answerCallbackQuery 消转圈。
-  - 批准群白名单：chat_whitelist 非空时未批准群直接丢弃。
+  - 批准群白名单：未批准群直接丢弃，chat_whitelist 为空=没有批准群
+    （默认关）；私聊门卫口径不变（主人+信任自由、普通人只秒回指令）。
   - 慢任务等待提示：异步指令（ASYNC_COMMANDS）先发等待提示；
     Telegram 能主动发言，提示不带回复窗口说明。
   - 投递不重不丢：发送结果记 delivery_log（JSONL，含 message_id）；
@@ -60,6 +61,9 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.py"))
+sys.path.insert(0, os.path.dirname(CORE))
+import context_contract as _contract  # noqa: E402  上下文契约单一定义
+import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
 ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲", "音效", "环境音", "转文字", "字幕", "压缩视频",
@@ -71,8 +75,13 @@ DEFAULTS = {
     "bot_token": "", "bot_username": "",   # 留空启动时 getMe 学
     "core_path": "",
     "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
-    "chat_whitelist": [],          # 批准群 chat id；空=全部（仅测试，生产必填）
+    "chat_whitelist": [],          # 批准群 chat id；空=没有批准群、群消息全部无视（默认关）
     "admin_ids": [],               # 主人/管理员 user id（/B站解析 开关等）
+    "owner_ids": [],               # 主人 user id（is_owner；空则退 admin_ids）
+    "group_kinds": {},             # chat id -> acg|wos
+    "default_group_kind": "acg",
+    "default_language": "zh",
+    "prompt_state_file": "prompt_state.json",  # 追问状态（运行时，不入仓）
     "bilibili_auto_parse": False,
     "bilibili_switch_file": "bilibili_switches.json",
     "delivery_log": "delivery_log.jsonl",
@@ -695,17 +704,25 @@ def parse_message(cfg, msg):
     if CHAT_STATE is not None:
         wl = [str(CHAT_STATE.resolve(c)) for c in wl]
     is_group = (msg.get("chat") or {}).get("type") in ("group", "supergroup")
-    if is_group and wl and str(chat_id) not in wl:
-        return None
+    if is_group and str(chat_id) not in wl:
+        return None  # 未批准群无视；白名单为空=全部群未批准（默认关）
     raw = (msg.get("text") or msg.get("caption") or "").strip()
     text = strip_bot_suffix(raw, cfg.get("bot_username", ""))
     if text is None:
         return None
     sender = msg.get("from") or {}
-    context = {"platform": "telegram", "chat_id": chat_id,
-               "message_id": msg.get("message_id"),
-               "quoted": extract_quoted(msg),
-               "attachments": extract_attachments(msg)}
+    quoted = extract_quoted(msg)
+    context = _contract.build_context(
+        cfg, adapter="telegram", platform="tg",
+        user_id=sender.get("id"),
+        name=sender.get("first_name") or "群友",
+        group_key=chat_id if is_group else f"c2c:{sender.get('id')}",
+        is_group=is_group, message_id=msg.get("message_id"),
+        quoted=quoted,
+        quoted_text=(quoted or {}).get("text", ""),
+        has_quote=bool(quoted),
+        attachments=extract_attachments(msg),
+        extra={"chat_id": chat_id})
     return {"text": text, "chat_id": chat_id, "is_group": is_group,
             "user_id": sender.get("id"),
             "name": sender.get("first_name") or "群友",
@@ -739,6 +756,18 @@ def _reply_result(cfg, log, ev, r):
             send_document(cfg, log, ev["chat_id"], r[key])
 
 
+def prompt_step(cfg, ev, mentioned_bot=False):
+    return _prompt.store_for(cfg, HERE).resolve(
+        ev["context"]["group_key"], ev["user_id"], ev["text"],
+        mentioned_bot=mentioned_bot,
+        has_attachments=bool(ev["context"].get("attachments")))
+
+
+def note_prompt(cfg, ev, result):
+    _prompt.store_for(cfg, HERE).note_result(
+        ev["context"]["group_key"], ev["user_id"], result)
+
+
 def handle_message(cfg, log, msg):
     ev = parse_message(cfg, msg)
     if ev is None:
@@ -752,14 +781,22 @@ def handle_message(cfg, log, msg):
             except Exception as e:
                 print("pending 记录失败：", e, file=sys.stderr)
         return None
-    if not ev["text"]:
+    if not ev["text"] and not ev["context"].get("attachments"):
         return None
+    _bu = str(cfg.get("bot_username") or "").lstrip("@")
+    pr = prompt_step(cfg, ev, mentioned_bot=bool(
+        _bu and f"@{_bu}" in ev["text"]))
+    if pr["action"] == "cancel":
+        return send_text(cfg, log, ev["chat_id"], "好，取消了。")
+    if pr["action"] == "answer":
+        ev = dict(ev, text=pr["text"])
     # 私聊门卫：主人+信任名单自由对话，普通人只走秒回指令防刷
     if not ev["is_group"]:
         uid = str(ev["user_id"])
         privileged = uid in [str(a) for a in cfg.get("admin_ids", [])] \
             or uid in [str(a) for a in cfg.get("trusted_ids", [])]
-        if not privileged and not should_forward(ev["text"], cfg):
+        if not privileged and pr["action"] != "answer" \
+                and not should_forward(ev["text"], cfg):
             return None
     switches = load_switches(cfg)
     action, reply = bilibili_action(ev["text"], ev["chat_id"], cfg, switches,
@@ -774,11 +811,12 @@ def handle_message(cfg, log, msg):
                           ev["chat_id"], ev["context"])
         except Exception as e:
             r = {"ok": False, "error": str(e)}
+        note_prompt(cfg, ev, r)
         if not r.get("text"):
             r = {"text": "B站链接解析失败了：这边还没接上解析功能，"
                          "链接先存着，接上后就能看了。"}
         return _reply_result(cfg, log, ev, r)
-    if not should_forward(ev["text"], cfg):
+    if pr["action"] != "answer" and not should_forward(ev["text"], cfg):
         return None
     if is_async_command(ev["text"]):
         try:
@@ -790,6 +828,7 @@ def handle_message(cfg, log, msg):
                       ev["chat_id"], ev["context"])
     except Exception as e:
         r = {"ok": False, "text": f"这条没处理成功：{e}"}
+    note_prompt(cfg, ev, r)
     return _reply_result(cfg, log, ev, r)
 
 
@@ -798,10 +837,10 @@ def handle_callback(cfg, log, cq):
     msg = cq.get("message") or {}
     chat_id = (msg.get("chat") or {}).get("id")
     wl = [str(c) for c in cfg.get("chat_whitelist", [])]
-    if chat_id is None or (wl and str(chat_id) not in wl
+    if chat_id is None or (str(chat_id) not in wl
                            and (msg.get("chat") or {}).get("type")
                            in ("group", "supergroup")):
-        return None
+        return None  # 未批准群按钮无视；空白名单=无批准群
     try:
         api(cfg, "answerCallbackQuery", {"callback_query_id": cq.get("id")})
     except Exception:
@@ -810,16 +849,25 @@ def handle_callback(cfg, log, cq):
     text = (cq.get("data") or "").strip()
     if not text:
         return None
-    context = {"platform": "telegram", "chat_id": chat_id,
-               "callback_query_id": cq.get("id"),
-               "quoted": extract_quoted(msg),
-               "attachments": extract_attachments(msg)}
+    _is_group = (msg.get("chat") or {}).get("type") in ("group", "supergroup")
+    quoted = extract_quoted(msg)
+    context = _contract.build_context(
+        cfg, adapter="telegram", platform="tg",
+        user_id=sender.get("id"),
+        name=sender.get("first_name") or "群友",
+        group_key=chat_id if _is_group else f"c2c:{sender.get('id')}",
+        is_group=_is_group, message_id=msg.get("message_id"),
+        quoted=quoted, quoted_text=(quoted or {}).get("text", ""),
+        has_quote=bool(quoted),
+        attachments=extract_attachments(msg),
+        extra={"chat_id": chat_id, "callback_query_id": cq.get("id")})
     ev = {"chat_id": chat_id, "user_id": sender.get("id"),
           "name": sender.get("first_name") or "群友", "context": context}
     try:
         r = call_core(cfg, text, ev["name"], ev["user_id"], chat_id, context)
     except Exception as e:
         r = {"ok": False, "text": f"这条没处理成功：{e}"}
+    note_prompt(cfg, ev, r)
     return _reply_result(cfg, log, ev, r)
 
 
@@ -1065,6 +1113,31 @@ def selftest():
               and _h.get("last_poll_at") == 123
               and "heartbeat_at" in _h
               and "disconnected_since" in _h)
+    check("空白名单群消息无视（默认关）、私聊解析不变",
+          parse_message(dict(DEFAULTS, bot_username="YourBot"), msg) is None
+          and parse_message(dict(DEFAULTS, bot_username="YourBot"),
+                            dict(msg, chat={"id": 9, "type": "private"},
+                                 text="/菜单")) is not None)
+    check("契约 ctx：platform=tg/引用文本/群类型",
+          ev["context"]["platform"] == "tg"
+          and ev["context"]["adapter"] == "telegram"
+          and ev["context"]["has_quote"]
+          and ev["context"]["quoted_text"] == "引用文字"
+          and ev["context"]["group_kind"] == "acg"
+          and ev["context"]["is_owner"] is False)
+    import tempfile as _tf3
+    with _tf3.TemporaryDirectory() as _d:
+        pcfg = dict(cfg, prompt_state_file=os.path.join(_d, "p.json"))
+        pev = parse_message(pcfg, dict(msg, text="/面板",
+                                       reply_to_message=None))
+        note_prompt(pcfg, pev, {"prompt_cmd": "面板", "text": "发UID"})
+        check("追问：/面板后回UID命中",
+              prompt_step(pcfg, dict(pev, text="100000001"))["text"]
+              == "/面板 100000001")
+        note_prompt(pcfg, pev, {"prompt_cmd": "面板"})
+        check("追问后@走AI不被吞",
+              prompt_step(pcfg, dict(pev, text="@YourBot 看看"),
+                          mentioned_bot=True)["action"] == "ai")
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

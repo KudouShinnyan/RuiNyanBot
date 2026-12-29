@@ -17,6 +17,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.py"))
+sys.path.insert(0, os.path.dirname(CORE))
+import context_contract as _contract  # noqa: E402
+import prompt_state as _prompt  # noqa: E402
 
 DEFAULTS = {
     "listen_host": "127.0.0.1",
@@ -30,6 +33,10 @@ DEFAULTS = {
     "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
     "trigger_prefix": "/",
     "core_path": "",
+    "owner_ids": [], "admin_ids": [], "trusted_ids": [],
+    "group_kinds": {}, "default_group_kind": "acg",
+    "default_language": "zh",
+    "prompt_state_file": "prompt_state.json",
 }
 
 
@@ -61,13 +68,16 @@ def should_forward(text, cfg):
     return first in cfg.get("keywords", [])
 
 
-def call_core(cfg, text, name, user_id, group):
+def call_core(cfg, text, name, user_id, group, context=None):
     core = cfg.get("core_path") or CORE
+    env = dict(os.environ)
+    if context is not None:
+        env["RUIMIAO_CONTEXT"] = json.dumps(context, ensure_ascii=False)
     p = subprocess.run(
         [sys.executable, core, text, "--name", str(name or "群友"),
          "--user-id", str(user_id or name or "guest"),
          "--group", str(group or "")],
-        capture_output=True, text=True, timeout=90)
+        capture_output=True, text=True, timeout=90, env=env)
     lines = (p.stdout or "").strip().splitlines()
     return json.loads(lines[-1]) if lines else {"ok": False, "error": "核心无输出"}
 
@@ -75,10 +85,37 @@ def call_core(cfg, text, name, user_id, group):
 def handle_payload(cfg, payload):
     fm = cfg["field_map"]
     text = str(dig(payload, fm["text"]) or "").strip()
-    if not should_forward(text, cfg):
+    name = dig(payload, fm["name"])
+    user_id = dig(payload, fm["user_id"]) or name or "guest"
+    group = dig(payload, fm["group"])
+    # 调用方可在 payload.context 带契约字段（platform/lang/引用/附件等），
+    # 缺省 platform=webhook；主人判定仍按本机配置，不信 payload 自称。
+    raw_ctx = payload.get("context") if isinstance(payload, dict) else None
+    context = _contract.build_context(
+        cfg, adapter="webhook",
+        platform=(raw_ctx or {}).get("platform") or "webhook",
+        user_id=user_id, name=name or "群友",
+        group_key=group or f"c2c:{user_id}", is_group=bool(group),
+        message_id=(raw_ctx or {}).get("message_id", ""),
+        quoted=(raw_ctx or {}).get("quoted"),
+        quoted_text=(raw_ctx or {}).get("quoted_text", ""),
+        quoted_name=(raw_ctx or {}).get("quoted_name", ""),
+        has_quote=bool((raw_ctx or {}).get("has_quote")),
+        attachments=(raw_ctx or {}).get("attachments") or [],
+        mentions=(raw_ctx or {}).get("mentions") or [],
+        menu_lang=(raw_ctx or {}).get("menu_lang"))
+    store = _prompt.store_for(cfg, HERE)
+    pr = store.resolve(context["group_key"], user_id, text,
+                       mentioned_bot=bool((raw_ctx or {}).get("mentioned_bot")),
+                       has_attachments=bool(context["attachments"]))
+    if pr["action"] == "cancel":
+        return {"ok": True, "text": "好，取消了。"}
+    if pr["action"] == "answer":
+        text = pr["text"]
+    elif not should_forward(text, cfg):
         return {"ok": True, "skipped": True}
-    reply = call_core(cfg, text, dig(payload, fm["name"]),
-                      dig(payload, fm["user_id"]), dig(payload, fm["group"]))
+    reply = call_core(cfg, text, name, user_id, group, context)
+    store.note_result(context["group_key"], user_id, reply)
     reply_url = dig(payload, fm.get("reply_url", "reply_url")) \
         or cfg.get("default_reply_url")
     if reply_url and reply.get("text"):
@@ -137,6 +174,26 @@ def selftest():
          and not should_forward("闲聊", DEFAULTS)),
         ("字段嵌套取值", dig({"message": {"text": "hi"}}, "message.text") == "hi"),
     ]
+    import tempfile
+    with tempfile.TemporaryDirectory() as _td:
+        _cfg = dict(DEFAULTS, secret="x",
+                    prompt_state_file=os.path.join(_td, "p.json"))
+        _seen = []
+        global call_core
+        _cc = call_core
+        call_core = lambda cfg, text, name, uid, group, context=None: (
+            _seen.append((text, context)),
+            {"ok": True, "prompt_cmd": "面板", "text": "发UID"})[1]
+        try:
+            handle_payload(_cfg, {"text": "/面板", "name": "阿明",
+                                  "user_id": "u1", "group": "g1"})
+            r = handle_payload(_cfg, {"text": "100000001", "name": "阿明",
+                                      "user_id": "u1", "group": "g1"})
+        finally:
+            call_core = _cc
+        checks.append(("契约 ctx platform=webhook + 追问回UID命中",
+                       _seen[0][1]["platform"] == "webhook"
+                       and _seen[1][0] == "/面板 100000001"))
     for name, cond in checks:
         print(("PASS " if cond else "FAIL ") + name)
     print(f"selftest: {sum(c for _, c in checks)}/{len(checks)} passed")

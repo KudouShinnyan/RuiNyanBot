@@ -16,11 +16,8 @@ QQ 官方 WebSocket 网关与 Telegram 长轮询都是主动向外连，
 - 正文里的 @ 一律改昵称显示：机器人自己的删掉，已知昵称换
   `@昵称`，未知保留 `@某人`（OneBot 的 QQ 号可读，未知显示
   `@QQ号`），不把平台原始 ID 留在正文里。
-- 引用消息与附件透传给核心：调用核心时环境变量
-  `RUIMIAO_CONTEXT` 是 JSON，含 `platform`、`quoted`、
-  `quoted_text`/`quoted_name`/`has_quote`、`attachments`、
-  `mentions` 等；秒回指令不依赖它，上层逻辑（改图、搜图、
-  认引用）靠它。QQ 官方群事件的引用正文在 `msg_elements`
+- 引用消息与附件透传给核心：走下面的「上下文契约」。QQ 官方
+  群事件的引用正文在 `msg_elements`
   的 `message_type=103` 元素里、`ref_msg_idx` 在
   `message_scene.ext`，没有 `message_reference.content`；
   拼给大脑时把「[引用 某人：原文]」放在本条问题前面先认
@@ -28,11 +25,57 @@ QQ 官方 WebSocket 网关与 Telegram 长轮询都是主动向外连，
   `msg_idx`→昵称/原文）找回，查不到明说看不到被引原文、
   请对方发出来，不要把「能用吗」这类问题理解成问机器人
   在不在，更不要装懂。
-- 批准群/频道白名单：未批准的群/频道消息直接丢弃、不回复。
-  OneBot HTTP/WS 适配器默认关：`group_whitelist` 为空 = 没有
-  批准群、群消息全部无视，填群号才服务对应群。其余适配器
-  （QQ 官方/反向 WS/Telegram/Discord 等）暂仍是「非空才过滤、
-  空=全部」，生产务必填，免得被拉进陌生群也服务。
+- 批准群/频道白名单（全部适配器默认关）：未批准的群/频道消息
+  直接丢弃、不回复；白名单为空 = 没有批准群/频道、群消息全部
+  无视，填了才服务对应群（QQ 官方 `group_whitelist`、Telegram
+  `chat_whitelist`、Discord `channel_whitelist`、OneBot 三形态
+  `group_whitelist`、NoneBot `RUIMIAO_APPROVED_GROUPS`）。
+  私聊口径按平台不串台：QQ 官方/OneBot `private_whitelist`
+  空=全部；Telegram 主人+信任自由对话、普通人只走秒回指令；
+  Discord DM 只主人/管理员/信任名单；webhook 靠 secret 必填。
+
+## 上下文契约（适配器 -> 核心）
+
+单一定义处 `core/context_contract.py`：字段清单、取值枚举、
+归一函数都在那里，适配器与核心不许自创一套。适配器用
+`build_context()` 组 dict，经环境变量 `RUIMIAO_CONTEXT`（JSON）
+交给核心入口 `core/ruimiao_plugin.py`（`--serve` 也可放请求
+`context` 字段）；核心归一后拼 dispatch 的 ctx，platform/语言/
+主人/群类型/引用/附件不再恒默认 QQ/中文/非主人。
+
+- `platform` 枚举：`qq`（官方 Bot 与 OneBot 登录端都是 qq，
+  靠 `adapter` 区分 qq-official/onebot-http/onebot-ws/
+  onebot-reverse-ws/nonebot）、`tg`、`dc`、`wechat`、`webhook`。
+  旧写法（telegram/discord/qq-official 等）归一时映射到枚举。
+- `group_kind`：`acg`（原神/星铁套）/`wos`（寒霜/无尽套）/
+  `c2c`（私聊）/`group`。配置 `group_kinds{群键:类型}` 优先，
+  其次 `default_group_kind`（Discord 默认 wos、其余 acg），
+  私聊恒 c2c。寒霜路由/菜单裁剪靠它。
+- `menu_lang`：`zh`/`zh-tw`/`ja`/`en`，配置 `default_language`
+  （Discord 默认 ja、其余 zh）；`trigger_lang` 为触发语种证据。
+- `is_owner` 按配置 `owner_ids` 判，未配退 `admin_ids`（老配置
+  只有一份主人/管理员名单时兼容）；`is_admin`/`is_trusted`
+  同理透传。主人专属功能靠它，不靠昵称。
+- `has_quote`/`quoted_text`/`quoted_name`/`quoted`、
+  `attachments[{type,filename,url,path,size,content_type,file_id}]`
+  （引用附件并入）、`mentions[{uid,name,raw_id,bot,owner}]`、
+  `image_path`/`image_url`（首图派生）都在契约里，改图/搜图/
+  认引用靠它。
+- 隔离自测：各适配器 `--selftest` 模拟入站断言 ctx 的
+  platform/lang/is_owner/引用/附件；核心入口 context 带
+  `debug_ctx: true` 时结果回 `_ctx` 归一摘要供断言。
+
+## 秒回追问状态
+
+共享实现 `core/prompt_state.py`，各适配器共用：核心无参指令
+回 `prompt_cmd`（如 `/面板` 无参）时按「群键+发送者」存
+10 分钟（`prompt_state_file`，运行时文件不入仓）；下一条
+不带斜杠/@ 且像答案（校验表 `valid_answer`，如面板回 UID、
+材料回角色名）拼回 `/面板 <答案>` 走秒回；取消词清状态回
+「好，取消了。」；带 @ 的说法清状态走 AI 思考、不被追问
+模板吞；新斜杠指令取代旧追问；不像答案的闲聊不劫持；
+超时失效。`prompt_cmd` 可带空格（如「唱歌 音频」）作前缀。
+媒体类追问（转文字/滤镜等）下一条带附件直接处理。
 
 ## 慢任务等待提示与异步指令
 
@@ -73,6 +116,14 @@ QQ 官方 WebSocket 网关与 Telegram 长轮询都是主动向外连，
 
 ## 群回复合并 claim 租约
 
+参考实现：`core/claim_queue.py`（单一实现，桥接/守护共用，
+不要各写一套）。`ClaimQueue` 类或 CLI
+（`--data-dir <dir> enqueue|pending|claim-release|check-send|
+dismiss|complete|sweep`，输出一行 JSON）；隔离自测
+`python3 core/claim_queue.py claim-sim`（只用临时目录）覆盖
+双发拦截、孤儿回收与节流、并行分组、慢任务释放、积压唤醒、
+回收上限。队列文件 `claim_queue.json` 是运行时状态不入仓。
+
 智能体模式下同一群/频道/私聊同时只让一个 worker 思考：`pending`
 时按群/频道 claim 全部非 slow 条目并返回 token，后到的 worker 看到
 busy 安静退出；持有者回复前和结束前用 `pending --claim <token>`
@@ -97,9 +148,10 @@ busy 安静退出；持有者回复前和结束前用 `pending --claim <token>`
 - slow_task 超时回收不变：超过 20 分钟未发出取消 slow 标记重新
   可 claim 并重写队列唤醒，回收次数设上限防无限唤醒；带
   slow_reclaimed 的条目先确认没发过再重新生成/发送。
-- 隔离自测：各桥 `claim-sim` 命令（只许临时数据目录）覆盖孤儿
-  过期回收唤醒与节流、未过期不误抢、迟到发送被拦、slow/无
-  token 发送不误拦、slow 回收不变。
+- 隔离自测：`core/claim_queue.py claim-sim`（只用临时目录）
+  覆盖孤儿过期回收唤醒与节流、未过期不误抢、迟到发送被拦
+  （claim_lost）、slow/无 token 发送不误拦、slow 回收上限、
+  同组串行不同组并行、慢任务释放不堵文字。
 - 独立触发的回怼/watch 类条目（如盯作息查房）用独立 claim
   key，不与同群 @ 消息同批合并：同批时 worker 只回 @ 那条就
   退出会把 watch 条目拖到租约过期才回收。watch 不吃普通

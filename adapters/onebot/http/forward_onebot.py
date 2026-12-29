@@ -22,6 +22,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "..", "core", "ruimiao_plugin.py"))
+sys.path.insert(0, os.path.dirname(CORE))
+import context_contract as _contract  # noqa: E402  上下文契约单一定义
+import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
 
 DEFAULTS = {
     "api_base": "http://127.0.0.1:5700",
@@ -34,6 +37,10 @@ DEFAULTS = {
     "trigger_prefix": "/",          # 斜杠指令前缀；空字符串=任意文本都转发
     "core_path": "",                # 留空=包内核心入口
     "nickname_map": {},             # QQ号 -> 昵称（@ 改昵称显示）
+    "owner_ids": [], "trusted_ids": [], "admin_ids": [],
+    "group_kinds": {}, "default_group_kind": "acg",
+    "default_language": "zh",
+    "prompt_state_file": "prompt_state.json",
 }
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
@@ -105,11 +112,15 @@ def should_forward(text, cfg):
     return first in cfg.get("keywords", [])
 
 
-def call_core(cfg, text, name, user_id, group):
+def call_core(cfg, text, name, user_id, group, context=None):
     core = cfg.get("core_path") or CORE
+    env = dict(os.environ)
+    if context is not None:
+        env["RUIMIAO_CONTEXT"] = json.dumps(context, ensure_ascii=False)
     p = subprocess.run(
         [sys.executable, core, text, "--name", str(name),
          "--user-id", str(user_id), "--group", str(group or "")],
+        env=env,
         capture_output=True, text=True, timeout=90)
     lines = (p.stdout or "").strip().splitlines()
     if lines:
@@ -128,22 +139,82 @@ def api_call(cfg, action, params):
         return json.loads(r.read().decode())
 
 
+
+def event_context(cfg, event, self_id, adapter):
+    """OneBot 事件 -> 契约 context（引用/附件/mentions 从消息段提取）。"""
+    msg = event.get("message", "")
+    quoted, attachments, mentions = None, [], []
+    if isinstance(msg, list):
+        for seg in msg:
+            t, data = seg.get("type"), seg.get("data") or {}
+            if t == "reply":
+                quoted = {"message_id": data.get("id")}
+            elif t in ("image", "record", "video", "file"):
+                attachments.append({"type": t, "file": data.get("file", ""),
+                                    "url": data.get("url", "")})
+            elif t == "at":
+                mentions.append({"uid": data.get("qq"),
+                                 "name": data.get("name") or ""})
+    else:
+        m = re.search(r"\[CQ:reply,id=(\d+)\]", str(msg))
+        if m:
+            quoted = {"message_id": m.group(1)}
+        mentions = [{"uid": q, "name": ""}
+                    for q in re.findall(r"\[CQ:at,qq=(\d+)", str(msg))]
+        attachments = [{"type": t, "file": f} for t, f in re.findall(
+            r"\[CQ:(image|record|video|file),file=([^,\]]+)", str(msg))]
+    sender = event.get("sender", {}) or {}
+    is_group = event.get("message_type") == "group"
+    return _contract.build_context(
+        cfg, adapter=adapter, platform="qq", user_id=event.get("user_id"),
+        name=sender.get("card") or sender.get("nickname") or "群友",
+        group_key=event.get("group_id") if is_group
+        else f"c2c:{event.get('user_id')}",
+        is_group=is_group, message_id=event.get("message_id"),
+        quoted=quoted, has_quote=bool(quoted), attachments=attachments,
+        mentions=mentions, extra={"group_id": event.get("group_id")})
+
+
+def prompt_step(cfg, context, user_id, text, self_id=""):
+    return _prompt.store_for(cfg, HERE).resolve(
+        context["group_key"], user_id, text,
+        mentioned_bot=any(str(m.get("uid")) == str(self_id)
+                          for m in context.get("mentions") or []),
+        has_attachments=bool(context.get("attachments")))
+
+
+def note_prompt(cfg, context, user_id, result):
+    _prompt.store_for(cfg, HERE).note_result(
+        context["group_key"], user_id, result)
+
+
 def handle_event(cfg, event):
     if event.get("post_type") != "message":
         return None
     self_id = cfg.get("self_id") or event.get("self_id", "")
     text = extract_text(event, self_id, cfg.get("nickname_map"))
-    if not should_forward(text, cfg):
-        return None
-    sender = event.get("sender", {}) or {}
-    name = sender.get("card") or sender.get("nickname") or str(event.get("user_id"))
     user_id = event.get("user_id")
     group_id = event.get("group_id")
     if event.get("message_type") == "group":
         wl = [str(g) for g in cfg.get("group_whitelist", [])]
         if str(group_id) not in wl:
             return None  # 未批准群无视；白名单为空=全部群未批准
-    reply = call_core(cfg, text, name, user_id, group_id)
+    context = event_context(cfg, event, self_id, "onebot-http")
+    pr = prompt_step(cfg, context, user_id, text, self_id)
+    if pr["action"] == "cancel":
+        act = "send_group_msg" if event.get("message_type") == "group" \
+            else "send_private_msg"
+        key = "group_id" if act == "send_group_msg" else "user_id"
+        return api_call(cfg, act, {key: group_id if key == "group_id"
+                                   else user_id, "message": "好，取消了。"})
+    if pr["action"] == "answer":
+        text = pr["text"]
+    elif not should_forward(text, cfg):
+        return None
+    sender = event.get("sender", {}) or {}
+    name = sender.get("card") or sender.get("nickname") or str(user_id)
+    reply = call_core(cfg, text, name, user_id, group_id, context)
+    note_prompt(cfg, context, user_id, reply)
     try:
         sys.path.insert(0, os.path.dirname(CORE)); import reserved_qq
         for a in reserved_qq.collect(reply, group_id):
@@ -237,6 +308,32 @@ def selftest():
         ("等待提示口径", "再 @ 我一下" in wait_hint_text(False)
          and "回复窗口" not in wait_hint_text(True)),
     ]
+    _ctx = event_context(dict(DEFAULTS, owner_ids=[20001]),
+                         dict(gev, message=[
+                             {"type": "reply", "data": {"id": "5"}},
+                             {"type": "at", "data": {"qq": "10000"}},
+                             {"type": "image", "data": {
+                                 "file": "a.png",
+                                 "url": "https://example.invalid/a.png"}}]),
+                         "10000", "onebot-http")
+    checks += [
+        ("契约 ctx：platform=qq/主人/引用附件",
+         _ctx["platform"] == "qq" and _ctx["adapter"] == "onebot-http"
+         and _ctx["is_owner"] and _ctx["has_quote"]
+         and _ctx["image_url"].endswith("a.png")),
+    ]
+    import tempfile
+    with tempfile.TemporaryDirectory() as _td:
+        _pcfg = dict(DEFAULTS, group_whitelist=[555],
+                     prompt_state_file=os.path.join(_td, "p.json"))
+        note_prompt(_pcfg, _ctx, 20001, {"prompt_cmd": "面板"})
+        checks.append(("追问：/面板后回UID命中",
+                       prompt_step(_pcfg, _ctx, 20001, "100000001")["text"]
+                       == "/面板 100000001"))
+        note_prompt(_pcfg, _ctx, 20001, {"prompt_cmd": "面板"})
+        checks.append(("追问后@走AI不被吞",
+                       prompt_step(_pcfg, _ctx, 20001, "@锐喵 看看",
+                                   self_id="10000")["action"] == "ai"))
     for name, cond in checks:
         print(("PASS " if cond else "FAIL ") + name)
     print(f"selftest: {sum(c for _, c in checks)}/{len(checks)} passed")

@@ -46,8 +46,12 @@
 ## 配置项
 
 - `bot_token`：机器人令牌。
-- `channel_whitelist` / `guild_whitelist`：批准频道/服务器
-  id，空 = 全部（仅测试，生产必填频道白名单）。
+- `channel_whitelist`：批准频道 id，**空=没有批准频道、服务器
+  消息全部无视**（默认关）；`guild_whitelist` 非空再叠过滤。
+  DM 只主人/管理员/信任名单放行。
+- `owner_ids` / `trusted_ids` / `group_kinds` /
+  `default_group_kind`（默认 wos 寒霜套）/ `prompt_state_file`：
+  契约主人判定、群类型与追问状态，见 COMMON.md「上下文契约」。
 - `admin_ids`：主人/管理员 user id（示例 0 换成你的）。
 - `default_language`：频道默认语言（如 `ja`）。
 - `enable_slash_commands`：原生斜杠命令开关（默认关）。

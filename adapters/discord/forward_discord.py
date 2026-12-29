@@ -18,7 +18,8 @@ core/ruimiao_plugin.py -> 回复文本/多图/语音条/文件。
   - 语音条：ogg/opus + flags=8192（IS_VOICE_MESSAGE）+ waveform/
     duration 走原始 API 发送（build_voice_payload）；普通音频
     文件走附件发送，两者分清。
-  - 批准频道白名单：channel_whitelist 非空时未批准频道直接丢弃。
+  - 批准频道白名单：未批准频道直接丢弃，channel_whitelist 为空
+    =没有批准频道（默认关）；DM 只主人/管理员/信任名单。
   - 慢任务等待提示：异步指令（ASYNC_COMMANDS）先 typing + 等待
     提示文案；Discord 能主动发言，不带回复窗口说明。
   - 投递不重不丢：发送结果记 delivery_log（JSONL，含 message_id，
@@ -47,6 +48,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.py"))
+sys.path.insert(0, os.path.dirname(CORE))
+import context_contract as _contract  # noqa: E402  上下文契约单一定义
+import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
 ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲", "音效", "环境音", "转文字", "字幕", "压缩视频",
@@ -75,10 +79,15 @@ SLASH_COMMAND_SPECS = [
 DEFAULTS = {
     "bot_token": "", "core_path": "",
     "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
-    "channel_whitelist": [],       # 批准频道 id；空=全部（仅测试，生产必填）
-    "guild_whitelist": [],         # 批准服务器 id；空=全部
+    "channel_whitelist": [],       # 批准频道 id；空=没有批准频道、服务器消息全部无视（默认关）
+    "guild_whitelist": [],         # 批准服务器 id；非空时再叠一层过滤
     "admin_ids": [],               # 主人/管理员 user id（/B站解析 开关等）
+    "owner_ids": [],               # 主人 user id（is_owner；空则退 admin_ids）
+    "trusted_ids": [],             # 信任名单 user id（DM 放行）
+    "group_kinds": {},             # 频道 id -> acg|wos
+    "default_group_kind": "wos",   # DC 默认寒霜套（原神群频道在 group_kinds 改 acg）
     "default_language": "ja",      # 频道默认语言（判不出对方语言时）
+    "prompt_state_file": "prompt_state.json",  # 追问状态（运行时，不入仓）
     "enable_slash_commands": False,
     "bilibili_auto_parse": False,
     "bilibili_switch_file": "bilibili_switches.json",
@@ -289,6 +298,50 @@ def attachment_dicts(attachments):
              "size": getattr(a, "size", 0)} for a in attachments or []]
 
 
+def channel_allowed(cfg, channel_id, guild_id, user_id):
+    """批准判定：服务器频道须在 channel_whitelist（空白名单=无批准
+    频道、全部无视，默认关），guild_whitelist 非空再叠过滤；
+    DM（无 guild）只主人/管理员/信任名单放行（COMMON 私信口径）。"""
+    if guild_id is None:
+        flags = _contract.owner_flags(cfg, user_id)
+        return flags["is_owner"] or flags["is_admin"] or flags["is_trusted"]
+    wl = [str(c) for c in cfg.get("channel_whitelist", [])]
+    if str(channel_id) not in wl:
+        return False
+    gwl = [str(g) for g in cfg.get("guild_whitelist", [])]
+    if gwl and str(guild_id) not in gwl:
+        return False
+    return True
+
+
+def build_dc_context(cfg, *, user_id, name, channel_id, guild_id,
+                     message_id="", quoted=None, attachments=None,
+                     mentions=None):
+    return _contract.build_context(
+        cfg, adapter="discord", platform="dc", user_id=user_id, name=name,
+        group_key=channel_id if guild_id is not None
+        else f"c2c:{user_id}",
+        is_group=guild_id is not None, message_id=message_id,
+        quoted=quoted,
+        quoted_text=(quoted or {}).get("text", ""),
+        quoted_name=(quoted or {}).get("author_name", ""),
+        has_quote=bool(quoted), attachments=attachments or [],
+        mentions=mentions or [], default_group_kind="wos",
+        extra={"channel_id": channel_id, "guild_id": guild_id})
+
+
+def prompt_step(cfg, context, user_id, text, mentioned_bot=False):
+    return _prompt.store_for(cfg, HERE).resolve(
+        context["group_key"], user_id, text,
+        mentioned_bot=mentioned_bot,
+        has_attachments=bool(context.get("attachments")))
+
+
+def note_prompt(cfg, context, user_id, result):
+    _prompt.store_for(cfg, HERE).note_result(
+        context["group_key"], user_id, result)
+
+
 # ---------------------------------------------------------------- 主程序
 def main():
     ap = argparse.ArgumentParser()
@@ -375,17 +428,29 @@ def main():
         for spec in SLASH_COMMAND_SPECS:
             def make_callback(spec=spec):
                 async def callback(interaction, theme: str = ""):
+                    if not channel_allowed(cfg, interaction.channel_id,
+                                           interaction.guild_id,
+                                           interaction.user.id):
+                        await interaction.response.send_message(
+                            "このチャンネルはまだ承認されていません。",
+                            ephemeral=True)
+                        return
                     await interaction.response.defer()
                     text = f"/{spec['aliases'][0]} {theme}".strip()
+                    context = build_dc_context(
+                        cfg, user_id=interaction.user.id,
+                        name=interaction.user.display_name,
+                        channel_id=interaction.channel_id,
+                        guild_id=interaction.guild_id)
                     try:
                         r = await asyncio.to_thread(
                             call_core, cfg, text,
                             interaction.user.display_name,
                             interaction.user.id, interaction.channel_id,
-                            {"platform": "discord",
-                             "default_language": cfg.get("default_language")})
+                            context)
                     except Exception as e:
                         r = {"text": f"这条没处理成功：{e}"}
+                    note_prompt(cfg, context, interaction.user.id, r)
                     await interaction.followup.send(
                         (r.get("text") or "（无回复）")[:2000])
                 return callback
@@ -410,12 +475,10 @@ def main():
     async def on_message(message):
         if message.author.bot:
             return
-        wl = [str(c) for c in cfg.get("channel_whitelist", [])]
-        if wl and str(message.channel.id) not in wl:
-            return  # 未批准频道直接丢弃
-        gwl = [str(g) for g in cfg.get("guild_whitelist", [])]
-        if gwl and message.guild and str(message.guild.id) not in gwl:
-            return
+        if not channel_allowed(cfg, message.channel.id,
+                               message.guild.id if message.guild else None,
+                               message.author.id):
+            return  # 未批准频道/陌生人 DM 直接丢弃（空白名单=无批准频道）
         self_id = client.user.id if client.user else ""
         mentioned_bot = bool(self_id) and f"<@{self_id}>" in message.content \
             or bool(self_id) and f"<@!{self_id}>" in message.content
@@ -437,17 +500,28 @@ def main():
                 quoted = {
                     "message_id": ref.id,
                     "author_id": ref.author.id,
+                    "author_name": ref.author.display_name,
                     "text": replace_mentions(
                         ref.content, self_id,
                         [(m.id, m.display_name) for m in ref.mentions]),
                     "attachments": attachment_dicts(ref.attachments),
                 }
-        context = {"platform": "discord",
-                   "channel_id": message.channel.id,
-                   "guild_id": message.guild.id if message.guild else None,
-                   "message_id": message.id, "quoted": quoted,
-                   "attachments": attachment_dicts(message.attachments),
-                   "default_language": cfg.get("default_language")}
+        context = build_dc_context(
+            cfg, user_id=message.author.id,
+            name=message.author.display_name,
+            channel_id=message.channel.id,
+            guild_id=message.guild.id if message.guild else None,
+            message_id=message.id, quoted=quoted,
+            attachments=attachment_dicts(message.attachments),
+            mentions=[{"uid": m.id, "name": m.display_name}
+                      for m in message.mentions])
+        pr = prompt_step(cfg, context, message.author.id, text,
+                         mentioned_bot=mentioned_bot)
+        if pr["action"] == "cancel":
+            await message.channel.send("好，取消了。")
+            return
+        if pr["action"] == "answer":
+            text = pr["text"]
         switches = load_switches(cfg)
         action, reply = bilibili_action(text, message.channel.id, cfg,
                                         switches, message.author.id)
@@ -463,12 +537,14 @@ def main():
                     message.author.id, message.channel.id, context)
             except Exception as e:
                 r = {"ok": False, "error": str(e)}
+            note_prompt(cfg, context, message.author.id, r)
             if not r.get("text"):
                 r = {"text": "B站链接解析失败了：这边还没接上解析功能，"
                              "链接先存着，接上后就能看了。"}
             await send_result(message.channel, r, f"dc:{message.id}")
             return
-        if not should_forward(text, cfg, mentioned_bot):
+        if pr["action"] != "answer" and not should_forward(
+                text, cfg, mentioned_bot):
             return
         if is_async_command(text):
             try:
@@ -482,6 +558,7 @@ def main():
                 message.author.id, message.channel.id, context)
         except Exception as e:
             r = {"ok": False, "text": f"这条没处理成功：{e}"}
+        note_prompt(cfg, context, message.author.id, r)
         await send_result(message.channel, r, f"dc:{message.id}")
 
     client.run(cfg["bot_token"])
@@ -534,6 +611,38 @@ def selftest():
           classify_send_error(type("HTTPException", (Exception,), {})())
           == "not_delivered"
           and classify_send_error(TimeoutError()) == "unknown")
+    check("空白名单服务器频道无视、批准频道放行、DM只主人/信任",
+          not channel_allowed(dict(DEFAULTS), 1, 10, 9)
+          and channel_allowed(dict(DEFAULTS, channel_whitelist=[1]),
+                              1, 10, 9)
+          and not channel_allowed(dict(DEFAULTS), 1, None, 9)
+          and channel_allowed(dict(DEFAULTS, owner_ids=[9]), 1, None, 9))
+    dctx = build_dc_context(
+        dict(DEFAULTS, owner_ids=[42]), user_id=42, name="阿明",
+        channel_id=1, guild_id=10, message_id=5,
+        quoted={"text": "原文", "author_name": "阿珍"},
+        attachments=[{"filename": "a.png",
+                      "url": "https://example.invalid/a.png",
+                      "content_type": "image/png"}])
+    check("契约 ctx：platform=dc/日文/寒霜路由/主人/引用附件",
+          dctx["platform"] == "dc" and dctx["adapter"] == "discord"
+          and dctx["menu_lang"] == "ja" and dctx["group_kind"] == "wos"
+          and dctx["is_owner"] and dctx["quoted_text"] == "原文"
+          and dctx["image_url"].endswith("a.png"))
+    import tempfile
+    with tempfile.TemporaryDirectory() as _td:
+        pcfg = dict(DEFAULTS, channel_whitelist=[1],
+                    prompt_state_file=os.path.join(_td, "p.json"))
+        pctx = build_dc_context(pcfg, user_id=9, name="阿明",
+                                channel_id=1, guild_id=10)
+        note_prompt(pcfg, pctx, 9, {"prompt_cmd": "面板", "text": "发UID"})
+        check("追问：/面板后回UID命中",
+              prompt_step(pcfg, pctx, 9, "100000001")["text"]
+              == "/面板 100000001")
+        note_prompt(pcfg, pctx, 9, {"prompt_cmd": "面板"})
+        check("追问后@走AI不被吞",
+              prompt_step(pcfg, pctx, 9, "@锐喵 看看",
+                          mentioned_bot=True)["action"] == "ai")
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

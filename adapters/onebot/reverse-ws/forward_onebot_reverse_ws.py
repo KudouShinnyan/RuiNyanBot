@@ -22,7 +22,8 @@ WS 服务端，go-cqhttp/NapCat 主动连进来，事件与 API 调用走同一�
     自己的删掉，未知显示 @QQ号（OneBot 的 QQ 号可读，不装某人）。
   - 引用回复段：reply 段 id 透传核心（RUIMIAO_CONTEXT quoted），
     image/record/file 段附件一并透传。
-  - 批准群白名单：group_whitelist 非空时未批准群直接丢弃。
+  - 批准群白名单：未批准群直接丢弃，group_whitelist 为空=没有批准群
+    （默认关）；私聊 private_whitelist 口径不变（空=全部）。
   - 慢任务等待提示 + 异步指令名单（ASYNC_COMMANDS，不触发
     「刚才没响应」误报）；投递记录 delivery_log（message_id）。
   - B站链接自动解析默认关闭，显式 /B站解析 链接 才解析，失败
@@ -51,6 +52,9 @@ import urllib.parse
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.normpath(os.path.join(
     HERE, "..", "..", "..", "core", "ruimiao_plugin.py"))
+sys.path.insert(0, os.path.dirname(CORE))
+import context_contract as _contract  # noqa: E402  上下文契约单一定义
+import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
 ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲",
@@ -63,8 +67,14 @@ DEFAULTS = {
     "path": "/onebot/v11/ws",
     "access_token": "",            # 与 go-cqhttp/NapCat 两边一致；空=不校验（仅本机测试）
     "self_id": "",
-    "group_whitelist": [],         # 批准群号；空=全部（仅测试，生产必填）
-    "private_whitelist": [],
+    "group_whitelist": [],         # 批准群号；空=没有批准群、群消息全部无视（默认关）
+    "private_whitelist": [],       # 批准私聊 QQ 号；空=全部（口径不变）
+    "owner_ids": [],               # 主人 QQ 号（is_owner；空则退 admin_ids）
+    "trusted_ids": [],
+    "group_kinds": {},             # 群号 -> acg|wos
+    "default_group_kind": "acg",
+    "default_language": "zh",
+    "prompt_state_file": "prompt_state.json",
     "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
     "trigger_prefix": "/",
     "nickname_map": {},            # QQ号 -> 昵称
@@ -303,17 +313,27 @@ def parse_event(cfg, event):
     is_group = event.get("message_type") == "group"
     if is_group:
         wl = [str(g) for g in cfg.get("group_whitelist", [])]
-        if wl and str(group_id) not in wl:
-            return None  # 未批准群直接丢弃
+        if str(group_id) not in wl:
+            return None  # 未批准群无视；白名单为空=全部群未批准（默认关）
     else:
         wl = [str(u) for u in cfg.get("private_whitelist", [])]
         if wl and str(event.get("user_id")) not in wl:
             return None
     sender = event.get("sender") or {}
-    context = {"platform": "onebot-reverse-ws",
-               "message_id": event.get("message_id"),
-               "group_id": group_id, "quoted": quoted,
-               "attachments": attachments}
+    _msg = event.get("message")
+    mentions = [{"uid": (seg.get("data") or {}).get("qq"),
+                 "name": (seg.get("data") or {}).get("name") or ""}
+                for seg in _msg if isinstance(_msg, list)
+                and seg.get("type") == "at"] if isinstance(_msg, list) else []
+    context = _contract.build_context(
+        cfg, adapter="onebot-reverse-ws", platform="qq",
+        user_id=event.get("user_id"),
+        name=sender.get("card") or sender.get("nickname") or "群友",
+        group_key=group_id if is_group else f"c2c:{event.get('user_id')}",
+        is_group=is_group, message_id=event.get("message_id"),
+        quoted=quoted, has_quote=bool(quoted),
+        attachments=attachments, mentions=mentions,
+        extra={"group_id": group_id})
     return {"text": text, "group_id": group_id, "is_group": is_group,
             "user_id": event.get("user_id"),
             "name": sender.get("card") or sender.get("nickname") or "群友",
@@ -380,8 +400,19 @@ class ReverseWSAdapter:
 
     async def handle_event(self, event):
         ev = parse_event(self.cfg, event)
-        if not ev or not ev["text"]:
+        if not ev or (not ev["text"]
+                      and not ev["context"].get("attachments")):
             return None
+        _self = str(self.cfg.get("self_id") or event.get("self_id") or "")
+        pr = _prompt.store_for(self.cfg, HERE).resolve(
+            ev["context"]["group_key"], ev["user_id"], ev["text"],
+            mentioned_bot=any(str(m.get("uid")) == _self
+                              for m in ev["context"].get("mentions") or []),
+            has_attachments=bool(ev["context"].get("attachments")))
+        if pr["action"] == "cancel":
+            return await self.send_reply(ev, text="好，取消了。")
+        if pr["action"] == "answer":
+            ev = dict(ev, text=pr["text"])
         switches = load_switches(self.cfg)
         action, reply = bilibili_action(
             ev["text"], ev["group_id"] or ev["user_id"], self.cfg, switches,
@@ -394,11 +425,14 @@ class ReverseWSAdapter:
             r = await asyncio.to_thread(
                 call_core, self.cfg, ev["text"], ev["name"], ev["user_id"],
                 ev["group_id"], ev["context"])
+            _prompt.store_for(self.cfg, HERE).note_result(
+                ev["context"]["group_key"], ev["user_id"], r)
             if not r.get("text"):
                 r = {"text": "B站链接解析失败了：这边还没接上解析功能，"
                              "链接先存着，接上后就能看了。"}
             return await self._send_result(ev, r)
-        if not should_forward(ev["text"], self.cfg):
+        if pr["action"] != "answer" and not should_forward(ev["text"],
+                                                           self.cfg):
             return None
         if is_async_command(ev["text"]):
             try:
@@ -411,6 +445,8 @@ class ReverseWSAdapter:
                 ev["group_id"], ev["context"])
         except Exception as e:
             r = {"ok": False, "text": f"这条没处理成功：{e}"}
+        _prompt.store_for(self.cfg, HERE).note_result(
+            ev["context"]["group_key"], ev["user_id"], r)
         return await self._send_result(ev, r)
 
     async def _send_result(self, ev, r):
@@ -564,6 +600,33 @@ def selftest():
           and bilibili_action("/B站解析 开", 12345, cfg, sw, 9)[0] == "denied"
           and bilibili_action("/B站解析 开", 12345, cfg, sw, 42)[0]
           == "switch_on")
+    check("空白名单群消息无视（默认关）、私聊口径不变",
+          parse_event(dict(DEFAULTS, self_id="10000"), ev) is None
+          and parse_event(dict(DEFAULTS, self_id="10000"),
+                          dict(ev, message_type="private",
+                               group_id=None)) is not None)
+    check("契约 ctx：platform=qq/adapter/引用/附件/mentions",
+          parsed["context"]["platform"] == "qq"
+          and parsed["context"]["adapter"] == "onebot-reverse-ws"
+          and parsed["context"]["has_quote"]
+          and parsed["context"]["attachments"][0]["filename"] == "a.png"
+          and len(parsed["context"]["mentions"]) == 3)
+    import tempfile
+    with tempfile.TemporaryDirectory() as _td:
+        pcfg = dict(cfg, prompt_state_file=os.path.join(_td, "p.json"))
+        pev = parse_event(pcfg, dict(ev, message="/面板"))
+        _store = _prompt.store_for(pcfg, HERE)
+        _store.note_result(pev["context"]["group_key"], pev["user_id"],
+                           {"prompt_cmd": "面板", "text": "发UID"})
+        check("追问：/面板后回UID命中",
+              _store.resolve(pev["context"]["group_key"], pev["user_id"],
+                             "100000001")["text"] == "/面板 100000001")
+        _store.note_result(pev["context"]["group_key"], pev["user_id"],
+                           {"prompt_cmd": "面板"})
+        check("追问后@走AI不被吞",
+              _store.resolve(pev["context"]["group_key"], pev["user_id"],
+                             "@锐喵 看看",
+                             mentioned_bot=True)["action"] == "ai")
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

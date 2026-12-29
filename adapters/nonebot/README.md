@@ -6,6 +6,8 @@
 2. .env 配置：`RUIMIAO_CORE=/path/to/RuiNyanBot/core/ruimiao_plugin.py`
    （不配则按相对路径找包内核心，把本目录留在包里时可不配）
    可选 `RUIMIAO_KEYWORDS=运势,签到,菜单`
+   `RUIMIAO_APPROVED_GROUPS=群号,群号` 批准群（**空=群消息全部
+   无视、默认关**，私聊不受影响）；`RUIMIAO_OWNER_IDS=QQ号` 主人。
 3. 群里发 `/运势` 等斜杠指令或关键词即触发，回复文本/图片。
 
 无 NoneBot 环境时文件可 import，逻辑函数可单测，matcher 自动跳过。

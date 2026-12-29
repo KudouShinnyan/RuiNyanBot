@@ -71,6 +71,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, HERE := os.path.dirname(os.path.abspath(__file__)))
 import qq_age_profile  # noqa: E402  新机器人三天慢档：一套机制按年龄选参数
+sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "core")))
+import context_contract as _contract  # noqa: E402  上下文契约单一定义
+import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
 
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.py"))
 API_BASE = "https://api.sgroup.qq.com"
@@ -89,8 +92,14 @@ DEFAULTS = {
     "listen_host": "127.0.0.1", "listen_port": 5703,
     "core_path": "",
     "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
-    "group_whitelist": [],           # 批准群 group_openid；空=全部（仅测试，生产必填）
-    "private_whitelist": [],         # 批准私聊 openid；空=全部
+    "group_whitelist": [],           # 批准群 group_openid；空=没有批准群、群消息全部无视（默认关）
+    "private_whitelist": [],         # 批准私聊 openid；空=全部（QQ 官方私聊口径不变）
+    "owner_ids": [],                 # 主人 openid（is_owner；空则退 admin_ids）
+    "trusted_ids": [],               # 信任名单 openid
+    "group_kinds": {},               # group_openid -> acg|wos（寒霜群填 wos）
+    "default_group_kind": "acg",
+    "default_language": "zh",
+    "prompt_state_file": "prompt_state.json",  # 追问状态（运行时，不入仓）
     "bot_openid": "",                # 机器人自己的 openid（@ 替换时删掉自己）
     "nickname_map": {},              # openid -> 昵称（@ 占位符改昵称显示）
     "proactive_groups": [],          # 已确认能主动发言的群 group_openid
@@ -811,7 +820,7 @@ def extract_quote(d):
 
 
 def parse_event(cfg, event_type, d):
-    """整理事件；未批准群直接丢弃（白名单非空时）返回 None。"""
+    """整理事件；未批准群直接丢弃（空白名单=无批准群）返回 None。"""
     d = d or {}
     author = d.get("author") or {}
     user_id = author.get("member_openid") or author.get("user_openid") \
@@ -820,26 +829,43 @@ def parse_event(cfg, event_type, d):
     is_group = bool(group_openid)
     if is_group:
         wl = [str(g) for g in cfg.get("group_whitelist", [])]
-        if wl and str(group_openid) not in wl:
-            return None
+        if str(group_openid) not in wl:
+            return None  # 未批准群无视；白名单为空=全部群未批准（默认关）
     else:
         wl = [str(u) for u in cfg.get("private_whitelist", [])]
         if wl and str(user_id) not in wl:
             return None
     text = replace_mentions(d.get("content") or "", cfg.get("bot_openid", ""),
                             cfg.get("nickname_map"), d.get("mentions"))
-    context = {
-        "platform": "qq-official", "event_type": event_type,
-        "message_id": d.get("id", ""), "group_openid": group_openid,
-        "user_id": user_id,
-        "attachments": d.get("attachments") or [],
-        "quoted": d.get("message_reference") or d.get("quoted_message"),
-        **extract_quote(d),
-        "mentions": d.get("mentions") or [],
-    }
+    q = extract_quote(d)
+    context = _contract.build_context(
+        cfg, adapter="qq-official", platform="qq",
+        user_id=user_id, name=author.get("username") or "群友",
+        group_key=group_openid or f"c2c:{user_id}", is_group=is_group,
+        message_id=d.get("id", ""), event_type=event_type,
+        quoted=d.get("message_reference") or d.get("quoted_message"),
+        quoted_text=q["quoted_text"], quoted_name=q["quoted_name"],
+        has_quote=q["has_quote"],
+        attachments=d.get("attachments") or [],
+        mentions=d.get("mentions") or [],
+        extra={"group_openid": group_openid,
+               "quoted_ref_idx": q["quoted_ref_idx"]})
     return {"text": text, "user_id": user_id, "group_openid": group_openid,
             "is_group": is_group, "msg_id": d.get("id", ""),
             "name": author.get("username") or "群友", "context": context}
+
+
+def prompt_step(cfg, ev, mentioned_bot=False):
+    """追问判定：answer 拼回指令 / cancel / ai（带@走思考不吞）。"""
+    return _prompt.store_for(cfg, HERE).resolve(
+        ev["context"]["group_key"], ev["user_id"], ev["text"],
+        mentioned_bot=mentioned_bot,
+        has_attachments=bool(ev["context"].get("attachments")))
+
+
+def note_prompt(cfg, ev, result):
+    _prompt.store_for(cfg, HERE).note_result(
+        ev["context"]["group_key"], ev["user_id"], result)
 
 
 def handle_event(cfg, log, event_type, d):
@@ -850,6 +876,15 @@ def handle_event(cfg, log, event_type, d):
         # 单独发音乐文件带做事话才有文本；纯文件精简版不接（完整版
         # 靠近10分钟唱歌上下文判定），避免分享歌曲被误接
         return None
+    mentioned_bot = event_type == "GROUP_AT_MESSAGE_CREATE" or any(
+        str((m or {}).get("member_openid") or (m or {}).get("id") or "")
+        == str(cfg.get("bot_openid") or "")
+        for m in ev["context"].get("mentions") or [])
+    pr = prompt_step(cfg, ev, mentioned_bot=mentioned_bot)
+    if pr["action"] == "cancel":
+        return _reply_text(cfg, log, ev, "好，取消了。")
+    if pr["action"] == "answer":
+        ev = dict(ev, text=pr["text"])
     switches = load_switches(cfg)
     action, reply = bilibili_action(
         ev["text"], ev["group_openid"] or ev["user_id"], cfg, switches,
@@ -864,11 +899,13 @@ def handle_event(cfg, log, event_type, d):
                           ev["group_openid"], ev["context"])
         except Exception as e:
             r = {"ok": False, "error": str(e)}
+        note_prompt(cfg, ev, r)
         if not r.get("text"):  # 失败必须回说明，不许没下文
             r = {"text": "B站链接解析失败了：这边还没接上解析功能，"
                          "链接先存着，接上后就能看了。"}
         return _reply_result(cfg, log, ev, r)
-    if not should_forward(ev["text"], cfg, ev["context"].get("attachments")):
+    if pr["action"] != "answer" and not should_forward(
+            ev["text"], cfg, ev["context"].get("attachments")):
         return None
     if is_async_command(ev["text"]):
         can = ev["group_openid"] in cfg.get("proactive_groups", []) \
@@ -882,6 +919,7 @@ def handle_event(cfg, log, event_type, d):
                       ev["group_openid"], ev["context"])
     except Exception as e:
         r = {"ok": False, "text": f"这条没处理成功：{e}"}
+    note_prompt(cfg, ev, r)
     return _reply_result(cfg, log, ev, r)
 
 
@@ -1290,6 +1328,42 @@ def selftest():
               and qq_age_profile.resolve_profile(st_new_app, mode="mature",
                                                  now=past)["profile"]
               == "mature")
+    check("空白名单群消息无视（默认关）、私聊口径不变",
+          parse_event(dict(DEFAULTS), "GROUP_AT_MESSAGE_CREATE",
+                      {"id": "m9", "group_openid": "G1", "content": "/菜单",
+                       "author": {"member_openid": "U1"}}) is None
+          and parse_event(dict(DEFAULTS), "C2C_MESSAGE_CREATE",
+                          {"id": "m10", "content": "/菜单",
+                           "author": {"user_openid": "U1"}}) is not None)
+    ocfg = dict(cfg, owner_ids=["U1"], group_kinds={"G1": "wos"})
+    oev = parse_event(ocfg, "GROUP_AT_MESSAGE_CREATE",
+                      {"id": "m11", "group_openid": "G1",
+                       "content": "<@BOTID> /菜单",
+                       "author": {"member_openid": "U1", "username": "阿明"},
+                       "attachments": [{"url": "https://example.invalid/a.png",
+                                        "content_type": "image/png"}]})
+    check("契约 ctx：platform=qq/adapter/主人/寒霜路由/附件",
+          oev["context"]["platform"] == "qq"
+          and oev["context"]["adapter"] == "qq-official"
+          and oev["context"]["is_owner"]
+          and oev["context"]["group_kind"] == "wos"
+          and oev["context"]["menu_lang"] == "zh"
+          and oev["context"]["image_url"].endswith("a.png"))
+    import tempfile as _tf2
+    with _tf2.TemporaryDirectory() as _td:
+        pcfg = dict(cfg, prompt_state_file=os.path.join(_td, "p.json"))
+        pev = parse_event(pcfg, "GROUP_MESSAGE_CREATE",
+                          {"id": "m12", "group_openid": "G1",
+                           "content": "/面板",
+                           "author": {"member_openid": "U1"}})
+        note_prompt(pcfg, pev, {"prompt_cmd": "面板", "text": "发UID"})
+        pev2 = dict(pev, text="100000001")
+        check("追问：/面板后回UID命中",
+              prompt_step(pcfg, pev2)["text"] == "/面板 100000001")
+        note_prompt(pcfg, pev, {"prompt_cmd": "面板"})
+        check("追问后@走AI不被吞",
+              prompt_step(pcfg, dict(pev, text="@锐喵 看看"),
+                          mentioned_bot=True)["action"] == "ai")
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

@@ -11,6 +11,12 @@
 
 --user-id 请传稳定身份（QQ号/openid哈希等），改名不重抽、记账不串号；
 不传则退化为用昵称。状态文件写在仓库根 data/ 下，首次运行自动创建。
+
+适配器上下文契约（core/context_contract.py 单一定义）：适配器把
+platform/adapter/group_kind/menu_lang/is_owner/引用/附件/mentions 等
+整理成 context dict，经环境变量 RUIMIAO_CONTEXT（JSON）或 --serve
+请求里的 "context" 字段传入；本入口归一后拼 dispatch 的 ctx，
+不再恒默认 QQ/中文/非主人。platform 枚举 qq/tg/dc/wechat/webhook。
 """
 import argparse
 import hashlib
@@ -20,6 +26,8 @@ import subprocess
 import sys
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import context_contract as _contract  # noqa: E402
 
 MENU = (
     "🐱 锐喵功能菜单\n"
@@ -80,27 +88,46 @@ _KNOWN_CMDS = ("材料", "面板", "攻略", "兑换码", "运势", "吃什么",
 def dispatch_full(cmd, arg, name, user_id, group, mentions, prev_speakers,
                   mute_supported, raw_id, platform="qq", menu_lang=None,
                   is_owner=False, group_kind=None, quoted_text=None,
-                  image_path=None):
+                  image_path=None, context=None):
     """全量指令调度：batch1_dispatch 统一入口（250 条菜单指令）。
 
     纯本地/半智能体/智能体三套模式共用这条秒回受理路径；返回
     needs_ai 时由上层（智能体或 provider 大脑）接手 ai_text。
     dispatch 不认识或出错时返回 None，调用方退回内置子集。
+    context 为适配器契约 dict（core/context_contract.py），platform/
+    语言/主人/群类型/引用/附件以它为准，显式参数只作兜底。
     """
+    c = _contract.normalize_context(
+        context, platform=platform if platform != "qq" else None,
+        name=name, user_id=user_id,
+        group_key=str(group) if group else None,
+        group_kind=group_kind, menu_lang=menu_lang,
+        is_owner=True if is_owner else None)
     ctx = {
-        "platform": platform or "qq",
-        "group_key": str(group or "dm"),
-        "group_kind": group_kind or "acg",
-        "uid": seed_id(user_id, name),
-        "raw_id": str(raw_id or user_id or ""),
+        "platform": c["platform"],
+        "adapter": c["adapter"],
+        "group_key": c["group_key"] or "dm",
+        "group_kind": c["group_kind"],
+        "uid": seed_id(user_id or c["user_id"], name),
+        "raw_id": str(raw_id or c["raw_id"] or user_id or ""),
         "name": name,
-        "is_owner": bool(is_owner),
-        "mentions": mentions or [],
-        "prev_speakers": prev_speakers or [],
-        "menu_lang": menu_lang or "zh",
-        "quoted_text": quoted_text or "",
-        "image_path": image_path or "",
-        "caps": {"mute_supported": bool(mute_supported)},
+        "is_owner": c["is_owner"],
+        "is_admin": c["is_admin"],
+        "is_trusted": c["is_trusted"],
+        "mentions": mentions or c["mentions"],
+        "prev_speakers": prev_speakers or c["prev_speakers"],
+        "menu_lang": c["menu_lang"],
+        "trigger_lang": c["trigger_lang"],
+        "has_quote": c["has_quote"],
+        "quoted_text": quoted_text or c["quoted_text"],
+        "quoted_name": c["quoted_name"],
+        "attachments": c["attachments"],
+        "image_path": image_path or c["image_path"],
+        "image_url": c["image_url"],
+        "message_id": c["message_id"],
+        "caps": {**c["caps"],
+                 "mute_supported": bool(mute_supported)
+                 or bool(c["caps"].get("mute_supported"))},
     }
     try:
         p = subprocess.run(
@@ -122,8 +149,45 @@ def dispatch_full(cmd, arg, name, user_id, group, mentions, prev_speakers,
 
 def handle(text, name="群友", user_id=None, group=None, mentions=None,
            prev_speakers=None, mute_supported=False, raw_id=None,
-           platform="qq", menu_lang=None, is_owner=False,
-           group_kind=None, quoted_text=None, image_path=None):
+           platform=None, menu_lang=None, is_owner=False,
+           group_kind=None, quoted_text=None, image_path=None,
+           context=None):
+    """秒回入口。context 缺省读环境变量 RUIMIAO_CONTEXT（适配器契约）；
+    显式参数优先于 context 同名字段。context.debug_ctx=true 时结果带
+    _ctx 归一摘要（隔离自测断言 platform/lang/is_owner/引用/附件用）。"""
+    if context is None:
+        context = _contract.context_from_env()
+    c = _contract.normalize_context(
+        context, platform=platform, name=name, user_id=user_id,
+        group_key=str(group) if group else None, group_kind=group_kind,
+        menu_lang=menu_lang, is_owner=True if is_owner else None)
+    r = _handle_inner(
+        text, name, user_id or c["user_id"] or None,
+        group or c["group_key"] or None,
+        mentions=mentions or c["mentions"] or None,
+        prev_speakers=prev_speakers or c["prev_speakers"] or None,
+        mute_supported=mute_supported
+        or bool(c["caps"].get("mute_supported")),
+        raw_id=raw_id or c["raw_id"] or None,
+        platform=c["platform"], menu_lang=c["menu_lang"],
+        is_owner=c["is_owner"], group_kind=c["group_kind"],
+        quoted_text=quoted_text or c["quoted_text"] or None,
+        image_path=image_path or c["image_path"] or None,
+        context=c)
+    if c["debug_ctx"] and isinstance(r, dict):
+        r = dict(r)
+        r["_ctx"] = {k: c[k] for k in (
+            "platform", "adapter", "group_key", "group_kind", "menu_lang",
+            "is_owner", "is_admin", "has_quote", "quoted_text",
+            "quoted_name", "attachments", "mentions", "image_url")}
+    return r
+
+
+def _handle_inner(text, name="群友", user_id=None, group=None, mentions=None,
+                  prev_speakers=None, mute_supported=False, raw_id=None,
+                  platform="qq", menu_lang=None, is_owner=False,
+                  group_kind=None, quoted_text=None, image_path=None,
+                  context=None):
     text = (text or "").strip().replace("／", "/")
     if text[:1] in ("/", "#"):
         text = text[1:].strip()
@@ -147,7 +211,8 @@ def handle(text, name="群友", user_id=None, group=None, mentions=None,
                               prev_speakers, mute_supported, raw_id,
                               platform=platform, menu_lang=menu_lang,
                               is_owner=is_owner, group_kind=group_kind,
-                              quoted_text=quoted_text, image_path=image_path)
+                              quoted_text=quoted_text, image_path=image_path,
+                              context=context)
         if _full is not None:
             return _full
     scope = group or user_id or name or "default"
@@ -196,7 +261,8 @@ def handle(text, name="群友", user_id=None, group=None, mentions=None,
         if not arg:
             if cmd == "材料":
                 return run_script("guide.py", ["daily"])
-            return {"ok": True, "text": "查谁的攻略？比如 /攻略 芙宁娜，星铁加前缀 /攻略 星铁 黄泉"}
+            return {"ok": True, "prompt_cmd": "攻略",
+                    "text": "查谁的攻略？比如 /攻略 芙宁娜，星铁加前缀 /攻略 星铁 黄泉"}
         game, who = "genshin", arg
         first, _, rest = arg.partition(" ")
         if first in ("星铁", "崩铁") and rest:
@@ -205,7 +271,8 @@ def handle(text, name="群友", user_id=None, group=None, mentions=None,
         return run_script("guide.py", args)
     if cmd == "面板":
         if not arg:
-            return {"ok": True, "text": "发我 UID 查面板，比如 /面板 123456789 芙宁娜；星铁 /面板 星铁 UID"}
+            return {"ok": True, "prompt_cmd": "面板",
+                    "text": "发我 UID 查面板，比如 /面板 123456789 芙宁娜；星铁 /面板 星铁 UID"}
         game, rest = "genshin", arg
         first, _, tail = arg.partition(" ")
         if first in ("星铁", "崩铁") and tail:
@@ -297,7 +364,14 @@ def serve():
                           mentions=req.get("mentions"),
                           prev_speakers=req.get("prev_speakers"),
                           mute_supported=bool(req.get("mute_supported")),
-                          raw_id=req.get("raw_id"))
+                          raw_id=req.get("raw_id"),
+                          platform=req.get("platform"),
+                          menu_lang=req.get("menu_lang"),
+                          is_owner=bool(req.get("is_owner")),
+                          group_kind=req.get("group_kind"),
+                          quoted_text=req.get("quoted_text"),
+                          image_path=req.get("image_path"),
+                          context=req.get("context"))
         except Exception as e:
             resp = {"ok": False, "error": str(e)}
         print(json.dumps(resp, ensure_ascii=False), flush=True)
@@ -317,6 +391,12 @@ def main():
     ap.add_argument("--prev-name", default="群友")
     ap.add_argument("--mute-supported", action="store_true",
                     help="桥接层能执行 mute action 时才传")
+    ap.add_argument("--platform", default=None,
+                    help="契约 platform 枚举 qq/tg/dc/wechat/webhook")
+    ap.add_argument("--menu-lang", default=None, help="zh/zh-tw/ja/en")
+    ap.add_argument("--is-owner", action="store_true")
+    ap.add_argument("--group-kind", default=None,
+                    help="acg/wos/c2c/group")
     ap.add_argument("--serve", action="store_true",
                     help="stdin/stdout 逐行 JSON 常驻模式")
     a = ap.parse_args()
@@ -330,7 +410,9 @@ def main():
     print(json.dumps(handle(a.text, a.name, a.user_id, a.group,
                             mentions=mentions, prev_speakers=prev,
                             mute_supported=a.mute_supported,
-                            raw_id=a.user_id),
+                            raw_id=a.user_id, platform=a.platform,
+                            menu_lang=a.menu_lang, is_owner=a.is_owner,
+                            group_kind=a.group_kind),
                      ensure_ascii=False))
 
 

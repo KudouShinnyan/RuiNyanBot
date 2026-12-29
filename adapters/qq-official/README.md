@@ -148,8 +148,14 @@ token 接口回 `code=100007 appid invalid`，不能解封也不能注销）。
 - `app_id` / `app_secret`：开放平台凭证。
 - `mode`：`webhook` | `websocket`；`listen_host`/`listen_port`
   webhook 监听地址；`intents` WS 网关订阅（默认群+C2C）。
-- `group_whitelist` / `private_whitelist`：批准群/私聊 openid，
-  空 = 全部（仅测试，生产必填）。
+- `group_whitelist`：批准群 openid，**空=没有批准群、群消息
+  全部无视**（默认关）；`private_whitelist`：批准私聊 openid，
+  空=全部（QQ 官方私聊口径）。
+- `owner_ids` / `trusted_ids`：主人/信任名单 openid（契约
+  is_owner/is_trusted；owner_ids 空则退 admin_ids）。
+- `group_kinds` / `default_group_kind` / `default_language`：
+  群类型（acg/wos，寒霜群填 wos）与菜单语言，见 COMMON.md
+  「上下文契约」。`prompt_state_file`：追问状态文件（不入仓）。
 - `bot_openid`：机器人自己的 openid（@ 替换删掉自己）；
   `nickname_map`：openid → 昵称，@ 占位符改昵称显示，未知
   显示 `@某人`。
