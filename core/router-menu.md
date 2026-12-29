@@ -8,6 +8,11 @@
 
 固定动作（不接受自由命令，用户输入不拼进远程命令）：
 
+先判同一内网：配置填 `lan_host`（路由器内网 IP）后，菜单先探
+内网 SSH 端口可达（网关/MAC 作佐证线索），同局域网就直连内网
+SSH、跳过 Tailscale 安装，SSH 动作也优先走内网；内网不可达
+才走 Tailscale 拉取运行。
+
 Bot 机器没装 Tailscale 时，先在 `data/router.json` 写
 `{"enabled": true}`（默认关，没填专属菜单不显示），发
 `/路由器 安装tailscale`：本地脚本下载 router-tailscale 的
@@ -16,7 +21,11 @@ Bot 机器没装 Tailscale 时，先在 `data/router.json` 写
 Release 的精简版 `tailscale-small-<架构>` 包、sha256 校验后
 运行（不另编、不装官方大包），启动并打印登录链接，菜单把链接给主人授权
 加入 tailnet；脚本留后台等授权完成。已装运行中只显示状态不
-重复装。下载/校验失败明说没装上。登录后填 host/user/
+重复装。下载/校验失败明说没装上。Windows 走官方 msi
+（`pkgs.tailscale.com/stable/tailscale-setup-latest.msi`）静默
+安装，须主人发 `/路由器 安装tailscale 确认管理员` 才执行
+（UAC/管理员终端，没管理员明说装不上）；已装检测
+`tailscale.exe status` 直接用，未登录给登录链接。登录后填 host/user/
 identity_file，SSH 动作才可用。本机二进制/状态默认放
 `data/tailscale-bin/`、`data/tailscale-state/`（配置
 `local_script`/`script_url`/`env` 可改，env 只认 `TAILSCALE_*`）。

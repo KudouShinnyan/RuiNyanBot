@@ -6,5 +6,6 @@
   "identity_file": "~/.ssh/ruinyan-router",
   "script": "/data/tailscale-start.sh",
   "timeout": 30,
-  "_comment": "只写 enabled:true 也可先装本机 Tailscale；host/user/identity_file 填齐后 SSH 动作可用"
+  "_comment": "只写 enabled:true 也可先装本机 Tailscale；host/user/identity_file 填齐后 SSH 动作可用",
+  "lan_host": "<路由器内网IP，可选；同内网直连跳过Tailscale>"
 }

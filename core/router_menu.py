@@ -33,7 +33,11 @@
 输出一行 JSON {ok, text}。
 """
 import argparse
+import ipaddress
 import json
+import platform
+import shutil
+import socket
 import os
 import re
 import subprocess
@@ -108,6 +112,8 @@ def menu_line(cfg=None):
 def _validate(cfg):
     if not _HOST_RE.match(str(cfg.get("host", ""))):
         return "host 格式不对（只填 tailnet 名或 IP，不带空格和符号）。"
+    if cfg.get("lan_host") and not _HOST_RE.match(str(cfg["lan_host"])):
+        return "lan_host 格式不对。"
     if not _USER_RE.match(str(cfg.get("user", ""))):
         return "user 格式不对。"
     if not _SCRIPT_RE.match(str(cfg.get("script") or "/data/tailscale-start.sh")):
@@ -119,6 +125,67 @@ def _validate(cfg):
     except Exception:
         return "port 不对。"
     return ""
+
+
+def _is_private_ip(host):
+    try:
+        ip = ipaddress.ip_address(str(host))
+        return ip.is_private and not ip.is_loopback or ip.is_loopback
+    except Exception:
+        return False
+
+
+def _tcp_reachable(host, port, timeout=2):
+    try:
+        with socket.create_connection((str(host), int(port)), timeout=timeout):
+            return True
+    except Exception:
+        return False
+
+
+def _gateway_and_mac(lan_host):
+    """网关/MAC 线索（只作同内网佐证，不单独下结论）。"""
+    clues = []
+    try:
+        if platform.system() == "Windows":
+            out = subprocess.run(["route", "print", "0.0.0.0"], capture_output=True,
+                                 text=True, timeout=5).stdout
+        else:
+            out = subprocess.run(["ip", "route", "show", "default"],
+                                 capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r"(?:default via|0\.0\.0\.0\s+0\.0\.0\.0\s+)(\d+\.\d+\.\d+\.\d+)", out)
+        if m:
+            clues.append(f"网关 {m.group(1)}")
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["arp", "-a", str(lan_host)], capture_output=True,
+                             text=True, timeout=5).stdout
+        m = re.search(r"([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}", out)
+        if m:
+            clues.append(f"MAC {m.group(0)}")
+    except Exception:
+        pass
+    return clues
+
+
+def lan_direct(cfg=None):
+    """同一内网判定：lan_host（或 host 本身是内网 IP）且 SSH 端口可达
+    => 直连内网，跳过 Tailscale 安装。返回 (bool, host, 线索列表)。"""
+    cfg = load_config() if cfg is None else cfg
+    lan_host = cfg.get("lan_host") or (cfg.get("host") if _is_private_ip(cfg.get("host", "")) else "")
+    if not lan_host or not _is_private_ip(lan_host):
+        return False, "", []
+    port = int(cfg.get("port") or 22)
+    if not _tcp_reachable(lan_host, port, timeout=float(cfg.get("lan_probe_timeout") or 2)):
+        return False, str(lan_host), ["内网 IP SSH 不可达"]
+    return True, str(lan_host), _gateway_and_mac(lan_host)
+
+
+def effective_host(cfg=None):
+    cfg = load_config() if cfg is None else cfg
+    direct, lan_host, _ = lan_direct(cfg)
+    return lan_host if direct else str(cfg.get("host", ""))
 
 
 def run_action(action, cfg=None, ssh_bin=None):
@@ -133,7 +200,7 @@ def run_action(action, cfg=None, ssh_bin=None):
             "-i", identity, "-p", str(int(cfg.get("port") or 22)),
             "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
             "-o", "StrictHostKeyChecking=accept-new",
-            f"{cfg['user']}@{cfg['host']}", remote]
+            f"{cfg['user']}@{effective_host(cfg)}", remote]
     try:
         r = subprocess.run(argv, capture_output=True, text=True,
                            timeout=int(cfg.get("timeout") or 30))
@@ -212,12 +279,94 @@ def _download_script(cfg):
     return True, ""
 
 
-def install_tailscale(cfg=None):
+DEFAULT_MSI_URL = "https://pkgs.tailscale.com/stable/tailscale-setup-latest.msi"
+
+
+def _windows_tailscale_exe(cfg):
+    cand = cfg.get("windows_tailscale_exe") or shutil.which("tailscale")
+    if cand and os.path.isfile(str(cand)):
+        return str(cand)
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+        path = os.path.join(base, "Tailscale", "tailscale.exe")
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def install_windows(cfg, confirm_admin=False):
+    """Windows：官方 msi 静默安装。已装直接用；静默安装需管理员，
+    没确认不执行、明说要管理员确认（UAC/管理员终端）。"""
+    exe = _windows_tailscale_exe(cfg)
+    if exe:
+        try:
+            r = subprocess.run([exe, "status", "--json"], capture_output=True,
+                               text=True, timeout=15)
+            st = json.loads(r.stdout or "{}")
+            state = st.get("BackendState", "")
+        except Exception:
+            state = ""
+        if state == "Running":
+            return {"ok": True, "text": "本机 Tailscale 已装并运行中（Windows 官方版），不重复装。"}
+        # 已装未登录：tailscale up 给登录链接
+        try:
+            r = subprocess.run([exe, "up"], capture_output=True, text=True, timeout=20)
+            m = _AUTH_URL_RE.search((r.stdout or "") + (r.stderr or ""))
+            if m:
+                return {"ok": True, "text": f"Tailscale 已装，等你授权加入 tailnet：\n{m.group(0)}"}
+        except subprocess.TimeoutExpired as e:
+            m = _AUTH_URL_RE.search(((e.stdout or b"").decode("utf-8", "replace")
+                                      if isinstance(e.stdout, bytes) else (e.stdout or "")))
+            if m:
+                return {"ok": True, "text": f"Tailscale 已装，等你授权加入 tailnet：\n{m.group(0)}"}
+        return {"ok": True, "text": f"Tailscale 已装（状态 {state or '未知'}），在托盘图标登录后发 /路由器 安装tailscale 看状态。"}
+    if not confirm_admin:
+        return {"ok": True, "text": (
+            "Windows 没装 Tailscale。官方 msi 静默安装需要管理员权限，"
+            "确认后发 /路由器 安装tailscale 确认管理员（会弹 UAC 或需管理员终端，"
+            "没管理员装不上会明说）。")}
+    url = str(cfg.get("msi_url") or DEFAULT_MSI_URL)
+    os.makedirs(DATA_DIR, exist_ok=True)
+    msi = os.path.join(DATA_DIR, "tailscale-setup.msi")
+    try:
+        with urllib.request.urlopen(url, timeout=120) as resp:
+            data = resp.read(200 * 1024 * 1024)
+    except Exception as e:
+        return {"ok": True, "text": f"下载官方 msi 失败（{url}）：{e}。没装上。"}
+    import hashlib
+    want = str(cfg.get("msi_sha256") or "")
+    if want and hashlib.sha256(data).hexdigest() != want.lower():
+        return {"ok": True, "text": "msi sha256 校验失败，不安装。"}
+    with open(msi, "wb") as f:
+        f.write(data)
+    msiexec = str(cfg.get("msiexec_bin") or "msiexec")
+    try:
+        r = subprocess.run([msiexec, "/i", msi, "/quiet", "/norestart"],
+                           capture_output=True, text=True,
+                           timeout=int(cfg.get("install_wait_seconds") or 300))
+    except Exception as e:
+        return {"ok": True, "text": f"msi 静默安装没跑起来：{e}。多半是没管理员权限。"}
+    if r.returncode != 0:
+        return {"ok": True, "text": (
+            f"msi 静默安装失败（退出码 {r.returncode}），没装上。"
+            "常见原因：没管理员权限/UAC 被拒。用管理员终端装或确认 UAC 后重试。")}
+    return {"ok": True, "text": "Tailscale msi 已静默装好。发 /路由器 安装tailscale 登录授权加入 tailnet。"}
+
+
+def install_tailscale(cfg=None, confirm_admin=False):
     """Bot 机器没装 Tailscale 时按需拉取并运行：复用 router-tailscale
     的 tailscale-start.sh（按架构下载+sha256 校验二进制、启动、打印
     登录链接都在脚本里）。已装运行中只报状态不重复装。登录链接出现
     即返回让主人授权，脚本留后台继续等授权完成。"""
     cfg = load_config() if cfg is None else cfg
+    direct, lan_host, clues = lan_direct(cfg)
+    if direct:
+        clue = ("（" + "，".join(clues) + "）") if clues else ""
+        return {"ok": True, "text": (
+            f"Bot 机器与路由器在同一内网{clue}，SSH 直连 {lan_host}，"
+            "跳过 Tailscale 安装。填好 user/identity_file 后 /路由器 状态 直接走内网。")}
+    if platform.system() == "Windows" or cfg.get("_force_windows"):
+        return install_windows(cfg, confirm_admin=confirm_admin)
     st = _local_status(cfg)
     if st.get("running"):
         return {"ok": True, "text": (
@@ -286,8 +435,9 @@ def cmd(ctx, arg):
     cfg = load_config()
     if not enabled(cfg):
         return {"ok": True, "text": SETUP_GUIDE}
-    if arg in ("安装tailscale", "安装Tailscale", "install-tailscale", "装tailscale"):
-        return install_tailscale(cfg)
+    if arg in ("安装tailscale", "安装Tailscale", "install-tailscale", "装tailscale",
+               "安装tailscale 确认管理员", "install-tailscale --confirm-admin"):
+        return install_tailscale(cfg, confirm_admin="确认管理员" in arg or "--confirm-admin" in arg)
     if not arg or arg in ("帮助", "help", "菜单"):
         ssh_note = "" if configured(cfg) else "（SSH 还没填 host/user/identity_file，先装 Tailscale 并补配置）\n"
         return {"ok": True, "text": (
@@ -412,6 +562,53 @@ def selftest():
             json.dump(cfg3, f)
         r = cmd(owner, "安装tailscale")
         check("校验失败明说", "校验失败" in r["text"])
+        # --- 同一内网直连跳过安装 / 不在内网才拉取 ---
+        import socket as _sock, threading as _th
+        srv = _sock.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
+        lan_port = srv.getsockname()[1]
+        _th.Thread(target=lambda: srv.accept(), daemon=True).start()
+        cfg_lan = {"enabled": True, "lan_host": "127.0.0.1", "port": lan_port,
+                   "local_script": os.path.join(tmp, "lan", "tailscale-start.sh"),
+                   "script_url": "file:///nonexistent/x.sh"}
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg_lan, f)
+        r = cmd(owner, "安装tailscale")
+        check("同内网直连跳过安装", "同一内网" in r["text"] and "跳过" in r["text"])
+        srv.close()
+        cfg_lan["local_script"] = os.path.join(tmp, "lan2", "tailscale-start.sh")
+        cfg_lan["script_url"] = "file://" + fake_script
+        cfg_lan["install_wait_seconds"] = 10
+        cfg_lan["lan_probe_timeout"] = 1
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg_lan, f)
+        r = cmd(owner, "安装tailscale")
+        check("不在内网才拉取运行", "login.tailscale.com" in r["text"])
+        # --- Windows 官方 msi（假）---
+        fake_msi = os.path.join(tmp, "tailscale-setup.msi")
+        with open(fake_msi, "wb") as f:
+            f.write(b"fake-msi")
+        fake_msiexec = os.path.join(tmp, "msiexec")
+        with open(fake_msiexec, "w") as f:
+            f.write('#!/bin/sh\necho msiexec-ok\nexit 0\n')
+        os.chmod(fake_msiexec, 0o755)
+        cfg_win = {"enabled": True, "_force_windows": True,
+                   "msi_url": "file://" + fake_msi, "msiexec_bin": fake_msiexec,
+                   "windows_tailscale_exe": os.path.join(tmp, "nope.exe")}
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg_win, f)
+        r = cmd(owner, "安装tailscale")
+        check("Win 没确认管理员不装", "管理员" in r["text"] and "确认" in r["text"])
+        r = cmd(owner, "安装tailscale 确认管理员")
+        check("Win msi 静默安装", "已静默装好" in r["text"])
+        fake_exe = os.path.join(tmp, "tailscale.exe")
+        with open(fake_exe, "w") as f:
+            f.write('#!/bin/sh\necho \'{"BackendState":"Running"}\'\n')
+        os.chmod(fake_exe, 0o755)
+        cfg_win["windows_tailscale_exe"] = fake_exe
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg_win, f)
+        r = cmd(owner, "安装tailscale")
+        check("Win 已装直接用", "已装并运行中" in r["text"])
     print(f"selftest: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 
