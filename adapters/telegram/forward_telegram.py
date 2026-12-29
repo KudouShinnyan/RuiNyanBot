@@ -64,6 +64,7 @@ CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.p
 sys.path.insert(0, os.path.dirname(CORE))
 import context_contract as _contract  # noqa: E402  上下文契约单一定义
 import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
+import inbound_seen as _seen  # noqa: E402  入站去重共享实现
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
 ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲", "音效", "环境音", "转文字", "字幕", "压缩视频",
@@ -96,6 +97,10 @@ DEFAULTS = {
     "proxy_url": "",               # 出口代理（与 bot token 分开管理，
                                    # 也可环境变量 TELEGRAM_PROXY_URL）
     "send_min_interval_secs": 1.0, # 按群发送最小间隔
+    "seen_file": "seen.json",        # 入站去重（只存哈希）
+    "group_approvals_file": "",      # 批准账本；空=core/data/group_approvals.json
+    "owner_notify_file": "",
+    "callback_data_prefixes": ["/", "#"],  # 私聊普通人 callback data 前缀白名单
 }
 
 
@@ -187,13 +192,13 @@ class PendingGroups:
         self.path = _state_path(cfg, "pending_file", "pending_groups.json")
         self.ttl = float(cfg.get("pending_ttl_days", 7)) * 86400
 
-    def record(self, chat_id, trigger, now=None):
+    def record(self, chat_id, trigger, now=None, name=""):
         now = time.time() if now is None else now
         data = _read_json(self.path, {})
         data = {k: v for k, v in data.items()
                 if now - float(v.get("last_seen", 0)) <= self.ttl}
         ent = data.get(str(chat_id), {"first_seen": now})
-        ent.update(last_seen=now, trigger=trigger)
+        ent.update(last_seen=now, trigger=trigger, name=name or ent.get("name", ""))
         data[str(chat_id)] = ent
         atomic_write_json(self.path, data)
         return data
@@ -413,31 +418,10 @@ def build_multipart(fields, files):
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
-class DeliveryLog:
+class DeliveryLog(_contract.DeliveryLog):
+    """投递记录（共享实现：索引封顶5000、坏行跳过）。"""
     def __init__(self, path):
-        self.path = path if os.path.isabs(path) else os.path.join(HERE, path)
-        self._lock = threading.Lock()
-
-    def record(self, **kw):
-        kw.setdefault("ts", int(time.time()))
-        with self._lock:
-            try:
-                with open(self.path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(kw, ensure_ascii=False) + "\n")
-            except OSError as e:
-                print("投递日志写失败：", e, file=sys.stderr)
-
-    def seen(self, dedup_key):
-        if not os.path.exists(self.path):
-            return False
-        with open(self.path, encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    d = json.loads(line)
-                    if d.get("dedup_key") == dedup_key and \
-                            d.get("status") == "sent":
-                        return True
-        return False
+        super().__init__(path, base_dir=HERE)
 
 
 def classify_send_error(exc):
@@ -591,33 +575,38 @@ def _send(cfg, log, dedup_key, fn, chat_id=None, priority=False):
     return resp
 
 
-def send_text(cfg, log, chat_id, text, reply_to=None, priority=False):
+def send_text(cfg, log, chat_id, text, reply_to=None, priority=False,
+              inbound_id=None, chunk=0):
     if CHAT_STATE is not None:
         chat_id = CHAT_STATE.resolve(chat_id)
     params = {"chat_id": chat_id, "text": text[:4000]}
     if reply_to:
         params["reply_parameters"] = {"message_id": reply_to}
-    key = f"tg:{chat_id}:{reply_to}:{hash(text) & 0xffffffff:x}"
+    key = _contract.dedup_key("telegram", "text", chat_id,
+                              inbound_id or reply_to, chunk, text)
     try:
         return _send(cfg, log, key, lambda: api(cfg, "sendMessage", params),
                      chat_id=chat_id, priority=priority)
     except ApiError as e:
         if classify_api_error(e) == "migrate":
             return send_text(cfg, log, e.migrate_to_chat_id, text,
-                             reply_to, priority)
+                             reply_to, priority, inbound_id=inbound_id,
+                             chunk=chunk)
         raise
 
 
-def send_images(cfg, log, chat_id, image_paths, caption=""):
+def send_images(cfg, log, chat_id, image_paths, caption="",
+                inbound_id=None):
     """单图 sendPhoto，多图 album（2-10/批），不拼图。"""
     out = []
-    for method, batch in plan_album(image_paths):
+    for chunk, (method, batch) in enumerate(plan_album(image_paths)):
         if method == "sendPhoto":
             fields = {"chat_id": str(chat_id)}
             if caption:
                 fields["caption"] = caption[:1024]
             files = {"photo": _file_tuple(tg_photo_path(batch[0]))}
-            key = f"tg-photo:{chat_id}:{batch[0]}"
+            key = _contract.dedup_key("telegram", "image", chat_id,
+                                      inbound_id, chunk, batch[0])
             out.append(_send(cfg, log, key, lambda f=fields, fl=files:
                              api_multipart(cfg, "sendPhoto", f, fl),
                              chat_id=chat_id))
@@ -631,7 +620,8 @@ def send_images(cfg, log, chat_id, image_paths, caption=""):
                 files[f"file{i}"] = _file_tuple(tg_photo_path(p))
             fields = {"chat_id": str(chat_id),
                       "media": json.dumps(media, ensure_ascii=False)}
-            key = f"tg-album:{chat_id}:{'|'.join(batch)}"
+            key = _contract.dedup_key("telegram", "album", chat_id,
+                                      inbound_id, chunk, "|".join(batch))
             out.append(_send(cfg, log, key, lambda f=fields, fl=files:
                              api_multipart(cfg, "sendMediaGroup", f, fl),
                              chat_id=chat_id))
@@ -639,22 +629,26 @@ def send_images(cfg, log, chat_id, image_paths, caption=""):
     return out
 
 
-def send_voice(cfg, log, chat_id, voice_path, caption=""):
+def send_voice(cfg, log, chat_id, voice_path, caption="",
+               inbound_id=None):
     fields = {"chat_id": str(chat_id)}
     if caption:
         fields["caption"] = caption[:1024]
     files = {"voice": _file_tuple(voice_path)}  # ogg/opus 才是真语音条
-    key = f"tg-voice:{chat_id}:{voice_path}"
+    key = _contract.dedup_key("telegram", "voice", chat_id, inbound_id,
+                              0, voice_path)
     return _send(cfg, log, key, lambda: api_multipart(
         cfg, "sendVoice", fields, files), chat_id=chat_id)
 
 
-def send_document(cfg, log, chat_id, file_path, caption=""):
+def send_document(cfg, log, chat_id, file_path, caption="",
+                  inbound_id=None):
     fields = {"chat_id": str(chat_id)}
     if caption:
         fields["caption"] = caption[:1024]
     files = {"document": _file_tuple(file_path)}
-    key = f"tg-doc:{chat_id}:{file_path}"
+    key = _contract.dedup_key("telegram", "file", chat_id, inbound_id,
+                              0, file_path)
     return _send(cfg, log, key, lambda: api_multipart(
         cfg, "sendDocument", fields, files), chat_id=chat_id)
 
@@ -700,12 +694,13 @@ def parse_message(cfg, msg):
         chat_id = CHAT_STATE.resolve(chat_id)
         if CHAT_STATE.is_dead(chat_id):
             return None
-    wl = [str(c) for c in cfg.get("chat_whitelist", [])]
+    wl = _contract.approved_keys(cfg, HERE, "tg", "telegram",
+                                 cfg.get("chat_whitelist", []))
     if CHAT_STATE is not None:
-        wl = [str(CHAT_STATE.resolve(c)) for c in wl]
+        wl = {str(CHAT_STATE.resolve(c)) for c in wl}
     is_group = (msg.get("chat") or {}).get("type") in ("group", "supergroup")
     if is_group and str(chat_id) not in wl:
-        return None  # 未批准群无视；白名单为空=全部群未批准（默认关）
+        return None  # 未批准群无视；批准=白名单∪账本 approved
     raw = (msg.get("text") or msg.get("caption") or "").strip()
     text = strip_bot_suffix(raw, cfg.get("bot_username", ""))
     if text is None:
@@ -726,21 +721,26 @@ def parse_message(cfg, msg):
     return {"text": text, "chat_id": chat_id, "is_group": is_group,
             "user_id": sender.get("id"),
             "name": sender.get("first_name") or "群友",
-            "message_id": msg.get("message_id"), "context": context}
+            "message_id": msg.get("message_id"),
+            "inbound_id": msg.get("message_id"), "context": context}
 
 
 def _reply_result(cfg, log, ev, r):
     images = r.get("image_paths") or \
         ([r["image_path"]] if r.get("image_path") else [])
     text = r.get("text") or ""
+    inbound = ev.get("inbound_id") or ev.get("message_id")
     try:
         if images and text and len(text) <= 1024:
-            send_images(cfg, log, ev["chat_id"], images, caption=text)
+            send_images(cfg, log, ev["chat_id"], images, caption=text,
+                        inbound_id=inbound)
         else:
             if text:
-                send_text(cfg, log, ev["chat_id"], text)
+                send_text(cfg, log, ev["chat_id"], text,
+                          inbound_id=inbound)
             if images:
-                send_images(cfg, log, ev["chat_id"], images)
+                send_images(cfg, log, ev["chat_id"], images,
+                            inbound_id=inbound)
     except Exception as e:
         # 图片发失败退文字版并说明, 不静默无回复(2026-12-25)
         print(f"telegram image send fallback: {type(e).__name__}: {e}",
@@ -748,12 +748,15 @@ def _reply_result(cfg, log, ev, r):
         fb = (r.get("text_fallback") or text or "").strip()
         send_text(cfg, log, ev["chat_id"],
                   "图片没发出去，先发文字版：\n" + fb if fb
-                  else "刚才图片没发出去，再发一次试试。")
+                  else "刚才图片没发出去，再发一次试试。",
+                  inbound_id=inbound, chunk=99)
     if r.get("voice_path"):
-        send_voice(cfg, log, ev["chat_id"], r["voice_path"])
+        send_voice(cfg, log, ev["chat_id"], r["voice_path"],
+                   inbound_id=inbound)
     for key in ("file_path", "document_path"):
         if r.get(key):
-            send_document(cfg, log, ev["chat_id"], r[key])
+            send_document(cfg, log, ev["chat_id"], r[key],
+                          inbound_id=inbound)
 
 
 def prompt_step(cfg, ev, mentioned_bot=False):
@@ -768,43 +771,76 @@ def note_prompt(cfg, ev, result):
         ev["context"]["group_key"], ev["user_id"], result)
 
 
+def _privileged(cfg, user_id):
+    """私聊特权：主人(owner_ids，空退 admin)+管理员+信任，
+    用 context_contract.owner_flags 统一判定。"""
+    flags = _contract.owner_flags(cfg, user_id)
+    return flags["is_owner"] or flags["is_admin"] or flags["is_trusted"]
+
+
+def _register_unapproved(cfg, chat, trigger):
+    """未批准群登记+pending（带群名）；dead 群/@别人不记。"""
+    chat_id = chat.get("id")
+    if CHAT_STATE is not None:
+        chat_id = CHAT_STATE.resolve(chat_id)
+        if CHAT_STATE.is_dead(chat_id):
+            return
+    try:
+        PendingGroups(cfg).record(chat_id, trigger,
+                                  name=chat.get("title") or "")
+    except Exception as e:
+        print("pending 记录失败：", e, file=sys.stderr)
+    _contract.register_unapproved(cfg, HERE, "tg", "telegram", chat_id,
+                                  chat.get("title") or "")
+
+
 def handle_message(cfg, log, msg):
     ev = parse_message(cfg, msg)
     if ev is None:
-        # 未批准群：只记 pending（不存正文）不回复，等主人批准
         chat = (msg or {}).get("chat") or {}
         if chat.get("type") in ("group", "supergroup") and chat.get("id"):
             raw = (msg.get("text") or msg.get("caption") or "").strip()
-            trigger = "command" if raw[:1] in ("/", "#") else "message"
-            try:
-                PendingGroups(cfg).record(chat["id"], trigger)
-            except Exception as e:
-                print("pending 记录失败：", e, file=sys.stderr)
+            # @别的机器人不记 pending（不是喊我们的）
+            if strip_bot_suffix(raw, cfg.get("bot_username", "")) is not None:
+                trigger = "command" if raw[:1] in ("/", "#") else "message"
+                _register_unapproved(cfg, chat, trigger)
         return None
     if not ev["text"] and not ev["context"].get("attachments"):
         return None
     _bu = str(cfg.get("bot_username") or "").lstrip("@")
     pr = prompt_step(cfg, ev, mentioned_bot=bool(
         _bu and f"@{_bu}" in ev["text"]))
+    # 私聊门卫：主人+信任自由对话，普通人只走秒回指令防刷
+    if not ev["is_group"] and not _privileged(cfg, ev["user_id"]) \
+            and pr["action"] != "answer" \
+            and not should_forward(ev["text"], cfg):
+        return None
+    store = _seen.store_for(cfg, HERE)
+    if store.check_and_mark("telegram", "message", ev["chat_id"],
+                            ev["message_id"]):
+        return None  # 重放去重
+    try:
+        return _handle_message_inner(cfg, log, ev, pr)
+    except Exception:
+        store.unmark("telegram", "message", ev["chat_id"],
+                     ev["message_id"])
+        raise
+
+
+def _handle_message_inner(cfg, log, ev, pr):
     if pr["action"] == "cancel":
-        return send_text(cfg, log, ev["chat_id"], "好，取消了。")
+        return send_text(cfg, log, ev["chat_id"], "好，取消了。",
+                         inbound_id=ev["message_id"])
     if pr["action"] == "answer":
         ev = dict(ev, text=pr["text"])
-    # 私聊门卫：主人+信任名单自由对话，普通人只走秒回指令防刷
-    if not ev["is_group"]:
-        uid = str(ev["user_id"])
-        privileged = uid in [str(a) for a in cfg.get("admin_ids", [])] \
-            or uid in [str(a) for a in cfg.get("trusted_ids", [])]
-        if not privileged and pr["action"] != "answer" \
-                and not should_forward(ev["text"], cfg):
-            return None
     switches = load_switches(cfg)
     action, reply = bilibili_action(ev["text"], ev["chat_id"], cfg, switches,
                                     ev["user_id"])
     if action in ("switch_on", "switch_off"):
         save_switches(cfg, switches)
     if reply:
-        return send_text(cfg, log, ev["chat_id"], reply)
+        return send_text(cfg, log, ev["chat_id"], reply,
+                         inbound_id=ev["message_id"])
     if action in ("parse", "auto"):
         try:
             r = call_core(cfg, ev["text"], ev["name"], ev["user_id"],
@@ -820,7 +856,9 @@ def handle_message(cfg, log, msg):
         return None
     if is_async_command(ev["text"]):
         try:
-            send_text(cfg, log, ev["chat_id"], wait_hint_text(True), priority=True)
+            send_text(cfg, log, ev["chat_id"], wait_hint_text(True),
+                      priority=True, inbound_id=ev["message_id"],
+                      chunk=-1)
         except Exception as e:
             print("等待提示发送失败（继续做）：", e, file=sys.stderr)
     try:
@@ -833,23 +871,43 @@ def handle_message(cfg, log, msg):
 
 
 def handle_callback(cfg, log, cq):
-    """按钮回调：data 当指令文本，透传核心。"""
+    """按钮回调：data 当指令文本。群 callback 走 resolve/dead/批准
+    检查；私聊普通人只认 data 前缀白名单（秒回指令），特权不限。"""
     msg = cq.get("message") or {}
-    chat_id = (msg.get("chat") or {}).get("id")
-    wl = [str(c) for c in cfg.get("chat_whitelist", [])]
-    if chat_id is None or (str(chat_id) not in wl
-                           and (msg.get("chat") or {}).get("type")
-                           in ("group", "supergroup")):
-        return None  # 未批准群按钮无视；空白名单=无批准群
-    try:
-        api(cfg, "answerCallbackQuery", {"callback_query_id": cq.get("id")})
-    except Exception:
-        pass
+    chat = msg.get("chat") or {}
+    chat_id = chat.get("id")
+    if chat_id is None:
+        return None
+    if CHAT_STATE is not None:
+        chat_id = CHAT_STATE.resolve(chat_id)
+        if CHAT_STATE.is_dead(chat_id):
+            return None
+    _is_group = chat.get("type") in ("group", "supergroup")
+    if _is_group:
+        wl = _contract.approved_keys(cfg, HERE, "tg", "telegram",
+                                     cfg.get("chat_whitelist", []))
+        if CHAT_STATE is not None:
+            wl = {str(CHAT_STATE.resolve(c)) for c in wl}
+        if str(chat_id) not in wl:
+            _register_unapproved(cfg, dict(chat, id=chat_id), "callback")
+            return None
     sender = cq.get("from") or {}
     text = (cq.get("data") or "").strip()
     if not text:
         return None
-    _is_group = (msg.get("chat") or {}).get("type") in ("group", "supergroup")
+    if not _is_group and not _privileged(cfg, sender.get("id")):
+        prefixes = cfg.get("callback_data_prefixes") or ["/", "#"]
+        if not any(text.startswith(p) for p in prefixes) \
+                and command_head(text) not in cfg.get("keywords", []):
+            return None  # 私聊普通人 callback 门卫
+    store = _seen.store_for(cfg, HERE)
+    if store.check_and_mark("telegram", "callback_query", chat_id,
+                            cq.get("id")):
+        return None
+    try:
+        api(cfg, "answerCallbackQuery", {"callback_query_id": cq.get("id")})
+    except Exception:
+        pass
     quoted = extract_quoted(msg)
     context = _contract.build_context(
         cfg, adapter="telegram", platform="tg",
@@ -862,13 +920,52 @@ def handle_callback(cfg, log, cq):
         attachments=extract_attachments(msg),
         extra={"chat_id": chat_id, "callback_query_id": cq.get("id")})
     ev = {"chat_id": chat_id, "user_id": sender.get("id"),
-          "name": sender.get("first_name") or "群友", "context": context}
+          "name": sender.get("first_name") or "群友", "context": context,
+          "message_id": msg.get("message_id"),
+          "inbound_id": cq.get("id")}
     try:
         r = call_core(cfg, text, ev["name"], ev["user_id"], chat_id, context)
     except Exception as e:
         r = {"ok": False, "text": f"这条没处理成功：{e}"}
     note_prompt(cfg, ev, r)
     return _reply_result(cfg, log, ev, r)
+
+
+def handle_my_chat_member(cfg, upd):
+    """机器人被拉进群（my_chat_member）：未批准登记，群里安静。"""
+    chat = upd.get("chat") or {}
+    new = upd.get("new_chat_member") or {}
+    if chat.get("type") not in ("group", "supergroup"):
+        return None
+    if new.get("status") not in ("member", "administrator"):
+        return None
+    chat_id = chat.get("id")
+    if CHAT_STATE is not None:
+        chat_id = CHAT_STATE.resolve(chat_id)
+        if CHAT_STATE.is_dead(chat_id):
+            return None
+    wl = _contract.approved_keys(cfg, HERE, "tg", "telegram",
+                                 cfg.get("chat_whitelist", []))
+    if str(chat_id) in wl:
+        return None
+    _register_unapproved(cfg, dict(chat, id=chat_id), "my_chat_member")
+    return None
+
+
+def update_key(upd):
+    """processed 去重 key：update_id 优先；fallback 带 chat_id 防
+    不同群同 message_id 互杀，callback 带 cq.id。"""
+    if upd.get("update_id") is not None:
+        return f"u:{upd['update_id']}"
+    if upd.get("callback_query"):
+        cq = upd["callback_query"]
+        chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id")
+        return f"cq:{chat_id}:{cq.get('id')}"
+    if upd.get("my_chat_member"):
+        m = upd["my_chat_member"]
+        return f"mcm:{(m.get('chat') or {}).get('id')}:{m.get('date')}"
+    msg = upd.get("message") or {}
+    return f"m:{(msg.get('chat') or {}).get('id')}:{msg.get('message_id')}"
 
 
 def load_offset(cfg):
@@ -892,19 +989,53 @@ def write_health(cfg, connected, last_poll_at=None,
     只看进程活着不够，轮询失败时心跳照样刷新会盖住掉线。"""
     atomic_write_json(_state_path(cfg, "health_file", "health.json"), {
         "heartbeat_at": int(time.time()), "connected": bool(connected),
-        "last_poll_at": last_poll_at,
+        "gateway_connected": bool(connected),
+        "last_poll_at": last_poll_at, "last_event_at": last_poll_at,
         "disconnected_since": disconnected_since,
         "last_error": str(last_error)[:200]})
+
+
+def health_payload(cfg, now=None):
+    """--health：把 health.json 翻译成健康契约字段（只读不联网）。"""
+    bound = bool(cfg.get("bot_token")
+                 and not str(cfg["bot_token"]).startswith("YOUR_"))
+    return _contract.read_health_payload(
+        _state_path(cfg, "health_file", "health.json"), bound=bound,
+        mode="polling", api_base="https://api.telegram.org", now=now)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--health", action="store_true",
+                    help="只读健康契约 JSON（不联网）")
+    ap.add_argument("--notify-owner", action="store_true",
+                    help="stdin 读正文发主人私信（通知出口）")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
     cfg = load_cfg(args.config)
+    if args.health:
+        print(json.dumps(health_payload(cfg), ensure_ascii=False))
+        return 0
+    if args.notify_owner:
+        text = sys.stdin.read().strip()
+        owners = list(cfg.get("owner_ids", []) or cfg.get("admin_ids", []))
+        if not owners or not text:
+            print(json.dumps({"status": "not_configured"},
+                             ensure_ascii=False))
+            return 0
+        try:
+            send_text(cfg, DeliveryLog(cfg.get("delivery_log")
+                                       or "delivery_log.jsonl"),
+                      owners[0], text)
+            print(json.dumps({"status": "sent"}, ensure_ascii=False))
+        except Exception as e:
+            print(json.dumps({"status": "failed",
+                              "error": type(e).__name__},
+                             ensure_ascii=False))
+        return 0
     if not cfg["bot_token"] or cfg["bot_token"].startswith("YOUR_"):
         print("先在 config.json 填 bot_token（或设环境变量 TELEGRAM_BOT_TOKEN）")
         return 1
@@ -926,7 +1057,8 @@ def main():
     while True:
         try:
             params = {"timeout": 25,
-                      "allowed_updates": ["message", "callback_query"]}
+                      "allowed_updates": ["message", "callback_query",
+                                          "my_chat_member"]}
             if offset:
                 params["offset"] = offset
             updates = api(cfg, "getUpdates", params, timeout=40) or []
@@ -963,13 +1095,13 @@ def main():
         disconnected_since = None
         write_health(cfg, True, last_poll_at)
         for upd in updates:
-            msg = upd.get("message") or {}
-            key = f"u:{upd.get('update_id')}" if upd.get("update_id") \
-                is not None else f"m:{msg.get('message_id')}"
+            key = update_key(upd)
             if not processed.seen(key):
                 try:
                     if upd.get("callback_query"):
                         handle_callback(cfg, log, upd["callback_query"])
+                    elif upd.get("my_chat_member"):
+                        handle_my_chat_member(cfg, upd["my_chat_member"])
                     elif upd.get("message"):
                         handle_message(cfg, log, upd["message"])
                 except Exception as e:
@@ -1138,6 +1270,86 @@ def selftest():
         check("追问后@走AI不被吞",
               prompt_step(pcfg, dict(pev, text="@YourBot 看看"),
                           mentioned_bot=True)["action"] == "ai")
+    # 批次6-9
+    check("privileged补owner_ids",
+          _privileged(dict(DEFAULTS, owner_ids=[7]), 7)
+          and not _privileged(dict(DEFAULTS, owner_ids=[7]), 8))
+    check("update_key fallback带chat/callback带cq.id",
+          update_key({"message": {"chat": {"id": -1},
+                                  "message_id": 5}}) == "m:-1:5"
+          and update_key({"callback_query": {"id": "cq1", "message":
+                          {"chat": {"id": -1}}}}) == "cq:-1:cq1")
+    import tempfile as _tf4
+    with _tf4.TemporaryDirectory() as _d:
+        _cfg = dict(cfg, seen_file=os.path.join(_d, "seen.json"),
+                    pending_file=os.path.join(_d, "pending.json"),
+                    group_approvals_file=os.path.join(_d, "appr.json"),
+                    owner_notify_file=os.path.join(_d, "notify.json"),
+                    health_file=os.path.join(_d, "health.json"),
+                    prompt_state_file=os.path.join(_d, "p.json"),
+                    bot_token="test" + "-token")
+        write_health(_cfg, True, last_poll_at=int(time.time()))
+        _h = health_payload(_cfg)
+        check("--health翻译契约字段",
+              set(_contract.HEALTH_FIELDS) <= set(_h) and _h["bound"]
+              and _h["gateway_connected"] and _h["mode"] == "polling"
+              and _h["daemon_heartbeat_age_secs"] == 0)
+        _calls = []
+        _orig_core = call_core
+        globals()["call_core"] = lambda *a, **k: \
+            _calls.append(a) or {"ok": True, "text": "好"}
+        _orig_api = api
+        globals()["api"] = lambda *a, **k: {}
+        _orig_send = send_text
+        globals()["send_text"] = lambda *a, **k: {"message_id": 1}
+        try:
+            _pm = {"message_id": 11, "chat": {"id": 9, "type": "private"},
+                   "from": {"id": 9, "first_name": "阿明"},
+                   "text": "闲聊一句"}
+            _n0 = len(_calls)
+            handle_message(_cfg, None, _pm)
+            handle_message(_cfg, None, dict(_pm, message_id=12,
+                                            text="/菜单"))
+            check("私聊普通人非指令丢弃、指令放行",
+                  len(_calls) == _n0 + 1)
+            _cq = {"id": "cq9", "from": {"id": 9, "first_name": "阿明"},
+                   "data": "evil:payload",
+                   "message": {"message_id": 3,
+                               "chat": {"id": 9, "type": "private"}}}
+            _n0 = len(_calls)
+            handle_callback(_cfg, None, _cq)
+            handle_callback(_cfg, None, dict(_cq, id="cq10",
+                                             data="/菜单"))
+            handle_callback(_cfg, None, dict(_cq, id="cq10",
+                                             data="/菜单"))
+            check("callback私聊门卫+前缀白名单+重放去重",
+                  len(_calls) == _n0 + 1)
+            handle_message(_cfg, None,
+                           {"message_id": 21,
+                            "chat": {"id": -777, "type": "supergroup",
+                                     "title": "新群"},
+                            "from": {"id": 9}, "text": "/菜单"})
+            handle_message(_cfg, None,
+                           {"message_id": 22,
+                            "chat": {"id": -888, "type": "supergroup",
+                                     "title": "别人群"},
+                            "from": {"id": 9},
+                            "text": "/菜单@OtherBot"})
+            handle_my_chat_member(_cfg, {
+                "chat": {"id": -999, "type": "group", "title": "拉入群"},
+                "new_chat_member": {"status": "member"}})
+            _pend = _read_json(_cfg["pending_file"], {})
+            _store = _contract.read_json_state(
+                _cfg["group_approvals_file"], {})
+            check("未批准登记带群名、@别人不记、my_chat_member登记",
+                  _pend["-777"]["name"] == "新群"
+                  and "-888" not in _pend
+                  and {e["key"] for e in _store["pending"]}
+                  == {"-777", "-999"})
+        finally:
+            globals()["call_core"] = _orig_core
+            globals()["api"] = _orig_api
+            globals()["send_text"] = _orig_send
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

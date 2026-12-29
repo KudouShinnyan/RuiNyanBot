@@ -3,5 +3,5 @@ Description=Bridge watchdog backup check (one pass)
 
 [Service]
 Type=oneshot
-Environment=WATCHDOG_CONFIG=/path/to/your/watchdog_config.json
-ExecStart=/usr/bin/bash /path/to/RuiNyanBot/tools/watchdog/watchdog_backup.sh
+Environment=WATCHDOG_CONFIG=YOUR_REPO/tools/watchdog/watchdog_config.json
+ExecStart=/usr/bin/bash YOUR_REPO/tools/watchdog/watchdog_backup.sh

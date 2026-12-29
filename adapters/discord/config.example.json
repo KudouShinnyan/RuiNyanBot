@@ -26,5 +26,9 @@
   "trusted_ids": [],
   "group_kinds": {},
   "default_group_kind": "wos",
-  "prompt_state_file": "prompt_state.json"
+  "prompt_state_file": "prompt_state.json",
+  "seen_file": "seen.json",
+  "health_file": "health_state.json",
+  "group_approvals_file": "",
+  "owner_notify_file": ""
 }

@@ -1,20 +1,22 @@
-# 桥接服务 unit 模板：每个桥一份，改 Description/ExecStart/日志路径。
-# 关键：unit 文件本体放在 workspace 里跟着仓库走，看门狗重启前
-# 会把它 cp 到 /etc/systemd/system，机器更换丢了 unit 也能自愈。
+# 桥接服务 unit 模板（通用 Python 版）：每个桥一份，改
+# Description/ExecStart/WorkingDirectory/日志路径。YOUR_REPO 换成
+# 仓库实际路径，适配器脚本换成对应桥（qq-official/telegram/
+# discord/onebot/...）。unit 文件本体放在 workspace 里跟着仓库走，
+# 看门狗重启前会把它 cp 到 /etc/systemd/system，机器更换丢了
+# unit 也能自愈。
 [Unit]
-Description=QQ official-bot bridge daemon
+Description=RuiNyanBot bridge daemon (YOUR_ADAPTER)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-# 代理等环境变量按需放 /etc/environment，没有就删这一行
-EnvironmentFile=/etc/environment
 Type=simple
-ExecStart=/usr/bin/node /path/to/your/workspace/qq-bridge/qq.mjs daemon
+WorkingDirectory=YOUR_REPO/adapters/qq-official
+ExecStart=/usr/bin/python3 YOUR_REPO/adapters/qq-official/forward_qq_official.py
 Restart=always
 RestartSec=5
-StandardOutput=append:/path/to/your/workspace/qq-bridge/data/daemon.log
-StandardError=append:/path/to/your/workspace/qq-bridge/data/daemon.log
+StandardOutput=append:YOUR_REPO/adapters/qq-official/daemon.log
+StandardError=append:YOUR_REPO/adapters/qq-official/daemon.log
 
 [Install]
 WantedBy=default.target

@@ -1,1 +1,49 @@
-{"admin_ids":["YOUR_ADMIN_OPENID"],"app_id":"YOUR_QQ_BOT_APP_ID","app_secret":"YOUR_QQ_BOT_APP_SECRET","bilibili_auto_parse":false,"bilibili_switch_file":"bilibili_switches.json","bot_openid":"YOUR_BOT_OPENID","core_path":"","delivery_log":"delivery_log.jsonl","group_whitelist":["YOUR_GROUP_OPENID"],"intents":33554432,"keywords":["运势","签到","菜单","海龟汤","抽卡"],"listen_host":"127.0.0.1","listen_port":5703,"mode":"webhook","nickname_map":{},"private_whitelist":[],"proactive_groups":[],"qq_age_mode":"auto","qq_age_state_file":"qq_age_state.json","owner_ids":["YOUR_OWNER_OPENID"],"trusted_ids":[],"group_kinds":{},"default_group_kind":"acg","default_language":"zh","prompt_state_file":"prompt_state.json"}
+{
+  "admin_ids": [
+    "YOUR_ADMIN_OPENID"
+  ],
+  "app_id": "YOUR_QQ_BOT_APP_ID",
+  "app_secret": "YOUR_QQ_BOT_APP_SECRET",
+  "bilibili_auto_parse": false,
+  "bilibili_switch_file": "bilibili_switches.json",
+  "bot_openid": "YOUR_BOT_OPENID",
+  "core_path": "",
+  "delivery_log": "delivery_log.jsonl",
+  "group_whitelist": [
+    "YOUR_GROUP_OPENID"
+  ],
+  "intents": 33554432,
+  "keywords": [
+    "运势",
+    "签到",
+    "菜单",
+    "海龟汤",
+    "抽卡"
+  ],
+  "listen_host": "127.0.0.1",
+  "listen_port": 5703,
+  "mode": "webhook",
+  "nickname_map": {},
+  "private_whitelist": [],
+  "proactive_groups": [],
+  "qq_age_mode": "auto",
+  "qq_age_state_file": "qq_age_state.json",
+  "owner_ids": [
+    "YOUR_OWNER_OPENID"
+  ],
+  "trusted_ids": [],
+  "group_kinds": {},
+  "default_group_kind": "acg",
+  "default_language": "zh",
+  "prompt_state_file": "prompt_state.json",
+  "owner_union_ids": [],
+  "trusted_union_ids": [],
+  "identity_state_file": "identity_state.json",
+  "health_file": "health_state.json",
+  "sandbox_state_file": "sandbox_state.json",
+  "api_base": "",
+  "proactive_state_file": "proactive_state.json",
+  "seen_file": "seen.json",
+  "group_approvals_file": "",
+  "owner_notify_file": ""
+}

@@ -149,17 +149,28 @@ token 接口回 `code=100007 appid invalid`，不能解封也不能注销）。
 - `mode`：`webhook` | `websocket`；`listen_host`/`listen_port`
   webhook 监听地址；`intents` WS 网关订阅（默认群+C2C）。
 - `group_whitelist`：批准群 openid，**空=没有批准群、群消息
-  全部无视**（默认关）；`private_whitelist`：批准私聊 openid，
-  空=全部（QQ 官方私聊口径）。
+  全部无视**（默认关；批准账本 approved 即时生效，未批准群
+  首条/GROUP_ADD_ROBOT 登记后安静）；`private_whitelist`：
+  显式批准私聊 openid，私聊只主人+信任+此名单，空不全放行。
 - `owner_ids` / `trusted_ids`：主人/信任名单 openid（契约
-  is_owner/is_trusted；owner_ids 空则退 admin_ids）。
+  is_owner/is_trusted；owner_ids 空则退 admin_ids）；
+  `owner_union_ids` / `trusted_union_ids`：union_openid 名单，
+  member/union 任一命中；`identity_state_file` 学习回填
+  （只在已有一项验证通过时学另一项）。qq_bind 扫码 owner
+  自动进 owner 名单作种子。
+- `--health`：只读健康契约 JSON（不联网不取 token），见
+  COMMON.md；`health_file`/`sandbox_state_file` 状态 0600。
+  正式拿 gateway 失败回落沙箱（致命 token 错误 100007 不
+  回落），沙箱超 1 小时先切正式重试。
+- `proactive_state_file`：主动发言学习 ok/no/unknown，只有真
+  主动发送按结果学（40034105 记 no），`proactive_groups`
+  手填作种子。`seen_file`：入站去重（只存哈希）。
 - `group_kinds` / `default_group_kind` / `default_language`：
   群类型（acg/wos，寒霜群填 wos）与菜单语言，见 COMMON.md
   「上下文契约」。`prompt_state_file`：追问状态文件（不入仓）。
 - `bot_openid`：机器人自己的 openid（@ 替换删掉自己）；
   `nickname_map`：openid → 昵称，@ 占位符改昵称显示，未知
   显示 `@某人`。
-- `proactive_groups`：已确认能主动发言的群。
 - `admin_ids`：主人/管理员 openid（`/B站解析 开/关/状态`）。
 - `qq_age_mode` / `qq_age_state_file`：新机器人三天慢档档位
   （`auto`|`new`|`mature`）与首次 READY 状态文件，见上「防封」。

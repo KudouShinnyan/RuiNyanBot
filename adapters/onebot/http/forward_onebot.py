@@ -25,6 +25,7 @@ CORE = os.path.normpath(os.path.join(HERE, "..", "..", "..", "core", "ruimiao_pl
 sys.path.insert(0, os.path.dirname(CORE))
 import context_contract as _contract  # noqa: E402  上下文契约单一定义
 import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
+import inbound_seen as _seen  # noqa: E402
 
 DEFAULTS = {
     "api_base": "http://127.0.0.1:5700",
@@ -41,7 +42,41 @@ DEFAULTS = {
     "group_kinds": {}, "default_group_kind": "acg",
     "default_language": "zh",
     "prompt_state_file": "prompt_state.json",
+    "private_whitelist": [],       # 私聊只主人+信任+此名单，空不全放行
+    "seen_file": "seen.json",
+    "delivery_log": "delivery_log.jsonl",
+    "group_approvals_file": "",
+    "owner_notify_file": "",
 }
+
+
+class DeliveryLog(_contract.DeliveryLog):
+    def __init__(self, path):
+        super().__init__(path, base_dir=HERE)
+
+
+def _log(cfg):
+    return DeliveryLog(cfg.get("delivery_log") or "delivery_log.jsonl")
+
+
+def send_msg(cfg, action, params, inbound_id=None):
+    """发送+投递去重：key 带入站 id 与内容哈希。"""
+    group = params.get("group_id") or f"c2c:{params.get('user_id')}"
+    kind = "image" if "[CQ:image" in str(params.get("message", "")) \
+        else "text"
+    key = _contract.dedup_key("onebot-http", kind, group, inbound_id, 0,
+                              str(params.get("message", "")))
+    log = _log(cfg)
+    if log.seen(key):
+        return {"skipped": "duplicate", "dedup_key": key}
+    try:
+        resp = api_call(cfg, action, params)
+    except Exception as e:
+        log.record(dedup_key=key, status="unknown", error=str(e)[:300])
+        raise
+    mid = ((resp or {}).get("data") or {}).get("message_id")
+    log.record(dedup_key=key, status="sent", message_id=mid)
+    return resp
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
 # B站链接自动解析默认关闭（见 ../../COMMON.md），显式 /B站解析 才解析。
@@ -189,6 +224,18 @@ def note_prompt(cfg, context, user_id, result):
 
 
 def handle_event(cfg, event):
+    if event.get("post_type") == "notice" and \
+            event.get("notice_type") == "group_increase" and \
+            str(event.get("user_id")) == str(
+                cfg.get("self_id") or event.get("self_id") or ""):
+        # 自己被拉入新群：未批准登记，群里安静
+        if not _contract.is_approved_group(
+                cfg, HERE, "qq", "onebot-http",
+                cfg.get("group_whitelist", []), event.get("group_id")):
+            _contract.register_unapproved(
+                cfg, HERE, "qq", "onebot-http", event.get("group_id"),
+                event.get("group_name") or "")
+        return None
     if event.get("post_type") != "message":
         return None
     self_id = cfg.get("self_id") or event.get("self_id", "")
@@ -196,17 +243,31 @@ def handle_event(cfg, event):
     user_id = event.get("user_id")
     group_id = event.get("group_id")
     if event.get("message_type") == "group":
-        wl = [str(g) for g in cfg.get("group_whitelist", [])]
-        if str(group_id) not in wl:
-            return None  # 未批准群无视；白名单为空=全部群未批准
+        if not _contract.is_approved_group(
+                cfg, HERE, "qq", "onebot-http",
+                cfg.get("group_whitelist", []), group_id):
+            _contract.register_unapproved(
+                cfg, HERE, "qq", "onebot-http", group_id,
+                (event.get("sender") or {}).get("group_name")
+                or event.get("group_name") or "")
+            return None  # 未批准群登记后安静
+    elif not _contract.private_allowed(cfg, [user_id]):
+        return None  # 私聊只主人+信任+显式名单
+    store = _seen.store_for(cfg, HERE)
+    if store.check_and_mark("onebot-http", "message",
+                            group_id if event.get("message_type") == "group"
+                            else f"c2c:{user_id}",
+                            event.get("message_id")):
+        return None
     context = event_context(cfg, event, self_id, "onebot-http")
     pr = prompt_step(cfg, context, user_id, text, self_id)
     if pr["action"] == "cancel":
         act = "send_group_msg" if event.get("message_type") == "group" \
             else "send_private_msg"
         key = "group_id" if act == "send_group_msg" else "user_id"
-        return api_call(cfg, act, {key: group_id if key == "group_id"
-                                   else user_id, "message": "好，取消了。"})
+        return send_msg(cfg, act, {key: group_id if key == "group_id"
+                                   else user_id, "message": "好，取消了。"},
+                        inbound_id=event.get("message_id"))
     if pr["action"] == "answer":
         text = pr["text"]
     elif not should_forward(text, cfg):
@@ -227,10 +288,12 @@ def handle_event(cfg, event):
     if reply.get("image_path"):
         msg += f"\n[CQ:image,file=file://{reply['image_path']}]"
     if event.get("message_type") == "group":
-        return api_call(cfg, "send_group_msg",
-                        {"group_id": group_id, "message": msg})
-    return api_call(cfg, "send_private_msg",
-                    {"user_id": user_id, "message": msg})
+        return send_msg(cfg, "send_group_msg",
+                        {"group_id": group_id, "message": msg},
+                        inbound_id=event.get("message_id"))
+    return send_msg(cfg, "send_private_msg",
+                    {"user_id": user_id, "message": msg},
+                    inbound_id=event.get("message_id"))
 
 
 def serve(cfg):
@@ -278,22 +341,32 @@ def selftest():
     ev = {"message": [{"type": "at", "data": {"qq": "10000"}},
                       {"type": "text", "data": {"text": "/敲 "}},
                       {"type": "at", "data": {"qq": "20001"}}]}
-    # 白名单默认关：空名单群消息无视、批准群放行、私聊不受影响（桩掉核心与 API）
+    # 白名单默认关：空名单群消息无视、批准群放行、私聊陌生人丢弃（桩掉核心与 API）
     global call_core, api_call
     _cc, _ac = call_core, api_call
     call_core = lambda *a: {"ok": True, "text": "好"}
     api_call = lambda cfg_, act, params: {"action": act, "params": params}
+    import tempfile as _tf0
+    _td0 = _tf0.mkdtemp()
+    _base = dict(DEFAULTS, seen_file=os.path.join(_td0, "seen.json"),
+                 delivery_log=os.path.join(_td0, "delivery.jsonl"),
+                 group_approvals_file=os.path.join(_td0, "appr.json"),
+                 owner_notify_file=os.path.join(_td0, "notify.json"),
+                 prompt_state_file=os.path.join(_td0, "p.json"))
     gev = {"post_type": "message", "message_type": "group", "group_id": 555,
+           "message_id": 1,
            "user_id": 20001, "message": "/菜单", "sender": {"nickname": "阿明"}}
     pev = dict(gev, message_type="private")
     try:
         wl_checks = [
-            ("空白名单群消息无视", handle_event(dict(DEFAULTS), gev) is None),
-            ("批准群放行", (handle_event(dict(DEFAULTS, group_whitelist=[555]), gev)
+            ("空白名单群消息无视", handle_event(dict(_base), gev) is None),
+            ("批准群放行", (handle_event(dict(_base, group_whitelist=[555]), gev)
                             or {}).get("action") == "send_group_msg"),
-            ("未批准群无视", handle_event(dict(DEFAULTS, group_whitelist=[999]), gev) is None),
-            ("私聊不受白名单影响", (handle_event(dict(DEFAULTS), pev)
-                                     or {}).get("action") == "send_private_msg"),
+            ("未批准群无视", handle_event(dict(_base, group_whitelist=[999]), gev) is None),
+            ("私聊陌生人丢弃、主人放行",
+             handle_event(dict(_base), pev) is None
+             and (handle_event(dict(_base, owner_ids=[20001]), pev)
+                  or {}).get("action") == "send_private_msg"),
         ]
     finally:
         call_core, api_call = _cc, _ac
@@ -345,8 +418,25 @@ if __name__ == "__main__":
     ap.add_argument("--config", default=os.path.join(HERE, "config.json"))
     ap.add_argument("--poll", action="store_true", help="get_updates 长轮询模式")
     ap.add_argument("--selftest", action="store_true", help="离线自测")
+    ap.add_argument("--notify-owner", action="store_true",
+                    help="stdin 读正文发主人私信")
     args = ap.parse_args()
     if args.selftest:
         sys.exit(selftest())
     cfg = load_config(args.config)
+    if args.notify_owner:
+        text = sys.stdin.read().strip()
+        owners = list(cfg.get("owner_ids", []) or cfg.get("admin_ids", []))
+        if not owners or not text:
+            print(json.dumps({"status": "not_configured"},
+                             ensure_ascii=False)); sys.exit(0)
+        try:
+            send_msg(cfg, "send_private_msg",
+                     {"user_id": owners[0], "message": text})
+            print(json.dumps({"status": "sent"}, ensure_ascii=False))
+        except Exception as e:
+            print(json.dumps({"status": "failed",
+                              "error": type(e).__name__},
+                             ensure_ascii=False))
+        sys.exit(0)
     poll(cfg) if args.poll else serve(cfg)

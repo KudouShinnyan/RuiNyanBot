@@ -13,7 +13,9 @@ ZhenxunBot（基于 NoneBot2）常用的就是这个模式。事件与 API
      `YOUR_ONEBOT_ACCESS_TOKEN` 换掉）；
    - `group_whitelist`：批准群号（示例 0 换成你的，生产
      必填，未批准群直接丢弃）；
-   - `self_id`：机器人 QQ 号；`admin_ids` 示例 0 换成你的。
+   - `self_id`：机器人 QQ 号；`admin_ids` 示例 0 换成你的；
+   - `private_whitelist`：私聊只主人+信任+此显式名单，空不
+     全放行；未批准群登记后安静，批准账本即时生效。
    **token 不要提交到仓库。**
 3. `python3 forward_onebot_reverse_ws.py`
    （默认监听 `ws://127.0.0.1:6700/onebot/v11/ws`）

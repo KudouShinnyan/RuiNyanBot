@@ -54,13 +54,17 @@ cp watchdog_config.example.json watchdog_config.json
 python3 bridge_watchdog.py --config watchdog_config.json --dry-run   # 先干跑看判断对不对
 ```
 
-health 命令约定：stdout 最后一行输出 JSON。网关类（QQ/Discord）需要
-`bound`（或 `setup`，用 `ready_key` 指定）、`gateway_connected`、
-`daemon_heartbeat_age_secs`；QQ 沙箱恢复还要 `api_base`。Telegram 类
-需要 `bound`、`connected`、`disconnected_age_secs`、
-`daemon_heartbeat_age_secs`。轮询类需要 `logged_in`、`last_poll_at`。
-字段名对不上就改桥接的 health 输出，或者改脚本里的判断——判断逻辑
-就几十行，照着自己的桥改。
+health 命令约定（单一健康契约，见 adapters/COMMON.md）：适配器
+`--health` 只读状态文件、不联网不取 token，stdout 最后一行 JSON
+恒含 `{bound, gateway_connected, connected,
+daemon_heartbeat_age_secs, disconnected_age_secs,
+last_event_age_secs, api_base, mode}`。判定
+`ok = bound and gateway_connected and
+daemon_heartbeat_age_secs is not None and age < hb_max`
+（0 秒合法）；QQ 沙箱恢复后 `api_base` 不含 sandbox 才算 ok。
+示例配置默认全部 `enabled: false`，路径 `YOUR_REPO/adapters/...`
+换成实际仓库路径、确认 `--health` 能跑再逐个打开。轮询类
+（微信等自备桥）需要 `logged_in`、`last_poll_at`。
 
 装定时：**主看门狗必须本地定时跑**，systemd timer / cron / hook
 三选一，每 1 分钟跑 `bridge-watchdog.sh`；**不要挂智能体定时

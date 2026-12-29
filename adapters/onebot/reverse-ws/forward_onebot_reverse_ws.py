@@ -23,7 +23,7 @@ WS 服务端，go-cqhttp/NapCat 主动连进来，事件与 API 调用走同一�
   - 引用回复段：reply 段 id 透传核心（RUIMIAO_CONTEXT quoted），
     image/record/file 段附件一并透传。
   - 批准群白名单：未批准群直接丢弃，group_whitelist 为空=没有批准群
-    （默认关）；私聊 private_whitelist 口径不变（空=全部）。
+    （默认关）；私聊只主人+信任+显式 private_whitelist（空不全放行）。
   - 慢任务等待提示 + 异步指令名单（ASYNC_COMMANDS，不触发
     「刚才没响应」误报）；投递记录 delivery_log（message_id）。
   - B站链接自动解析默认关闭，显式 /B站解析 链接 才解析，失败
@@ -55,6 +55,7 @@ CORE = os.path.normpath(os.path.join(
 sys.path.insert(0, os.path.dirname(CORE))
 import context_contract as _contract  # noqa: E402  上下文契约单一定义
 import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
+import inbound_seen as _seen  # noqa: E402
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
 ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲",
@@ -68,7 +69,7 @@ DEFAULTS = {
     "access_token": "",            # 与 go-cqhttp/NapCat 两边一致；空=不校验（仅本机测试）
     "self_id": "",
     "group_whitelist": [],         # 批准群号；空=没有批准群、群消息全部无视（默认关）
-    "private_whitelist": [],       # 批准私聊 QQ 号；空=全部（口径不变）
+    "private_whitelist": [],       # 显式批准私聊 QQ 号；私聊只主人+信任+此名单
     "owner_ids": [],               # 主人 QQ 号（is_owner；空则退 admin_ids）
     "trusted_ids": [],
     "group_kinds": {},             # 群号 -> acg|wos
@@ -84,6 +85,9 @@ DEFAULTS = {
     "delivery_log": "delivery_log.jsonl",
     "core_path": "",
     "api_timeout": 30,
+    "seen_file": "seen.json",
+    "group_approvals_file": "",
+    "owner_notify_file": "",
 }
 
 
@@ -245,31 +249,9 @@ class EchoManager:
         self._pending.pop(echo, None)
 
 
-class DeliveryLog:
+class DeliveryLog(_contract.DeliveryLog):
     def __init__(self, path):
-        self.path = path if os.path.isabs(path) else os.path.join(HERE, path)
-        self._lock = threading.Lock()
-
-    def record(self, **kw):
-        kw.setdefault("ts", int(time.time()))
-        with self._lock:
-            try:
-                with open(self.path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(kw, ensure_ascii=False) + "\n")
-            except OSError as e:
-                print("投递日志写失败：", e, file=sys.stderr)
-
-    def seen(self, dedup_key):
-        if not os.path.exists(self.path):
-            return False
-        with open(self.path, encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    d = json.loads(line)
-                    if d.get("dedup_key") == dedup_key and \
-                            d.get("status") == "sent":
-                        return True
-        return False
+        super().__init__(path, base_dir=HERE)
 
 
 def call_core(cfg, text, name, user_id, group, context=None):
@@ -312,13 +294,12 @@ def parse_event(cfg, event):
     group_id = event.get("group_id")
     is_group = event.get("message_type") == "group"
     if is_group:
-        wl = [str(g) for g in cfg.get("group_whitelist", [])]
-        if str(group_id) not in wl:
-            return None  # 未批准群无视；白名单为空=全部群未批准（默认关）
-    else:
-        wl = [str(u) for u in cfg.get("private_whitelist", [])]
-        if wl and str(event.get("user_id")) not in wl:
-            return None
+        if not _contract.is_approved_group(
+                cfg, HERE, "qq", "onebot-reverse-ws",
+                cfg.get("group_whitelist", []), group_id):
+            return None  # 未批准群无视（登记在 handle_event）
+    elif not _contract.private_allowed(cfg, [event.get("user_id")]):
+        return None  # 私聊只主人+信任+显式名单，空不全放行
     sender = event.get("sender") or {}
     _msg = event.get("message")
     mentions = [{"uid": (seg.get("data") or {}).get("qq"),
@@ -377,8 +358,12 @@ class ReverseWSAdapter:
                              "data": {"file": f"file://{p}"}})
         if not segments:
             return None
-        key = (f"ob:{ev['group_id'] or ev['user_id']}:{ev['message_id']}:"
-               f"{hash(text) & 0xffffffff:x}:{'|'.join(image_paths or [])}")
+        kind = "image" if image_paths and not text else "text"
+        key = _contract.dedup_key(
+            "onebot-reverse-ws", kind,
+            ev["group_id"] if ev["is_group"] else f"c2c:{ev['user_id']}",
+            ev["message_id"], 0,
+            text + "|" + "|".join(image_paths or []))
         if self.log.seen(key):
             return {"skipped": "duplicate"}
         if ev["is_group"]:
@@ -399,9 +384,33 @@ class ReverseWSAdapter:
         return data
 
     async def handle_event(self, event):
+        if event.get("post_type") == "notice" and \
+                event.get("notice_type") == "group_increase" and \
+                str(event.get("user_id")) == str(
+                    self.cfg.get("self_id") or event.get("self_id") or ""):
+            if not _contract.is_approved_group(
+                    self.cfg, HERE, "qq", "onebot-reverse-ws",
+                    self.cfg.get("group_whitelist", []),
+                    event.get("group_id")):
+                _contract.register_unapproved(
+                    self.cfg, HERE, "qq", "onebot-reverse-ws",
+                    event.get("group_id"), event.get("group_name") or "")
+            return None
         ev = parse_event(self.cfg, event)
-        if not ev or (not ev["text"]
-                      and not ev["context"].get("attachments")):
+        if ev is None:
+            if event.get("post_type") == "message" and \
+                    event.get("message_type") == "group":
+                _contract.register_unapproved(
+                    self.cfg, HERE, "qq", "onebot-reverse-ws",
+                    event.get("group_id"), event.get("group_name") or "")
+            return None
+        if not ev["text"] and not ev["context"].get("attachments"):
+            return None
+        store = _seen.store_for(self.cfg, HERE)
+        if store.check_and_mark(
+                "onebot-reverse-ws", "message",
+                ev["group_id"] if ev["is_group"]
+                else f"c2c:{ev['user_id']}", ev["message_id"]):
             return None
         _self = str(self.cfg.get("self_id") or event.get("self_id") or "")
         pr = _prompt.store_for(self.cfg, HERE).resolve(
@@ -516,10 +525,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--notify-owner", action="store_true",
+                    help="反向WS需客户端连入，独立进程发不了主人私信")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
     cfg = load_cfg(args.config)
+    if args.notify_owner:
+        sys.stdin.read()
+        print(json.dumps({"status": "not_available",
+                          "error": "reverse-ws 需 OneBot 客户端连入常驻进程，"
+                                   "通知出口请配其他适配器"},
+                         ensure_ascii=False))
+        return 0
     try:
         import websockets  # noqa: F401
     except ImportError:
@@ -600,9 +618,13 @@ def selftest():
           and bilibili_action("/B站解析 开", 12345, cfg, sw, 9)[0] == "denied"
           and bilibili_action("/B站解析 开", 12345, cfg, sw, 42)[0]
           == "switch_on")
-    check("空白名单群消息无视（默认关）、私聊口径不变",
+    check("空白名单群无视、私聊陌生人丢弃主人放行",
           parse_event(dict(DEFAULTS, self_id="10000"), ev) is None
           and parse_event(dict(DEFAULTS, self_id="10000"),
+                          dict(ev, message_type="private",
+                               group_id=None)) is None
+          and parse_event(dict(DEFAULTS, self_id="10000",
+                               owner_ids=[20002]),
                           dict(ev, message_type="private",
                                group_id=None)) is not None)
     check("契约 ctx：platform=qq/adapter/引用/附件/mentions",

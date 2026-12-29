@@ -74,9 +74,11 @@ import qq_age_profile  # noqa: E402  新机器人三天慢档：一套机制按�
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "core")))
 import context_contract as _contract  # noqa: E402  上下文契约单一定义
 import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
+import inbound_seen as _seen  # noqa: E402  入站去重共享实现
 
 CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.py"))
 API_BASE = "https://api.sgroup.qq.com"
+SANDBOX_API_BASE = "https://sandbox.api.sgroup.qq.com"
 TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
 
 # 异步指令：受理后在后台慢慢做（唱歌/生图/朗读等），桥接层已处理，
@@ -93,7 +95,7 @@ DEFAULTS = {
     "core_path": "",
     "keywords": ["运势", "签到", "菜单", "海龟汤", "抽卡"],
     "group_whitelist": [],           # 批准群 group_openid；空=没有批准群、群消息全部无视（默认关）
-    "private_whitelist": [],         # 批准私聊 openid；空=全部（QQ 官方私聊口径不变）
+    "private_whitelist": [],         # 显式批准私聊 openid；私聊只主人+信任+此名单，空不全放行
     "owner_ids": [],                 # 主人 openid（is_owner；空则退 admin_ids）
     "trusted_ids": [],               # 信任名单 openid
     "group_kinds": {},               # group_openid -> acg|wos（寒霜群填 wos）
@@ -110,6 +112,16 @@ DEFAULTS = {
     "intents": 1 << 25,              # GROUP_AND_C2C_EVENT
     "qq_age_mode": "auto",           # 新机器人三天慢档：auto|new|mature
     "qq_age_state_file": "qq_age_state.json",  # 首次 READY 记录，0600 不入仓
+    "owner_union_ids": [],           # 主人 union_openid（与 member_openid 任一命中）
+    "trusted_union_ids": [],         # 信任名单 union_openid
+    "identity_state_file": "identity_state.json",  # member<->union 学习回填，0600
+    "health_file": "health_state.json",  # --health 状态，0600 不入仓
+    "sandbox_state_file": "sandbox_state.json",  # 沙箱回落状态，0600
+    "api_base": "",                  # 留空=正式环境；沙箱回落时动态切换
+    "proactive_state_file": "proactive_state.json",  # 主动发言学习 ok/no/unknown
+    "seen_file": "seen.json",        # 入站去重（只存哈希）
+    "group_approvals_file": "",      # 批准账本；空=core/data/group_approvals.json
+    "owner_notify_file": "",         # 通知出口配置；空=core/data/owner_notify.json
 }
 
 
@@ -132,8 +144,16 @@ def load_cfg(path=None):
             cfg["app_id"] = cred.get("app_id") or cfg["app_id"]
             cfg["app_secret"] = cred.get("app_secret") or cfg["app_secret"]
             owner = cred.get("owner_openid")
-            if owner and owner not in cfg["admin_ids"]:
-                cfg["admin_ids"] = list(cfg["admin_ids"]) + [owner]
+            if owner:
+                # qq_bind 扫码绑定的 owner 作种子进 owner 名单（不只 admin）
+                if owner not in cfg["admin_ids"]:
+                    cfg["admin_ids"] = list(cfg["admin_ids"]) + [owner]
+                if owner not in cfg.get("owner_ids", []):
+                    cfg["owner_ids"] = list(cfg.get("owner_ids", [])) + [owner]
+            union = cred.get("owner_union_openid")
+            if union and union not in cfg.get("owner_union_ids", []):
+                cfg["owner_union_ids"] = \
+                    list(cfg.get("owner_union_ids", [])) + [union]
     return cfg
 
 
@@ -298,38 +318,16 @@ class MsgSeqAllocator:
             return n
 
 
-class DeliveryLog:
-    """投递记录（JSONL）：记 message_id 与结果，供撤重复/核查送达。"""
-
+class DeliveryLog(_contract.DeliveryLog):
+    """投递记录（共享实现：索引封顶5000、坏行跳过），相对路径按本目录。"""
     def __init__(self, path):
-        self.path = path if os.path.isabs(path) else os.path.join(HERE, path)
-        self._lock = threading.Lock()
-
-    def record(self, **kw):
-        kw.setdefault("ts", int(time.time()))
-        with self._lock:
-            try:
-                with open(self.path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(kw, ensure_ascii=False) + "\n")
-            except OSError as e:
-                print("投递日志写失败：", e, file=sys.stderr)
-
-    def seen(self, dedup_key):
-        if not os.path.exists(self.path):
-            return False
-        with open(self.path, encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                d = json.loads(line)
-                if d.get("dedup_key") == dedup_key and d.get("status") == "sent":
-                    return True
-        return False
+        super().__init__(path, base_dir=HERE)
 
 
 def classify_send_error(exc):
     """'not_delivered' 平台明确拒绝可重试；'unknown' 结果不明不盲发。"""
-    return "not_delivered" if isinstance(exc, urllib.error.HTTPError) else "unknown"
+    return "not_delivered" if isinstance(
+        exc, (urllib.error.HTTPError, ApiError)) else "unknown"
 
 
 # ------------------------------------------------- Ed25519（纯 Python）
@@ -633,10 +631,199 @@ def _note_token_failure(cfg, fatal):
     _save_token_cache(cfg)
 
 
+class ApiError(RuntimeError):
+    """平台 API 明确拒绝：带错误体 code（如 40034105 主动发言无权限）。"""
+    def __init__(self, code, message, status=None):
+        super().__init__(f"QQ API 失败 code={code} {message}")
+        self.code = code
+        self.status = status
+
+
+def _state_path(cfg, key, default):
+    p = cfg.get(key) or default
+    return p if os.path.isabs(p) else os.path.join(HERE, p)
+
+
+# ---- 健康状态 / 沙箱回落 / 主动发言学习 / 身份学习（状态文件 0600）
+def health_path(cfg):
+    return _state_path(cfg, "health_file", "health_state.json")
+
+
+def update_health(cfg, **fields):
+    return _contract.update_health_state(health_path(cfg), **fields)
+
+
+def _sandbox_path(cfg):
+    return _state_path(cfg, "sandbox_state_file", "sandbox_state.json")
+
+
+def choose_api_base(cfg, state=None, now=None):
+    """当前 api_base：配置显式 api_base 优先；沙箱状态未满1小时用沙箱，
+    满1小时先切正式重试（失败由 note_gateway_failure 再回落）。"""
+    if cfg.get("api_base"):
+        return cfg["api_base"]
+    state = _contract.read_json_state(_sandbox_path(cfg), {}) \
+        if state is None else state
+    if state.get("api_base") and "sandbox" in str(state["api_base"]):
+        now = time.time() if now is None else now
+        if now - float(state.get("since") or 0) < 3600:
+            return SANDBOX_API_BASE
+        return API_BASE  # 超1小时先重试正式
+    return API_BASE
+
+
+def current_api_base(cfg):
+    return choose_api_base(cfg)
+
+
+def note_gateway_failure(cfg, exc):
+    """正式拿 gateway 失败回落沙箱；致命 token 错误（100007 等）
+    不回落（回落也救不了封禁/凭证问题）。返回是否已回落。"""
+    if isinstance(exc, TokenError) and (exc.fatal or exc.code == 100007):
+        return False
+    if cfg.get("api_base"):
+        return False
+    _contract.atomic_write_json(_sandbox_path(cfg), {
+        "api_base": SANDBOX_API_BASE, "since": int(time.time()),
+        "formal_retry_at": int(time.time()) + 3600})
+    return True
+
+
+def note_gateway_success(cfg):
+    if cfg.get("api_base"):
+        return
+    state = _contract.read_json_state(_sandbox_path(cfg), {})
+    if state.get("api_base") and "sandbox" not in current_api_base(cfg):
+        _contract.atomic_write_json(_sandbox_path(cfg), {
+            "api_base": API_BASE, "since": int(time.time())})
+
+
+def health_payload(cfg, now=None):
+    bound = bool(cfg.get("app_id") and cfg.get("app_secret")
+                 and not str(cfg["app_id"]).startswith("YOUR_"))
+    return _contract.read_health_payload(
+        health_path(cfg), bound=bound, mode=cfg.get("mode") or "webhook",
+        api_base=current_api_base(cfg), now=now)
+
+
+def _proactive_path(cfg):
+    return _state_path(cfg, "proactive_state_file",
+                       "proactive_state.json")
+
+
+def proactive_state(cfg, group_openid):
+    """ok/no/unknown：学习记录优先，手填 proactive_groups 作种子 ok。"""
+    data = _contract.read_json_state(_proactive_path(cfg), {})
+    ent = (data.get(str(group_openid)) or {}) if isinstance(data, dict) \
+        else {}
+    if ent.get("state") in ("ok", "no", "unknown"):
+        return ent["state"]
+    if str(group_openid) in [str(g) for g in
+                              cfg.get("proactive_groups", [])]:
+        return "ok"
+    return "unknown"
+
+
+def can_proactive(cfg, group_openid):
+    return proactive_state(cfg, group_openid) == "ok"
+
+
+def learn_proactive(cfg, group_openid, success, code=None):
+    """只学真主动发送结果：成功记 ok，40034105 记 no，
+    其他失败保持 unknown（不误判成没权限）。"""
+    if success:
+        state = "ok"
+    elif code == 40034105:
+        state = "no"
+    else:
+        state = "unknown"
+    data = _contract.read_json_state(_proactive_path(cfg), {})
+    if not isinstance(data, dict):
+        data = {}
+    if state == "unknown" and \
+            (data.get(str(group_openid)) or {}).get("state") in ("ok", "no"):
+        return  # 已有确定结论不被不明失败冲掉
+    data[str(group_openid)] = {"state": state,
+                               "updated_at": int(time.time()),
+                               "code": code}
+    try:
+        _contract.atomic_write_json(_proactive_path(cfg), data)
+    except OSError:
+        pass
+
+
+def _identity_path(cfg):
+    return _state_path(cfg, "identity_state_file", "identity_state.json")
+
+
+def _identity_pairs(cfg):
+    data = _contract.read_json_state(_identity_path(cfg), {})
+    return data.get("pairs") or [] if isinstance(data, dict) else []
+
+
+def identity_cfg(cfg):
+    """学习回填后的有效配置：已验证 pair 把 member/union 互相补进
+    owner/trusted 名单（pair 只在 learn_identity 验证通过时写入）。"""
+    pairs = _identity_pairs(cfg)
+    if not pairs:
+        return cfg
+    out = dict(cfg)
+    for key in ("owner_ids", "trusted_ids", "owner_union_ids",
+                "trusted_union_ids"):
+        out[key] = list(cfg.get(key, []) or [])
+    for pair in pairs:
+        member, union = str(pair.get("member") or ""), \
+            str(pair.get("union") or "")
+        if not member or not union:
+            continue
+        if union in out["owner_union_ids"] and \
+                member not in out["owner_ids"]:
+            out["owner_ids"].append(member)
+        if member in out["owner_ids"] and \
+                union not in out["owner_union_ids"]:
+            out["owner_union_ids"].append(union)
+        if union in out["trusted_union_ids"] and \
+                member not in out["trusted_ids"]:
+            out["trusted_ids"].append(member)
+        if member in out["trusted_ids"] and \
+                union not in out["trusted_union_ids"]:
+            out["trusted_union_ids"].append(union)
+    return out
+
+
+def learn_identity(cfg, member_openid, union_openid):
+    """member<->union 学习：只在已有一项验证通过（在 owner/trusted
+    名单或已学 pair 里）时学另一项；绝不凭昵称/首个私聊者认主人。"""
+    member, union = str(member_openid or ""), str(union_openid or "")
+    if not member or not union:
+        return False
+    eff = identity_cfg(cfg)
+    known = set()
+    for key in ("owner_ids", "trusted_ids", "owner_union_ids",
+                "trusted_union_ids"):
+        known |= {str(x) for x in eff.get(key, []) or []}
+    if member not in known and union not in known:
+        return False
+    pairs = _identity_pairs(cfg)
+    if any(str(p.get("member")) == member
+           and str(p.get("union")) == union for p in pairs):
+        return True
+    pairs.append({"member": member, "union": union,
+                  "learned_at": int(time.time())})
+    try:
+        _contract.atomic_write_json(_identity_path(cfg),
+                                    {"pairs": pairs[-500:]})
+    except OSError:
+        return False
+    return True
+
+
 def api(cfg, method, path, body=None, timeout=20):
+    base = current_api_base(cfg)
+
     def do(token):
         req = urllib.request.Request(
-            API_BASE + path, method=method,
+            base + path, method=method,
             data=json.dumps(body).encode() if body is not None else None,
             headers={"Content-Type": "application/json",
                      "Authorization": f"QQBot {token}"})
@@ -646,9 +833,16 @@ def api(cfg, method, path, body=None, timeout=20):
     try:
         return do(access_token(cfg))
     except urllib.error.HTTPError as e:
-        if e.code == 401:  # token 失效刷新重试一次（确认没送达）
+        # 解析错误体 code（如 40034105 主动发言无权限）再抛 ApiError
+        try:
+            d = json.loads(e.read() or b"{}")
+        except Exception:
+            d = {}
+        code = d.get("code")
+        msg = d.get("message") or d.get("msg") or f"HTTP {e.code}"
+        if e.code == 401 and code is None:  # token 失效刷新重试一次
             return do(access_token(cfg, force=True))
-        raise
+        raise ApiError(code, msg, status=e.code) from None
 
 
 def _send(cfg, log, path, body, dedup_key):
@@ -659,7 +853,9 @@ def _send(cfg, log, path, body, dedup_key):
     except Exception as e:
         kind = classify_send_error(e)
         if log:
-            log.record(dedup_key=dedup_key, status=kind, error=str(e)[:300])
+            log.record(dedup_key=dedup_key, status=kind,
+                       error=str(e)[:300],
+                       code=getattr(e, "code", None))
         if kind == "not_delivered":
             resp = api(cfg, "POST", path, body)
         else:
@@ -670,27 +866,48 @@ def _send(cfg, log, path, body, dedup_key):
     return resp
 
 
-def send_group_text(cfg, group_openid, content, msg_id=None, log=None):
-    """带 msg_id=被动回复（msg_seq 递增）；不带=主动发言。
-    已确认能主动发言的群 (proactive_groups) 出站剥回复窗口模板句。"""
+def _alloc_seq(body, msg_id, log, key):
+    """dedup 判定通过后才分配 msg_seq（key 不含 msg_seq）。
+    已发送过返回 True 表示跳过。"""
+    if log and log.seen(key):
+        return True
+    if msg_id:
+        body["msg_id"] = msg_id
+        body["msg_seq"] = _seq.next(msg_id)
+    return False
+
+
+def send_group_text(cfg, group_openid, content, msg_id=None, log=None,
+                    chunk=0, inbound_id=None):
+    """带 msg_id=被动回复（msg_seq 递增）；不带=真主动发言并学习
+    proactive 状态。能主动发言（学习/种子 ok）的群剥窗口模板句。"""
     content = strip_wait_window_note(
-        content, group_openid in cfg.get("proactive_groups", []))
+        content, can_proactive(cfg, group_openid))
     body = {"content": content[:4000], "msg_type": 0}
-    if msg_id:
-        body["msg_id"] = msg_id
-        body["msg_seq"] = _seq.next(msg_id)
-    key = (f"group:{group_openid}:{msg_id or 'proactive'}:"
-           f"{body.get('msg_seq', 0)}:{hash(content) & 0xffffffff:x}")
-    return _send(cfg, log, f"/v2/groups/{group_openid}/messages", body, key)
+    key = _contract.dedup_key("qq-official", "text", group_openid,
+                              inbound_id or msg_id, chunk, content)
+    if _alloc_seq(body, msg_id, log, key):
+        return {"skipped": "duplicate", "dedup_key": key}
+    try:
+        resp = _send(cfg, log, f"/v2/groups/{group_openid}/messages",
+                     body, key)
+    except Exception as e:
+        if msg_id is None:
+            learn_proactive(cfg, group_openid, False,
+                            getattr(e, "code", None))
+        raise
+    if msg_id is None and not resp.get("skipped"):
+        learn_proactive(cfg, group_openid, True)
+    return resp
 
 
-def send_private_text(cfg, user_openid, content, msg_id=None, log=None):
+def send_private_text(cfg, user_openid, content, msg_id=None, log=None,
+                      chunk=0, inbound_id=None):
     body = {"content": content[:4000], "msg_type": 0}
-    if msg_id:
-        body["msg_id"] = msg_id
-        body["msg_seq"] = _seq.next(msg_id)
-    key = (f"c2c:{user_openid}:{msg_id or 'proactive'}:"
-           f"{body.get('msg_seq', 0)}:{hash(content) & 0xffffffff:x}")
+    key = _contract.dedup_key("qq-official", "text", f"c2c:{user_openid}",
+                              inbound_id or msg_id, chunk, content)
+    if _alloc_seq(body, msg_id, log, key):
+        return {"skipped": "duplicate", "dedup_key": key}
     return _send(cfg, log, f"/v2/users/{user_openid}/messages", body, key)
 
 
@@ -718,30 +935,46 @@ def upload_media(cfg, scope, target_openid, file_path=None, url=None,
 
 
 def send_group_image_reply(cfg, group_openid, image_path=None, image_url=None,
-                           msg_id=None, log=None):
-    """send-group-image-reply 等价：原 msg_id 回复发图，先上传拿
-    file_info 再 msg_type=7 发，msg_seq 去重。"""
+                           msg_id=None, log=None, chunk=0,
+                           inbound_id=None):
+    """send-group-image-reply 等价：先上传拿 file_info 再 msg_type=7
+    发；dedup key 带入站 id，判定后才分配 msg_seq。"""
+    key = _contract.dedup_key("qq-official", "image", group_openid,
+                              inbound_id or msg_id, chunk,
+                              image_path or image_url or "")
+    if log and log.seen(key):
+        return {"skipped": "duplicate", "dedup_key": key}
     file_info = upload_media(cfg, "groups", group_openid,
                              file_path=image_path, url=image_url)
     body = {"msg_type": 7, "media": {"file_info": file_info}, "content": ""}
-    if msg_id:
-        body["msg_id"] = msg_id
-        body["msg_seq"] = _seq.next(msg_id)
-    key = (f"group-img:{group_openid}:{msg_id or 'proactive'}:"
-           f"{body.get('msg_seq', 0)}:{image_path or image_url}")
-    return _send(cfg, log, f"/v2/groups/{group_openid}/messages", body, key)
+    if _alloc_seq(body, msg_id, log, key):
+        return {"skipped": "duplicate", "dedup_key": key}
+    try:
+        resp = _send(cfg, log, f"/v2/groups/{group_openid}/messages",
+                     body, key)
+    except Exception as e:
+        if msg_id is None:
+            learn_proactive(cfg, group_openid, False,
+                            getattr(e, "code", None))
+        raise
+    if msg_id is None and not resp.get("skipped"):
+        learn_proactive(cfg, group_openid, True)
+    return resp
 
 
 def send_private_image_reply(cfg, user_openid, image_path=None, image_url=None,
-                             msg_id=None, log=None):
+                             msg_id=None, log=None, chunk=0,
+                             inbound_id=None):
+    key = _contract.dedup_key("qq-official", "image", f"c2c:{user_openid}",
+                              inbound_id or msg_id, chunk,
+                              image_path or image_url or "")
+    if log and log.seen(key):
+        return {"skipped": "duplicate", "dedup_key": key}
     file_info = upload_media(cfg, "users", user_openid,
                              file_path=image_path, url=image_url)
     body = {"msg_type": 7, "media": {"file_info": file_info}, "content": ""}
-    if msg_id:
-        body["msg_id"] = msg_id
-        body["msg_seq"] = _seq.next(msg_id)
-    key = (f"c2c-img:{user_openid}:{msg_id or 'proactive'}:"
-           f"{body.get('msg_seq', 0)}:{image_path or image_url}")
+    if _alloc_seq(body, msg_id, log, key):
+        return {"skipped": "duplicate", "dedup_key": key}
     return _send(cfg, log, f"/v2/users/{user_openid}/messages", body, key)
 
 
@@ -820,21 +1053,27 @@ def extract_quote(d):
 
 
 def parse_event(cfg, event_type, d):
-    """整理事件；未批准群直接丢弃（空白名单=无批准群）返回 None。"""
+    """整理事件；未批准群/陌生人私聊直接丢弃返回 None。
+    群批准=group_whitelist∪账本 approved；私聊只主人+信任+显式
+    private_whitelist（member/union 任一命中）。"""
     d = d or {}
     author = d.get("author") or {}
     user_id = author.get("member_openid") or author.get("user_openid") \
         or author.get("id") or ""
+    union_id = author.get("union_openid") or ""
+    identity_ids = [x for x in (user_id, union_id) if x]
+    learn_identity(cfg, user_id, union_id)
+    cfg = identity_cfg(cfg)
     group_openid = d.get("group_openid") or ""
     is_group = bool(group_openid)
     if is_group:
-        wl = [str(g) for g in cfg.get("group_whitelist", [])]
-        if str(group_openid) not in wl:
-            return None  # 未批准群无视；白名单为空=全部群未批准（默认关）
+        if not _contract.is_approved_group(
+                cfg, HERE, "qq", "qq-official",
+                cfg.get("group_whitelist", []), group_openid):
+            return None  # 未批准群无视（登记在 handle_event 做）
     else:
-        wl = [str(u) for u in cfg.get("private_whitelist", [])]
-        if wl and str(user_id) not in wl:
-            return None
+        if not _contract.private_allowed(cfg, identity_ids):
+            return None  # 陌生人私聊全丢弃，空名单不全放行
     text = replace_mentions(d.get("content") or "", cfg.get("bot_openid", ""),
                             cfg.get("nickname_map"), d.get("mentions"))
     q = extract_quote(d)
@@ -848,9 +1087,12 @@ def parse_event(cfg, event_type, d):
         has_quote=q["has_quote"],
         attachments=d.get("attachments") or [],
         mentions=d.get("mentions") or [],
+        identity_ids=identity_ids,
         extra={"group_openid": group_openid,
                "quoted_ref_idx": q["quoted_ref_idx"]})
-    return {"text": text, "user_id": user_id, "group_openid": group_openid,
+    return {"text": text, "user_id": user_id, "union_id": union_id,
+            "identity_ids": identity_ids,
+            "group_openid": group_openid,
             "is_group": is_group, "msg_id": d.get("id", ""),
             "name": author.get("username") or "群友", "context": context}
 
@@ -868,8 +1110,8 @@ def note_prompt(cfg, ev, result):
         ev["context"]["group_key"], ev["user_id"], result)
 
 
-def handle_event(cfg, log, event_type, d):
-    ev = parse_event(cfg, event_type, d)
+def _handle_event_inner(cfg, log, event_type, d, ev=None):
+    ev = ev if ev is not None else parse_event(cfg, event_type, d)
     if not ev:
         return None
     if not ev["text"]:
@@ -908,7 +1150,7 @@ def handle_event(cfg, log, event_type, d):
             ev["text"], cfg, ev["context"].get("attachments")):
         return None
     if is_async_command(ev["text"]):
-        can = ev["group_openid"] in cfg.get("proactive_groups", []) \
+        can = can_proactive(cfg, ev["group_openid"]) \
             if ev["is_group"] else True
         try:
             _reply_text(cfg, log, ev, wait_hint_text(can))
@@ -921,6 +1163,42 @@ def handle_event(cfg, log, event_type, d):
         r = {"ok": False, "text": f"这条没处理成功：{e}"}
     note_prompt(cfg, ev, r)
     return _reply_result(cfg, log, ev, r)
+
+
+def handle_event(cfg, log, event_type, d):
+    """入群登记/未批准登记/入站去重都在这里：GROUP_ADD_ROBOT 登记
+    新群（不处理 GROUP_DEL_ROBOT）；未批准群首条登记后安静；
+    过门卫后 check_and_mark，处理抛错 unmark 可重放。"""
+    d = d or {}
+    if event_type == "GROUP_ADD_ROBOT":
+        _contract.register_unapproved(
+            cfg, HERE, "qq", "qq-official",
+            d.get("group_openid") or "",
+            d.get("group_name") or d.get("name") or "")
+        return None
+    if event_type == "GROUP_DEL_ROBOT":
+        return None
+    ev = parse_event(cfg, event_type, d)
+    if ev is None:
+        group_openid = d.get("group_openid") or ""
+        if group_openid:
+            _contract.register_unapproved(
+                cfg, HERE, "qq", "qq-official", group_openid,
+                d.get("group_name") or "")
+        return None
+    if not ev["text"]:
+        return None
+    store = _seen.store_for(cfg, HERE)
+    if store.check_and_mark("qq-official", event_type,
+                            ev["context"]["group_key"], ev["msg_id"]):
+        return None  # 平台重放，丢弃防双回
+    update_health(cfg, last_event_at=int(time.time()))
+    try:
+        return _handle_event_inner(cfg, log, event_type, d, ev=ev)
+    except Exception:
+        store.unmark("qq-official", event_type,
+                     ev["context"]["group_key"], ev["msg_id"])
+        raise
 
 
 def _reply_text(cfg, log, ev, text):
@@ -937,15 +1215,17 @@ def _reply_result(cfg, log, ev, r):
         ([r["image_path"]] if r.get("image_path") else [])
     if r.get("text"):
         out.append(_reply_text(cfg, log, ev, r["text"]))
-    for img in images:
+    for i, img in enumerate(images):
         if ev["is_group"]:
             out.append(send_group_image_reply(
                 cfg, ev["group_openid"], image_path=img,
-                msg_id=ev["msg_id"] or None, log=log))
+                msg_id=ev["msg_id"] or None, log=log, chunk=i,
+                inbound_id=ev["msg_id"]))
         else:
             out.append(send_private_image_reply(
                 cfg, ev["user_id"], image_path=img,
-                msg_id=ev["msg_id"] or None, log=log))
+                msg_id=ev["msg_id"] or None, log=log, chunk=i,
+                inbound_id=ev["msg_id"]))
     # 核心回 file_path（文档转换/OCR 表格/背单词卡包等）：file_type=4
     for key in ("file_path", "document_path"):
         fp = r.get(key)
@@ -956,12 +1236,12 @@ def _reply_result(cfg, log, ev, r):
                                      kind="file")
             body = {"msg_type": 7, "media": {"file_info": file_info},
                     "content": ""}
-            if ev["msg_id"]:
-                body["msg_id"] = ev["msg_id"]
-                body["msg_seq"] = _seq.next(ev["msg_id"])
+            key = _contract.dedup_key("qq-official", "file", target,
+                                      ev["msg_id"], 0, fp)
+            if _alloc_seq(body, ev["msg_id"] or None, log, key):
+                continue
             out.append(_send(cfg, log, f"/v2/{scope}/{target}/messages",
-                             body, f"{scope}-file:{target}:"
-                                   f"{ev['msg_id'] or 'proactive'}:{fp}"))
+                             body, key))
     return out
 
 
@@ -1006,6 +1286,13 @@ def make_handler(cfg, log):
 def serve_webhook(cfg, log):
     srv = ThreadingHTTPServer((cfg["listen_host"], int(cfg["listen_port"])),
                               make_handler(cfg, log))
+    update_health(cfg, gateway_connected=True, connected=True,
+                  disconnected_since=None)
+    def _beat():
+        while True:
+            time.sleep(30)
+            update_health(cfg, gateway_connected=True, connected=True)
+    threading.Thread(target=_beat, daemon=True).start()
     print(f"QQ 官方机器人 webhook 监听 {cfg['listen_host']}:{cfg['listen_port']}")
     srv.serve_forever()
 
@@ -1029,7 +1316,17 @@ def serve_websocket(cfg, log):
         while True:
             heartbeat = None
             try:
-                url = api(cfg, "GET", "/gateway/bot")["url"]
+                try:
+                    url = api(cfg, "GET", "/gateway/bot")["url"]
+                    note_gateway_success(cfg)
+                except Exception as gw_e:
+                    # 正式拿 gateway 失败回落沙箱（致命 token 不回落）；
+                    # 已在沙箱时 note 后重试一次沙箱 gateway
+                    if not note_gateway_failure(cfg, gw_e):
+                        raise
+                    print("正式 gateway 失败，回落沙箱环境重试",
+                          file=sys.stderr)
+                    url = api(cfg, "GET", "/gateway/bot")["url"]
                 async with websockets.connect(url) as ws:
                     async for raw in ws:
                         p = json.loads(raw)
@@ -1057,6 +1354,9 @@ def serve_websocket(cfg, log):
                                     await asyncio.sleep(interval)
                                     await ws.send(json.dumps(
                                         {"op": 1, "d": last_seq}))
+                                    update_health(
+                                        cfg, gateway_connected=True,
+                                        connected=True)
                             heartbeat = asyncio.ensure_future(beat())
                         elif op == 0:
                             if t in ("READY", "RESUMED"):
@@ -1066,6 +1366,11 @@ def serve_websocket(cfg, log):
                                         _age_state_path(cfg),
                                         cfg.get("app_id"))
                                 fail_count = 0
+                                update_health(
+                                    cfg, gateway_connected=True,
+                                    connected=True,
+                                    disconnected_since=None,
+                                    last_event_at=int(time.time()))
                                 if ready_since is None:
                                     ready_since = time.time()
                                 print(f"QQ 网关 {t}（档位 "
@@ -1074,7 +1379,8 @@ def serve_websocket(cfg, log):
                                        "GROUP_MESSAGE_CREATE",
                                        "C2C_MESSAGE_CREATE",
                                        "AT_MESSAGE_CREATE",
-                                       "DIRECT_MESSAGE_CREATE"):
+                                       "DIRECT_MESSAGE_CREATE",
+                                       "GROUP_ADD_ROBOT"):
                                 await asyncio.to_thread(
                                     handle_event, cfg, log, t, d)
                         elif op in (7, 9):
@@ -1082,6 +1388,9 @@ def serve_websocket(cfg, log):
                                 session_id = None
                             break
             except Exception as e:
+                update_health(cfg, gateway_connected=False,
+                              connected=False,
+                              disconnected_since=int(time.time()))
                 fail_count += 1
                 fatal = isinstance(e, TokenError) and e.fatal
                 wait = reconnect_backoff_secs(
@@ -1328,11 +1637,15 @@ def selftest():
               and qq_age_profile.resolve_profile(st_new_app, mode="mature",
                                                  now=past)["profile"]
               == "mature")
-    check("空白名单群消息无视（默认关）、私聊口径不变",
+    check("空白名单群消息无视、私聊陌生人丢弃主人放行",
           parse_event(dict(DEFAULTS), "GROUP_AT_MESSAGE_CREATE",
                       {"id": "m9", "group_openid": "G1", "content": "/菜单",
                        "author": {"member_openid": "U1"}}) is None
           and parse_event(dict(DEFAULTS), "C2C_MESSAGE_CREATE",
+                          {"id": "m10", "content": "/菜单",
+                           "author": {"user_openid": "U1"}}) is None
+          and parse_event(dict(DEFAULTS, owner_ids=["U1"]),
+                          "C2C_MESSAGE_CREATE",
                           {"id": "m10", "content": "/菜单",
                            "author": {"user_openid": "U1"}}) is not None)
     ocfg = dict(cfg, owner_ids=["U1"], group_kinds={"G1": "wos"})
@@ -1364,6 +1677,112 @@ def selftest():
         check("追问后@走AI不被吞",
               prompt_step(pcfg, dict(pev, text="@锐喵 看看"),
                           mentioned_bot=True)["action"] == "ai")
+    # 批次6-9: 健康/沙箱/主动学习/union/去重/登记（临时目录）
+    import tempfile as _tf3
+    with _tf3.TemporaryDirectory() as _td:
+        _cfg = dict(cfg, app_id="APP", app_secret="YOUR_APP_SECRET",
+                    health_file=os.path.join(_td, "health.json"),
+                    sandbox_state_file=os.path.join(_td, "sandbox.json"),
+                    proactive_state_file=os.path.join(_td, "pro.json"),
+                    identity_state_file=os.path.join(_td, "id.json"),
+                    seen_file=os.path.join(_td, "seen.json"),
+                    group_approvals_file=os.path.join(_td, "appr.json"),
+                    owner_notify_file=os.path.join(_td, "notify.json"),
+                    prompt_state_file=os.path.join(_td, "p.json"),
+                    owner_union_ids=["UN_OWNER"])
+        _h = health_payload(_cfg)
+        check("--health 契约字段/占位 bound/正式 api_base",
+              set(_contract.HEALTH_FIELDS) <= set(_h) and _h["bound"]
+              and "sandbox" not in _h["api_base"]
+              and not health_payload(dict(_cfg, app_id="YOUR_X"))["bound"])
+        update_health(_cfg, gateway_connected=True, connected=True)
+        check("健康状态原子写0600、心跳年龄0合法",
+              health_payload(_cfg)["daemon_heartbeat_age_secs"] == 0
+              and oct(os.stat(_cfg["health_file"]).st_mode)[-3:] == "600")
+        check("正式gateway失败回落沙箱、致命100007不回落",
+              note_gateway_failure(_cfg, RuntimeError("gw down"))
+              and "sandbox" in current_api_base(_cfg)
+              and choose_api_base(_cfg, {"api_base": SANDBOX_API_BASE,
+                                         "since": 0}, now=7200)
+              == API_BASE)
+        _cfg2 = dict(_cfg, sandbox_state_file=os.path.join(_td, "s2.json"))
+        check("致命token错误不回落沙箱",
+              not note_gateway_failure(
+                  _cfg2, TokenError("banned", code=100007, fatal=True))
+              and "sandbox" not in current_api_base(_cfg2))
+        check("主动发言学习: 种子ok/40034105记no/被动不学",
+              proactive_state(dict(_cfg, proactive_groups=["G1"]),
+                              "G1") == "ok"
+              and proactive_state(_cfg, "G1") == "unknown")
+        learn_proactive(_cfg, "G1", False, 40034105)
+        check("40034105记no后等待提示带窗口句",
+              proactive_state(_cfg, "G1") == "no"
+              and not can_proactive(_cfg, "G1"))
+        learn_proactive(_cfg, "G2", True)
+        check("主动成功记ok", can_proactive(_cfg, "G2"))
+        _orig_tok, _orig_open = access_token, urllib.request.urlopen
+        globals()["access_token"] = lambda cfg, force=False: "TOK"
+        def _raise_http(req, timeout=20):
+            import io
+            raise urllib.error.HTTPError(
+                req.full_url, 403, "forbidden", None,
+                io.BytesIO(json.dumps(
+                    {"code": 40034105,
+                     "message": "no proactive permission"}).encode()))
+        urllib.request.urlopen = _raise_http
+        try:
+            try:
+                api(_cfg, "POST", "/v2/groups/G1/messages", {})
+                _code = None
+            except ApiError as _e:
+                _code = _e.code
+        finally:
+            globals()["access_token"] = _orig_tok
+            urllib.request.urlopen = _orig_open
+        check("api()解析错误体code=40034105", _code == 40034105)
+        _uev = parse_event(_cfg, "GROUP_AT_MESSAGE_CREATE",
+                           {"id": "mu1", "group_openid": "G1",
+                            "content": "/菜单",
+                            "author": {"member_openid": "M_OWNER",
+                                       "union_openid": "UN_OWNER"}})
+        check("union命中主人+学习回填member",
+              _uev["context"]["is_owner"]
+              and "M_OWNER" in identity_cfg(_cfg)["owner_ids"]
+              and _uev["identity_ids"] == ["M_OWNER", "UN_OWNER"])
+        check("陌生人member+union不学不认主人",
+              not learn_identity(_cfg, "M_X", "UN_X")
+              and not parse_event(
+                  _cfg, "C2C_MESSAGE_CREATE",
+                  {"id": "mu2", "content": "/菜单",
+                   "author": {"user_openid": "M_X",
+                              "union_openid": "UN_X"}}))
+        # 入站去重 + 未批准登记 + 入群登记（桩核心/发送）
+        _sent = []
+        _orig_core, _orig_send = call_core, send_group_text
+        globals()["call_core"] = lambda *a, **k: {"ok": True,
+                                                  "text": "好"}
+        globals()["send_group_text"] = \
+            lambda cfg_, g, t, msg_id=None, log=None, **k: \
+            _sent.append(t) or {"id": "x"}
+        try:
+            _d = {"id": "dup1", "group_openid": "G1", "content": "/菜单",
+                  "author": {"member_openid": "U1"}}
+            handle_event(_cfg, None, "GROUP_AT_MESSAGE_CREATE", _d)
+            handle_event(_cfg, None, "GROUP_AT_MESSAGE_CREATE", _d)
+            check("入站重放去重只回一次", len(_sent) == 1)
+            handle_event(_cfg, None, "GROUP_AT_MESSAGE_CREATE",
+                         dict(_d, id="u1", group_openid="G_NEW",
+                              group_name="新群"))
+            handle_event(_cfg, None, "GROUP_ADD_ROBOT",
+                         {"group_openid": "G_ADD", "group_name": "拉入群"})
+            _store = _contract.read_json_state(
+                _cfg["group_approvals_file"], {})
+            check("未批准首条+GROUP_ADD登记、群里安静",
+                  {e["key"] for e in _store["pending"]}
+                  == {"G_NEW", "G_ADD"} and len(_sent) == 1)
+        finally:
+            globals()["call_core"] = _orig_core
+            globals()["send_group_text"] = _orig_send
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 
@@ -1372,6 +1791,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
     ap.add_argument("--selftest", action="store_true", help="离线自测")
+    ap.add_argument("--health", action="store_true",
+                    help="只读健康契约 JSON（不联网不取 token）")
+    ap.add_argument("--notify-owner", action="store_true",
+                    help="stdin 读正文发主人私信（通知出口）")
     ap.add_argument("--qq-age-status", action="store_true",
                     help="看新机器人三天慢档当前档位/剩余时间")
     ap.add_argument("--qq-age-init-new", action="store_true",
@@ -1380,6 +1803,24 @@ def main():
     if args.selftest:
         return selftest()
     cfg = load_cfg(args.config)
+    if args.health:
+        print(json.dumps(health_payload(cfg), ensure_ascii=False))
+        return 0
+    if args.notify_owner:
+        text = sys.stdin.read().strip()
+        owners = list(cfg.get("owner_ids", []) or cfg.get("admin_ids", []))
+        if not owners or not text:
+            print(json.dumps({"status": "not_configured"},
+                             ensure_ascii=False))
+            return 0
+        try:
+            send_private_text(cfg, owners[0], text)
+            print(json.dumps({"status": "sent"}, ensure_ascii=False))
+        except Exception as e:
+            print(json.dumps({"status": "failed",
+                              "error": type(e).__name__},
+                             ensure_ascii=False))
+        return 0
     if not cfg["app_id"] or cfg["app_id"].startswith("YOUR_"):
         print("先在 config.json 填 app_id / app_secret"
               "（或设环境变量 QQ_BOT_APP_ID / QQ_BOT_APP_SECRET）")

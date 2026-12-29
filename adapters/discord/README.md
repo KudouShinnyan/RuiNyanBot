@@ -46,9 +46,15 @@
 ## 配置项
 
 - `bot_token`：机器人令牌。
+- `--health`：只读健康契约 JSON（不联网，见 COMMON.md）；
+  `health_file` 状态原子写，ready/resumed/disconnect+周期心跳。
 - `channel_whitelist`：批准频道 id，**空=没有批准频道、服务器
-  消息全部无视**（默认关）；`guild_whitelist` 非空再叠过滤。
-  DM 只主人/管理员/信任名单放行。
+  消息全部无视**（默认关；批准账本 approved 即时生效，
+  未批准频道首条/新建频道登记后安静）；
+  `guild_whitelist` 非空再叠过滤。
+  DM 只主人/管理员/信任名单放行。`seen_file` 入站去重。
+  原生斜杠显式 contexts=[0,1]（服务器+DM），followup 按
+  2000 切分记投递日志。
 - `owner_ids` / `trusted_ids` / `group_kinds` /
   `default_group_kind`（默认 wos 寒霜套）/ `prompt_state_file`：
   契约主人判定、群类型与追问状态，见 COMMON.md「上下文契约」。

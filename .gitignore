@@ -126,3 +126,34 @@ agent/AGENT.md
 *~
 **/tg_photo_cache/
 adapters/telegram/data/
+
+# 追问/claim 队列运行时状态与菜单图缓存（第二批：含用户/群标识，不入仓）
+**/prompt_state.json
+**/claim_queue.json
+**/claim_queue.json.lock
+data/menu_image/
+core/data/migration.json
+
+# 批次6-9 状态文件（健康/沙箱/主动学习/身份/去重/批准账本/通知出口）
+**/delivery_log.jsonl
+**/seen.json
+**/seen.json.lock
+**/health_state.json
+**/health.json
+**/proactive_state.json
+**/identity_state.json
+**/sandbox_state.json
+**/group_approvals.json
+**/group_approvals.json.lock
+**/owner_notify.json
+**/owner_notify_log.jsonl
+**/designated_ids.json
+**/trusted_users.json
+core/data/group_approvals.json
+core/data/owner_notify.json
+core/data/designated_ids.json
+tools/watchdog/watchdog_config.json
+
+providers/api.*.txt
+!providers/api.example.txt
+**/owner_notify_log.jsonl

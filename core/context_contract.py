@@ -41,8 +41,11 @@ admin_ids（老配置只有 admin_ids=主人/管理员一份名单，兼容单�
 is_admin 按 admin_ids，is_trusted 按 trusted_ids（主人恒 trusted）。
 私聊口径各平台不同（见 COMMON.md），契约只透传判定结果不改规则。
 """
+import hashlib
 import json
 import os
+import threading
+import time
 
 PLATFORMS = ("qq", "tg", "dc", "wechat", "webhook")
 PLATFORM_ALIASES = {
@@ -61,7 +64,7 @@ FIELDS = (
     "group_kind", "user_id", "raw_id", "name", "is_owner", "is_admin",
     "is_trusted", "menu_lang", "trigger_lang", "has_quote", "quoted_text",
     "quoted_name", "quoted", "attachments", "mentions", "prev_speakers",
-    "image_path", "image_url", "caps", "debug_ctx",
+    "image_path", "image_url", "caps", "debug_ctx", "identity_ids",
 )
 ENV_VAR = "RUIMIAO_CONTEXT"
 
@@ -199,6 +202,8 @@ def normalize_context(raw, *, platform=None, adapter=None, name=None,
         "image_url": str(raw.get("image_url")
                          or (img or {}).get("url") or ""),
         "caps": dict(raw.get("caps") or {}),
+        "identity_ids": [str(x) for x in (raw.get("identity_ids") or [])
+                         if str(x)],
         "debug_ctx": bool(raw.get("debug_ctx")),
         # 适配器专属透传键（上层拼大脑/回引用用，核心逻辑不依赖）
         **{k: raw[k] for k in ("quoted_ref_idx", "group_openid", "chat_id",
@@ -219,15 +224,44 @@ def context_from_env(env=None):
     return data if isinstance(data, dict) else None
 
 
-def owner_flags(cfg, user_id):
-    """按适配器配置判 is_owner/is_admin/is_trusted（口径见模块 docstring）。"""
-    uid = str(user_id)
-    owners = [str(x) for x in cfg.get("owner_ids", []) or []]
-    admins = [str(x) for x in cfg.get("admin_ids", []) or []]
-    trusted = [str(x) for x in cfg.get("trusted_ids", []) or []]
-    is_owner = uid in owners if owners else uid in admins
-    return {"is_owner": is_owner, "is_admin": uid in admins or is_owner,
-            "is_trusted": uid in trusted or is_owner}
+def _id_set(cfg, *keys):
+    out = set()
+    for k in keys:
+        out |= {str(x) for x in cfg.get(k, []) or [] if str(x)}
+    return out
+
+
+def owner_id_set(cfg):
+    """主人标识集合：owner_ids + owner_union_ids（QQ union_openid）；
+    两者都空时退 admin_ids（老配置兼容）。"""
+    owners = _id_set(cfg, "owner_ids", "owner_union_ids")
+    return owners or _id_set(cfg, "admin_ids")
+
+
+def owner_flags(cfg, user_id, identity_ids=None):
+    """按适配器配置判 is_owner/is_admin/is_trusted。identity_ids 是同一
+    人的全部标识（如 QQ member_openid + union_openid），任一命中即算；
+    绝不按昵称判。"""
+    ids = {str(user_id)} | {str(x) for x in (identity_ids or []) if str(x)}
+    owners = owner_id_set(cfg)
+    admins = _id_set(cfg, "admin_ids")
+    trusted = _id_set(cfg, "trusted_ids", "trusted_union_ids")
+    is_owner = bool(ids & owners)
+    return {"is_owner": is_owner, "is_admin": bool(ids & admins) or is_owner,
+            "is_trusted": bool(ids & trusted) or is_owner}
+
+
+def private_allowed(cfg, identity_ids):
+    """私聊门卫统一口径（QQ官方/OneBot/NoneBot）：只主人+信任+显式
+    private_whitelist，其余全丢弃；private_whitelist 空不再全放行。
+    TG 普通人只秒回、DC DM 含管理员，另见 COMMON.md。"""
+    ids = {str(x) for x in (identity_ids or []) if str(x)}
+    if not ids:
+        return False
+    flags = owner_flags(cfg, next(iter(ids)), identity_ids=ids)
+    if flags["is_owner"] or flags["is_trusted"]:
+        return True
+    return bool(ids & _id_set(cfg, "private_whitelist"))
 
 
 def group_kind_for(cfg, group_key, is_group, default="acg"):
@@ -246,8 +280,24 @@ def build_context(cfg, *, adapter, platform, user_id, name, group_key,
                   quoted_text="", quoted_name="", has_quote=False,
                   attachments=None, mentions=None, prev_speakers=None,
                   menu_lang=None, default_group_kind="acg", caps=None,
-                  extra=None):
-    """适配器组 context 的统一入口：判定主人/群类型/语言后归一。"""
+                  extra=None, identity_ids=None):
+    """适配器组 context 的统一入口：判定主人/群类型/语言后归一。
+    identity_ids=同一人全部标识（member+union 等），owner 判定与
+    mentions 的 owner 标记共用同一 matcher（owner_id_set）。"""
+    ids = [str(user_id)] + [str(x) for x in (identity_ids or [])
+                            if str(x) and str(x) != str(user_id)]
+    owners = owner_id_set(cfg)
+    _mentions = []
+    for m in mentions or []:
+        if isinstance(m, dict):
+            m = dict(m)
+            mids = {str(m.get(k)) for k in
+                    ("uid", "user_id", "id", "member_openid",
+                     "union_openid", "raw_id") if m.get(k)}
+            if mids & owners:
+                m["owner"] = True
+        _mentions.append(m)
+    mentions = _mentions
     raw = {
         "platform": platform, "adapter": adapter, "event_type": event_type,
         "message_id": message_id, "group_key": group_key,
@@ -260,11 +310,228 @@ def build_context(cfg, *, adapter, platform, user_id, name, group_key,
         "quoted_text": quoted_text, "quoted_name": quoted_name,
         "attachments": attachments or [], "mentions": mentions or [],
         "prev_speakers": prev_speakers or [], "caps": caps or {},
-        **owner_flags(cfg, user_id),
+        "identity_ids": ids,
+        **owner_flags(cfg, user_id, identity_ids=ids),
     }
     if extra:
         raw.update(extra)
     return normalize_context(raw)
+
+
+# ------------------------------------------------- 出站去重 / 投递日志
+def dedup_key(adapter, kind, group, inbound_id, chunk, content):
+    """出站 dedup key 单一格式（批次8）：
+    {adapter}:{kind}:{group}:{inbound_id}:{chunk}:{sha256(content)[:16]}
+    内容只进哈希；chunk 是同条入站多段回复的段序号（0 起）。
+    QQ msg_seq 不进 key（判定重复后再分配，见 QQ 适配器）。"""
+    digest = hashlib.sha256(
+        str(content if content is not None else "").encode()).hexdigest()[:16]
+    return (f"{adapter}:{kind}:{group}:{inbound_id or 'proactive'}:"
+            f"{chunk}:{digest}")
+
+
+class DeliveryLog:
+    """投递记录 JSONL（单一实现）：内存索引封顶 5000、坏行跳过、
+    超封顶时重写只留最近 5000 行。seen 只认 status=sent。"""
+
+    CAP = 5000
+
+    def __init__(self, path, base_dir=None, cap=CAP):
+        self.path = path if os.path.isabs(path) else os.path.join(
+            base_dir or os.getcwd(), path)
+        self.cap = int(cap)
+        self._lock = threading.Lock()
+        self._index = None  # dedup_key -> True（sent）
+        self._lines = 0
+
+    def _load_index(self):
+        if self._index is not None:
+            return
+        self._index = {}
+        self._lines = 0
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    self._lines += 1
+                    try:
+                        d = json.loads(line)
+                    except Exception:
+                        continue  # 坏行跳过，不拖垮去重
+                    if d.get("status") == "sent" and d.get("dedup_key"):
+                        self._index[d["dedup_key"]] = True
+        except OSError:
+            pass
+        if len(self._index) > self.cap:
+            self._index = dict(list(self._index.items())[-self.cap:])
+
+    def seen(self, key):
+        with self._lock:
+            self._load_index()
+            return key in self._index
+
+    def record(self, **kw):
+        kw.setdefault("ts", int(time.time()))
+        with self._lock:
+            self._load_index()
+            try:
+                os.makedirs(os.path.dirname(os.path.abspath(self.path)),
+                            exist_ok=True)
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(kw, ensure_ascii=False) + "\n")
+                self._lines += 1
+            except OSError:
+                return
+            if kw.get("status") == "sent" and kw.get("dedup_key"):
+                self._index[kw["dedup_key"]] = True
+                if len(self._index) > self.cap:
+                    self._index = dict(
+                        list(self._index.items())[-self.cap:])
+            if self._lines > self.cap:
+                self._trim()
+
+    def _trim(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                lines = [ln for ln in f if ln.strip()]
+            keep = lines[-self.cap:]
+            tmp = self.path + f".tmp.{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.writelines(keep)
+            os.replace(tmp, self.path)
+            self._lines = len(keep)
+        except OSError:
+            pass
+
+
+# ------------------------------------------------- 状态文件 / 健康契约
+def read_json_state(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {} if default is None else default
+
+
+def atomic_write_json(path, data, mode=0o600):
+    """状态文件原子写：临时文件+rename，默认 0600。"""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+    os.chmod(path, mode)
+
+
+HEALTH_FIELDS = ("bound", "gateway_connected", "connected",
+                 "daemon_heartbeat_age_secs", "disconnected_age_secs",
+                 "last_event_age_secs", "api_base", "mode")
+
+
+def _age(now, ts):
+    return None if not ts else max(0, int(now - float(ts)))
+
+
+def health_payload(state, *, bound, mode, api_base, now=None):
+    """健康契约单一定义（批次6）：各适配器 --health 只读状态文件、
+    不联网不取 token，stdout 末行输出这个 JSON。
+    state 键：gateway_connected/connected/heartbeat_at/
+    disconnected_since/last_event_at（TG 的 last_poll_at 亦认）。"""
+    now = time.time() if now is None else now
+    state = state or {}
+    connected = bool(state.get("connected",
+                               state.get("gateway_connected")))
+    return {
+        "bound": bool(bound),
+        "gateway_connected": bool(state.get("gateway_connected",
+                                            connected)),
+        "connected": connected,
+        "daemon_heartbeat_age_secs": _age(now, state.get("heartbeat_at")),
+        "disconnected_age_secs": _age(
+            now, state.get("disconnected_since")),
+        "last_event_age_secs": _age(
+            now, state.get("last_event_at") or state.get("last_poll_at")),
+        "api_base": api_base or "",
+        "mode": mode or "",
+    }
+
+
+def update_health_state(path, **fields):
+    """合并更新健康状态（原子写 0600）；heartbeat_at 默认刷新为现在，
+    传 heartbeat=False 可只更新连接状态不刷心跳。"""
+    state = read_json_state(path, {})
+    if not isinstance(state, dict):
+        state = {}
+    if fields.pop("heartbeat", True):
+        state["heartbeat_at"] = int(time.time())
+    state.update(fields)
+    try:
+        atomic_write_json(path, state)
+    except OSError:
+        pass
+    return state
+
+
+def read_health_payload(path, *, bound, mode, api_base, now=None):
+    return health_payload(read_json_state(path, {}), bound=bound,
+                          mode=mode, api_base=api_base, now=now)
+
+
+# ------------------------------------------------- 新群批准账本（读侧）
+def approvals_path(cfg, base_dir):
+    """批准账本路径：cfg group_approvals_file 配置化（相对适配器目录），
+    默认 core/data/group_approvals.json（与 owner_ops 默认一致，
+    批准后各适配器每次查账本即时生效，不用重启）。"""
+    p = (cfg or {}).get("group_approvals_file") or \
+        (cfg or {}).get("approvals_file")
+    if p:
+        return p if os.path.isabs(p) else os.path.join(base_dir, p)
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "data", "group_approvals.json")
+
+
+def approved_keys(cfg, base_dir, platform, adapter, whitelist):
+    """批准群集合 = 配置白名单 ∪ 账本 approved（同 platform，
+    adapter 为空的旧条目通吃、写了 adapter 只认对应适配器）。"""
+    keys = {str(x) for x in (whitelist or [])}
+    store = read_json_state(approvals_path(cfg, base_dir), {})
+    for e in (store.get("pending") or []) if isinstance(store, dict) \
+            else []:
+        if e.get("status") != "approved":
+            continue
+        if str(e.get("platform")) != str(platform):
+            continue
+        if e.get("adapter") and str(e["adapter"]) != str(adapter):
+            continue
+        keys.add(str(e.get("key")))
+    return keys
+
+
+def is_approved_group(cfg, base_dir, platform, adapter, whitelist, key):
+    return str(key) in approved_keys(cfg, base_dir, platform, adapter,
+                                     whitelist)
+
+
+def register_unapproved(cfg, base_dir, platform, adapter, key, name=""):
+    """未批准群登记（共享入口 -> owner_ops 账本：同群 1 小时节流、
+    rejected 抑制期、通知出口配置化）。群里安静，调用方不回复。
+    登记失败不拖垮消息处理，返回结果 dict 供日志/自测。"""
+    try:
+        import owner_ops
+        notify_path = (cfg or {}).get("owner_notify_file")
+        if notify_path and not os.path.isabs(notify_path):
+            notify_path = os.path.join(base_dir, notify_path)
+        return owner_ops.register_group(
+            platform, key, name or "", adapter=adapter,
+            approvals_path=approvals_path(cfg, base_dir),
+            notify_config_path=notify_path)
+    except Exception as e:
+        return {"ok": False, "error": type(e).__name__,
+                "notify_status": "register_failed"}
+
 
 
 def selftest():
@@ -316,6 +583,72 @@ def selftest():
           context_from_env({ENV_VAR: "{bad"}) is None
           and context_from_env({ENV_VAR: '{"platform":"tg"}'})
           == {"platform": "tg"})
+    check("identity_ids 任一命中主人/信任、mentions 同 matcher 标 owner",
+          owner_flags({"owner_union_ids": ["UN1"]}, "M1",
+                      identity_ids=["M1", "UN1"])["is_owner"]
+          and build_context({"owner_union_ids": ["UN1"]},
+                            adapter="qq-official", platform="qq",
+                            user_id="M1", name="阿明", group_key="G1",
+                            is_group=True, identity_ids=["M1", "UN1"],
+                            mentions=[{"uid": "M9",
+                                       "union_openid": "UN1"}]
+                            )["mentions"][0]["owner"])
+    check("私聊门卫：空名单不全放行、主人/信任/显式名单放行",
+          not private_allowed({}, ["U1"])
+          and private_allowed({"owner_ids": ["U1"]}, ["U1"])
+          and private_allowed({"trusted_ids": ["U2"]}, ["U2"])
+          and private_allowed({"private_whitelist": ["U3"]}, ["U3"])
+          and not private_allowed({"admin_ids": ["U4"],
+                                   "owner_ids": ["U0"]}, ["U4"]))
+    check("dedup_key 格式与内容哈希",
+          dedup_key("qq-official", "text", "G1", "m1", 0, "你好")
+          .startswith("qq-official:text:G1:m1:0:")
+          and dedup_key("a", "text", "g", "m", 0, "x")
+          != dedup_key("a", "text", "g", "m", 0, "y")
+          and dedup_key("a", "text", "g", None, 0, "x")
+          .split(":")[3] == "proactive")
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as _td:
+        _lp = os.path.join(_td, "delivery_log.jsonl")
+        with open(_lp, "w", encoding="utf-8") as _f:
+            _f.write("坏行不是JSON\n")
+            _f.write(json.dumps({"dedup_key": "k1",
+                                 "status": "sent"}) + "\n")
+        _log = DeliveryLog(_lp, cap=3)
+        check("DeliveryLog 坏行跳过、索引命中",
+              _log.seen("k1") and not _log.seen("k2"))
+        for _i in range(5):
+            _log.record(dedup_key=f"k{_i + 2}", status="sent")
+        check("DeliveryLog 封顶重写",
+              len(open(_lp, encoding="utf-8").readlines()) <= 3)
+        _hp = os.path.join(_td, "health_state.json")
+        update_health_state(_hp, gateway_connected=True, connected=True,
+                            last_event_at=int(time.time()))
+        _h = read_health_payload(_hp, bound=True, mode="websocket",
+                                 api_base="https://api.example.invalid")
+        check("健康契约字段齐、心跳年龄非负",
+              set(HEALTH_FIELDS) <= set(_h) and _h["bound"]
+              and _h["gateway_connected"]
+              and _h["daemon_heartbeat_age_secs"] is not None
+              and _h["daemon_heartbeat_age_secs"] >= 0
+              and oct(os.stat(_hp).st_mode)[-3:] == "600")
+        _ap = os.path.join(_td, "group_approvals.json")
+        atomic_write_json(_ap, {"pending": [
+            {"platform": "qq", "adapter": "qq-official", "key": "G9",
+             "status": "approved"},
+            {"platform": "qq", "adapter": "onebot-http", "key": "G8",
+             "status": "approved"},
+            {"platform": "qq", "key": "G7", "status": "pending"}]})
+        _acfg = {"group_approvals_file": _ap}
+        check("批准=白名单∪账本 approved（adapter 维度）",
+              is_approved_group(_acfg, _td, "qq", "qq-official",
+                                ["G1"], "G1")
+              and is_approved_group(_acfg, _td, "qq", "qq-official",
+                                    [], "G9")
+              and not is_approved_group(_acfg, _td, "qq", "qq-official",
+                                        [], "G8")
+              and not is_approved_group(_acfg, _td, "qq", "qq-official",
+                                        [], "G7"))
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

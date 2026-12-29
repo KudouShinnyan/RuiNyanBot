@@ -24,6 +24,9 @@ CORE = os.path.normpath(os.path.join(HERE, "..", "..", "..", "core", "ruimiao_pl
 sys.path.insert(0, os.path.dirname(CORE))
 import context_contract as _contract  # noqa: E402  上下文契约单一定义
 import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
+import inbound_seen as _seen  # noqa: E402
+import threading
+import time
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 DEFAULTS = {
@@ -39,7 +42,37 @@ DEFAULTS = {
     "group_kinds": {}, "default_group_kind": "acg",
     "default_language": "zh",
     "prompt_state_file": "prompt_state.json",
+    "private_whitelist": [],
+    "seen_file": "seen.json",
+    "delivery_log": "delivery_log.jsonl",
+    "group_approvals_file": "",
+    "owner_notify_file": "",
 }
+
+
+class DeliveryLog(_contract.DeliveryLog):
+    def __init__(self, path):
+        super().__init__(path, base_dir=HERE)
+
+
+def send_action(cfg, ws, action, params, inbound_id=None):
+    group = params.get("group_id") or f"c2c:{params.get('user_id')}"
+    kind = "image" if "[CQ:image" in str(params.get("message", "")) \
+        else "text"
+    key = _contract.dedup_key("onebot-ws", kind, group, inbound_id, 0,
+                              str(params.get("message", "")))
+    log = DeliveryLog(cfg.get("delivery_log") or "delivery_log.jsonl")
+    if log.seen(key):
+        return {"skipped": "duplicate", "dedup_key": key}
+    try:
+        ws.send_text(json.dumps({"action": action, "params": params,
+                                 "echo": "ruinyanbot"},
+                                ensure_ascii=False))
+    except Exception as e:
+        log.record(dedup_key=key, status="unknown", error=str(e)[:300])
+        raise
+    log.record(dedup_key=key, status="sent")
+    return {"action": action, "params": params}
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
 # B站链接自动解析默认关闭（见 ../../COMMON.md），显式 /B站解析 才解析。
@@ -290,15 +323,39 @@ def note_prompt(cfg, context, user_id, result):
 
 
 def handle_event(cfg, ws, event):
+    if event.get("post_type") == "notice" and \
+            event.get("notice_type") == "group_increase" and \
+            str(event.get("user_id")) == str(
+                cfg.get("self_id") or event.get("self_id") or ""):
+        if not _contract.is_approved_group(
+                cfg, HERE, "qq", "onebot-ws",
+                cfg.get("group_whitelist", []), event.get("group_id")):
+            _contract.register_unapproved(
+                cfg, HERE, "qq", "onebot-ws", event.get("group_id"),
+                event.get("group_name") or "")
+        return
     if event.get("post_type") != "message":
         return
     self_id = cfg.get("self_id") or event.get("self_id", "")
     text = extract_text(event, self_id, cfg.get("nickname_map"))
     group_id = event.get("group_id")
     if event.get("message_type") == "group":
-        wl = [str(g) for g in cfg.get("group_whitelist", [])]
-        if str(group_id) not in wl:
-            return  # 未批准群无视；白名单为空=全部群未批准
+        if not _contract.is_approved_group(
+                cfg, HERE, "qq", "onebot-ws",
+                cfg.get("group_whitelist", []), group_id):
+            _contract.register_unapproved(
+                cfg, HERE, "qq", "onebot-ws", group_id,
+                event.get("group_name") or "")
+            return
+    elif not _contract.private_allowed(cfg, [event.get("user_id")]):
+        return
+    store = _seen.store_for(cfg, HERE)
+    if store.check_and_mark(
+            "onebot-ws", "message",
+            group_id if event.get("message_type") == "group"
+            else f"c2c:{event.get('user_id')}",
+            event.get("message_id")):
+        return
     context = event_context(cfg, event, self_id, "onebot-ws")
     pr = prompt_step(cfg, context, event.get("user_id"), text, self_id)
     if pr["action"] == "cancel":
@@ -307,8 +364,8 @@ def handle_event(cfg, ws, event):
         params = ({"group_id": group_id} if act == "send_group_msg"
                   else {"user_id": event.get("user_id")})
         params["message"] = "好，取消了。"
-        ws.send_text(json.dumps({"action": act, "params": params,
-                                 "echo": "ruinyanbot"}, ensure_ascii=False))
+        send_action(cfg, ws, act, params,
+                    inbound_id=event.get("message_id"))
         return
     if pr["action"] == "answer":
         text = pr["text"]
@@ -335,8 +392,8 @@ def handle_event(cfg, ws, event):
     else:
         action, params = "send_private_msg", {
             "user_id": event.get("user_id"), "message": msg}
-    ws.send_text(json.dumps({"action": action, "params": params,
-                             "echo": "ruinyanbot"}, ensure_ascii=False))
+    send_action(cfg, ws, action, params,
+                inbound_id=event.get("message_id"))
 
 
 def selftest():
@@ -346,7 +403,7 @@ def selftest():
                       {"type": "at", "data": {"qq": "20001"}}]}
     frame = encode_frame("hello", mask_key=b"\x01\x02\x03\x04")
     fin, opcode, payload, rest = decode_frame(frame)
-    # 白名单默认关：空名单群消息无视、批准群放行、私聊不受影响（桩掉核心与 WS）
+    # 白名单默认关：空名单群消息无视、批准群放行、私聊陌生人丢弃（桩掉核心与 WS）
     global call_core
     _cc = call_core
     call_core = lambda *a: {"ok": True, "text": "好"}
@@ -354,21 +411,32 @@ def selftest():
     class _FakeWS:
         def send_text(self, t):
             sent.append(json.loads(t))
+    import tempfile as _tf0
+    _td0 = _tf0.mkdtemp()
+    _base = dict(DEFAULTS, seen_file=os.path.join(_td0, "seen.json"),
+                 delivery_log=os.path.join(_td0, "delivery.jsonl"),
+                 group_approvals_file=os.path.join(_td0, "appr.json"),
+                 owner_notify_file=os.path.join(_td0, "notify.json"),
+                 prompt_state_file=os.path.join(_td0, "p.json"))
     gev = {"post_type": "message", "message_type": "group", "group_id": 555,
+           "message_id": 1,
            "user_id": 20001, "message": "/菜单", "sender": {"nickname": "阿明"}}
     try:
-        handle_event(dict(DEFAULTS), _FakeWS(), gev)
+        handle_event(dict(_base), _FakeWS(), gev)
         n_empty = len(sent)
-        handle_event(dict(DEFAULTS, group_whitelist=[555]), _FakeWS(), gev)
+        handle_event(dict(_base, group_whitelist=[555]), _FakeWS(), gev)
         n_ok = len(sent)
-        handle_event(dict(DEFAULTS), _FakeWS(), dict(gev, message_type="private"))
+        handle_event(dict(_base), _FakeWS(), dict(gev, message_type="private"))
+        n_stranger = len(sent)
+        handle_event(dict(_base, owner_ids=[20001]), _FakeWS(),
+                     dict(gev, message_type="private", message_id=2))
         n_priv = len(sent)
     finally:
         call_core = _cc
     checks = [
         ("空白名单群消息无视", n_empty == 0),
         ("批准群放行", n_ok == 1 and sent[0]["action"] == "send_group_msg"),
-        ("私聊不受白名单影响", n_priv == 2
+        ("私聊陌生人丢弃、主人放行", n_stranger == 1 and n_priv == 2
          and sent[1]["action"] == "send_private_msg"),
         ("@自己删掉+昵称", extract_text(ev, "10000", cfg["nickname_map"])
          == "/敲 @阿明"),
@@ -414,10 +482,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=os.path.join(HERE, "config.json"))
     ap.add_argument("--selftest", action="store_true", help="离线自测")
+    ap.add_argument("--notify-owner", action="store_true",
+                    help="stdin 读正文发主人私信")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
     cfg = load_config(args.config)
+    if args.notify_owner:
+        text = sys.stdin.read().strip()
+        owners = list(cfg.get("owner_ids", []) or cfg.get("admin_ids", []))
+        if not owners or not text:
+            print(json.dumps({"status": "not_configured"},
+                             ensure_ascii=False)); return 0
+        try:
+            ws = WSClient(cfg["ws_url"], cfg.get("access_token", ""))
+            ws.connect()
+            send_action(cfg, ws, "send_private_msg",
+                        {"user_id": owners[0], "message": text})
+            print(json.dumps({"status": "sent"}, ensure_ascii=False))
+        except Exception as e:
+            print(json.dumps({"status": "failed",
+                              "error": type(e).__name__},
+                             ensure_ascii=False))
+        return 0
     import time
     while True:  # 断线重连
         try:

@@ -65,8 +65,8 @@
   `migrate_to_chat_id` 是群升级超级群，登记迁移
   （`migrations_file`）更新白名单 id 后重发。
 - **健康文件** `health_file`：心跳时间、连接状态、最后
-  成功轮询、断联起始、最后错误，供看门狗巡检判活
-  （见 `tools/watchdog`）。状态/队列/凭证放持久目录，
+  成功轮询、断联起始、最后错误；`--health` 把它翻译成
+  健康契约 JSON（只读不联网，见 COMMON.md），供看门狗判活。状态/队列/凭证放持久目录，
   靠守护+开机自启拉起；出口代理 `proxy_url`（或环境变量
   `TELEGRAM_PROXY_URL`）与 bot token 分开管理，代理凭证
   过期单独分类报警，不当 token 失效。
@@ -75,7 +75,12 @@
 
 - `bot_token` / `bot_username`：令牌与机器人用户名（可留空）。
 - `chat_whitelist`：批准群 chat id，**空=没有批准群、群消息
-  全部无视**（默认关，未批准群只登记 pending 不回复）。
+  全部无视**（默认关；批准账本 approved 即时生效，未批准群
+  登记 pending+账本带群名不回复，dead 群/@别的机器人不记；
+  被拉入群走 my_chat_member 登记）。
+- 私聊主人+信任自由对话、普通人只秒回指令，callback 私聊
+  同门卫（`callback_data_prefixes` 前缀白名单）；`seen_file`
+  入站去重（只存哈希）。
 - `owner_ids` / `group_kinds` / `default_group_kind` /
   `default_language` / `prompt_state_file`：契约主人判定、群类型、
   菜单语言与追问状态，见 COMMON.md「上下文契约」。

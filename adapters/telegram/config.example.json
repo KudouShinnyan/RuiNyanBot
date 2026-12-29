@@ -34,5 +34,12 @@
   "group_kinds": {},
   "default_group_kind": "acg",
   "default_language": "zh",
-  "prompt_state_file": "prompt_state.json"
+  "prompt_state_file": "prompt_state.json",
+  "seen_file": "seen.json",
+  "group_approvals_file": "",
+  "owner_notify_file": "",
+  "callback_data_prefixes": [
+    "/",
+    "#"
+  ]
 }

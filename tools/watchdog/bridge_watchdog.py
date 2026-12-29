@@ -216,6 +216,20 @@ class Watchdog:
         return True
 
     # ---------- 各类型健康判断 ----------
+    def _gateway_ok(self, ch, h):
+        """健康契约判定: ok=bound and gateway_connected and
+        heartbeat age is not None and age<hb_max（0秒合法）；
+        api_base 含 sandbox 不算 ok（沙箱收不到群事件）。"""
+        ready_key = ch.get("ready_key", "bound")
+        hb_max = ch.get("heartbeat_max_age_secs",
+                        self.cfg["heartbeat_max_age_secs"])
+        age = h.get("daemon_heartbeat_age_secs")
+        if "sandbox" in str(h.get("api_base") or ""):
+            return False
+        return bool(h.get(ready_key)) and \
+            bool(h.get("gateway_connected")) and \
+            age is not None and age < hb_max
+
     def check_gateway(self, ch, now=None):
         """QQ/Discord 类：bound/setup + gateway_connected + 心跳新鲜。
         QQ 通道配了年龄档位时，新号档（首次 READY 起 72 小时）不健康
@@ -225,10 +239,7 @@ class Watchdog:
         now = int(now or time.time())
         h = health_json([expand(c) for c in ch["health_cmd"]])
         ready_key = ch.get("ready_key", "bound")
-        hb_max = ch.get("heartbeat_max_age_secs",
-                        self.cfg["heartbeat_max_age_secs"])
-        ok = bool(h.get("gateway_connected")) and \
-            (h.get("daemon_heartbeat_age_secs") or 999) < hb_max
+        ok = self._gateway_ok(ch, h)
         track = self._track_health(ch["name"], ok, now)
         info = self._qq_age_info(ch, now, track.get("healthy_since"))
         params = info["params"] if info else None
@@ -240,7 +251,7 @@ class Watchdog:
             if self.restart(ch, params=params) and not self.dry_run:
                 time.sleep(self.cfg["restart_wait_secs"])
                 h = health_json([expand(c) for c in ch["health_cmd"]])
-                ok = bool(h.get("gateway_connected"))
+                ok = self._gateway_ok(ch, h)
         elif h.get(ready_key) and not ok:
             confirm = int((params or {}).get("unhealthy_confirm_secs") or 0)
             process_dead = not h  # health 无输出：进程没了，不等确认
@@ -253,7 +264,7 @@ class Watchdog:
             elif self.restart(ch, params=params) and not self.dry_run:
                 time.sleep(self.cfg["restart_wait_secs"])
                 h = health_json([expand(c) for c in ch["health_cmd"]])
-                ok = bool(h.get("gateway_connected"))
+                ok = self._gateway_ok(ch, h)
                 track = self._track_health(ch["name"], ok, int(time.time()))
                 self._qq_age_info(ch, int(time.time()),
                                   track.get("healthy_since"))
@@ -293,8 +304,9 @@ class Watchdog:
         def tg_ok(h):
             hb_max = ch.get("heartbeat_max_age_secs",
                             self.cfg["heartbeat_max_age_secs"])
+            age = h.get("daemon_heartbeat_age_secs")
             if not h.get(ch.get("ready_key", "bound")) or \
-                    (h.get("daemon_heartbeat_age_secs") or 999) >= hb_max:
+                    age is None or age >= hb_max:
                 return False
             if h.get("connected"):
                 return True
@@ -494,6 +506,24 @@ def selftest():
             wd4 = Watchdog({"state_dir": td}, dry_run=True)
             check("手动档位覆盖（看门狗侧）",
                   wd4._qq_age_info(ch_manual, now)["profile"] == "mature")
+    with tempfile.TemporaryDirectory() as td:
+        wd = Watchdog({"state_dir": td}, dry_run=True)
+        ch = {"name": "QQ", "ready_key": "bound"}
+        check("健康判定: 心跳0秒合法、缺bound/缺心跳不ok、沙箱不ok",
+              wd._gateway_ok(ch, {"bound": True,
+                                  "gateway_connected": True,
+                                  "daemon_heartbeat_age_secs": 0,
+                                  "api_base": "https://api.sgroup.qq.com"})
+              and not wd._gateway_ok(ch, {"bound": False,
+                                          "gateway_connected": True,
+                                          "daemon_heartbeat_age_secs": 0})
+              and not wd._gateway_ok(ch, {"bound": True,
+                                          "gateway_connected": True})
+              and not wd._gateway_ok(
+                  ch, {"bound": True, "gateway_connected": True,
+                       "daemon_heartbeat_age_secs": 0,
+                       "api_base":
+                       "https://sandbox.api.sgroup.qq.com"}))
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

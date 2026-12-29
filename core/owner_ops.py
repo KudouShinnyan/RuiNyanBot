@@ -1,16 +1,28 @@
 #!/usr/bin/env python3
 """主人跨平台通知 + 新群批准 + 专属运维命令(2026-12-24)。
 
-1) notify(): 扫码登录/持续夺舍新地址/源挂/验证码/批准新群等主人通知,
-   QQ/TG/DC/微信能发哪边发哪边(各桥既有主人私信出口), 不只 QQ。
+1) notify(): 扫码登录/持续夺舍新地址/源挂/验证码/批准新群等主人通知。
+   通知出口配置化: owner_notify.json 配 commands{平台:[命令...]}
+   (命令从 stdin 读正文, 各适配器 --notify-owner 即此形态) 或
+   platforms 列表(走既有桥出口); 默认空/没文件=不通知,
+   结果带 notify_status=not_configured 明说, 不假装发了。
    微信小号 paused.flag 存在时扫码类通知全渠道拦截(不改走其他渠道推码)。
    日志只记 kind/平台/状态, 不记正文(可能含地址/口令)。
-2) 新群批准: 被拉进未批准群 register_group() 登记并私信主人附平台/群名,
-   主人私信 /批准群 <编号> 或 /拒绝群 <编号>; 没批准群里安静(各桥原口径)。
+2) 新群批准: 被拉进未批准群 register_group() 登记(带 platform+adapter
+   维度)并私信主人附平台/群名, 主人私信 /批准群 <编号> 或
+   /拒绝群 <编号>; 没批准群里安静。同群登记通知 1 小时节流;
+   拒绝后 7 天抑制期不再登记/通知(过了可重新登记); 账本封顶
+   500 条、pending/rejected 超 30 天清理、文件锁+原子写。
+   批准即时生效: 各适配器每次判定查配置白名单∪账本 approved
+   (账本路径 group_approvals_file 配置化, 默认 core/data/)。
 3) 专属命令(私信指定的人): /信任名单 /重启桥接 /清缓存 /备份导出 /怼人目标。
 纯本地可跑; 路径可用环境变量覆盖(OWNER_OPS_DATA_DIR 等), 公开仓默认空配置不误跑。
 """
-import hashlib, json, os, shutil, subprocess, sys, tarfile, time
+import contextlib, hashlib, json, os, shutil, subprocess, sys, tarfile, time
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE)
 DATA = os.environ.get("OWNER_OPS_DATA_DIR") or os.path.join(BASE, "data")
@@ -19,7 +31,13 @@ QQ_DIR = _p("QQ_BRIDGE_DIR", BASE if os.path.exists(os.path.join(BASE, "qq.mjs")
 TG_DIR = _p("TG_BRIDGE_DIR", ROOT, "telegram-bridge")
 DC_DIR = _p("DC_BRIDGE_DIR", ROOT, "discord-bridge")
 WX_DIR = _p("WX_BRIDGE_DIR", ROOT, "wechat-bridge")
-APPROVALS = os.path.join(DATA, "group_approvals.json")
+APPROVALS = os.environ.get("OWNER_OPS_APPROVALS_FILE") or os.path.join(DATA, "group_approvals.json")
+NOTIFY_CONFIG = os.environ.get("OWNER_OPS_NOTIFY_CONFIG") or os.path.join(DATA, "owner_notify.json")
+PLATFORMS = ("qq", "tg", "dc", "wx", "wechat")
+REGISTER_THROTTLE_SECS = 3600       # 同群登记通知节流 1 小时
+REJECT_SUPPRESS_SECS = 7 * 86400    # 拒绝后抑制期 7 天
+LEDGER_CAP = 500
+LEDGER_TTL_SECS = 30 * 86400        # pending/rejected 超 30 天清理
 LOG = os.path.join(DATA, "owner_notify_log.jsonl")
 KINDS = {"qr": "扫码登录", "possession": "持续夺舍", "source_down": "源挂了",
          "captcha": "验证码", "group_approve": "批准新群", "general": "通知"}
@@ -32,8 +50,26 @@ def _save(path, obj):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f: json.dump(obj, f, ensure_ascii=False, indent=1)
     os.chmod(tmp, 0o600); os.replace(tmp, path)
+def designated_ids():
+    """指定的人名单: 默认只有主人(is_owner); 额外 designated_ids
+    配置在 DATA/designated_ids.json({"designated_ids":[...]}) 或
+    环境变量 OWNER_OPS_DESIGNATED_IDS(逗号分隔)。dispatch 路由
+    owner_ops 在 rule_break 补齐之前, 指定的人靠这份名单认账号,
+    不靠昵称, 也不等 rule_break。"""
+    ids = {x.strip() for x in
+           os.environ.get("OWNER_OPS_DESIGNATED_IDS", "").split(",")
+           if x.strip()}
+    data = _load(os.path.join(DATA, "designated_ids.json"), {})
+    rows = data.get("designated_ids") if isinstance(data, dict) else data
+    ids |= {str(x) for x in (rows or []) if str(x)}
+    return ids
 def designated(ctx):
-    return bool(ctx.get("is_owner") or ctx.get("rule_break") or ctx.get("from_owner"))
+    if ctx.get("is_owner") or ctx.get("rule_break") or ctx.get("from_owner"):
+        return True
+    ids = {str(ctx.get(k)) for k in ("uid", "user_id", "raw_id")
+           if ctx.get(k)}
+    ids |= {str(x) for x in (ctx.get("identity_ids") or []) if str(x)}
+    return bool(ids & designated_ids())
 def is_dm(ctx): return ctx.get("group_kind") == "c2c" or (not ctx.get("group_key") and ctx.get("group_kind") in (None, "", "c2c"))
 def _log(kind, platform, status):
     try:
@@ -78,60 +114,166 @@ def _senders(text, file=None, force=False):
         if file: cmd += ["--file", file]
         out.append(("wx", cmd))
     return out
-def notify(kind, text, file=None, platforms=None, force=False):
+def notify(kind, text, file=None, platforms=None, force=False,
+           notify_config_path=None):
     # force=主人主动指令拉的(如/微信登录), 绕过 paused 拦截; 自动催扫码仍拦
     kind = kind if kind in KINDS else "general"
     if kind == "qr" and not force and os.path.exists(os.path.join(ROOT, "wechat-desktop", "paused.flag")):
         _log(kind, "-", "blocked_wechat_paused")
-        return {"ok": False, "status": "blocked_wechat_paused", "results": {}}
-    cfg = _load(os.path.join(DATA, "owner_notify.json"), {})
-    want = platforms or cfg.get("platforms") or ["qq", "tg", "dc", "wx"]
+        return {"ok": False, "status": "blocked_wechat_paused",
+                "notify_status": "blocked_wechat_paused", "results": {}}
+    cfg = _load(notify_config_path or NOTIFY_CONFIG, {})
+    if not isinstance(cfg, dict):
+        cfg = {}
+    commands = cfg.get("commands") or {}
+    want = platforms or cfg.get("platforms") or []
+    if not commands and not want:
+        # 默认空=不通知, 明说 not_configured, 不假装发了
+        _log(kind, "-", "not_configured")
+        return {"ok": False, "kind": kind, "results": {},
+                "notify_status": "not_configured"}
     results = {}
-    for plat, cmd in _senders(text, file, force):
-        if plat not in want: continue
-        # 图片只 QQ/微信出口支持; TG/DC 发文字说明, 不丢通知
-        results[plat] = _run(cmd, text)
-        _log(kind, plat, results[plat])
-    return {"ok": any(v in ("sent", "dry_run") for v in results.values()),
-            "kind": kind, "results": results}
+    if commands:
+        for plat, cmd in commands.items():
+            if want and plat not in want:
+                continue
+            if isinstance(cmd, list) and cmd:
+                results[plat] = _run([str(c) for c in cmd], text)
+                _log(kind, plat, results[plat])
+    else:
+        for plat, cmd in _senders(text, file, force):
+            if plat not in want:
+                continue
+            results[plat] = _run(cmd, text)
+            _log(kind, plat, results[plat])
+    sent = any(v in ("sent", "dry_run") for v in results.values())
+    return {"ok": sent, "kind": kind, "results": results,
+            "notify_status": "sent" if sent else "failed"}
 # ---------------- 新群批准 ----------------
-def _gid(platform, key):
-    return hashlib.sha256(f"{platform}:{key}".encode()).hexdigest()[:8]
-def register_group(platform, key, name="", notify_owner=True):
-    key = str(key or "").strip()
-    if not key: return {"ok": False, "error": "no key"}
-    store = _load(APPROVALS, {"pending": []})
-    gid = _gid(platform, key)
-    for e in store["pending"]:
-        if e["id"] == gid:
-            e["count"] = e.get("count", 1) + 1; e["last_at"] = int(time.time())
-            if name: e["name"] = name
-            _save(APPROVALS, store)
-            return {"ok": True, "id": gid, "new": False}
-    entry = {"id": gid, "platform": platform, "key": key, "name": name or "",
-             "ts": int(time.time()), "count": 1, "status": "pending"}
-    store["pending"].append(entry); _save(APPROVALS, store)
-    if notify_owner:
-        plat = {"qq": "QQ", "tg": "Telegram", "dc": "Discord", "wx": "微信"}.get(platform, platform)
-        notify("group_approve",
-               f"被拉进未批准的{plat}群「{name or '群名拿不到'}」，还没开始服务。\n"
-               f"批准发 /批准群 {gid}，拒绝发 /拒绝群 {gid}（私信发就行）。")
-    return {"ok": True, "id": gid, "new": True}
-def _apply_approve(entry):
-    plat, key = entry["platform"], entry["key"]
+@contextlib.contextmanager
+def _ledger_lock(path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        if plat == "qq":
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+def _prune_ledger(store, now):
+    rows = []
+    for e in store.get("pending") or []:
+        if e.get("status") in ("pending", "rejected") and \
+                now - int(e.get("last_at") or e.get("ts") or 0) > LEDGER_TTL_SECS:
+            continue
+        rows.append(e)
+    if len(rows) > LEDGER_CAP:  # 先丢最旧非 approved, approved 尽量留
+        approved = [e for e in rows if e.get("status") == "approved"]
+        others = [e for e in rows if e.get("status") != "approved"]
+        keep_others = max(0, LEDGER_CAP - len(approved))
+        rows = approved + others[-keep_others:] if keep_others else approved[-LEDGER_CAP:]
+    store["pending"] = rows
+    return store
+def _gid(platform, adapter, key):
+    return hashlib.sha256(
+        f"{platform}:{adapter or ''}:{key}".encode()).hexdigest()[:8]
+def _find_entry(store, platform, adapter, key):
+    for e in store.get("pending") or []:
+        if str(e.get("platform")) == str(platform) and \
+                str(e.get("key")) == str(key) and \
+                (not e.get("adapter") or not adapter or
+                 str(e["adapter"]) == str(adapter)):
+            return e
+    return None
+def register_group(platform, key, name="", notify_owner=True, adapter="",
+                   approvals_path=None, notify_config_path=None, now=None):
+    """未批准群登记: 同群 1 小时节流通知; rejected 7 天抑制期;
+    未知 platform 直接报错不登记。返回带 notify_status。"""
+    key = str(key or "").strip()
+    if platform not in PLATFORMS:
+        return {"ok": False, "error": f"未知 platform: {platform}",
+                "notify_status": "not_registered"}
+    if not key:
+        return {"ok": False, "error": "no key",
+                "notify_status": "not_registered"}
+    now = int(time.time() if now is None else now)
+    path = approvals_path or APPROVALS
+    with _ledger_lock(path):
+        store = _prune_ledger(_load(path, {"pending": []}), now)
+        hit = _find_entry(store, platform, adapter, key)
+        if hit is not None:
+            hit["count"] = hit.get("count", 1) + 1
+            hit["last_at"] = now
+            if name:
+                hit["name"] = name
+            if adapter and not hit.get("adapter"):
+                hit["adapter"] = adapter
+            if hit.get("status") == "approved":
+                _save(path, store)
+                return {"ok": True, "id": hit["id"], "new": False,
+                        "status": "approved",
+                        "notify_status": "already_approved"}
+            if hit.get("status") == "rejected" and \
+                    now - int(hit.get("decided_at") or 0) < REJECT_SUPPRESS_SECS:
+                _save(path, store)
+                return {"ok": True, "id": hit["id"], "new": False,
+                        "status": "rejected",
+                        "notify_status": "rejected_suppressed"}
+            if hit.get("status") == "rejected":  # 抑制期过, 重新待批准
+                hit["status"] = "pending"
+                hit.pop("decided_at", None)
+                hit["last_notify_at"] = 0
+            throttled = now - int(hit.get("last_notify_at") or 0) < REGISTER_THROTTLE_SECS
+            if not throttled:
+                hit["last_notify_at"] = now
+            _save(path, store)
+            entry, is_new = hit, False
+        else:
+            entry = {"id": _gid(platform, adapter, key),
+                     "platform": platform, "adapter": adapter or "",
+                     "key": key, "name": name or "", "ts": now,
+                     "last_at": now, "last_notify_at": now, "count": 1,
+                     "status": "pending"}
+            store["pending"].append(entry)
+            _prune_ledger(store, now)
+            _save(path, store)
+            is_new, throttled = True, False
+    if throttled:
+        return {"ok": True, "id": entry["id"], "new": is_new,
+                "status": "pending", "notify_status": "throttled"}
+    if notify_owner:
+        plat = {"qq": "QQ", "tg": "Telegram", "dc": "Discord",
+                "wx": "微信", "wechat": "微信"}.get(platform, platform)
+        r = notify("group_approve",
+                   f"被拉进未批准的{plat}群「{name or entry.get('name') or '群名拿不到'}」，还没开始服务。\n"
+                   f"批准发 /批准群 {entry['id']}，拒绝发 /拒绝群 {entry['id']}（私信发就行）。",
+                   notify_config_path=notify_config_path)
+        return {"ok": True, "id": entry["id"], "new": is_new,
+                "status": "pending",
+                "notify_status": r.get("notify_status", "failed")}
+    return {"ok": True, "id": entry["id"], "new": is_new,
+            "status": "pending", "notify_status": "disabled"}
+def _apply_approve(entry):
+    """账本 approved 即时生效是主路径(适配器查账本); 这里再兼容写
+    旧桥 allow.json(目录存在才写)。未知 platform 报错。"""
+    plat, key = entry["platform"], entry["key"]
+    if plat not in PLATFORMS:
+        return f"未知 platform「{plat}」，批准不了，先核对登记来源。"
+    try:
+        if plat == "qq" and os.path.isdir(os.path.join(QQ_DIR, "data")):
             p = os.path.join(QQ_DIR, "data", "allow.json"); a = _load(p, {})
             a.setdefault("approved_groups", [])
             if key not in a["approved_groups"]: a["approved_groups"].append(key)
             _save(p, a)
-        elif plat == "tg":
+        elif plat == "tg" and os.path.isdir(os.path.join(TG_DIR, "data")):
             p = os.path.join(TG_DIR, "data", "allow.json"); a = _load(p, {})
             a.setdefault("approved_chats", [])
             k = int(key)
             if k not in a["approved_chats"]: a["approved_chats"].append(k)
             _save(p, a)
-        elif plat == "dc":
+        elif plat == "dc" and os.path.isdir(os.path.join(DC_DIR, "data")):
             p = os.path.join(DC_DIR, "data", "allow.json"); a = _load(p, {})
             a.setdefault("approved_channels", [])
             if str(key) not in [str(x) for x in a["approved_channels"]]:
@@ -140,28 +282,34 @@ def _apply_approve(entry):
     except Exception as e:
         return f"批准记录好了，但写{plat}批准名单失败（{type(e).__name__}），稍后再试一次。"
     return ""
-def handle_approval(ctx, arg, action):
+def handle_approval(ctx, arg, action, approvals_path=None):
     if not is_dm(ctx): return "这个在私聊里处理，群里不聊这个。"
     if not designated(ctx): return "这个暂时只给指定的人用哦。"
-    store = _load(APPROVALS, {"pending": []})
-    pend = [e for e in store["pending"] if e.get("status") == "pending"]
-    if action == "list":
-        if not pend: return "没有待批准的新群。"
-        lines = ["待批准新群："]
-        for e in pend:
-            lines.append(f"· {e['platform']}「{e.get('name') or '群名拿不到'}」"
-                         f" /批准群 {e['id']} /拒绝群 {e['id']}")
-        return "\n".join(lines)
-    gid = (arg or "").strip().split()[0] if (arg or "").strip() else ""
-    if not gid and len(pend) == 1: gid = pend[0]["id"]
-    hit = next((e for e in pend if e["id"] == gid), None)
-    if not hit:
-        return "没找到这个编号，发 /待批准群 看列表。" if gid else \
-            "有多个待批准，发 /待批准群 看编号再批准。"
-    hit["status"] = "approved" if action == "approve" else "rejected"
-    hit["decided_at"] = int(time.time()); _save(APPROVALS, store)
+    path = approvals_path or APPROVALS
+    with _ledger_lock(path):
+        store = _prune_ledger(_load(path, {"pending": []}),
+                              int(time.time()))
+        pend = [e for e in store["pending"] if e.get("status") == "pending"]
+        if action == "list":
+            if not pend: return "没有待批准的新群。"
+            lines = ["待批准新群："]
+            for e in pend:
+                lines.append(f"· {e['platform']}/{e.get('adapter') or '-'}「{e.get('name') or '群名拿不到'}」"
+                             f" /批准群 {e['id']} /拒绝群 {e['id']}")
+            return "\n".join(lines)
+        gid = (arg or "").strip().split()[0] if (arg or "").strip() else ""
+        if not gid and len(pend) == 1: gid = pend[0]["id"]
+        hit = next((e for e in pend if e["id"] == gid), None)
+        if not hit:
+            return "没找到这个编号，发 /待批准群 看列表。" if gid else \
+                "有多个待批准，发 /待批准群 看编号再批准。"
+        if action == "approve" and hit.get("platform") not in PLATFORMS:
+            return f"未知 platform「{hit.get('platform')}」，批准不了，先核对登记来源。"
+        hit["status"] = "approved" if action == "approve" else "rejected"
+        hit["decided_at"] = int(time.time()); hit["last_at"] = hit["decided_at"]
+        _save(path, store)
     if action == "reject":
-        return f"好，{hit['platform']}群「{hit.get('name') or hit['id']}」不批准，继续安静。"
+        return f"好，{hit['platform']}群「{hit.get('name') or hit['id']}」不批准，继续安静（7天内不再登记提醒）。"
     err = _apply_approve(hit)
     return err or f"批准了，{hit['platform']}群「{hit.get('name') or hit['id']}」开始服务。"
 # ---------------- 专属运维命令 ----------------
@@ -295,6 +443,7 @@ def main():
     n.add_argument("--file", default=None); n.add_argument("--platforms", default="")
     r = sub.add_parser("register-group"); r.add_argument("--platform", required=True)
     r.add_argument("--key", required=True); r.add_argument("--name", default="")
+    r.add_argument("--adapter", default="")
     r.add_argument("--no-notify", action="store_true")
     a = p.parse_args()
     if a.cmd == "notify":
@@ -303,7 +452,81 @@ def main():
                                 [x for x in a.platforms.split(",") if x] or None),
                          ensure_ascii=False))
     else:
-        print(json.dumps(register_group(a.platform, a.key, a.name, not a.no_notify),
+        print(json.dumps(register_group(a.platform, a.key, a.name,
+                                        not a.no_notify, adapter=a.adapter),
                          ensure_ascii=False))
+def selftest():
+    import tempfile
+    ok = []
+    def check(name, cond):
+        ok.append(bool(cond)); print(("PASS " if cond else "FAIL ") + name)
+    with tempfile.TemporaryDirectory() as td:
+        ap = os.path.join(td, "group_approvals.json")
+        nc = os.path.join(td, "owner_notify.json")
+        _now = int(time.time())
+        r1 = register_group("qq", "G1", "测试群", adapter="qq-official",
+                            approvals_path=ap, notify_config_path=nc,
+                            now=_now)
+        check("登记带adapter维度、默认不通知明说",
+              r1["ok"] and r1["new"]
+              and r1["notify_status"] == "not_configured")
+        r2 = register_group("qq", "G1", "测试群", adapter="qq-official",
+                            approvals_path=ap, notify_config_path=nc,
+                            now=_now + 60)
+        check("同群1小时节流", r2["notify_status"] == "throttled"
+              and not r2["new"])
+        check("未知platform登记报错",
+              not register_group("myspace", "G1", approvals_path=ap)["ok"])
+        ctx = {"group_kind": "c2c", "is_owner": True}
+        check("待批准列表带adapter",
+              "qq-official" in handle_approval(ctx, "", "list",
+                                               approvals_path=ap))
+        check("拒绝后抑制期不再登记通知",
+              "不批准" in handle_approval(ctx, r1["id"], "reject",
+                                           approvals_path=ap)
+              and register_group("qq", "G1", adapter="qq-official",
+                                 approvals_path=ap,
+                                 notify_config_path=nc,
+                                 now=int(time.time()) + 60)
+              ["notify_status"] == "rejected_suppressed")
+        # 抑制期过重新登记 + 批准
+        store = _load(ap, {})
+        store["pending"][0]["decided_at"] = int(time.time()) - REJECT_SUPPRESS_SECS - 1
+        _save(ap, store)
+        r3 = register_group("qq", "G1", adapter="qq-official",
+                            approvals_path=ap, notify_config_path=nc)
+        check("抑制期过重新待批准、批准落账本",
+              r3["status"] == "pending"
+              and "开始服务" in handle_approval(ctx, r3["id"], "approve",
+                                                 approvals_path=ap)
+              and _load(ap, {})["pending"][0]["status"] == "approved")
+        check("非指定的人不能批准",
+              "指定的人" in handle_approval(
+                  {"group_kind": "c2c", "uid": "stranger"}, r3["id"],
+                  "approve", approvals_path=ap))
+        os.environ["OWNER_OPS_DESIGNATED_IDS"] = "des1"
+        try:
+            check("designated_ids认账号(不等rule_break)、默认只有主人",
+                  designated({"uid": "des1"})
+                  and not designated({"uid": "other"})
+                  and designated({"is_owner": True}))
+        finally:
+            os.environ.pop("OWNER_OPS_DESIGNATED_IDS", None)
+        _save(nc, {"commands": {"qq": [sys.executable, "-c",
+                 "import sys,json;sys.stdin.read();"
+                 "print(json.dumps({'status':'sent'}))"]}})
+        check("通知出口配置化commands可发",
+              notify("general", "hi", notify_config_path=nc)
+              ["notify_status"] == "sent")
+        store = {"pending": [{"id": str(i), "platform": "qq",
+                              "key": f"G{i}", "status": "pending",
+                              "ts": 0, "last_at": int(time.time())}
+                             for i in range(LEDGER_CAP + 50)]}
+        check("账本封顶", len(_prune_ledger(store, int(time.time()))
+                              ["pending"]) == LEDGER_CAP)
+    print(f"selftest: {sum(ok)}/{len(ok)} passed")
+    return 0 if all(ok) else 1
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
     main()

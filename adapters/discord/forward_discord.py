@@ -51,6 +51,7 @@ CORE = os.path.normpath(os.path.join(HERE, "..", "..", "core", "ruimiao_plugin.p
 sys.path.insert(0, os.path.dirname(CORE))
 import context_contract as _contract  # noqa: E402  上下文契约单一定义
 import prompt_state as _prompt  # noqa: E402  秒回追问共享实现
+import inbound_seen as _seen  # noqa: E402  入站去重共享实现
 
 # 异步指令：后台慢慢做，桥接层已处理，不触发「刚才没响应」误报。
 ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编曲", "音效", "环境音", "转文字", "字幕", "压缩视频",
@@ -92,7 +93,13 @@ DEFAULTS = {
     "bilibili_auto_parse": False,
     "bilibili_switch_file": "bilibili_switches.json",
     "delivery_log": "delivery_log.jsonl",
+    "seen_file": "seen.json",
+    "health_file": "health_state.json",
+    "group_approvals_file": "",
+    "owner_notify_file": "",
 }
+# 原生斜杠显式 contexts=[0,1]（服务器+私信 DM），guild 命令私信不出现
+SLASH_CONTEXTS = [0, 1]
 
 
 def load_cfg(path=None):
@@ -233,31 +240,27 @@ def classify_send_error(exc):
     return "unknown"
 
 
-class DeliveryLog:
+class DeliveryLog(_contract.DeliveryLog):
+    """投递记录（共享实现：索引封顶5000、坏行跳过）。"""
     def __init__(self, path):
-        self.path = path if os.path.isabs(path) else os.path.join(HERE, path)
-        self._lock = threading.Lock()
+        super().__init__(path, base_dir=HERE)
 
-    def record(self, **kw):
-        kw.setdefault("ts", int(time.time()))
-        with self._lock:
-            try:
-                with open(self.path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(kw, ensure_ascii=False) + "\n")
-            except OSError as e:
-                print("投递日志写失败：", e, file=sys.stderr)
 
-    def seen(self, dedup_key):
-        if not os.path.exists(self.path):
-            return False
-        with open(self.path, encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    d = json.loads(line)
-                    if d.get("dedup_key") == dedup_key and \
-                            d.get("status") == "sent":
-                        return True
-        return False
+def health_path(cfg):
+    p = cfg.get("health_file") or "health_state.json"
+    return p if os.path.isabs(p) else os.path.join(HERE, p)
+
+
+def update_health(cfg, **fields):
+    return _contract.update_health_state(health_path(cfg), **fields)
+
+
+def health_payload(cfg, now=None):
+    bound = bool(cfg.get("bot_token")
+                 and not str(cfg["bot_token"]).startswith("YOUR_"))
+    return _contract.read_health_payload(
+        health_path(cfg), bound=bound, mode="gateway",
+        api_base="https://discord.com/api", now=now)
 
 
 # ---------------------------------------------------------------- 核心调用
@@ -305,7 +308,8 @@ def channel_allowed(cfg, channel_id, guild_id, user_id):
     if guild_id is None:
         flags = _contract.owner_flags(cfg, user_id)
         return flags["is_owner"] or flags["is_admin"] or flags["is_trusted"]
-    wl = [str(c) for c in cfg.get("channel_whitelist", [])]
+    wl = _contract.approved_keys(cfg, HERE, "dc", "discord",
+                                 cfg.get("channel_whitelist", []))
     if str(channel_id) not in wl:
         return False
     gwl = [str(g) for g in cfg.get("guild_whitelist", [])]
@@ -347,10 +351,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--health", action="store_true",
+                    help="只读健康契约 JSON（不联网）")
+    ap.add_argument("--notify-owner", action="store_true",
+                    help="stdin 读正文发主人 DM（通知出口）")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
     cfg = load_cfg(args.config)
+    if args.health:
+        print(json.dumps(health_payload(cfg), ensure_ascii=False))
+        return 0
     if not cfg["bot_token"] or cfg["bot_token"].startswith("YOUR_"):
         print("先在 config.json 填 bot_token（或设环境变量 DISCORD_BOT_TOKEN）")
         return 1
@@ -362,28 +373,63 @@ def main():
         return 1
     import asyncio
 
+    if args.notify_owner:
+        text = sys.stdin.read().strip()
+        owners = list(cfg.get("owner_ids", []) or cfg.get("admin_ids", []))
+        if not owners or not text:
+            print(json.dumps({"status": "not_configured"},
+                             ensure_ascii=False))
+            return 0
+        async def _notify():
+            intents = discord.Intents.default()
+            c = discord.Client(intents=intents)
+            try:
+                await c.login(cfg["bot_token"])
+                user = await c.fetch_user(int(owners[0]))
+                await user.send(text[:2000])
+                print(json.dumps({"status": "sent"}, ensure_ascii=False))
+            except Exception as e:
+                print(json.dumps({"status": "failed",
+                                  "error": type(e).__name__},
+                                 ensure_ascii=False))
+            finally:
+                await c.close()
+        asyncio.run(_notify())
+        return 0
+
     log = DeliveryLog(cfg.get("delivery_log") or "delivery_log.jsonl")
     intents = discord.Intents.default()
     intents.message_content = True
     client = discord.Client(intents=intents)
     tree = app_commands.CommandTree(client)
 
-    async def send_result(channel, r, dedup_prefix):
+    async def send_result(channel, r, inbound_id, sender=None):
+        """文本按 2000 切分逐段 dedup（chunk 序号进 key）；sender
+        可传 interaction.followup.send，斜杠 followup 同样切分记日志。"""
+        async def _send(content=None, files=None, file=None):
+            if sender is not None:
+                return await sender(content, files=files or
+                                    ([file] if file else None))
+            return await channel.send(content, files=files,
+                                      file=file)
+        group_key = getattr(channel, "id", "")
         images = r.get("image_paths") or \
             ([r["image_path"]] if r.get("image_path") else [])
         images = [p for p in images if os.path.exists(p)]
         text = r.get("text") or ""
         batches = plan_attachments(images, 10)
         first = True
-        for chunk in chunk_text(text) or [""]:
-            key = f"{dedup_prefix}:text:{hash(chunk) & 0xffffffff:x}"
+        for idx, chunk in enumerate(chunk_text(text) or [""]):
+            key = _contract.dedup_key("discord", "text", group_key,
+                                      inbound_id, idx, chunk)
             if log.seen(key):
+                first = False
                 continue
             files = []
             if first and batches:
                 files = [discord.File(p) for p in batches.pop(0)]
             try:
-                sent = await channel.send(chunk or None, files=files or None)
+                sent = await _send(chunk or None, files=files or None)
                 log.record(dedup_key=key, status="sent",
                            message_id=getattr(sent, "id", None))
             except Exception as e:
@@ -391,20 +437,33 @@ def main():
                            error=str(e)[:300])
                 raise
             first = False
-        for batch in batches:  # 超过 10 张的后续批次
-            sent = await channel.send(
+        for idx, batch in enumerate(batches):
+            key = _contract.dedup_key("discord", "image", group_key,
+                                      inbound_id, idx, "|".join(batch))
+            if log.seen(key):
+                continue
+            sent = await _send(
                 files=[discord.File(p) for p in batch])
-            log.record(dedup_key=f"{dedup_prefix}:imgs:{'|'.join(batch)}",
-                       status="sent", message_id=getattr(sent, "id", None))
-        if r.get("voice_path") and os.path.exists(r["voice_path"]):
+            log.record(dedup_key=key, status="sent",
+                       message_id=getattr(sent, "id", None))
+        if r.get("voice_path") and os.path.exists(r["voice_path"]) \
+                and sender is None:
             await send_voice_message(channel, r["voice_path"],
                                      r.get("voice_duration", 0),
-                                     r.get("voice_waveform", b""))
+                                     r.get("voice_waveform", b""),
+                                     inbound_id=inbound_id)
         for k in ("file_path", "document_path"):
             if r.get(k) and os.path.exists(r[k]):
-                await channel.send(file=discord.File(r[k]))
+                key = _contract.dedup_key("discord", "file", group_key,
+                                          inbound_id, 0, r[k])
+                if log.seen(key):
+                    continue
+                sent = await _send(file=discord.File(r[k]))
+                log.record(dedup_key=key, status="sent",
+                           message_id=getattr(sent, "id", None))
 
-    async def send_voice_message(channel, path, duration, waveform):
+    async def send_voice_message(channel, path, duration, waveform,
+                                 inbound_id=None):
         """真语音条：原始 API multipart + flags=8192。失败如实报错，
         不冒充语音条发普通附件（上层可决定是否降级）。"""
         import aiohttp
@@ -420,7 +479,9 @@ def main():
             "POST", "/channels/{channel_id}/messages",
             channel_id=channel.id)
         resp = await client.http.request(route, form=form)
-        log.record(dedup_key=f"dc-voice:{channel.id}:{path}", status="sent",
+        log.record(dedup_key=_contract.dedup_key(
+            "discord", "voice", channel.id, inbound_id, 0, path),
+            status="sent",
                    message_id=(resp or {}).get("id"))
         return resp
 
@@ -431,9 +492,19 @@ def main():
                     if not channel_allowed(cfg, interaction.channel_id,
                                            interaction.guild_id,
                                            interaction.user.id):
+                        if interaction.guild_id is not None:
+                            _contract.register_unapproved(
+                                cfg, HERE, "dc", "discord",
+                                interaction.channel_id,
+                                getattr(interaction.channel, "name", ""))
                         await interaction.response.send_message(
                             "このチャンネルはまだ承認されていません。",
                             ephemeral=True)
+                        return
+                    store = _seen.store_for(cfg, HERE)
+                    if store.check_and_mark(
+                            "discord", "interaction",
+                            interaction.channel_id, interaction.id):
                         return
                     await interaction.response.defer()
                     text = f"/{spec['aliases'][0]} {theme}".strip()
@@ -441,7 +512,8 @@ def main():
                         cfg, user_id=interaction.user.id,
                         name=interaction.user.display_name,
                         channel_id=interaction.channel_id,
-                        guild_id=interaction.guild_id)
+                        guild_id=interaction.guild_id,
+                        message_id=interaction.id)
                     try:
                         r = await asyncio.to_thread(
                             call_core, cfg, text,
@@ -451,18 +523,48 @@ def main():
                     except Exception as e:
                         r = {"text": f"这条没处理成功：{e}"}
                     note_prompt(cfg, context, interaction.user.id, r)
-                    await interaction.followup.send(
-                        (r.get("text") or "（无回复）")[:2000])
+                    if not r.get("text"):
+                        r = dict(r, text="（无回复）")
+                    await send_result(
+                        interaction.channel, r, interaction.id,
+                        sender=interaction.followup.send)
                 return callback
             try:
-                tree.add_command(app_commands.Command(
+                cmd = app_commands.Command(
                     name=spec["name"], description=spec["description"],
-                    callback=make_callback()))
+                    callback=make_callback())
+                # contexts=[0,1] 显式注册（服务器+DM）；discord.py
+                # 版本差异下尽力设置，不让注册失败拖垮监听
+                try:
+                    cmd.contexts = [
+                        discord.InteractionContextType.guild,
+                        discord.InteractionContextType.bot_dm]
+                except Exception:
+                    try:
+                        app_commands.allowed_contexts(
+                            guilds=True, dms=True,
+                            private_channels=False)(cmd)
+                    except Exception:
+                        pass
+                tree.add_command(cmd)
             except Exception as e:
                 print(f"斜杠命令 /{spec['name']} 注册失败：{e}", file=sys.stderr)
 
+    _heartbeat_task = None
+
+    async def _heartbeat():
+        while True:
+            await asyncio.sleep(30)
+            update_health(cfg, gateway_connected=True, connected=True)
+
     @client.event
     async def on_ready():
+        nonlocal _heartbeat_task
+        update_health(cfg, gateway_connected=True, connected=True,
+                      disconnected_since=None,
+                      last_event_at=int(time.time()))
+        if _heartbeat_task is None or _heartbeat_task.done():
+            _heartbeat_task = asyncio.ensure_future(_heartbeat())
         print(f"Discord 已登录：{client.user}")
         if cfg.get("enable_slash_commands"):
             try:
@@ -472,13 +574,42 @@ def main():
                       file=sys.stderr)
 
     @client.event
+    async def on_resumed():
+        update_health(cfg, gateway_connected=True, connected=True,
+                      disconnected_since=None)
+
+    @client.event
+    async def on_disconnect():
+        update_health(cfg, gateway_connected=False, connected=False,
+                      disconnected_since=int(time.time()))
+
+    @client.event
+    async def on_guild_channel_create(channel):
+        # 新频道未批准登记（已批准的不登记），频道里安静
+        if not channel_allowed(cfg, channel.id,
+                               channel.guild.id if channel.guild else None,
+                               0):
+            _contract.register_unapproved(
+                cfg, HERE, "dc", "discord", channel.id,
+                getattr(channel, "name", ""))
+
+    @client.event
     async def on_message(message):
         if message.author.bot:
             return
         if not channel_allowed(cfg, message.channel.id,
                                message.guild.id if message.guild else None,
                                message.author.id):
-            return  # 未批准频道/陌生人 DM 直接丢弃（空白名单=无批准频道）
+            if message.guild is not None:
+                _contract.register_unapproved(
+                    cfg, HERE, "dc", "discord", message.channel.id,
+                    getattr(message.channel, "name", ""))
+            return  # 未批准频道/陌生人 DM 直接丢弃，登记后安静
+        store = _seen.store_for(cfg, HERE)
+        if store.check_and_mark("discord", "message",
+                                message.channel.id, message.id):
+            return  # 重放去重
+        update_health(cfg, last_event_at=int(time.time()))
         self_id = client.user.id if client.user else ""
         mentioned_bot = bool(self_id) and f"<@{self_id}>" in message.content \
             or bool(self_id) and f"<@!{self_id}>" in message.content
@@ -541,7 +672,7 @@ def main():
             if not r.get("text"):
                 r = {"text": "B站链接解析失败了：这边还没接上解析功能，"
                              "链接先存着，接上后就能看了。"}
-            await send_result(message.channel, r, f"dc:{message.id}")
+            await send_result(message.channel, r, message.id)
             return
         if pr["action"] != "answer" and not should_forward(
                 text, cfg, mentioned_bot):
@@ -559,7 +690,7 @@ def main():
         except Exception as e:
             r = {"ok": False, "text": f"这条没处理成功：{e}"}
         note_prompt(cfg, context, message.author.id, r)
-        await send_result(message.channel, r, f"dc:{message.id}")
+        await send_result(message.channel, r, message.id)
 
     client.run(cfg["bot_token"])
     return 0
@@ -643,6 +774,23 @@ def selftest():
         check("追问后@走AI不被吞",
               prompt_step(pcfg, pctx, 9, "@锐喵 看看",
                           mentioned_bot=True)["action"] == "ai")
+    check("斜杠 contexts=[0,1] 显式", SLASH_CONTEXTS == [0, 1])
+    import tempfile as _tf2
+    with _tf2.TemporaryDirectory() as _td:
+        _ap = os.path.join(_td, "appr.json")
+        _contract.atomic_write_json(_ap, {"pending": [
+            {"platform": "dc", "adapter": "discord", "key": "55",
+             "status": "approved"}]})
+        _hcfg = dict(DEFAULTS, bot_token="test" + "-token",
+                     health_file=os.path.join(_td, "health.json"),
+                     group_approvals_file=_ap)
+        update_health(_hcfg, gateway_connected=True, connected=True)
+        _h = health_payload(_hcfg)
+        check("--health契约+账本批准频道即时生效",
+              set(_contract.HEALTH_FIELDS) <= set(_h) and _h["bound"]
+              and _h["gateway_connected"]
+              and channel_allowed(_hcfg, 55, 10, 9)
+              and not channel_allowed(_hcfg, 56, 10, 9))
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

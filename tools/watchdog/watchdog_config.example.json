@@ -1,1 +1,86 @@
-{"_说明":"复制为 watchdog_config.json 改成自己的。没有的渠道把 enabled 改 false 或删掉。路径支持 ~ 展开。","alert_after_secs":600,"alert_repeat_secs":7200,"channels":[{"_qq_age说明":"QQ新机器人三天慢档:与适配器共用同一状态文件/档位判断,路径改成自己适配器的qq_age_state.json;qq_age_mode=auto|new|mature。TG/DC不配这两项。细节见adapters/qq-official/README.md防封节。","enabled":true,"health_cmd":["node","~/workspace/qq-bridge/qq.mjs","health"],"name":"QQ","qq_age_mode":"auto","qq_age_state_file":"~/workspace/qq-bridge/data/qq_age_state.json","ready_key":"bound","sandbox_recovery":{"_说明":"QQ 官方机器人沙箱回落恢复：api_base 含 sandbox 且距上次正式重试超过节流间隔，清重试计时并重启。桥接侧需在连接时按 formal_retry_at 是否过期决定重试正式环境；不需要就删掉这一段。","api_base_key":"api_base","interval_secs":300,"retry_key":"formal_retry_at","state_file":"~/workspace/qq-bridge/data/state.json"},"type":"gateway","unit":"qq-bridge.service","unit_file":"~/workspace/qq-bridge/qq-bridge.service"},{"enabled":true,"health_cmd":["python3","~/workspace/telegram-bridge/telegram.py","health"],"name":"Telegram","ready_key":"bound","type":"telegram","unit":"telegram-bridge.service","unit_file":"~/workspace/telegram-bridge/telegram-bridge.service"},{"enabled":true,"health_cmd":["node","~/workspace/discord-bridge/discord.mjs","health"],"name":"Discord","ready_key":"setup","type":"gateway","unit":"discord-bridge.service","unit_file":"~/workspace/discord-bridge/discord-bridge.service"},{"enabled":false,"health_cmd":["python3","~/workspace/wechat-bridge/ilink.py","health"],"name":"微信ClawBot","poll_key":"last_poll_at","poll_max_age_secs":600,"ready_key":"logged_in","type":"poll"},{"_说明":"本地待命服务才放这里自动拉起；按需开启的公网隧道不要放进来自动开。","enable_after_restart":true,"enabled":false,"name":"OneBot后端","type":"systemd","unit":"onebot-http.service","unit_file":"~/workspace/qq-bridge/onebot-http.service"}],"heartbeat_max_age_secs":180,"poll_max_age_secs":600,"restart_max_per_window":3,"restart_min_interval_secs":180,"restart_wait_secs":6,"restart_window_secs":1800,"sandbox_retry_interval_secs":300,"state_dir":"~/.local/state/bridge-watchdog"}
+{
+  "_说明": "复制为 watchdog_config.json 改成自己的。默认全部 enabled=false（默认关），确认 health 命令能跑再逐个打开。YOUR_REPO 换成仓库实际路径。路径支持 ~ 展开。",
+  "state_dir": "~/.local/state/bridge-watchdog",
+  "heartbeat_max_age_secs": 180,
+  "poll_max_age_secs": 600,
+  "restart_wait_secs": 6,
+  "alert_after_secs": 600,
+  "alert_repeat_secs": 7200,
+  "sandbox_retry_interval_secs": 300,
+  "restart_min_interval_secs": 180,
+  "restart_max_per_window": 3,
+  "restart_window_secs": 1800,
+  "channels": [
+    {
+      "_qq_age说明": "QQ新机器人三天慢档：与适配器共用同一状态文件/档位判断，路径改成自己适配器的 qq_age_state.json；qq_age_mode=auto|new|mature。TG/DC不配这两项。细节见 adapters/qq-official/README.md 防封节。",
+      "name": "QQ",
+      "type": "gateway",
+      "enabled": false,
+      "health_cmd": [
+        "python3",
+        "YOUR_REPO/adapters/qq-official/forward_qq_official.py",
+        "--health"
+      ],
+      "ready_key": "bound",
+      "qq_age_mode": "auto",
+      "qq_age_state_file": "YOUR_REPO/adapters/qq-official/qq_age_state.json",
+      "sandbox_recovery": {
+        "_说明": "QQ 官方机器人沙箱回落恢复：api_base 含 sandbox 且距上次正式重试超过节流间隔，清重试计时并重启。适配器侧沙箱超1小时也会先切正式重试；不需要就删掉这一段。",
+        "api_base_key": "api_base",
+        "interval_secs": 300,
+        "retry_key": "formal_retry_at",
+        "state_file": "YOUR_REPO/adapters/qq-official/sandbox_state.json"
+      },
+      "unit": "qq-bridge.service",
+      "unit_file": "YOUR_REPO/tools/watchdog/systemd/bridge.service.example"
+    },
+    {
+      "name": "Telegram",
+      "type": "telegram",
+      "enabled": false,
+      "health_cmd": [
+        "python3",
+        "YOUR_REPO/adapters/telegram/forward_telegram.py",
+        "--health"
+      ],
+      "ready_key": "bound",
+      "unit": "telegram-bridge.service",
+      "unit_file": "YOUR_REPO/tools/watchdog/systemd/bridge.service.example"
+    },
+    {
+      "name": "Discord",
+      "type": "gateway",
+      "enabled": false,
+      "health_cmd": [
+        "python3",
+        "YOUR_REPO/adapters/discord/forward_discord.py",
+        "--health"
+      ],
+      "ready_key": "bound",
+      "unit": "discord-bridge.service",
+      "unit_file": "YOUR_REPO/tools/watchdog/systemd/bridge.service.example"
+    },
+    {
+      "name": "微信ClawBot",
+      "type": "poll",
+      "enabled": false,
+      "health_cmd": [
+        "python3",
+        "YOUR_REPO/adapters/wechat/ilink.py",
+        "--health"
+      ],
+      "ready_key": "logged_in",
+      "poll_key": "last_poll_at",
+      "poll_max_age_secs": 600
+    },
+    {
+      "_说明": "本地待命服务才放这里自动拉起；按需开启的公网隧道不要放进来自动开。",
+      "name": "OneBot后端",
+      "type": "systemd",
+      "enabled": false,
+      "enable_after_restart": true,
+      "unit": "onebot-http.service",
+      "unit_file": "YOUR_REPO/tools/watchdog/systemd/bridge.service.example"
+    }
+  ]
+}

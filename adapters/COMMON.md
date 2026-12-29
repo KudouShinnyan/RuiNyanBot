@@ -30,9 +30,24 @@ QQ 官方 WebSocket 网关与 Telegram 长轮询都是主动向外连，
   无视，填了才服务对应群（QQ 官方 `group_whitelist`、Telegram
   `chat_whitelist`、Discord `channel_whitelist`、OneBot 三形态
   `group_whitelist`、NoneBot `RUIMIAO_APPROVED_GROUPS`）。
-  私聊口径按平台不串台：QQ 官方/OneBot `private_whitelist`
-  空=全部；Telegram 主人+信任自由对话、普通人只走秒回指令；
-  Discord DM 只主人/管理员/信任名单；webhook 靠 secret 必填。
+  私聊口径统一：QQ 官方/OneBot（三形态）/NoneBot 私聊只
+  主人+信任+显式 `private_whitelist`（NoneBot
+  `RUIMIAO_TRUSTED_IDS`/`RUIMIAO_PRIVATE_WHITELIST`），其余全
+  丢弃，`private_whitelist` 空不再全放行；Telegram 主人+信任
+  自由对话、普通人只走秒回指令（含 callback 私聊门卫）；
+  Discord DM 只主人/管理员/信任名单；webhook 靠 secret 必填，
+  secret 持有者即受信（能冒充任意 user_id 发指令，secret 只给
+  可信调用方、不要发进群/公开仓）。
+- 未批准群登记：各适配器首条未批准群消息/入群事件调共享登记
+  （`core/owner_ops.register_group`，带 platform+adapter+群键+
+  群名），群里安静不回复；同群通知 1 小时节流，拒绝后 7 天
+  抑制期。批准即时生效：适配器每次判定查配置白名单∪账本
+  approved（`group_approvals_file` 配置化，默认
+  `core/data/group_approvals.json`），不用重启。通知出口
+  `owner_notify.json` 配置化，默认空=不通知（结果带
+  `notify_status=not_configured`）；各适配器 `--notify-owner`
+  从 stdin 读正文发主人私信，可作通知命令。webhook 无群概念，
+  不登记。
 
 ## 上下文契约（适配器 -> 核心）
 
@@ -177,10 +192,39 @@ busy 安静退出；持有者回复前和结束前用 `pending --claim <token>`
   TG/DC 不分档），理由与参数表只在 QQ 适配器 README「防封」
   一节写。
 
+## 健康契约（--health）
+
+单一契约：QQ/Discord/Telegram 适配器 `--health` 只读本地状态
+文件、不联网不取 token，stdout 末行 JSON 恒含
+`{bound, gateway_connected, connected, daemon_heartbeat_age_secs,
+disconnected_age_secs, last_event_age_secs, api_base, mode}`
+（定义在 `core/context_contract.health_payload`）。状态原子写
+0600：QQ READY/RESUMED/心跳/断线、Discord ready/resumed/
+disconnect+周期心跳、Telegram 把 health.json 翻译成契约字段。
+看门狗判定：`ok = bound and gateway_connected and
+daemon_heartbeat_age_secs is not None and age < hb_max`
+（0 秒合法）；QQ 沙箱恢复后 `api_base` 不含 sandbox 才算 ok。
+QQ 沙箱回落：正式环境拿 gateway 失败回落
+`sandbox.api.sgroup.qq.com`（致命 token 错误 100007 不回落），
+沙箱超 1 小时先切正式重试、失败再回落，状态文件 0600 不入仓，
+`--health` 输出当前 `api_base`。QQ 主动发言学习：
+`proactive_state_file` 记每群 ok/no/unknown，只有真主动发送
+（不带 msg_id）按结果学习（40034105 记 no），手填
+`proactive_groups` 作种子，被动回复成功不记 ok；等待提示剥
+回复窗口句查学习状态。
+
 ## 投递不重不丢
 
+- 入站去重：`core/inbound_seen.SeenStore`（cap 2000、TTL 7 天），
+  key=sha256(adapter|event|group|msg_id)[:32] 只存哈希不存原始
+  id/正文；过白名单/门卫后、进核心前 `check_and_mark`，处理
+  失败 `unmark` 可重放。各适配器 `seen_file` 配置。
+- 出站 dedup key 单一格式
+  `{adapter}:{kind}:{group}:{inbound_id}:{chunk}:{sha256(content)[:16]}`
+  （`context_contract.dedup_key`）；QQ msg_seq 判定重复后再分配，
+  不进 key。图片/语音/文件 key 同样带入站 id。
 - 每次发送结果记 `delivery_log.jsonl`（含平台 `message_id`），
-  供核查是否送达、撤重复。
+  供核查是否送达、撤重复；索引封顶 5000、坏行跳过。
 - 发送异常分两类：平台明确拒绝（HTTP 错误、ok=false 等，确认
   没送达）才重试；网络超时/断线等结果不明的不盲目重发，先查
   投递日志确认没送达再发。宁可慢一点，不要发两条一样的。
