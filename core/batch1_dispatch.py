@@ -172,6 +172,10 @@ def split_slash_attach(cmd, arg):
     raw = (cmd or "").strip().lstrip("/").strip()  # / 唱歌 斜杠后带空格也认
     if not raw:
         return cmd, arg
+    # 自动兑换连续添加/选游戏是追问内部指令名, 不能被粘连拆成
+    # /无尽自动兑换 + 「添加 ID 王国」(2026-12-31 真机复现)
+    if raw in ("自动兑换添加", "无尽自动兑换添加", "自动兑换选游戏"):
+        return cmd, arg
     names = set(_SLASH_EXTRA)
     for e in load_catalog():
         if e.get("cmd"):
@@ -2596,7 +2600,7 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
     下一条; 像尝试登记但格式不对->提示格式并继续等; 其他->None 交回 AI。"""
     t = (arg or "").strip().strip("。！!~～")
     # 兜底: 追问内部指令名被粘连拆分时参数会多出「添加」前缀
-    if ctx.get("redeem_followup") and t.startswith("添加 "):
+    if t.startswith("添加 ") and re.search(r"\d", t):
         t = t[3:].strip()
     platform = str(ctx.get("platform") or "qq").lower()
     ja = ctx.get("menu_lang") == "ja"
