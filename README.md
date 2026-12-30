@@ -729,17 +729,6 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 审核后合并。细则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 提交入口只有 GitHub，Gitee 同名仓是同步镜像。
 
-## 许可证与品牌声明
-
-代码采用 Apache-2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
-署名：Copyright © KudouShinnyan (RuiNyan / 锐喵)，再分发请保留
-LICENSE 与 NOTICE 中的署名与声明。
-
-品牌不随代码授权：「锐喵 / RuiNyan / 鋭にゃん」的名称、头像与
-形象品牌不随 Apache-2.0 一并授权。代码可以抄、可以改、可以商用
-（按 Apache-2.0 条款留署名），但不要用同一名字/头像冒充原作者
-或原机器人对外运营；抄作业请换自己的名字与头像。
-
 ## 支持作者
 
 觉得有用可以请作者喝杯奶茶，不强求：[爱发电](https://afdian.com/a/RuiNyan)
