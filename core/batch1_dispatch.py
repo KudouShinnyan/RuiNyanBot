@@ -2595,6 +2595,9 @@ def wos_redeem_add(ctx, lang, arg, game="hanshuang"):
     退出词->退出; 玩家ID+区号/王国->本地登记(去重按 player_id)并继续等
     下一条; 像尝试登记但格式不对->提示格式并继续等; 其他->None 交回 AI。"""
     t = (arg or "").strip().strip("。！!~～")
+    # 兜底: 追问内部指令名被粘连拆分时参数会多出「添加」前缀
+    if ctx.get("redeem_followup") and t.startswith("添加 "):
+        t = t[3:].strip()
     platform = str(ctx.get("platform") or "qq").lower()
     ja = ctx.get("menu_lang") == "ja"
     g = REDEEM_GAMES[game]
