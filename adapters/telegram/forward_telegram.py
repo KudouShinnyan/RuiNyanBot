@@ -342,8 +342,25 @@ def slow_task_kind(text):
     if re.search(r"(会不会|能不能|可以吗|会唱歌吗|会画画吗|能唱吗|能画吗)[?？]?\s*$", t) \
             and not re.search(r"帮我|给我|来一|唱一|画一|唱首|画张", t):
         return None
+    # 讨论故障/能力不是点单: 提到不能/失败/连带/为什么等是在聊这件事
+    # 本身, 没有明确点单说法就不发等待提示, 不无脑触发(2026-12-30)。
+    discussing = re.search(
+        r"不能|没法|无法|不行|不了|失败|出错|报错|连带|大概率|是不是|"
+        r"为什么|为啥|怎么回事|触发|秒回|孤儿|是什么|好用吗|能用吗|"
+        r"好了吗|恢复了?吗|什么模型|原理", t)
+    explicit_order = re.search(
+        r"帮我|给我|请你|麻烦你|再来一|重新(画|生|唱|做|生成|整)|"
+        r"再(画|唱|生|做|整)一?(张|首|个|下|幅)?|画一张|唱一首|来一首|来一张", t)
+    if discussing and not explicit_order:
+        return None
+    # 「不能生图就帮我唱首歌」这类: 抹掉被否定的那半句再判类型, 别判反
+    s = t
+    if discussing:
+        s = re.sub(r"(不能|没法|无法|别|不要|不用|没能)"
+                   r"(生图|画图|改图|生成图片|唱歌|生视频|做视频|编曲)?", "", t)
+        s = re.sub(r"(生图|画图|唱歌|生视频)(失败|出错|不行|不了)", "", s)
     for kind, pat in _SLOW_PATTERNS:
-        if re.search(pat, t, re.I):
+        if re.search(pat, s, re.I):
             return kind
     return None
 
@@ -1183,6 +1200,9 @@ def selftest():
           and slow_task_kind("你会唱歌吗") is None
           and slow_task_kind("他唱歌很好听") is None
           and slow_task_kind("今天天气怎么样") is None
+          and slow_task_kind("刚刚不能生图大概率是连带的吧") is None
+          and slow_task_kind("不能生图就帮我唱首歌") == "sing"
+          and slow_task_kind("生图失败了，再画一张") == "image"
           and "在准备唱了" in wait_hint_text(True, "sing"))
     check("等待提示无回复窗口句（TG 能主动发言）",
           "回复窗口" not in wait_hint_text(True))
