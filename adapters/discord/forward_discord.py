@@ -182,8 +182,25 @@ def slow_task_kind(text):
     if re.search(r"(会不会|能不能|可以吗|会唱歌吗|会画画吗|能唱吗|能画吗)[?？]?\s*$", t) \
             and not re.search(r"帮我|给我|来一|唱一|画一|唱首|画张", t):
         return None
+    # 讨论故障/能力不是点单: 提到不能/失败/连带/为什么等是在聊这件事
+    # 本身, 没有明确点单说法就不发等待提示, 不无脑触发(2026-12-30)。
+    discussing = re.search(
+        r"不能|没法|无法|不行|不了|失败|出错|报错|连带|大概率|是不是|"
+        r"为什么|为啥|怎么回事|触发|秒回|孤儿|是什么|好用吗|能用吗|"
+        r"好了吗|恢复了?吗|什么模型|原理", t)
+    explicit_order = re.search(
+        r"帮我|给我|请你|麻烦你|再来一|重新(画|生|唱|做|生成|整)|"
+        r"再(画|唱|生|做|整)一?(张|首|个|下|幅)?|画一张|唱一首|来一首|来一张", t)
+    if discussing and not explicit_order:
+        return None
+    # 「不能生图就帮我唱首歌」这类: 抹掉被否定的那半句再判类型, 别判反
+    s = t
+    if discussing:
+        s = re.sub(r"(不能|没法|无法|别|不要|不用|没能)"
+                   r"(生图|画图|改图|生成图片|唱歌|生视频|做视频|编曲)?", "", t)
+        s = re.sub(r"(生图|画图|唱歌|生视频)(失败|出错|不行|不了)", "", s)
     for kind, pat in _SLOW_PATTERNS:
-        if re.search(pat, t, re.I):
+        if re.search(pat, s, re.I):
             return kind
     return None
 
@@ -453,6 +470,36 @@ def vc_reply_lang(ev):
             return code
     return (ev or {}).get("lang") or (ev or {}).get("channel_lang") or "ja"
 
+
+def vc_text_plan(voice_approved, voice_channel_id, fallback_id):
+    """语音频道自带文字优先, 发失败回退普通批准频道。"""
+    voice = str(voice_channel_id) if voice_approved and voice_channel_id else ""
+    fallback = str(fallback_id) if fallback_id and str(fallback_id) != voice else ""
+    return {"primary": voice or fallback,
+            "fallback": fallback if voice else ""}
+
+
+def vc_sing_announce(title, lang):
+    """上麦唱歌/放歌: TTS 只报歌名应一声, 不念歌词。"""
+    t = re.sub(r"\.(mp3|wav|ogg|opus|m4a|flac)$", "",
+               str(title or ""), flags=re.I).strip()[:80]
+    if not t:
+        return "歌うね。" if lang == "ja" else "好，开唱。"
+    if lang == "ja":
+        return f"「{t}」歌うね。"
+    if lang == "en":
+        return f'Singing "{t}".'
+    return f"好，唱《{t}》。"
+
+
+def vc_spoken_text(text):
+    clean = re.sub(r"[*_`#>\[\]]", "", str(text or "")).strip()
+    if re.search(r"(唱|歌|歌う|sing)", clean, re.I) and \
+            re.search(r"《[^》]+》|「[^」]+」", clean):
+        first = re.split(r"(?<=[。！？!?])|\n", clean)[0].strip()
+        if first:
+            return first[:80]
+    return clean[:300]
 
 def vc_parse_command(text):
     """'/语音频道 进 雑談' -> ('进', '雑談')；不是语音指令回 None。"""
@@ -757,12 +804,50 @@ def main():
                     ev = json.loads(line)
                     if ev.get("type") != "utterance":
                         continue
-                    ch = client.get_channel(
-                        int(ev.get("text_channel_id") or 0))
-                    if ch is None:
+                    # 转写/回复/歌词发语音频道自带文字, 失败回退
+                    # 普通批准频道并记日志; 进出/错误不发文字。
+                    gid = str(ev.get("guild_id") or "")
+                    g = ((cfg.get("voice_channel") or {})
+                         .get("guilds") or {}).get(gid) or {}
+                    voice_id = str(ev.get("voice_channel_id") or "")
+                    approved = bool(g.get("enabled")) and any(
+                        str(c.get("id")) == voice_id
+                        for c in g.get("channels") or [])
+                    plan = vc_text_plan(
+                        approved, voice_id,
+                        ev.get("text_channel_id")
+                        or g.get("text_channel_id"))
+                    ch = client.get_channel(int(plan["primary"] or 0))
+                    fb = client.get_channel(int(plan["fallback"] or 0)) \
+                        if plan["fallback"] else None
+                    if ch is None and fb is None:
                         continue
+                    if ch is None:
+                        ch, fb = fb, None
                     lang = vc_reply_lang(ev)
-                    await ch.send(
+
+                    async def _vc_send(content=None, result=None):
+                        for target in (ch, fb):
+                            if target is None:
+                                continue
+                            try:
+                                if result is not None:
+                                    await send_result(
+                                        target, result,
+                                        f"vc-{int(time.time())}")
+                                else:
+                                    await target.send(content)
+                                return target
+                            except Exception as e:
+                                print("vc text post failed:",
+                                      getattr(target, "id", ""),
+                                      type(e).__name__,
+                                      "-> fallback" if target is ch
+                                      and fb is not None else "",
+                                      file=sys.stderr)
+                        return None
+
+                    await _vc_send(
                         f"🎙️ {ev.get('user_name')}："
                         f"{str(ev.get('transcript'))[:500]}")
                     ctx = build_dc_context(
@@ -772,19 +857,37 @@ def main():
                     text = (f"【语音频道】{ev.get('user_name')} 在语音频道"
                             f"「{ev.get('voice_channel_name')}」对你说："
                             f"{ev.get('transcript')}\n【语音回复】回复会用 "
-                            f"TTS 在语音频道念出来：口语化简短（150字内）、"
+                            f"TTS 在语音频道念出来并同步发该语音频道自带文字区："
+                            f"口语化简短（150字内）、"
                             f"不要 markdown，按说话人语言（{lang}）回答，"
-                            f"不要因为频道默认语言改口。")
+                            f"不要因为频道默认语言改口。"
+                            f"【上麦唱歌】唱歌/放歌请求走现有唱歌渲染，"
+                            f"回复只应一声报歌名，不要念歌词、不要把歌词"
+                            f"贴进回复；歌词发语音频道文字区，渲染好"
+                            f"直接在语音频道播。")
                     r = await asyncio.to_thread(
                         call_core, cfg, text, ev.get("user_name"),
                         ev.get("user_id"), ch.id, ctx)
                     reply = (r or {}).get("text") or ""
-                    if reply:
-                        await send_result(ch, r, f"vc-{int(time.time())}")
+                    # 唱歌成品上麦播: 歌词发语音文字, TTS 只报歌名
+                    audio = (r or {}).get("voice_path") or \
+                        (r or {}).get("audio_path")
+                    if audio and os.path.exists(audio) and approved:
+                        if reply:
+                            await _vc_send(reply[:2000])
+                        m = re.search(r"《([^》]+)》|「([^」]+)」", reply)
+                        title = (m.group(1) or m.group(2)) if m else ""
+                        vc_control({"action": "say", "guild_id": gid,
+                                    "text": vc_sing_announce(title, lang),
+                                    "lang": lang})
+                        vc_control({"action": "play_file",
+                                    "guild_id": gid, "path": audio,
+                                    "title": title or os.path.basename(audio)})
+                    elif reply:
+                        await _vc_send(result=r)
                         vc_control({"action": "say",
-                                    "guild_id": str(ev.get("guild_id")),
-                                    "text": re.sub(r"[*_`#>\[\]]", "",
-                                                   reply)[:300],
+                                    "guild_id": gid,
+                                    "text": vc_spoken_text(reply),
                                     "lang": lang})
             except Exception as e:
                 print("语音事件回路错误：", e, file=sys.stderr)
@@ -1084,6 +1187,10 @@ def main():
                                     f"play-{message.id}-"
                                     + os.path.basename(att.filename))
                 await att.save(dest)
+                vc_control({"action": "say", "guild_id": gid,
+                            "text": vc_sing_announce(
+                                att.filename, "ja" if ja else "zh"),
+                            "lang": "ja" if ja else "zh"})
                 vc_control({"action": "play_file", "guild_id": gid,
                             "path": dest, "title": att.filename})
                 await message.channel.send(
@@ -1168,6 +1275,9 @@ def selftest():
           and slow_task_kind("你会唱歌吗") is None
           and slow_task_kind("他唱歌很好听") is None
           and slow_task_kind("今天天气怎么样") is None
+          and slow_task_kind("刚刚不能生图大概率是连带的吧") is None
+          and slow_task_kind("不能生图就帮我唱首歌") == "sing"
+          and slow_task_kind("生图失败了，再画一张") == "image"
           and "在准备唱了" in wait_hint_text(True, "sing"))
     check("多图计划上限 10 不拼图",
           [len(b) for b in plan_attachments([str(i) for i in range(23)])]
@@ -1263,7 +1373,14 @@ def selftest():
           and vc_reply_lang({"transcript": "鋭にゃん、中国語で答えて",
                              "lang": "ja",
                              "channel_lang": "ja"}) == "zh"
-          and not vc_any_enabled(dict(DEFAULTS)))
+          and not vc_any_enabled(dict(DEFAULTS))
+          and vc_text_plan(True, "111", "222")
+          == {"primary": "111", "fallback": "222"}
+          and vc_text_plan(False, "111", "222")
+          == {"primary": "222", "fallback": ""}
+          and vc_sing_announce("千本桜.mp3", "ja") == "「千本桜」歌うね。"
+          and vc_spoken_text("好，唱《摆烂才是王道》。\n歌词第一行")
+          == "好，唱《摆烂才是王道》。")
     import tempfile as _tf2
     with _tf2.TemporaryDirectory() as _td:
         _ap = os.path.join(_td, "appr.json")
