@@ -134,3 +134,12 @@ SOCKS5 代理连路由器 tailnet 地址。dbclient 不支持 ProxyCommand，
 `apk add openssh-client`；不加也能用 paramiko 兜底。
 安装口径：直接 SSH 装最方便，前提装时路由器已开 SSH；没开时
 菜单引导开 SSH/授权公钥，不绕其他路。
+
+分层别混：Tailscale 只打通网络（同内网不用，异地经 tailnet/SOCKS
+够到路由器），SSH 才执行命令。探测 ssh/dbclient/paramiko 是探
+Bot 运行环境有没有 SSH 客户端，不是探 Tailscale 容器；Tailscale
+单独跑 Docker 时，Bot 经它的 SOCKS5（或共享网络）够到路由器即可，
+命令仍由 Bot 这边的 SSH 客户端执行。
+探测顺序：网络够不够到 → 路由器 SSH 端口开没开 → 公钥通不通。
+Tailscale 通只说明网络可能通，路由器 SSH 开没开、公钥授权没
+授权不一定；端口没通引导开 SSH，公钥没通引导授权。

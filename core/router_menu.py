@@ -893,6 +893,7 @@ BASIC_MENU = """/路由器 子菜单（已连上，路由器还没装 RuiNyanRou
 CONNECT_MENU = """/路由器 还没连上（只露连接入口）
 前提：路由器已开 SSH。没开先按官方/机型方法开 SSH，再授权公钥
 （/路由器 帮助 看全流程），不绕其他路装。
+Tailscale 只打通网络，SSH 才执行命令。
 /路由器 连接　同内网直连/异地 tailnet 判路连通
 /路由器 Tailscale启动　本机没装按需拉精简版（Win/macOS userspace+socks5 不要管理员），给登录链接
 /路由器 Tailscale状态　本机+路由器状态
@@ -946,6 +947,68 @@ def install_ruinyanrouter(cfg, confirm):
     probe_router(cfg, force=True)
     r["text"] += "\n网页地址看上面 status 输出（局域网/tailnet 地址:18080，要登录）。发 /路由器 看全套菜单。"
     return r
+
+
+
+def _tcp_via_socks(socks, host, port, timeout=5):
+    import struct as _st
+    sh, sp = socks.rsplit(":", 1)
+    try:
+        s = socket.create_connection((sh, int(sp)), timeout=timeout)
+        s.sendall(b"\x05\x01\x00")
+        if s.recv(2) != b"\x05\x00":
+            return False
+        try:
+            addr = socket.inet_aton(host); req = b"\x05\x01\x00\x01" + addr
+        except Exception:
+            h = host.encode(); req = b"\x05\x01\x00\x03" + bytes([len(h)]) + h
+        s.sendall(req + _st.pack(">H", int(port)))
+        head = s.recv(4)
+        s.close()
+        return len(head) == 4 and head[1] == 0
+    except Exception:
+        return False
+
+
+def connect_diag(cfg):
+    """探测顺序：网络够不够到 -> 路由器 SSH 端口开没开 -> 公钥通不通。
+    不确定的是路由器本身 SSH 开没开（咱家已开好，别人家不一定）；
+    Tailscale 通只说明网络可能通，不等于 SSH 已开/公钥已授权。"""
+    lines = []
+    direct, lan_host, clues = lan_direct(cfg)
+    port = int(cfg.get("port") or 22)
+    if direct:
+        lines.append(f"1 网络：同内网直连 {lan_host}，不用 Tailscale。")
+        host = lan_host
+        port_open = True
+    else:
+        host = str(cfg.get("host", ""))
+        socks = _socks5(cfg)
+        if socks:
+            port_open = _tcp_via_socks(socks, host, port)
+            lines.append(f"1 网络：经 Tailscale SOCKS5 ({socks}) 够路由器 {host}。")
+        else:
+            port_open = _tcp_reachable(host, port, timeout=5) if host else False
+            lines.append(f"1 网络：异地经 tailnet 够路由器 {host or '(未填 host)'}。")
+    if not configured(cfg):
+        lines.append("SSH 还没填齐 host/user/identity_file，先 /路由器 Tailscale启动 登录，再按 /路由器 帮助 补配置。")
+        return {"ok": True, "text": "\n".join(lines)}
+    if not port_open:
+        lines.append(f"2 SSH 端口：{host}:{port} 没通。路由器本身 SSH 可能没开，"
+                     "先按官方/机型方法开 SSH（Tailscale 通不等于 SSH 已开），开好再发 /路由器 连接。")
+        return {"ok": True, "text": "\n".join(lines)}
+    lines.append(f"2 SSH 端口：{host}:{port} 开着。")
+    r = run_remote("echo RUINYAN_SSH_OK", "公钥验证", cfg, timeout=20)
+    if "RUINYAN_SSH_OK" in r["text"]:
+        lines.append("3 公钥：免密通。")
+        state = probe_router(cfg, force=True)
+        lines.append("RuiNyanRouter：" + {"installed": "已装，全套菜单已露。",
+                                          "missing": "还没装，只露基础管理，可 /路由器 安装RuiNyanRouter 确认。",
+                                          }.get(state, "探测没结果。"))
+    else:
+        lines.append("3 公钥：没通。把本机公钥加到路由器 authorized_keys（/路由器 帮助 看全流程），"
+                     "别把密码填进配置。\n" + r["text"])
+    return {"ok": True, "text": "\n".join(lines)}
 
 
 
@@ -1119,17 +1182,7 @@ def _category(cat, rest, confirm, cfg):
                               "卸载 RuiNyanRouter（Tailscale 不动）", cfg, timeout=180)
         return {"ok": True, "text": "配置子命令：备份 确认 / 恢复出厂 预览|确认 / 卸载 预览|确认。"}
     if cat == "connect":
-        direct, lan_host, clues = lan_direct(cfg)
-        if direct:
-            clue = ("（" + "，".join(clues) + "）") if clues else ""
-            head = f"同内网直连 {lan_host}{clue}，跳过 Tailscale。\n"
-        else:
-            head = "不在同一内网（或内网 SSH 不可达），走 tailnet 连路由器。\n"
-        if not configured(cfg):
-            return {"ok": True, "text": head + "SSH 还没填齐 host/user/identity_file，先 /路由器 Tailscale启动 登录，再按 /路由器 帮助 补配置。"}
-        r = run_action("status", cfg)
-        r["text"] = head + r["text"]
-        return r
+        return connect_diag(cfg)
     return {"ok": True, "text": MENU_TEXT}
 
 
