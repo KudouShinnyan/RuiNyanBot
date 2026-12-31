@@ -208,7 +208,8 @@ def normalize_context(raw, *, platform=None, adapter=None, name=None,
         # 适配器专属透传键（上层拼大脑/回引用用，核心逻辑不依赖）
         **{k: raw[k] for k in ("quoted_ref_idx", "group_openid", "chat_id",
                                "channel_id", "guild_id", "group_id",
-                               "callback_query_id") if k in raw},
+                               "callback_query_id", "message_thread_id",
+                               "claim_key") if k in raw},
     }
 
 

@@ -35,7 +35,16 @@
   photo 前等比压到 720 宽 JPEG，免得被 TG 按长边强行压小
   字糊，也不分段；普通图、GIF、`sendDocument` 原文件不动。
   Pillow 可选，缺了退原图。
-- 按钮回调 `callback_query`：data 当指令转发核心。
+- 按钮回调 `callback_query`：data 当指令转发核心，回复带回
+  按钮所在话题。
+- 话题区（Topics）：入站原样存 `message_thread_id`（General
+  为 None、不是 1），文字/图片/album/语音/文件、等待提示、
+  回调回复出站非空透传、空值省略；服务消息九字段（建/关/
+  改名话题、进退群、置顶）路由最前面过滤不入队不记 pending；
+  context 带 `message_thread_id` 与 `claim_key`
+  （chat+thread 隔离，追问状态同键）。经验全文与出处见
+  [`TOPICS.md`](TOPICS.md)（作者暮色小狼，Apache-2.0，
+  经其主人批准分享上仓）。主动推送不带 thread 落 General。
 - 慢任务等待提示、投递日志（message_id、不重不丢）、
   B站链接默认不自动解析（`/B站解析 链接` 显式解析，
   主人/管理员 `/B站解析 开/关/状态`），见 COMMON.md。
@@ -93,5 +102,7 @@
   `proxy_url` / `send_min_interval_secs`：见上「可靠性口径」，
   运行时文件不入仓。
 
-未在真实 BotFather 账号上全量真机验证（自测为离线纯逻辑）；
+话题区透传为离线自测覆盖（入站/出站/服务消息/claim_key），
+真实话题群触发待自然验证。未在真实 BotFather 账号上全量真机
+验证（自测为离线纯逻辑）；
 上线前在自己的机器人上试指令、引用图、album、语音条。

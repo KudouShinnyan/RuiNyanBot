@@ -17,6 +17,10 @@ sendMessage / sendPhoto / sendMediaGroup / sendVoice / sendDocument
   - 语音条 sendVoice（ogg/opus）、文件 sendDocument（工程文件等）。
   - 按钮回调 callback_query：data 当指令文本转发核心，先
     answerCallbackQuery 消转圈。
+  - 话题区（Topics）：入站原样存 message_thread_id（General
+    为 None、不是 1），出站非空透传、空值省略，服务消息
+    九字段过滤，claim_key 按 chat+thread 隔离。经验来源与
+    全文见 TOPICS.md（作者暮色小狼，Apache-2.0）。
   - 批准群白名单：未批准群直接丢弃，chat_whitelist 为空=没有批准群
     （默认关）；私聊门卫口径不变（主人+信任自由、普通人只秒回指令）。
   - 慢任务等待提示：异步指令（ASYNC_COMMANDS）先发等待提示；
@@ -71,6 +75,25 @@ ASYNC_COMMANDS = ("说", "说话", "语音回", "唱歌", "编曲", "唱歌编�
                   "生图", "生视频", "画图", "改图", "面板", "深渊",
                   "speak", "sing", "arrange", "sfx", "ambience", "transcribe", "subtitle", "compress-video", "歌う", "編曲", "効果音", "環境音", "文字起こし", "字幕作成", "動画圧縮")
 BILIBILI_LINK_RE = re.compile(r"(bilibili\.com|b23\.tv|BV[0-9A-Za-z]{10})", re.I)
+
+# 话题区服务消息字段（键存在即过滤，不看值；见 TOPICS.md 第 3 节，
+# 作者暮色小狼，Apache-2.0）
+SERVICE_MESSAGE_FIELDS = (
+    "forum_topic_created", "forum_topic_closed", "forum_topic_edited",
+    "forum_topic_reopened", "general_forum_topic_hidden",
+    "general_forum_topic_unhidden", "new_chat_members",
+    "left_chat_member", "pinned_message")
+
+
+def is_service_message(msg):
+    """服务消息（建/关/改名话题、进退群、置顶）不是提问，不入队。"""
+    return any(k in (msg or {}) for k in SERVICE_MESSAGE_FIELDS)
+
+
+def claim_key(chat_id, thread_id=None):
+    """claim/追问隔离键：General（thread=None）与子话题天然分开，
+    私聊/无话题群退化为每会话一键（见 TOPICS.md 第 2 节）。"""
+    return f"{chat_id}:{thread_id}" if thread_id else str(chat_id)
 
 DEFAULTS = {
     "bot_token": "", "bot_username": "",   # 留空启动时 getMe 学
@@ -638,10 +661,12 @@ def _send(cfg, log, dedup_key, fn, chat_id=None, priority=False):
 
 
 def send_text(cfg, log, chat_id, text, reply_to=None, priority=False,
-              inbound_id=None, chunk=0):
+              inbound_id=None, chunk=0, thread_id=None):
     if CHAT_STATE is not None:
         chat_id = CHAT_STATE.resolve(chat_id)
     params = {"chat_id": chat_id, "text": text[:4000]}
+    if thread_id:  # General 为 None 靠省略落主区，不填 1
+        params["message_thread_id"] = thread_id
     if reply_to:
         params["reply_parameters"] = {"message_id": reply_to}
     key = _contract.dedup_key("telegram", "text", chat_id,
@@ -653,17 +678,19 @@ def send_text(cfg, log, chat_id, text, reply_to=None, priority=False,
         if classify_api_error(e) == "migrate":
             return send_text(cfg, log, e.migrate_to_chat_id, text,
                              reply_to, priority, inbound_id=inbound_id,
-                             chunk=chunk)
+                             chunk=chunk, thread_id=thread_id)
         raise
 
 
 def send_images(cfg, log, chat_id, image_paths, caption="",
-                inbound_id=None):
+                inbound_id=None, thread_id=None):
     """单图 sendPhoto，多图 album（2-10/批），不拼图。"""
     out = []
     for chunk, (method, batch) in enumerate(plan_album(image_paths)):
         if method == "sendPhoto":
             fields = {"chat_id": str(chat_id)}
+            if thread_id:
+                fields["message_thread_id"] = str(thread_id)
             if caption:
                 fields["caption"] = caption[:1024]
             files = {"photo": _file_tuple(tg_photo_path(batch[0]))}
@@ -682,6 +709,8 @@ def send_images(cfg, log, chat_id, image_paths, caption="",
                 files[f"file{i}"] = _file_tuple(tg_photo_path(p))
             fields = {"chat_id": str(chat_id),
                       "media": json.dumps(media, ensure_ascii=False)}
+            if thread_id:
+                fields["message_thread_id"] = str(thread_id)
             key = _contract.dedup_key("telegram", "album", chat_id,
                                       inbound_id, chunk, "|".join(batch))
             out.append(_send(cfg, log, key, lambda f=fields, fl=files:
@@ -692,8 +721,10 @@ def send_images(cfg, log, chat_id, image_paths, caption="",
 
 
 def send_voice(cfg, log, chat_id, voice_path, caption="",
-               inbound_id=None):
+               inbound_id=None, thread_id=None):
     fields = {"chat_id": str(chat_id)}
+    if thread_id:
+        fields["message_thread_id"] = str(thread_id)
     if caption:
         fields["caption"] = caption[:1024]
     files = {"voice": _file_tuple(voice_path)}  # ogg/opus 才是真语音条
@@ -704,8 +735,10 @@ def send_voice(cfg, log, chat_id, voice_path, caption="",
 
 
 def send_document(cfg, log, chat_id, file_path, caption="",
-                  inbound_id=None):
+                  inbound_id=None, thread_id=None):
     fields = {"chat_id": str(chat_id)}
+    if thread_id:
+        fields["message_thread_id"] = str(thread_id)
     if caption:
         fields["caption"] = caption[:1024]
     files = {"document": _file_tuple(file_path)}
@@ -752,6 +785,8 @@ def parse_message(cfg, msg):
     chat_id = (msg.get("chat") or {}).get("id")
     if chat_id is None:
         return None
+    if is_service_message(msg):
+        return None  # 服务消息不回复/不入队/不记 pending
     if CHAT_STATE is not None:
         chat_id = CHAT_STATE.resolve(chat_id)
         if CHAT_STATE.is_dead(chat_id):
@@ -768,6 +803,7 @@ def parse_message(cfg, msg):
     if text is None:
         return None
     sender = msg.get("from") or {}
+    thread_id = msg.get("message_thread_id")  # General 为 None，原样存
     quoted = extract_quoted(msg)
     context = _contract.build_context(
         cfg, adapter="telegram", platform="tg",
@@ -779,8 +815,13 @@ def parse_message(cfg, msg):
         quoted_text=(quoted or {}).get("text", ""),
         has_quote=bool(quoted),
         attachments=extract_attachments(msg),
-        extra={"chat_id": chat_id})
+        extra={"chat_id": chat_id, "message_thread_id": thread_id,
+               "claim_key": claim_key(chat_id, thread_id)
+               if is_group else f"c2c:{sender.get('id')}"})
     return {"text": text, "chat_id": chat_id, "is_group": is_group,
+            "message_thread_id": thread_id,
+            "claim_key": claim_key(chat_id, thread_id)
+            if is_group else f"c2c:{sender.get('id')}",
             "user_id": sender.get("id"),
             "name": sender.get("first_name") or "群友",
             "message_id": msg.get("message_id"),
@@ -795,14 +836,17 @@ def _reply_result(cfg, log, ev, r):
     try:
         if images and text and len(text) <= 1024:
             send_images(cfg, log, ev["chat_id"], images, caption=text,
-                        inbound_id=inbound)
+                        inbound_id=inbound,
+                        thread_id=ev.get("message_thread_id"))
         else:
             if text:
                 send_text(cfg, log, ev["chat_id"], text,
-                          inbound_id=inbound)
+                          inbound_id=inbound,
+                          thread_id=ev.get("message_thread_id"))
             if images:
                 send_images(cfg, log, ev["chat_id"], images,
-                            inbound_id=inbound)
+                            inbound_id=inbound,
+                            thread_id=ev.get("message_thread_id"))
     except Exception as e:
         # 图片发失败退文字版并说明, 不静默无回复(2026-12-25)
         print(f"telegram image send fallback: {type(e).__name__}: {e}",
@@ -811,26 +855,31 @@ def _reply_result(cfg, log, ev, r):
         send_text(cfg, log, ev["chat_id"],
                   "图片没发出去，先发文字版：\n" + fb if fb
                   else "刚才图片没发出去，再发一次试试。",
-                  inbound_id=inbound, chunk=99)
+                  inbound_id=inbound, chunk=99,
+                  thread_id=ev.get("message_thread_id"))
     if r.get("voice_path"):
         send_voice(cfg, log, ev["chat_id"], r["voice_path"],
-                   inbound_id=inbound)
+                   inbound_id=inbound,
+                   thread_id=ev.get("message_thread_id"))
     for key in ("file_path", "document_path"):
         if r.get(key):
             send_document(cfg, log, ev["chat_id"], r[key],
-                          inbound_id=inbound)
+                          inbound_id=inbound,
+                          thread_id=ev.get("message_thread_id"))
 
 
 def prompt_step(cfg, ev, mentioned_bot=False):
     return _prompt.store_for(cfg, HERE).resolve(
-        ev["context"]["group_key"], ev["user_id"], ev["text"],
+        ev.get("claim_key") or ev["context"]["group_key"],
+        ev["user_id"], ev["text"],
         mentioned_bot=mentioned_bot,
         has_attachments=bool(ev["context"].get("attachments")))
 
 
 def note_prompt(cfg, ev, result):
     _prompt.store_for(cfg, HERE).note_result(
-        ev["context"]["group_key"], ev["user_id"], result)
+        ev.get("claim_key") or ev["context"]["group_key"],
+        ev["user_id"], result)
 
 
 def _privileged(cfg, user_id):
@@ -857,6 +906,8 @@ def _register_unapproved(cfg, chat, trigger):
 
 
 def handle_message(cfg, log, msg):
+    if is_service_message(msg):
+        return None  # 路由最前面过滤，连 pending 都不记
     ev = parse_message(cfg, msg)
     if ev is None:
         chat = (msg or {}).get("chat") or {}
@@ -892,7 +943,8 @@ def handle_message(cfg, log, msg):
 def _handle_message_inner(cfg, log, ev, pr):
     if pr["action"] == "cancel":
         return send_text(cfg, log, ev["chat_id"], "好，取消了。",
-                         inbound_id=ev["message_id"])
+                         inbound_id=ev["message_id"],
+                         thread_id=ev.get("message_thread_id"))
     if pr["action"] == "answer":
         ev = dict(ev, text=pr["text"])
     switches = load_switches(cfg)
@@ -902,7 +954,8 @@ def _handle_message_inner(cfg, log, ev, pr):
         save_switches(cfg, switches)
     if reply:
         return send_text(cfg, log, ev["chat_id"], reply,
-                         inbound_id=ev["message_id"])
+                         inbound_id=ev["message_id"],
+                         thread_id=ev.get("message_thread_id"))
     if action in ("parse", "auto"):
         try:
             r = call_core(cfg, ev["text"], ev["name"], ev["user_id"],
@@ -921,7 +974,7 @@ def _handle_message_inner(cfg, log, ev, pr):
         try:
             send_text(cfg, log, ev["chat_id"], wait_hint_text(True, _sk),
                       priority=True, inbound_id=ev["message_id"],
-                      chunk=-1)
+                      chunk=-1, thread_id=ev.get("message_thread_id"))
         except Exception as e:
             print("等待提示发送失败（继续做）：", e, file=sys.stderr)
     try:
@@ -972,6 +1025,8 @@ def handle_callback(cfg, log, cq):
     except Exception:
         pass
     quoted = extract_quoted(msg)
+    # 回调本身没 thread 字段，从按钮所在消息取（见 TOPICS.md 第 4 节）
+    thread_id = msg.get("message_thread_id")
     context = _contract.build_context(
         cfg, adapter="telegram", platform="tg",
         user_id=sender.get("id"),
@@ -981,8 +1036,14 @@ def handle_callback(cfg, log, cq):
         quoted=quoted, quoted_text=(quoted or {}).get("text", ""),
         has_quote=bool(quoted),
         attachments=extract_attachments(msg),
-        extra={"chat_id": chat_id, "callback_query_id": cq.get("id")})
+        extra={"chat_id": chat_id, "callback_query_id": cq.get("id"),
+               "message_thread_id": thread_id,
+               "claim_key": claim_key(chat_id, thread_id)
+               if _is_group else f"c2c:{sender.get('id')}"})
     ev = {"chat_id": chat_id, "user_id": sender.get("id"),
+          "message_thread_id": thread_id,
+          "claim_key": claim_key(chat_id, thread_id)
+          if _is_group else f"c2c:{sender.get('id')}",
           "name": sender.get("first_name") or "群友", "context": context,
           "message_id": msg.get("message_id"),
           "inbound_id": cq.get("id")}
@@ -1423,6 +1484,41 @@ def selftest():
             globals()["call_core"] = _orig_core
             globals()["api"] = _orig_api
             globals()["send_text"] = _orig_send
+    # 话题区（TOPICS.md，暮色小狼经验）：General=None 不填 1、
+    # 子话题透传、服务消息九字段过滤、claim 按 chat+thread 隔离
+    _tev = parse_message(cfg, dict(msg, message_thread_id=77,
+                                   reply_to_message=None))
+    _gev = parse_message(cfg, dict(msg, reply_to_message=None))
+    check("话题区入站原样存 thread/General 为 None",
+          _tev["message_thread_id"] == 77
+          and _gev["message_thread_id"] is None
+          and _tev["context"]["message_thread_id"] == 77
+          and _gev["context"]["message_thread_id"] is None)
+    check("话题区 claim_key 按 chat+thread 隔离",
+          _tev["claim_key"] == "-1001:77"
+          and _gev["claim_key"] == "-1001"
+          and _tev["context"]["claim_key"] == "-1001:77"
+          and claim_key(-1001, None) == "-1001")
+    check("服务消息九字段过滤不入队",
+          all(is_service_message({k: {}})
+              for k in SERVICE_MESSAGE_FIELDS)
+          and len(SERVICE_MESSAGE_FIELDS) == 9
+          and parse_message(cfg, dict(msg, forum_topic_created={}))
+          is None
+          and handle_message(cfg, None,
+                             dict(msg, pinned_message={})) is None)
+    _sent = []
+    _orig_api2 = api
+    globals()["api"] = lambda c, m, params=None, **k: \
+        _sent.append((m, params)) or {"message_id": 1}
+    try:
+        send_text(cfg, None, -1001, "子话题回复", thread_id=77)
+        send_text(cfg, None, -1001, "主区回复")
+    finally:
+        globals()["api"] = _orig_api2
+    check("出站 thread 非空透传/General 省略不填 1",
+          _sent[0][1].get("message_thread_id") == 77
+          and "message_thread_id" not in _sent[1][1])
     print(f"selftest: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1
 

@@ -157,6 +157,12 @@ dismiss|complete|sweep`，输出一行 JSON）；隔离自测
 busy 安静退出；持有者回复前和结束前用 `pending --claim <token>`
 收思考期间的新消息合并/排队。组合口径：
 
+- Telegram 话题区群 claim 键用 context 的 `claim_key`
+  （`chat_id:message_thread_id`，General 无 thread 即纯 chat_id），
+  不同话题并行、同一话题串行；入队时把 `claim_key` 与
+  `message_thread_id` 一起存，回复原样透传 thread、General 省略
+  不填 1。经验全文见 [`telegram/TOPICS.md`](telegram/TOPICS.md)
+  （作者暮色小狼，Apache-2.0）。
 - 租约 120 秒，带 token 复查 `pending` 会刷新；思考/生成可能超过
   120 秒的先 claim-release（慢任务）或中途复查刷新，别闷头等过期。
   按群/频道 claim、同群串行不同群并行，pending 一次只 claim
