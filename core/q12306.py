@@ -499,7 +499,7 @@ def handle_arg(arg, cfg=None, default_next=6):
 def daemon_main():
     import threading
     cfg = load_config()
-    state = {"conn": None, "cookies": load_cookies()}
+    state = {"conn": None, "cookies": load_cookies(), "cache": {}}
     lock = threading.Lock()
 
     def get_conn():
@@ -514,6 +514,10 @@ def daemon_main():
         return state["conn"]
 
     def do_query(date, frm, to):
+        key = (date, frm, to)
+        hit = state["cache"].get(key)
+        if hit and time.time() - hit[0] < RESULT_TTL:
+            return hit[1], hit[2]
         from_code = station_code(frm, get_conn)
         to_code = station_code(to, get_conn)
         path = ("/otn/leftTicket/queryG?leftTicketDTO.train_date="
@@ -524,7 +528,9 @@ def daemon_main():
             try:
                 _, _, body = get_conn().get(path, state["cookies"])
                 j = json.loads(body)
-                return j["data"]["result"], j["data"]["map"]
+                res, mp = j["data"]["result"], j["data"]["map"]
+                state["cache"][key] = (time.time(), res, mp)
+                return res, mp
             except Exception:
                 state["conn"] = None
                 state["cookies"] = ""
@@ -661,6 +667,18 @@ def selftest():
         assert default_route({"default_from": "广州南",
                               "default_to": "虎门"}) == ("深圳北", "虎门")
         del os.environ["Q12306_FROM"]
+        # 老滑稽已有能力保留断言
+        assert COOKIE_TTL == 20 * 60 and RESULT_TTL == 45
+        assert STATIONS["广州南"] == "IZQ" and STATIONS["虎门"] == "IUQ"
+        _src = open(os.path.abspath(__file__), encoding="utf-8").read()
+        for _k in ("leftTicket/queryG", "/otn/leftTicket/init",
+                   "station_name.js", "gzip.decompress", "Q12306_SOCKS5"):
+            assert _k in _src, _k
+        # 精确站匹配: 同城扩站不混进来
+        _f2 = list(f); _f2[6] = "GZQ"
+        assert parse_trains(["|".join(_f2)],
+                            {"GZQ": "广州", "IUQ": "虎门"},
+                            "广州南", "虎门") == []
         print("q12306 selftest ok")
     finally:
         DATA_DIR, CONFIG_PATH = old_data, old_cfg
@@ -702,7 +720,7 @@ def main(argv=None):
         if as_json:
             print(json.dumps({"date": date, "from": frm, "to": to,
                               "elapsed_s": round(elapsed, 2),
-                              "trains": trains}, ensure_ascii=False))
+                              "trains": trains[:nxt] if nxt else trains}, ensure_ascii=False))
         else:
             print(format_result(date, frm, to, trains, nxt))
         return 0
