@@ -41,13 +41,13 @@ key / cookie 只存本地私有配置，不进仓（见
 
 | 文件 | 内容 |
 |---|---|
-| `base.py` | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
-| `openai_compat.py` | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
-| `cookie_web.py` | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用）+ 豆包/Kimi/DeepSeek/千问/元宝适配器（实验、默认关，cookie 本地私有填；五站真测状态见下表） |
-| `media.py` | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
-| `action_parse.py` | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天）；判断类专用解析：怼人 `parse_diss_reply`（名单/冷却校验）、无 @ `parse_ambient_judge`（更严阈值拍板）、推送文案 `validate_push_copy`（码逐字校验）/ `polish_push_copy_or_fallback`（不过回退本地模板） |
-| `ambient.py` | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
-| `prompts/` | 催眠词模板（见下表，均带正反例与发出前自检） |
+| [`base.py`](base.py) | 接口（Chat/Media/Voice）、按能力选择、回退、限频、身份标签 |
+| [`openai_compat.py`](openai_compat.py) | 官方 API 档：OpenAI 兼容适配器（base_url+key+模型名自填，豆包火山方舟/元宝腾讯混元/DeepSeek/千问等可换，纯标准库 urllib） |
+| [`cookie_web.py`](cookie_web.py) | cookie 网页版档：通用框架（每站一个适配器、默认关、限频、风控停下、会话复用）+ 豆包/Kimi/DeepSeek/千问/元宝适配器（实验、默认关，cookie 本地私有填；五站真测状态见下表） |
+| [`media.py`](media.py) | 生图/生视频抓取闭环骨架：提交→轮询→下载转存本地→交桥接发群，不甩临时链接；可带参考图 |
+| [`action_parse.py`](action_parse.py) | 动作标记本地解析校验与兜底（整句一音展开、缺文字补等待提示、格式错当纯聊天）；判断类专用解析：怼人 `parse_diss_reply`（名单/冷却校验）、无 @ `parse_ambient_judge`（更严阈值拍板）、推送文案 `validate_push_copy`（码逐字校验）/ `polish_push_copy_or_fallback`（不过回退本地模板） |
+| [`ambient.py`](ambient.py) | 无 @ 插话本地预筛（收紧防吵）+ 异步指令名单 |
+| [`prompts/`](prompts/) | 催眠词模板（见下表，均带正反例与发出前自检） |
 
 ### prompts/ 催眠词模板索引
 
@@ -61,8 +61,8 @@ key / cookie 只存本地私有配置，不进仓（见
 | [`prompts/push-copy-spec.md`](prompts/push-copy-spec.md) | 推送文案润色（兑换码等）：模型只润色、码逐字保留，本地校验不过回退模板；称呼按游戏、前瞻分条 |
 | [`prompts/diss-judge-spec.md`](prompts/diss-judge-spec.md) | 怼人判断 `[[action:diss target=… form=…]]` / 不怼：真骂阴阳才怼，名单与冷却本地管 |
 | [`prompts/ambient-judge-spec.md`](prompts/ambient-judge-spec.md) | 无 @ 判断 `[[judge:ambient verdict=… confidence=…]]`：只回回/不回+理由，本地更严阈值拍板 |
-| `config.example.json` | 状态化配置模板（只装 brain/auto_switch/fallback_order/upload_enabled/display，不装凭证），复制为本地 `config.json` |
-| `api.example.txt` | 官方 API 文件模板，复制为 `api.<name>.txt` 填三项（key 只存本地） |
+| [`config.example.json`](config.example.json) | 状态化配置模板（只装 brain/auto_switch/fallback_order/upload_enabled/display，不装凭证），复制为本地 `config.json` |
+| [`api.example.txt`](api.example.txt) | 官方 API 文件模板，复制为 `api.<name>.txt` 填三项（key 只存本地） |
 
 ## 费用、限流与风险（如实说清）
 

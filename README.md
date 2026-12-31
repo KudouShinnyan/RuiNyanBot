@@ -342,21 +342,21 @@ id 等）：运势种子、签到记账、抽卡垫抽都按它记，改昵称�
 
 | 平台 | 模式 | 支持情况 |
 |---|---|---|
-| go-cqhttp | HTTP 上报 | ✅ 支持，推荐（通用） |
-| go-cqhttp | get_updates 长轮询 | ✅ 支持，go-cqhttp 专有，不用公网地址 |
-| go-cqhttp | 正向 WebSocket | ✅ 支持（[`adapters/onebot/ws/`](adapters/onebot/ws/)） |
-| go-cqhttp / NapCat | 反向 WebSocket | ✅ 支持（[`adapters/onebot/reverse-ws/`](adapters/onebot/reverse-ws/)，真寻式反向连入） |
-| NapCat / Gensokyo | 正向 WebSocket | ✅ 支持，推荐 |
-| NapCat / Gensokyo | HTTP 上报 | ✅ 支持 |
-| QQ 官方机器人 | WebSocket 网关 | ✅ 支持（需 websockets 库），不用公网，内置机器首选 |
-| QQ 官方机器人 | webhook 回调 | ✅ 支持，需公网 HTTPS 回调地址 |
-| Telegram | 长轮询（getUpdates） | ✅ 支持，不用公网 |
-| Discord | 网关（discord.py） | ✅ 支持，需开 Message Content Intent |
-| NoneBot2 | 插件形态 | ✅ 可直接用（[`adapters/nonebot/`](adapters/nonebot/)） |
-| NoneBot2 第三方插件 | 兼容层（按需加装、默认关） | ✅ 规格+骨架（[`adapters/nonebot-compat/`](adapters/nonebot-compat/)） |
-| 通用系统 | Webhook POST JSON | ✅ 可直接用 |
-| 微信 ClawBot | iLink 私聊长轮询 | ✅ 已通（只能绑定账号单聊，进不了普通群，见 [`adapters/wechat/`](adapters/wechat/)） |
-| 微信小号群机器人 | Agent WeChat 协议端 | ⚠️ 实验未验、默认关（未登录成功，不给半成品包装能用，见 [`adapters/wechat/README.md`](adapters/wechat/README.md)） |
+| [go-cqhttp](adapters/onebot/README.md) | HTTP 上报 | ✅ 支持，推荐（通用） |
+| [go-cqhttp](adapters/onebot/README.md) | get_updates 长轮询 | ✅ 支持，go-cqhttp 专有，不用公网地址 |
+| [go-cqhttp](adapters/onebot/README.md) | 正向 WebSocket | ✅ 支持 |
+| [go-cqhttp / NapCat](adapters/onebot/README.md) | 反向 WebSocket | ✅ 支持（[`adapters/onebot/reverse-ws/`](adapters/onebot/reverse-ws/)，真寻式反向连入） |
+| [NapCat / Gensokyo](adapters/onebot/README.md) | 正向 WebSocket | ✅ 支持，推荐 |
+| [NapCat / Gensokyo](adapters/onebot/README.md) | HTTP 上报 | ✅ 支持 |
+| [QQ 官方机器人](adapters/qq-official/README.md) | WebSocket 网关 | ✅ 支持（需 websockets 库），不用公网，内置机器首选 |
+| [QQ 官方机器人](adapters/qq-official/README.md) | webhook 回调 | ✅ 支持，需公网 HTTPS 回调地址 |
+| [Telegram](adapters/telegram/README.md) | 长轮询（getUpdates） | ✅ 支持，不用公网 |
+| [Discord](adapters/discord/README.md) | 网关（discord.py） | ✅ 支持，需开 Message Content Intent |
+| [NoneBot2](adapters/nonebot/README.md) | 插件形态 | ✅ 可直接用 |
+| [NoneBot2 第三方插件](adapters/nonebot-compat/README.md) | 兼容层（按需加装、默认关） | ✅ 规格+骨架 |
+| [通用系统](adapters/webhook/README.md) | Webhook POST JSON | ✅ 可直接用 |
+| [微信 ClawBot](adapters/wechat/README.md) | iLink 私聊长轮询 | ✅ 已通（只能绑定账号单聊，进不了普通群） |
+| [微信小号群机器人](adapters/wechat/README.md) | Agent WeChat 协议端 | ⚠️ 实验未验、默认关（未登录成功，不给半成品包装能用） |
 
 <details>
 <summary><b>go-cqhttp / NapCat / Gensokyo（OneBot v11）</b></summary>

@@ -67,10 +67,10 @@ python3 run_compat.py --exec        # 真拉起独立宿主进程
 
 | 文件 | 内容 |
 |---|---|
-| `compat.py` | 事件转换、指令冲突判定、回复闸门、配置加载（可离线测） |
-| `run_compat.py` | 启动骨架：默认关直接退出；打开但环境没就绪如实报错 |
-| `config.example.json` | 配置模板（默认关） |
-| `plugins/` | 第三方插件占位目录（默认空，只有说明） |
+| [`compat.py`](compat.py) | 事件转换、指令冲突判定、回复闸门、配置加载（可离线测） |
+| [`run_compat.py`](run_compat.py) | 启动骨架：默认关直接退出；打开但环境没就绪如实报错 |
+| [`config.example.json`](config.example.json) | 配置模板（默认关） |
+| [`plugins/`](plugins/) | 第三方插件占位目录（默认空，只有说明） |
 
 ## 自测（离线，不装 NoneBot2）
 

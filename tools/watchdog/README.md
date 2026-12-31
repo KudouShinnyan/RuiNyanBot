@@ -39,11 +39,11 @@
 
 | 文件 | 作用 |
 |---|---|
-| `bridge_watchdog.py` | 主巡检：判断健康、重启、沙箱恢复、报警节流，输出 `quiet` 或 `WAKE <说明>` |
-| `bridge-watchdog.sh` | 外层脚本：跑主巡检，WAKE 时把说明交给 `WATCHDOG_WAKE_CMD` |
-| `watchdog_backup.sh` | 备用巡检：主看门狗状态超过 5 分钟没更新就兜底跑一遍 |
-| `watchdog_config.example.json` | 配置模板：通道开关、health 命令、unit、节流参数 |
-| `systemd/` | 桥接 unit 模板 + 主/备看门狗 service/timer |
+| [`bridge_watchdog.py`](bridge_watchdog.py) | 主巡检：判断健康、重启、沙箱恢复、报警节流，输出 `quiet` 或 `WAKE <说明>` |
+| [`bridge-watchdog.sh`](bridge-watchdog.sh) | 外层脚本：跑主巡检，WAKE 时把说明交给 `WATCHDOG_WAKE_CMD` |
+| [`watchdog_backup.sh`](watchdog_backup.sh) | 备用巡检：主看门狗状态超过 5 分钟没更新就兜底跑一遍 |
+| [`watchdog_config.example.json`](watchdog_config.example.json) | 配置模板：通道开关、health 命令、unit、节流参数 |
+| [`systemd/`](systemd/) | 桥接 unit 模板 + 主/备看门狗 service/timer |
 
 ## 快速开始
 

@@ -12,10 +12,10 @@
 | [`plugin/zzz_characters.json`](plugin/zzz_characters.json) | 绝区零角色材料/攻略数据（65 个角色） | 哔哩哔哩游戏 Wiki 绝区零站同步 |
 | [`plugin/bh3_characters.json`](plugin/bh3_characters.json) | 崩坏三角色材料/攻略数据（124 个角色） | 哔哩哔哩游戏 Wiki 崩坏三站同步 |
 | [`plugin/aliases.json`](plugin/aliases.json) | 角色别名表（原神 905 / 星铁 633 / 绝区零 207 / 崩坏三 221 条，含昵称叫法） | 参考喵喵插件别名数据整理 + 手工补充 |
-| `wos_events.json` | 寒霜启示录/无尽冬日活动周期（来源与置信度写在文件内） | 社区 Wiki 多源核实 |
-| `wos_furnace.json` | 熔炉升级材料表（估算口径写在文件内） | 社区工具站核实 |
-| `bear_layout/` | 熊坑布局成品图+Excel（中/日/英，下载就能用）与排布说明 | 见该目录 README |
-| `gallery/` | 图库索引格式说明与占位示例图（真图自备保留署名） | 见该目录 README |
+| [`wos_events.json`](wos_events.json) | 寒霜启示录/无尽冬日活动周期（来源与置信度写在文件内） | 社区 Wiki 多源核实 |
+| [`wos_furnace.json`](wos_furnace.json) | 熔炉升级材料表（估算口径写在文件内） | 社区工具站核实 |
+| [`bear_layout/`](bear_layout/) | 熊坑布局成品图+Excel（中/日/英，下载就能用）与排布说明 | 见该目录 README |
+| [`gallery/`](gallery/) | 图库索引格式说明与占位示例图（真图自备保留署名） | 见该目录 README |
 | [`batch1/menu_catalog.json`](batch1/menu_catalog.json) | 菜单目录 306 条（可见 305、隐藏转发 1；四语别名、分类、示例） | 随插件维护 |
 | [`batch1/enemy_index.json`](batch1/enemy_index.json)、`batch3/catalog_*.json` | 玩法目录数据 | 随插件维护 |
 
