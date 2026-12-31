@@ -1414,46 +1414,55 @@ def _tcp_via_socks(socks, host, port, timeout=5):
 
 
 def connect_diag(cfg):
-    """探测顺序：网络够不够到 -> 路由器 SSH 端口开没开 -> 公钥通不通。
-    不确定的是路由器本身 SSH 开没开（咱家已开好，别人家不一定）；
-    Tailscale 通只说明网络可能通，不等于 SSH 已开/公钥已授权。"""
+    """探测与实际 SSH 同路径：先走真实 SSH 通道（SOCKS/代理/tailnet）
+    验证，SSH 通即判端口开。不直连 TCP 探 tailnet 地址误判没开 SSH。"""
     lines = []
     direct, lan_host, clues = lan_direct(cfg)
     port = int(cfg.get("port") or 22)
+    host = lan_host if direct else str(cfg.get("host", ""))
     if direct:
         lines.append(f"1 网络：同内网直连 {lan_host}，不用 Tailscale。")
-        host = lan_host
-        port_open = True
+    elif cfg.get("proxy_command"):
+        lines.append(f"1 网络：经现有 Tailscale 代理通道够路由器 {host}。")
+    elif _socks5(cfg):
+        lines.append(f"1 网络：经 Tailscale SOCKS5 ({_socks5(cfg)}) 够路由器 {host}。")
     else:
-        host = str(cfg.get("host", ""))
-        socks = _socks5(cfg)
-        if socks:
-            port_open = _tcp_via_socks(socks, host, port)
-            lines.append(f"1 网络：经 Tailscale SOCKS5 ({socks}) 够路由器 {host}。")
-        else:
-            port_open = _tcp_reachable(host, port, timeout=5) if host else False
-            lines.append(f"1 网络：异地经 tailnet 够路由器 {host or '(未填 host)'}。")
+        lines.append(f"1 网络：异地经 tailnet 够路由器 {host or '(未填 host)'}。")
     if not configured(cfg):
         lines.append("还没连通，发 /路由器 一键启用 自动探测现有 Tailscale 与密钥。")
         return {"ok": True, "text": "\n".join(lines)}
-    if not port_open:
-        lines.append(f"2 SSH 端口：{host}:{port} 没通。路由器本身 SSH 可能没开，"
-                     "先按官方/机型方法开 SSH（Tailscale 通不等于 SSH 已开），开好再发 /路由器 连接。")
-        return {"ok": True, "text": "\n".join(lines)}
-    lines.append(f"2 SSH 端口：{host}:{port} 开着。")
-    r = run_remote("echo RUINYAN_SSH_OK", "公钥验证", cfg, timeout=20)
+    # 与实际 SSH 同路径验证：通了端口必然开着
+    r = run_remote("echo RUINYAN_SSH_OK", "SSH 验证", cfg, timeout=20)
     if "RUINYAN_SSH_OK" in r["text"]:
-        lines.append("3 公钥：免密通。")
+        lines.append(f"2 SSH 端口：{host}:{port} 开着（实际 SSH 已通）。")
+        lines.append("3 认证：通（密钥优先、密码兜底）。")
         state = probe_router(cfg, force=True)
         lines.append("RuiNyanRouter：" + {"installed": "已装，全套菜单已露。",
                                           "missing": "还没装，只露基础管理，可 /路由器 安装RuiNyanRouter 确认。",
                                           }.get(state, "探测没结果。"))
+        return {"ok": True, "text": "\n".join(lines)}
+    # 没通才分层：端口探测也走同路径（SOCKS 走 SOCKS，代理通道不直连误判）
+    socks = _socks5(cfg)
+    if direct:
+        port_open = _tcp_reachable(host, port, timeout=3)
+    elif socks:
+        port_open = _tcp_via_socks(socks, host, port)
+    elif cfg.get("proxy_command") or _is_tailnet_ip(host):
+        port_open = None  # 通道不透明/普通网络够不到 tailnet，直连探会误判
     else:
-        lines.append("3 公钥：没通。把本机公钥加到路由器 authorized_keys（/路由器 帮助 看全流程），"
-                     "别把密码填进配置。\n" + r["text"])
+        port_open = _tcp_reachable(host, port, timeout=3) if host else False
+    if port_open is False:
+        lines.append(f"2 SSH 端口：同路径探测 {host}:{port} 没通。路由器本身 SSH 可能没开，"
+                     "先按官方/机型方法开 SSH，开好再发 /路由器 连接。")
+    elif port_open is None:
+        lines.append("2 SSH 通道：实际 SSH 没通（经代理/tailnet 通道探测，不直连误判端口）。"
+                     "先确认路由器在线、tailnet 通，再发 /路由器 一键启用 重新探测密钥。")
+    else:
+        lines.append(f"2 SSH 端口：{host}:{port} 开着。")
+        lines.append("3 认证：没通。发 /路由器 一键启用 重新探测，或按公钥引导添加授权；"
+                     "也可用 /路由器 设置密码 密码 兜底。")
+    lines.append(r["text"])
     return {"ok": True, "text": "\n".join(lines)}
-
-
 
 def _category(cat, rest, confirm, cfg):
     """rest: 子参数列表；confirm: 是否带确认。返回结果 dict。"""
@@ -2086,6 +2095,9 @@ def selftest():
             json.dump({"ts":time.time(),"host":cfg["host"],"result":"unreachable"},f)
         r=cmd(owner,"文字")
         check("旧失败缓存不钉死菜单", "软件包" in r["text"] and "还没连上" not in r["text"])
+        cfg_proxy=dict(cfg); cfg_proxy["host"]="100.121.159.56"; cfg_proxy["proxy_command"]="fake-proxy %h %p"
+        r=connect_diag(cfg_proxy)
+        check("连接诊断同路径SSH通判端口开", "实际 SSH 已通" in r["text"] and "没通" not in r["text"].splitlines()[1])
         # Docker 没 ssh: 探测顺序 + paramiko 兜底(假模块)
         _old_which = shutil.which
         _old_env = os.environ.pop("ROUTER_MENU_SSH_BIN", None)
