@@ -160,4 +160,7 @@ Discord 语音走 UDP。Bot 机器 UDP 出网被禁时，语音包改经 TCP
   或环境变量 `VC_UDP_RELAY=host:port` + `VC_UDP_RELAY_TOKEN`。
   中继在 tailnet 时 Bot 经 Tailscale 通道连过去。
 - token 不要发群里、不要入仓；中继端轮换 token 后 Bot 端同步换。
-- 没配中继且 UDP 通畅时不用开；配了 `udp_relay` 才走中继。
+- 没配中继且 UDP 通畅时不用开，语音 UDP 直连 Discord；
+  配了 `udp_relay` 才走中继。语音频道本身跑在 Bot 机器上，
+  中继端只转发包。依赖与硬件要求见 Discord 适配器 README
+  「语音频道运行位置与要求」。

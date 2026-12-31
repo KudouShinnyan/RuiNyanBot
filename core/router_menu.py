@@ -991,8 +991,9 @@ Bot 端配置入口：Discord 侧车 data/voice_channel.json 顶层加
 "udp_relay": {"host": "<中继端tailnet或局域网地址>", "port": 1056, "token": "<与中继端同一份>"}
 或环境变量 VC_UDP_RELAY=host:port + VC_UDP_RELAY_TOKEN。
 token 不要发群里、不要入仓；换 token 后两边同步。
-中继在 tailnet 时 Bot 经 Tailscale 通道连过去。没配中继且
-UDP 通畅时不用开，配了才走中继。"""
+中继在 tailnet 时 Bot 经 Tailscale 通道连过去。语音频道跑在
+Bot 机器上，正常 UDP 通畅时直连 Discord 不用中继；UDP 被禁
+才配 udp_relay。"""
 
 MENU_TEXT = """/路由器 子菜单（主人私信专属，固定动作，不接受自由命令）
 /路由器 总览　在线/型号/运行时间/闪存RAM/网页地址
@@ -2116,7 +2117,7 @@ def selftest():
         r=cmd(owner,"文件 删除 /data/test.txt"); check("文件删除须确认","确认" in r["text"])
         r=cmd(owner,"存储 清理"); check("存储清理须确认","确认" in r["text"])
         r=cmd(owner,"任务 结束 123"); check("结束进程须确认","确认" in r["text"])
-        r=cmd(owner,"网络 UDP中继"); check("DC语音中继说明", all(k in r["text"] for k in ("Discord 语音","UDP 出网被禁","udp-relay","voice_channel.json","VC_UDP_RELAY","1056","不限路由器","NAS")) and "udp-relay" in open(log).read())
+        r=cmd(owner,"网络 UDP中继"); check("DC语音中继说明", all(k in r["text"] for k in ("Discord 语音","UDP 出网被禁","udp-relay","voice_channel.json","VC_UDP_RELAY","1056","不限路由器","NAS","直连")) and "udp-relay" in open(log).read())
         # 显隐: 没装只露基础+安装选项, 全套项拦下
         with open(fake, "w") as f:
             f.write(f'#!/bin/sh\necho "$@" >> {log}\necho "RUINYAN_MISSING"\n')

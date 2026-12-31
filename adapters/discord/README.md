@@ -35,7 +35,8 @@
 - 语音条：ogg/opus + `flags=8192`（IS_VOICE_MESSAGE）+
   waveform/duration 走原始 API 发送，是真语音条不是
   音频附件；核心回 `voice_path`/`voice_duration` 时走这条。
-- 语音频道互动（默认关，`voice_channel.py` 侧车）：进/退批准
+- 语音频道互动（默认关，`voice_channel.py` 侧车，跑在 Bot
+  机器上、不是路由器上）：进/退批准
   的语音频道、放歌（带音频附件）、TTS 说话、听人说话本地
   转写回复。有人进批准频道自动跟上、没人自动退，多个频道
   有人优先跟主人所在频道；手动退后本轮不自动跟回。语音里
@@ -77,6 +78,27 @@
   能确定对方语言按对方语言回复（文字/语音同理），不确定
   用频道默认语言；主人也一样，不设主人例外；指令别名语言
   不能冒充对方语言；明确要求某种语言只管这一条。朗读按文本实际语言。
+
+### 语音频道运行位置与要求
+
+- **跑在哪**：侧车 `voice_channel.py` 跟 Bot 一起跑在 Bot 机器
+  上（进频道、收音转写、TTS、放歌都在这台机器），路由器不跑
+  语音本身，最多当中继端（见下）。
+- **正常不用中继**：Bot 机器 UDP 出网通畅时，语音 UDP 直连
+  Discord，不配 `udp_relay`、不用开任何中继。
+- **UDP 被禁才配中继**：只剩 TCP/代理出口时才配 `udp_relay`，
+  语音包经 TCP 连中继端代发。中继端不限路由器，Windows/
+  macOS/Linux/NAS/小主机任一台 UDP 通畅、Bot 能 TCP 够到的
+  机器都行（Extras `udp-relay` 包有各平台版）；路由器只是
+  常见一端，RuiNyanRouter 的 UDP 中继卡是现成入口。
+- **纯本地依赖**：Python + `discord.py[voice]==2.7.1`、
+  `discord-ext-voice-recv==0.5.2a179`、`davey==0.1.6`、
+  `faster-whisper`（base 模型本地转写、不上传录音），系统需
+  `ffmpeg` 与 `libopus`。TTS 走配置的 `voice_channel.tts_cmd`
+  本地命令（或自己接的 provider），不配 TTS 就只听不说。
+- **硬件建议**：不用 GPU。转写吃 CPU，建议多核 CPU、预留
+  约 1GB 内存给侧车+模型（base 模型文件约百 MB 级）；只放歌/
+  TTS 不转写时要求低得多。机器太弱先关 `listen` 只放歌说话。
 
 ## 配置项
 
