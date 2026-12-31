@@ -765,6 +765,10 @@ def _smtp_reply(cfg, to_addr, subject, body, attachment=None):
     msg = EmailMessage()
     msg["From"], msg["To"] = user, to_addr
     msg["Subject"] = subject
+    # 防套娃标记：回信落回自己收件箱时扫信认这个头直接跳过，
+    # 不再对自己的回信再回一封（Re: Re: 无限套娃）。
+    msg["Auto-Submitted"] = "auto-replied"
+    msg["X-RuiNyan-Auto-Reply"] = "1"
     msg.set_content(body)
     if attachment:
         data, fname = attachment
@@ -780,6 +784,38 @@ def _smtp_reply(cfg, to_addr, subject, body, attachment=None):
         return True
     except Exception:
         return False
+
+
+_REPLY_SUBJECT_RE = re.compile(
+    r"^\s*(?:(?:re|fw|fwd)\s*(?:\[\d+\])?|回复|答复|转发)\s*[:：]",
+    re.IGNORECASE)
+_OWN_REPLY_BODY_MARKS = ("没解析出登记内容", "本信已删除",
+                         "登记信息只存本地", "cookie 只存本地")
+
+
+def _mail_skip_reason(subject, sender, own_user, msg, body):
+    """防套娃：回信/自己发的回信不处理、不再回。
+    返回 (原因, 是否自己发的)；不跳过返回 (None, False)。
+    自己发给自己的原始登记信（主题「自动兑换登记」、无回信标记）
+    不跳过，自测/自登记照常。签到验证码的人工回复（Re: 签到验证码…）
+    是要处理的那封，也不跳过——除非是自己发的。"""
+    own = bool(sender and own_user
+               and sender.strip().lower() == own_user.strip().lower())
+    if msg is not None:
+        if msg.get("X-RuiNyan-Auto-Reply"):
+            return "自己发的回信（标记头）", True
+        auto = str(msg.get("Auto-Submitted") or "").strip().lower()
+        if auto and auto != "no":
+            return "自动回复信（Auto-Submitted）", own
+    subj = (subject or "").strip()
+    if _REPLY_SUBJECT_RE.match(subj):
+        if "签到验证码" in subj and not own:
+            return None, False
+        return "Re: 回复主题", own
+    if own and (subj in ("自动兑换登记成功", "自动兑换登记失败")
+                or any(mk in (body or "") for mk in _OWN_REPLY_BODY_MARKS)):
+        return "自己发的回信", True
+    return None, False
 
 
 def cmd_scan_mail():
@@ -824,6 +860,17 @@ def cmd_scan_mail():
             subject = _decode(msg.get("Subject"))
             sender = email_lib.utils.parseaddr(msg.get("From"))[1]
             body = _body_text(msg)
+            skip_reason, skip_own = _mail_skip_reason(
+                subject, sender, user, msg, body)
+            if skip_reason:
+                # 自己发的回信直接删掉断套娃；别人的 Re: 只标已读不回、
+                # 不删（内容留给主人自己看），都不再触发回信。
+                if skip_own:
+                    m.store(uid, "+FLAGS", "\\Deleted")
+                else:
+                    m.store(uid, "+FLAGS", "\\Seen")
+                print(f"[mys-redeem] 跳过{skip_reason}：{subject[:40]}")
+                continue
             if "签到验证码" in subject:
                 vm = re.search(r"validate\s*[:=]\s*([A-Za-z0-9_\-]+)", body)
                 if not vm:  # 看图回字符：正文里单独一串4-6位字符
