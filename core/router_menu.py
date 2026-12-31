@@ -1147,6 +1147,31 @@ def _try_candidate(cand):
     rc,out,err=_ssh_exec(cfg,"echo RUINYAN_SSH_OK",12)
     return cfg if rc==0 and "RUINYAN_SSH_OK" in out else None
 
+def pubkey_guide(pub):
+    """发公钥同时给添加步骤：小米/OpenWrt/通用 Linux 分开，公钥单独成行方便复制。"""
+    return (
+        "公钥单独这一行，长按/点选复制：\n"
+        f"{pub}\n"
+        "怎么加（按你的路由器选一种，先用现有方式登上路由器终端）：\n"
+        "【小米原厂（已开 SSH）】\n"
+        "mkdir -p /data/router-ssh /etc/dropbear\n"
+        f"echo '{pub}' >> /data/router-ssh/authorized_keys\n"
+        f"echo '{pub}' >> /etc/dropbear/authorized_keys\n"
+        "chmod 600 /data/router-ssh/authorized_keys /etc/dropbear/authorized_keys\n"
+        "（/data 那份重启不丢，SSH 自动恢复会带回；没装 RuiNyanRouter 也先放 /data 持久目录。）\n"
+        "【OpenWrt】\n"
+        "mkdir -p /etc/dropbear\n"
+        f"echo '{pub}' >> /etc/dropbear/authorized_keys\n"
+        "chmod 600 /etc/dropbear/authorized_keys\n"
+        "（也可在 LuCI「系统→管理权→SSH 密钥」粘贴上面那行公钥保存。）\n"
+        "【通用 Linux】\n"
+        "mkdir -p ~/.ssh\n"
+        f"echo '{pub}' >> ~/.ssh/authorized_keys\n"
+        "chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys\n"
+        "加完回我一句：/路由器 一键启用\n"
+        "我会重新试连验证，通了就直接启用菜单，不用再填任何配置。")
+
+
 def auto_enable():
     cands,peers,self_ip,keys=_detect_candidates()
     deadline=time.time()+75
@@ -1186,11 +1211,8 @@ def auto_enable():
     proxy=_existing_proxy_command()
     if proxy and host.startswith("100."): cfg["proxy_command"]=proxy
     _write_config(cfg)
-    return {"ok":True,"text":("探测到路由器，但现有密钥还没授权。已生成专用密钥并写好配置，只差把公钥加到路由器：\n"
-            f"{pub}\n"
-            "用现有方式登路由器执行：mkdir -p /etc/dropbear && echo '上面那行公钥' >> /etc/dropbear/authorized_keys\n"
-            "（普通 Linux 放 ~/.ssh/authorized_keys；/etc 重启不持久的机型，RuiNyanRouter 的 SSH 自动恢复会保住。）\n"
-            "加好再发 /路由器 一键启用，就会直接通。")}
+    return {"ok":True,"text":("探测到路由器，但现有密钥还没授权。已生成专用密钥并写好配置，只差把公钥加到路由器。\n"
+            + pubkey_guide(pub))}
 
 def auto_disable():
     cfg=load_config(); cfg["enabled"]=False; _write_config(cfg)
@@ -1843,7 +1865,10 @@ def selftest():
         home3=os.path.join(tmp,"home3"); os.makedirs(home3); os.environ["HOME"]=home3
         if os.path.isfile(CONFIG_PATH): os.remove(CONFIG_PATH)
         r=cmd(owner,"一键启用")
-        check("缺授权生成密钥给公钥", "ssh-ed25519" in r["text"] and "authorized_keys" in r["text"]
+        check("缺授权生成密钥给公钥", "ssh-ed25519" in r["text"] and "【小米原厂" in r["text"]
+              and "【OpenWrt】" in r["text"] and "【通用 Linux】" in r["text"]
+              and "加完回我一句：/路由器 一键启用" in r["text"]
+              and any(line.startswith("ssh-ed25519 ") for line in r["text"].splitlines())
               and load_config().get("identity_file","").endswith("ruinyan-router"))
         os.environ["ROUTER_MENU_SSH_BIN"]=fake
         if old_home: os.environ["HOME"]=old_home
