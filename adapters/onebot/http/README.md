@@ -19,7 +19,7 @@
 - `seen_file` / `delivery_log`：入站去重（只存哈希）/投递日志
 - `keywords`：不加斜杠也触发的指令词
 - `trigger_prefix`：指令前缀，默认 `/`
-- `core_path`：核心入口路径，留空用包内 `../../../core/ruimiao_plugin.py`
+- `core_path`：核心入口路径，留空用包内 [`../../../core/ruimiao_plugin.py`](../../../core/ruimiao_plugin.py)
 
 回复带图时用 CQ 图片码 `file://` 发送，OneBot 进程需能读到该路径。
 

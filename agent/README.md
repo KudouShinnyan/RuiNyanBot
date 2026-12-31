@@ -7,13 +7,13 @@
 ## 怎么交
 
 1. 把仓库 clone 到 agent 的工作区，告诉它先读根目录 README
-   和本目录的 `AGENT.example.md`、`persona.example.md`。
-2. 复制 `persona.example.md` 为 `persona.md`，改成你的机器人
+   和本目录的 [`AGENT.example.md`](AGENT.example.md)、[`persona.example.md`](persona.example.md)。
+2. 复制 [`persona.example.md`](persona.example.md) 为 `persona.md`，改成你的机器人
    人设与口径（名字、语气、群里怎么接话、哪些事不谈）；复制
-   `public-context.example.md` 为 `public-context.md`，填群里
+   [`public-context.example.md`](public-context.example.md) 为 `public-context.md`，填群里
    能说的公开口径与指定的人 DIY 信任判定（真实群名/名单只进
    本地真实版，不进公开仓）。
-3. 复制 `AGENT.example.md` 为 `AGENT.md`，填好渠道、批准群、
+3. 复制 [`AGENT.example.md`](AGENT.example.md) 为 `AGENT.md`，填好渠道、批准群、
    推送路由等部署信息（不要写任何密钥，密钥只放本地
    0600 文件或环境变量）。
 4. 让 agent 按适配器 README 把渠道接上，并把非指令消息
@@ -74,7 +74,7 @@ txt、邮件、FTP/隧道/控制台发过来。使用者自己把凭证填进部
 
 ## 把自己加的功能提交回来
 
-你在本地加的功能想合进上游，按根目录 `CONTRIBUTING.md`
+你在本地加的功能想合进上游，按根目录 [`CONTRIBUTING.md`](../CONTRIBUTING.md)
 走：Fork、开分支、脱敏扫描、示例原样实测，再向主仓
 `main` 提 Pull Request。不要直接推主仓，不要把你的
 私人记忆、人设、群配置和凭证带进 PR。维护者审核

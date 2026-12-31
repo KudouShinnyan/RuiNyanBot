@@ -53,14 +53,14 @@ key / cookie 只存本地私有配置，不进仓（见
 
 | 文件 | 内容 |
 |---|---|
-| `prompts/system-prompt.md` | 身份标签协议 + 动作标记协议总纲（半智能体催眠词总纲） |
-| `prompts/sing-spec.md` | 唱歌逐字音符表 `[[action:sing]]` |
-| `prompts/arrange-spec.md` | 编曲音轨表 `[[action:arrange]]` |
-| `prompts/image-spec.md` | 生图 prompt `[[action:image]]` |
-| `prompts/video-spec.md` | 生视频 prompt `[[action:video]]`（动作/镜头运动、duration/aspect、抓取闭环引用 media.py） |
-| `prompts/push-copy-spec.md` | 推送文案润色（兑换码等）：模型只润色、码逐字保留，本地校验不过回退模板；称呼按游戏、前瞻分条 |
-| `prompts/diss-judge-spec.md` | 怼人判断 `[[action:diss target=… form=…]]` / 不怼：真骂阴阳才怼，名单与冷却本地管 |
-| `prompts/ambient-judge-spec.md` | 无 @ 判断 `[[judge:ambient verdict=… confidence=…]]`：只回回/不回+理由，本地更严阈值拍板 |
+| [`prompts/system-prompt.md`](prompts/system-prompt.md) | 身份标签协议 + 动作标记协议总纲（半智能体催眠词总纲） |
+| [`prompts/sing-spec.md`](prompts/sing-spec.md) | 唱歌逐字音符表 `[[action:sing]]` |
+| [`prompts/arrange-spec.md`](prompts/arrange-spec.md) | 编曲音轨表 `[[action:arrange]]` |
+| [`prompts/image-spec.md`](prompts/image-spec.md) | 生图 prompt `[[action:image]]` |
+| [`prompts/video-spec.md`](prompts/video-spec.md) | 生视频 prompt `[[action:video]]`（动作/镜头运动、duration/aspect、抓取闭环引用 media.py） |
+| [`prompts/push-copy-spec.md`](prompts/push-copy-spec.md) | 推送文案润色（兑换码等）：模型只润色、码逐字保留，本地校验不过回退模板；称呼按游戏、前瞻分条 |
+| [`prompts/diss-judge-spec.md`](prompts/diss-judge-spec.md) | 怼人判断 `[[action:diss target=… form=…]]` / 不怼：真骂阴阳才怼，名单与冷却本地管 |
+| [`prompts/ambient-judge-spec.md`](prompts/ambient-judge-spec.md) | 无 @ 判断 `[[judge:ambient verdict=… confidence=…]]`：只回回/不回+理由，本地更严阈值拍板 |
 | `config.example.json` | 状态化配置模板（只装 brain/auto_switch/fallback_order/upload_enabled/display，不装凭证），复制为本地 `config.json` |
 | `api.example.txt` | 官方 API 文件模板，复制为 `api.<name>.txt` 填三项（key 只存本地） |
 

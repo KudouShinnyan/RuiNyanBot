@@ -5,7 +5,7 @@
 默认不带任何第三方插件、不装 NoneBot2；谁真有要装的插件，
 谁按下面步骤装并验证。
 
-注意与 `adapters/nonebot/` 的区别：那个是「把秒回核心做成
+注意与 [`adapters/nonebot/`](../nonebot/) 的区别：那个是「把秒回核心做成
 NoneBot 插件」装进别人的 NoneBot 项目；本目录反过来，
 是「在本体内宿主第三方 NoneBot 插件」。
 

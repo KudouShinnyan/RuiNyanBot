@@ -10,7 +10,7 @@
 
 三者逻辑相同：提取纯文本（剥 CQ 码与 @机器人、@ 改昵称）→
 只转发斜杠/# 指令或关键词（批准群白名单外直接丢弃）→ 调核心
-`core/ruimiao_plugin.py` → 发回文本/图片。共享口径（等待提示、
+[`core/ruimiao_plugin.py`](../../core/ruimiao_plugin.py) → 发回文本/图片。共享口径（等待提示、
 投递不重不丢、B站链接默认不自动解析、异步指令名单）见
 [`../COMMON.md`](../COMMON.md)。各自目录有 README 与
 `config.example.json`。

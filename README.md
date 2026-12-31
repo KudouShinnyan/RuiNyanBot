@@ -16,8 +16,8 @@
 
 菜单目录 306 条指令（可见 305 条，隐藏转发 1 条；四语别名等价），
 batch1-5 玩法、群管、经济等都在仓里。条数以
-`data/batch1/menu_catalog.json` 实际计数为准，数法与复核见
-`tools/acceptance.py`（打印目录/可见/隐藏三数）。
+[`data/batch1/menu_catalog.json`](data/batch1/menu_catalog.json) 实际计数为准，数法与复核见
+[`tools/acceptance.py`](tools/acceptance.py)（打印目录/可见/隐藏三数）。
 
 四类模式，按「谁当大脑」分。共同点：本地掌握身份/记忆/群规矩/
 账本/权限并负责执行与拍板，模型只是被本地标签喂上下文、出主意
@@ -48,10 +48,10 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 > Telegram / Discord / OneBot（HTTP/正向 WS/反向 WS）/ NoneBot /
 > Webhook 适配器配置好就能用，未真机验证的路径在各适配器 README
 > 里如实标了。微信分两条：ClawBot 私聊适配器已通（只能绑定账号单聊，见
-`adapters/wechat/`）；微信小号群机器人（Agent WeChat 路线）未登录
+[`adapters/wechat/`](adapters/wechat/)）；微信小号群机器人（Agent WeChat 路线）未登录
 成功、标实验未验、默认关，不声称已通。音源/音色库/
 > 图库真图等授权或大文件不打包本体，给获取方式与目录（见
-> `core/music.md`、`data/gallery/`）；熊坑布局成品图+Excel 随仓
+> [`core/music.md`](core/music.md)、[`data/gallery/`](data/gallery/)）；熊坑布局成品图+Excel 随仓
 > 分发（GitHub 文本通道带 `.b64` 版、安装时解码，Gitee 带二进制）。
 
 配套仓库：[RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter)
@@ -71,9 +71,9 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 | `/材料 [角色名]` | 无参=今日能刷材料，带角色=该角色材料（认别名，如王小美=甘雨） |
 | `/攻略 角色名`（不带游戏名跨四款对，撞名追问；也可带游戏名） | 角色攻略/材料（本地数据） |
 | `/面板 UID [角色]`、`/面板 星铁 UID` | 展柜面板，带角色出卡图（需联网 + Pillow） |
-| `/兑换码 [原神\|星铁\|绝区零\|崩坏三\|无尽\|寒霜]` | 按群路由展示；巡检/推送/自动兑换见 `core/codes_watch.py` 与守护进程 `tools/codes_daemon.py` |
+| `/兑换码 [原神\|星铁\|绝区零\|崩坏三\|无尽\|寒霜]` | 按群路由展示；巡检/推送/自动兑换见 [`core/codes_watch.py`](core/codes_watch.py) 与守护进程 [`tools/codes_daemon.py`](tools/codes_daemon.py) |
 | `/运势` `/吃什么` `/塔罗` `/算卦` `/海龟汤` | 娱乐（稳定身份种子，同人同日不变） |
-| `/签到` `/余额` `/打工` `/排行` `/轮盘` `/21点` `/抽卡` | 金币经济与小游戏（整活债豁免口径见 `core/README.md`） |
+| `/签到` `/余额` `/打工` `/排行` `/轮盘` `/21点` `/抽卡` | 金币经济与小游戏（整活债豁免口径见 [`core/README.md`](core/README.md)） |
 | `/闷砖` 一套 | 7 档砖、敲人禁言、偷抢反噬、合成、埋砖、护砖符，见 [`core/brick.md`](core/brick.md) |
 | `/唱歌` `/编曲` | 本地音源唱歌（默认纯干声）/现编纯音乐/带伴奏，菜单看 `/音乐`；`/唱歌编曲` 隐藏转发（无参直达音乐菜单），见 [`core/music.md`](core/music.md) |
 | `/音效` `/环境音` | 本地合成梗音效/8bit/警报/恐怖与雨声/海浪/篝火/深夜电台等环境音，纯合成无素材，见 [`core/music.md`](core/music.md) |
@@ -95,7 +95,7 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 | 功能 | 智能体 | 半智能体（官方 API） | 半智能体（cookie 网页版） | 纯本地 |
 |---|---|---|---|---|
 | 秒回指令（目录 306 条） | ✅ 本地核心 | ✅ 本地核心 | ✅ 本地核心 | ✅ 本地核心 |
-| 聊天/上下文 | ✅ agent 思考 | ✅ 官方 API+本地标签 | ✅ 网页版+催眠词/本地标签 | ⚠️ 模板库随机抽（`core/templates.py`） |
+| 聊天/上下文 | ✅ agent 思考 | ✅ 官方 API+本地标签 | ✅ 网页版+催眠词/本地标签 | ⚠️ 模板库随机抽（[`core/templates.py`](core/templates.py)） |
 | 认人 | ✅ | ✅ 本地身份标签协议 | ✅ 本地身份标签协议 | ✅ 本地账号标识 |
 | 无@插话 | ✅ 上下文判断 | ⚠️ 本地预筛收紧防吵 | ⚠️ 本地预筛收紧防吵 | ⚠️ 关键词/模板，默认克制 |
 | 唱歌/编曲 | ✅ 现编词曲+本地渲染 | ✅ 逐字音符表协议+本地渲染 | ✅ 逐字音符表协议+本地渲染 | ✅ 本地模板旋律+渲染（需装引擎） |
@@ -123,7 +123,7 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 [`examples/diss_config.example.json`](examples/diss_config.example.json)，
 完整口径见 [`core/diss.md`](core/diss.md)。触发判断在上层：
 智能体由 agent 按上下文精准判断，半智能体（官方 API / cookie 网页版）走大脑 provider，
-纯本地用 `core/diss.py` 粗筛 + `core/templates.py` 模板兜底。
+纯本地用 [`core/diss.py`](core/diss.py) 粗筛 + [`core/templates.py`](core/templates.py) 模板兜底。
 
 </details>
 
@@ -154,7 +154,7 @@ provider 分档混搭，不改变对话大脑属于哪一类：
 
 **原神/星铁**：新码推送后本地轻量脚本拿登记的米游社 cookie
 直连官方兑换接口自动兑换，米游社签到同套。cookie 三路登记：
-邮箱最推荐（展示邮箱自动跟随实际扫信账号、手填对不上就不展示，`mys_redeem.py check-mail --online` 自检，纯本地配置教程见 `core/auto-redeem.md`；绑定码防误绑，处理后删原信）、私信
+邮箱最推荐（展示邮箱自动跟随实际扫信账号、手填对不上就不展示，`mys_redeem.py check-mail --online` 自检，纯本地配置教程见 [`core/auto-redeem.md`](core/auto-redeem.md)；绑定码防误绑，处理后删原信）、私信
 可以发（带绑定码，提示平台可见）、群里千万别发（发了作废提醒
 撤回）。登记时一并记邮箱，签到验证码先本地 OCR 识别，识别不到
 把验证码图片发登记邮箱看图回字符，滑动/点选起临时链接页滑完
@@ -212,7 +212,7 @@ buffbuff/GamesRadar 互校。菜单/面板可切 Yunzai 式图片排版：专属
 两类都不露、mixed/私聊都露），平台/权限/语言跟文本版一致。
 菜单分类「原神/星铁」与 `/攻略` 指令分开：`/原神`、`/星铁`
 无参直达该分类页，带参按查攻略，`/菜单 攻略` 旧名保留）。
-抄作业默认全关，填私有配置才开。见 `tools/` 各守护进程说明。
+抄作业默认全关，填私有配置才开。见 [`tools/`](tools/) 各守护进程说明。
 群游戏类型：管理员群内 `/群类型 米哈游|寒霜|兼顾|未定` 设置（存 `data/group_kinds.json`，也可直接改配置文件），默认未定（unknown）不推码；菜单显隐与兑换码推送按类型走。
 
 </details>
@@ -244,12 +244,12 @@ config（0600）不入仓；没内置机器，家里电脑/NAS 也能跑。
 能扫码绑定的走扫码绑定（如 QQ 官方 `qq_bind`、微信 ClawBot
 扫码），凭证不经聊天。例外只有自动兑换的邮箱登记：主人按
 绑定码 + 邮件主题「自动兑换登记」发到自己配置的扫信邮箱，
-本地脚本扫信登记、处理后删原信（见 `core/auto-redeem.md`）；
+本地脚本扫信登记、处理后删原信（见 [`core/auto-redeem.md`](core/auto-redeem.md)）；
 这条例外不扩大到其他凭证。
 
 首次搭建验收：`python3 tools/acceptance.py`（隔离临时目录跑
 菜单示例抽样 + 示例配置默认关断言 + 脱敏扫描，打印实际菜单
-条数；`--full` 跑全部菜单 example）。`tools/selfcheck.py` 查
+条数；`--full` 跑全部菜单 example）。[`tools/selfcheck.py`](tools/selfcheck.py) 查
 依赖齐不齐，acceptance 查「拉下来会不会自己动、示例跑不跑得通」。
 
 ### 路线 A：智能体（推荐）
@@ -262,7 +262,7 @@ config（0600）不入仓；没内置机器，家里电脑/NAS 也能跑。
 ### 路线 B：半智能体（官方 API）
 
 路线 D 核心 + 官方 API 文件：一份一个文件，复制
-`providers/api.example.txt` 为 `providers/api.<name>.txt`
+[`providers/api.example.txt`](providers/api.example.txt) 为 `providers/api.<name>.txt`
 （如 `api.zhipu.txt`，备用 `api.zhipu.2.txt`），在文件里填
 `api_key`/`base_url`/`model` 三项（key=value 或 JSON，任意顺序）；
 `providers/config.json`（复制 `config.example.json`）只装状态
@@ -344,19 +344,19 @@ id 等）：运势种子、签到记账、抽卡垫抽都按它记，改昵称�
 |---|---|---|
 | go-cqhttp | HTTP 上报 | ✅ 支持，推荐（通用） |
 | go-cqhttp | get_updates 长轮询 | ✅ 支持，go-cqhttp 专有，不用公网地址 |
-| go-cqhttp | 正向 WebSocket | ✅ 支持（`adapters/onebot/ws/`） |
-| go-cqhttp / NapCat | 反向 WebSocket | ✅ 支持（`adapters/onebot/reverse-ws/`，真寻式反向连入） |
+| go-cqhttp | 正向 WebSocket | ✅ 支持（[`adapters/onebot/ws/`](adapters/onebot/ws/)） |
+| go-cqhttp / NapCat | 反向 WebSocket | ✅ 支持（[`adapters/onebot/reverse-ws/`](adapters/onebot/reverse-ws/)，真寻式反向连入） |
 | NapCat / Gensokyo | 正向 WebSocket | ✅ 支持，推荐 |
 | NapCat / Gensokyo | HTTP 上报 | ✅ 支持 |
 | QQ 官方机器人 | WebSocket 网关 | ✅ 支持（需 websockets 库），不用公网，内置机器首选 |
 | QQ 官方机器人 | webhook 回调 | ✅ 支持，需公网 HTTPS 回调地址 |
 | Telegram | 长轮询（getUpdates） | ✅ 支持，不用公网 |
 | Discord | 网关（discord.py） | ✅ 支持，需开 Message Content Intent |
-| NoneBot2 | 插件形态 | ✅ 可直接用（`adapters/nonebot/`） |
-| NoneBot2 第三方插件 | 兼容层（按需加装、默认关） | ✅ 规格+骨架（`adapters/nonebot-compat/`） |
+| NoneBot2 | 插件形态 | ✅ 可直接用（[`adapters/nonebot/`](adapters/nonebot/)） |
+| NoneBot2 第三方插件 | 兼容层（按需加装、默认关） | ✅ 规格+骨架（[`adapters/nonebot-compat/`](adapters/nonebot-compat/)） |
 | 通用系统 | Webhook POST JSON | ✅ 可直接用 |
-| 微信 ClawBot | iLink 私聊长轮询 | ✅ 已通（只能绑定账号单聊，进不了普通群，见 `adapters/wechat/`） |
-| 微信小号群机器人 | Agent WeChat 协议端 | ⚠️ 实验未验、默认关（未登录成功，不给半成品包装能用，见 `adapters/wechat/README.md`） |
+| 微信 ClawBot | iLink 私聊长轮询 | ✅ 已通（只能绑定账号单聊，进不了普通群，见 [`adapters/wechat/`](adapters/wechat/)） |
+| 微信小号群机器人 | Agent WeChat 协议端 | ⚠️ 实验未验、默认关（未登录成功，不给半成品包装能用，见 [`adapters/wechat/README.md`](adapters/wechat/README.md)） |
 
 <details>
 <summary><b>go-cqhttp / NapCat / Gensokyo（OneBot v11）</b></summary>
@@ -402,11 +402,11 @@ id 等）：运势种子、签到记账、抽卡垫抽都按它记，改昵称�
 
 模式 D：反向 WebSocket（go-cqhttp / NapCat 反向连入，真寻
 ZhenxunBot 基于 NoneBot2 常用此模式）：本机起 WS 服务端等
-OneBot 实现连进来，见 `adapters/onebot/reverse-ws/README.md`
+OneBot 实现连进来，见 [`adapters/onebot/reverse-ws/README.md`](adapters/onebot/reverse-ws/README.md)
 两边配置示例。
 
 回复带图时用 CQ 图片码 `file://` 发送，OneBot 进程需能读到该路径。
-细节见 `adapters/onebot/` 各子目录 README。
+细节见 [`adapters/onebot/`](adapters/onebot/) 各子目录 README。
 
 夺舍（主人用锐喵CQ 以机器人身份说话）是反方向：锐喵CQ 当
 客户端、桥接当 OneBot 服务端。有真 go-cqhttp 时锐喵CQ 直接连
@@ -452,7 +452,7 @@ OneBot 实现连进来，见 `adapters/onebot/reverse-ws/README.md`
 file_info 后 msg_type=7 带原 msg_id）、私聊、主动发言、撤回
 自己消息、回调签名校验（Ed25519）。官方给的是 openid 不是真
 QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
-`adapters/qq-official/README.md` 如实标注，部署前对照
+[`adapters/qq-official/README.md`](adapters/qq-official/README.md) 如实标注，部署前对照
 [官方文档](https://bot.q.qq.com/wiki/)核一遍。
 
 </details>
@@ -476,7 +476,7 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
 
 已含：sendPhoto/sendVoice/sendDocument multipart、多图 album
 （2-10 张不拼图）、引用消息透传、按钮回调透传、offset 落盘。
-未真机验证路径见 `adapters/telegram/README.md`。
+未真机验证路径见 [`adapters/telegram/README.md`](adapters/telegram/README.md)。
 
 </details>
 
@@ -501,14 +501,14 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
 
 已含：引用附件并入、多图同条上限 10 不拼图、斜杠命令注册
 示例（四语别名，默认关）、语音条 payload。未真机验证路径见
-`adapters/discord/README.md`。
+[`adapters/discord/README.md`](adapters/discord/README.md)。
 
 </details>
 
 <details>
 <summary><b>NoneBot2（插件形态）</b></summary>
 
-1. 把 `adapters/nonebot/ruimiao_nonebot.py` 放进 NoneBot 项目
+1. 把 [`adapters/nonebot/ruimiao_nonebot.py`](adapters/nonebot/ruimiao_nonebot.py) 放进 NoneBot 项目
    插件目录（如 `src/plugins/`），确保能被 load_plugin 加载。
 2. .env 配置核心路径（本目录留在包里时可不配）：
    ```ini
@@ -541,7 +541,7 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
    预期：响应回复 JSON `{ok,text,image_path?}`；请求带
    `reply_url` 时还会把回复 POST 回去。
 
-字段映射、secret 校验见 `adapters/webhook/README.md`。
+字段映射、secret 校验见 [`adapters/webhook/README.md`](adapters/webhook/README.md)。
 
 </details>
 
@@ -560,13 +560,13 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
 - **无 @ 插话（ambient）默认克制**：明显喊名字/@机器人/短跟问
   才入队，普通闲聊不接，带冷却攒批合并回复；半智能体/纯本地
   本地预筛更严。抄作业默认关或空配置，填私有配置才开
-  （见 `providers/ambient.py` 与 `adapters/COMMON.md`）。
+  （见 [`providers/ambient.py`](providers/ambient.py) 与 [`adapters/COMMON.md`](adapters/COMMON.md)）。
 - **语言规则**：能确定对方语言按对方语言（文字、语音、介绍
   指令名都一样），不确定用频道默认语言；主人也一样，
   不设主人例外；明确要求某语言只管这一条。实现状态按渠道走，Discord 日文频道已真机验证，
   其他渠道以各自 README 为准。
 - **看门狗保活**：主看门狗本地定时每分钟巡检桥接真实连接状态
-  并重启、备用巡检双层（见上「看门狗」与 `tools/watchdog/`）；
+  并重启、备用巡检双层（见上「看门狗」与 [`tools/watchdog/`](tools/watchdog/)）；
   进程活着不等于在线，心跳不作唯一判据。
 - **单实例锁**：同一渠道只跑一个桥接实例，避免双实例重复回复/
   抢 offset；各适配器以锁文件/offset 落盘等方式实现，程度见
@@ -586,14 +586,14 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
 - 环境变量 `ECONOMY_STATE_PATH` / `GACHA_STATE_PATH` /
   `BRICK_STATE_PATH`：金币/抽卡/闷砖状态文件位置（默认 `data/` 下）。
 - `data/codes_state.json` / `data/codes_routing.json`：兑换码
-  状态与按群路由，格式见 `examples/`。巡检/推送跑守护进程
-  `tools/codes_daemon.py`（平时 5 分钟、前瞻 1 分钟，没新码
+  状态与按群路由，格式见 [`examples/`](examples/)。巡检/推送跑守护进程
+  [`tools/codes_daemon.py`](tools/codes_daemon.py)（平时 5 分钟、前瞻 1 分钟，没新码
   只写日志）；只蹲自己群需要的游戏，没有对应群的游戏就不蹲。
   主动推送被拒自动暂停该群，`codes_watch.py --resume-push` 恢复。
 - 私有覆盖层：真实配置（群路由/信任名单/怼人目标/生成设置/
   定时口径）与状态放约定私有目录覆盖默认，见
   [`docs/private-overlay.md`](docs/private-overlay.md)。
-- `data/wos_events.json` 的 `bear_anchor_utc`：填联盟上一次熊坑
+- [`data/wos_events.json`](data/wos_events.json) 的 `bear_anchor_utc`：填联盟上一次熊坑
   开坑时刻（ISO8601 UTC），活动日历才能推算下个熊坑；留空不推算。
 - 适配器配置：各目录 `config.example.json`，字段说明见各自 README；
   凭证也可用环境变量注入（各 README 有写）。
@@ -604,7 +604,7 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
 
 - 仓库本身：建议定期 pull 上游更新。智能体由 agent
   按实际情况检查（建议每周一次，先看最近提交，有相关
-  实质变化才拉，没变化跳过），细节见 `agent/README.md`
+  实质变化才拉，没变化跳过），细节见 [`agent/README.md`](agent/README.md)
   「定期 pull 更新」。半智能体（官方 API / cookie 网页版）/纯本地手动 `git pull`，
   或自设定时脚本拉取。各模式更新后都请原样实测示例
   指令（`/菜单`、`/材料 芙宁娜`、`#签到`）通过再启用，
@@ -614,25 +614,25 @@ QQ 号，拿 member_openid 当稳定身份。未真机验证路径见
   绝区零 65 / 崩坏三 124 角色，以 `data/plugin/*.json` 的
   `characters` 实际计数为准，周更后以文件为准），建议每周一次；
   `--check` 只看本地规模。同步保留运行时学到的别名，角色数异常
-  跌幅拒绝覆盖。详见 `tools/README.md`、`data/README.md`。
+  跌幅拒绝覆盖。详见 [`tools/README.md`](tools/README.md)、[`data/README.md`](data/README.md)。
 - 寒霜/无尽活动与熔炉数据是手工核实的静态 JSON，来源与置信度
   写在文件内，更新时改文件即可。
-- 熊坑布局成品图+Excel 随仓分发（`data/bear_layout/`，GitHub
+- 熊坑布局成品图+Excel 随仓分发（[`data/bear_layout/`](data/bear_layout/)，GitHub
   带 `.b64` 版安装解码、Gitee 带二进制）；图库真图版权归原作者
-  不随仓，只带索引格式与占位示例图（`data/gallery/`）。
+  不随仓，只带索引格式与占位示例图（[`data/gallery/`](data/gallery/)）。
 
 ## 自定义
 
 - **加指令**：功能脚本放 `core/` 输出一行 JSON
-  `{ok, text, image_path?}`，在 `core/batch1_dispatch.py` 加路由，
-  菜单目录 `data/batch1/menu_catalog.json` 加条目（四语别名、
+  `{ok, text, image_path?}`，在 [`core/batch1_dispatch.py`](core/batch1_dispatch.py) 加路由，
+  菜单目录 [`data/batch1/menu_catalog.json`](data/batch1/menu_catalog.json) 加条目（四语别名、
   示例）；改完同步指令说明与实际返回，示例原样实测。
 - **改文案/玩法数值**：运势、塔罗、吃什么等内容池在 `fun.py` /
   `fun2.py`；经济数值（签到奖励、打工收益、赔率）在 `economy.py`；
   抽卡概率模型在 `gacha.py`；闷砖档位/概率/冷却在 `brick.py`
-  顶部常量，规则说明在 `core/brick.md`，改数值记得同步文档。
+  顶部常量，规则说明在 [`core/brick.md`](core/brick.md)，改数值记得同步文档。
   概率类改动请保持可复算，别临场发挥。
-- **别名**：`data/plugin/aliases.json` 可手工加；运行时学到的别名
+- **别名**：[`data/plugin/aliases.json`](data/plugin/aliases.json) 可手工加；运行时学到的别名
   存在同一文件的 learned 段，同步不会冲掉。
 - **接 AI 对话**：智能体见 `agent/`；半智能体（官方 API / cookie 网页版）配
   `providers/`；本地适配器只转发指令，其余消息走模板库或
@@ -664,7 +664,7 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 成同一个稳定 id 再传进来。
 
 **/兑换码 为什么是空的？**
-先看路由配没配（`data/codes_routing.json`，格式见 `examples/`），
+先看路由配没配（`data/codes_routing.json`，格式见 [`examples/`](examples/)），
 再看守护进程跑没跑（`tools/codes_daemon.py --once --dry-run`
 干跑验证）。只蹲自己群需要的游戏，没有对应群的游戏就不蹲。
 某群突然不推了多半是主动推送被拒自动暂停，确认能主动发言后
@@ -672,7 +672,7 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 
 **/熊坑 为什么说素材缺失？**
 成品图随仓分发，GitHub clone 下来先跑 `python3 tools/install.py`
-把 `.b64` 解码还原；还缺就按 `data/bear_layout/index.json`
+把 `.b64` 解码还原；还缺就按 [`data/bear_layout/index.json`](data/bear_layout/index.json)
 文件名检查，或自己画一版（排布思路在该目录 README）。
 
 **面板查不到/没图？**
@@ -685,7 +685,7 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 桥接层执行（平台要有禁言接口、机器人要有权限、目标不能免疫），
 执行得了才传 `mute_supported: true`。没传时文案写「本来要禁言X」，
 不冒充已执行。送/偷/抢/敲的目标要适配器把 @ 解析成 `mentions`
-传进来，只传纯文本会提示没目标。细节见 `core/brick.md`。
+传进来，只传纯文本会提示没目标。细节见 [`core/brick.md`](core/brick.md)。
 
 **能在 Windows 跑吗？**
 核心用了 `fcntl` 文件锁，Windows 需去掉 economy/gacha/soup/brick 里的
@@ -716,7 +716,7 @@ Intent、OneBot 上报地址）开对没。指令要带 `/`、`#` 前缀或
 
 数据来源：角色材料/攻略同步自哔哩哔哩游戏 Wiki（原神站/星铁站）；
 角色别名表参考喵喵插件别名数据整理；寒霜玩家查询类功能的上层
-实现使用 Whiteout Stats API（key 自备，见 `core/wos_player.py`）；活动/熔炉
+实现使用 Whiteout Stats API（key 自备，见 [`core/wos_player.py`](core/wos_player.py)）；活动/熔炉
 数据来自社区 Wiki 与工具站多源核实，来源链接写在数据文件内。
 游戏名称、角色与素材版权归各自权利方所有，本仓仅作学习交流。
 

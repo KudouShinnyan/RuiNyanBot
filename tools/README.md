@@ -2,7 +2,7 @@
 
 ## sync_data.py —— 角色数据同步
 
-原神/星铁/绝区零/崩坏三角色材料、攻略、别名表是本地数据集（`data/plugin/`），
+原神/星铁/绝区零/崩坏三角色材料、攻略、别名表是本地数据集（[`data/plugin/`](../data/plugin/)），
 秒回直接填，不临时抓网页；数据靠定期同步更新：
 
 ```bash
@@ -20,7 +20,7 @@ python3 tools/sync_data.py --check   # 只看本地规模/更新时间，不联�
 0 4 * * 1 cd /path/to/RuiNyanBot && python3 tools/sync_data.py >> sync.log 2>&1
 ```
 
-寒霜/无尽的活动与熔炉数据（`data/wos_events.json`、`data/wos_furnace.json`）
+寒霜/无尽的活动与熔炉数据（[`data/wos_events.json`](../data/wos_events.json)、[`data/wos_furnace.json`](../data/wos_furnace.json)）
 是手工核实后落盘的静态数据，来源写在文件内，更新时改文件即可；
 熊坑锚点等联盟自有参数在 `wos_events.json` 的 `bear_anchor_utc` 里填。
 
@@ -42,7 +42,7 @@ systemd unit 自愈，主+备双层防停摆。见
 
 ## codes_daemon.py —— 兑换码巡检本地守护（零 token 空转）
 
-本地守护进程跑 `core/codes_watch.py` 抓取去重比对：平时每
+本地守护进程跑 [`core/codes_watch.py`](../core/codes_watch.py) 抓取去重比对：平时每
 5 分钟一轮、前瞻直播时段每 1 分钟蹲守，各源错开带缓存失败
 退避防限频；没新码只写日志不唤醒智能体，有新码才写唤醒队列
 `data/codes_wake_queue.jsonl`（智能体润色推送，或脚本模板直发
