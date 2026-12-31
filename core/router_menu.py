@@ -802,6 +802,14 @@ _CAT_ALIASES = {
     "终端": "terminal", "終端": "terminal", "terminal": "terminal", "ターミナル": "terminal",
     "配置": "config", "config": "config", "設定": "config",
     "连接": "connect", "連接": "connect", "connect": "connect", "接続": "connect",
+    "自启": "autostart", "自啟": "autostart", "autostart": "autostart", "自動起動": "autostart",
+    "任务": "tasks", "任務": "tasks", "tasks": "tasks", "タスク": "tasks",
+    "快捷命令": "shortcuts", "shortcuts": "shortcuts", "ショートカット": "shortcuts",
+    "文件": "files", "檔案": "files", "files": "files", "ファイル": "files",
+    "日志": "logs", "日誌": "logs", "logs": "logs", "ログ": "logs",
+    "连接查看": "connections", "連接查看": "connections", "connections": "connections", "接続一覧": "connections",
+    "定时": "cron", "定時": "cron", "cron": "cron", "スケジュール": "cron",
+    "存储": "storage", "存儲": "storage", "storage": "storage", "ストレージ": "storage",
 }
 _NAME_RE = re.compile(r"^[A-Za-z0-9_.\-\u4e00-\u9fff]{1,64}$")
 _PKG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+_.\-]{0,63}$")
@@ -816,6 +824,13 @@ def _root(cfg):
 
 def _tool(cfg, name, args=""):
     return f"sh {_root(cfg)}/tools/{name}/{name}.sh {args}".strip()
+
+
+def _tool_checked(cfg, name, args, label, timeout=120):
+    path = f"{_root(cfg)}/tools/{name}/{name}.sh"
+    remote = (f"if [ -f {path} ]; then sh {path} {args}; "
+              f"else echo '{label}还没装/路由器端未就绪，先更新 RuiNyanRouter。'; fi")
+    return run_remote(remote, label, cfg, timeout=timeout)
 
 
 def run_remote(remote, label, cfg=None, timeout=None):
@@ -870,11 +885,19 @@ MENU_TEXT = """/路由器 子菜单（主人私信专属，固定动作，不接
 /路由器 通知　提醒渠道/订阅巡检/股票盯盘状态；通知 测试 确认
 /路由器 终端　当前路径；终端 cd 路径；终端 ls [路径]；终端 whoami/hostname/uptime/df/free；终端 SSH客户端；终端 SSH连接 主机名 确认
 /路由器 配置　只读/备份状态；配置 备份 确认；配置 恢复出厂 预览；配置 恢复出厂 确认；配置 卸载 预览；配置 卸载 确认（Tailscale 不动）
+/路由器 自启　自启列表；自启 启用 确认；自启 停用 确认；自启 开 项 确认；自启 关 项 确认
+/路由器 任务　进程列表；任务 搜索 词；任务 结束 PID 确认
+/路由器 快捷命令　PATH/alias 状态；快捷命令 启用 确认；快捷命令 停用 确认
+/路由器 文件　列表/占用；文件 列表 路径；文件 占用 路径；文件 删除 路径 确认
+/路由器 日志　日志汇总；日志 搜索 词；日志 级别 error
+/路由器 连接查看　当前连接/排行
+/路由器 定时　定时任务列表；定时 删除 行号 确认
+/路由器 存储　占用排行；存储 清理 确认
 /路由器 连接　同内网直连/异地走 tailnet 判路并连通测试
 /路由器 Tailscale状态　本机+路由器 Tailscale 状态
 /路由器 Tailscale启动　本机没装按需拉精简版（Win 解压官方包 userspace+socks5，不要管理员/无TUN），给登录链接
 /路由器 安装tailscale　同 Tailscale启动（旧名）
-繁/日/英别名同义：總覽/設備/網路/軟體包/兌換/終端、概要/デバイス/ネットワーク/パッケージ/プロキシ/交換/ターミナル/設定/接続、overview/devices/network/packages/proxy/redeem/notify/terminal/config/connect。
+繁/日/英别名同义：總覽/設備/網路/軟體包/兌換/終端、概要/デバイス/ネットワーク/パッケージ/プロキシ/交換/ターミナル/設定/接続、overview/devices/network/packages/proxy/redeem/notify/terminal/config/connect/autostart/tasks/shortcuts/files/logs/connections/cron/storage。
 图片版含需复制指令，底部提示：文字版发 /路由器 文字。"""
 
 
@@ -1016,7 +1039,7 @@ def _category(cat, rest, confirm, cfg):
     """rest: 子参数列表；confirm: 是否带确认。返回结果 dict。"""
     script = str(cfg.get("script") or "/data/tailscale-start.sh")
     installed = probe_router(cfg) == "installed"
-    if cat in ("packages", "proxy", "redeem", "notify", "config") and not installed:
+    if cat in ("packages", "proxy", "redeem", "notify", "config", "autostart", "tasks", "shortcuts", "files", "logs", "connections", "cron", "storage") and not installed:
         return {"ok": True, "text": "路由器还没装 RuiNyanRouter，这项先不露。装：/路由器 安装RuiNyanRouter 确认，装好自动露全套。"}
     if cat == "devices" and not installed:
         if rest:
@@ -1181,6 +1204,73 @@ def _category(cat, rest, confirm, cfg):
             return run_remote(f"sh {_root(cfg)}/ruinyan-router.sh uninstall --confirm",
                               "卸载 RuiNyanRouter（Tailscale 不动）", cfg, timeout=180)
         return {"ok": True, "text": "配置子命令：备份 确认 / 恢复出厂 预览|确认 / 卸载 预览|确认。"}
+    if cat == "autostart":
+        if not rest:
+            return _tool_checked(cfg, "autostart", "list", "自启管理")
+        sub,args=rest[0],rest[1:]
+        if sub in ("启用","enable") and not args:
+            return _need_confirm("启用自启管理","/路由器 自启 启用") if not confirm else _tool_checked(cfg,"autostart","enable","自启启用")
+        if sub in ("停用","disable") and not args:
+            return _need_confirm("停用自启管理","/路由器 自启 停用") if not confirm else _tool_checked(cfg,"autostart","disable --confirm","自启停用")
+        if sub in ("开","关","item-enable","item-disable") and len(args)==1 and re.match(r"^(tool|opkg|custom):[A-Za-z0-9_.\-]{1,64}$",args[0]):
+            op="item-enable" if sub in ("开","item-enable") else "item-disable"
+            if not confirm: return _need_confirm(f"自启{sub} {args[0]}",f"/路由器 自启 {sub} {args[0]}")
+            extra=" --confirm" if op=="item-disable" else ""
+            return _tool_checked(cfg,"autostart",f"{op} '{args[0]}'{extra}","自启管理")
+        return {"ok":True,"text":"自启子命令：启用 确认 / 停用 确认 / 开 tool:名字 确认 / 关 tool:名字 确认。"}
+    if cat == "tasks":
+        if not rest: return _tool_checked(cfg,"task-manager","list","任务管理器")
+        sub,args=rest[0],rest[1:]
+        if sub in ("搜索","search") and len(args)==1 and _NAME_RE.match(args[0]):
+            return _tool_checked(cfg,"task-manager",f"search '{args[0]}'","任务搜索")
+        if sub in ("结束","kill") and len(args)==1 and args[0].isdigit():
+            if not confirm: return _need_confirm(f"结束进程 {args[0]}",f"/路由器 任务 结束 {args[0]}")
+            return _tool_checked(cfg,"task-manager",f"kill {args[0]} --confirm","结束进程")
+        return {"ok":True,"text":"任务子命令：搜索 词 / 结束 PID 确认。"}
+    if cat == "shortcuts":
+        if not rest: return _tool_checked(cfg,"shell-shortcuts","list","快捷命令")
+        sub=rest[0]
+        if sub in ("启用","enable","停用","disable") and len(rest)==1:
+            op="enable" if sub in ("启用","enable") else "disable"
+            if not confirm: return _need_confirm(f"{sub}快捷命令",f"/路由器 快捷命令 {sub}")
+            return _tool_checked(cfg,"shell-shortcuts",op,"快捷命令")
+        if sub in ("alias","别名"): return _tool_checked(cfg,"shell-shortcuts","alias-list","alias 列表")
+        return {"ok":True,"text":"快捷命令子命令：启用 确认 / 停用 确认 / alias。"}
+    if cat == "files":
+        if not rest: return _tool_checked(cfg,"file-manager","list /data","文件列表")
+        sub,args=rest[0],rest[1:]
+        if sub in ("列表","list","占用","usage") and len(args)<=1:
+            path=args[0] if args else "/data"
+            if not _PATH_RE.match(path) or ".." in path: return {"ok":True,"text":"路径不对，只认绝对路径。"}
+            op="list" if sub in ("列表","list") else "usage"
+            return _tool_checked(cfg,"file-manager",f"{op} {path}",f"文件{sub}")
+        if sub in ("删除","delete") and len(args)==1 and _PATH_RE.match(args[0]) and ".." not in args[0] and args[0] not in ("/","/data"):
+            if not confirm: return _need_confirm(f"删除 {args[0]}",f"/路由器 文件 删除 {args[0]}")
+            return _tool_checked(cfg,"file-manager",f"delete {args[0]} --confirm","文件删除")
+        return {"ok":True,"text":"文件子命令：列表 [路径] / 占用 [路径] / 删除 路径 确认。"}
+    if cat == "logs":
+        if not rest: return _tool_checked(cfg,"log-center","list","日志中心")
+        sub,args=rest[0],rest[1:]
+        if sub in ("搜索","search","show") and len(args)==1 and _NAME_RE.match(args[0]):
+            return _tool_checked(cfg,"log-center",f"show '{args[0]}' 50","日志搜索")
+        if sub in ("级别","level") and len(args)==1 and args[0] in ("error","warn","info"):
+            return _tool_checked(cfg,"log-center",f"level {args[0]}","日志级别")
+        return {"ok":True,"text":"日志子命令：搜索 词 / 级别 error|warn|info。"}
+    if cat == "connections":
+        return _tool_checked(cfg,"connections","summary" if not rest else "list","连接查看")
+    if cat == "cron":
+        if not rest: return _tool_checked(cfg,"cron-manager","list","定时任务")
+        sub,args=rest[0],rest[1:]
+        if sub in ("删除","remove") and len(args)==1 and args[0].isdigit():
+            if not confirm: return _need_confirm(f"删除定时第{args[0]}行",f"/路由器 定时 删除 {args[0]}")
+            return _tool_checked(cfg,"cron-manager",f"remove {args[0]} --confirm","定时删除")
+        return {"ok":True,"text":"定时子命令：删除 行号 确认。新增走路由器网页，避免自由命令。"}
+    if cat == "storage":
+        if not rest: return _tool_checked(cfg,"storage-clean","ranking","存储占用")
+        if rest[0] in ("清理","clean"):
+            if not confirm: return _need_confirm("存储清理","/路由器 存储 清理")
+            return _tool_checked(cfg,"storage-clean","clean --confirm","存储清理",timeout=180)
+        return {"ok":True,"text":"存储子命令：清理 确认。"}
     if cat == "connect":
         return connect_diag(cfg)
     return {"ok": True, "text": MENU_TEXT}
@@ -1416,7 +1506,7 @@ def selftest():
         probe_router(cfg, force=True)
         r = cmd(owner, "")
         check("菜单含全套子命令", all(k in r["text"] for k in
-              ("总览", "设备", "网络", "软件包", "代理", "兑换", "通知", "终端", "配置", "连接", "Tailscale启动")))
+              ("总览", "设备", "网络", "软件包", "代理", "兑换", "通知", "终端", "配置", "自启", "任务", "快捷命令", "文件", "日志", "连接查看", "定时", "存储", "连接", "Tailscale启动")))
         for example, needle in [
             ("总览", "路由器总览"), ("設備", "路由器设备"), ("network", "路由器网络"),
             ("パッケージ", "软件包"), ("代理", "代理"), ("兑换", "兑换状态"),
@@ -1447,6 +1537,12 @@ def selftest():
         check("通知测试须确认", "确认" in r["text"])
         r = cmd(owner, "Tailscale状态")
         check("Tailscale状态", "本机 Tailscale" in r["text"])
+        for example, needle in [("自启","自启"),("任務","任务"),("shortcuts","快捷命令"),("ファイル","文件"),("日志","日志"),("connections","连接"),("定時","定时"),("storage","存储")]:
+            r=cmd(owner,example); check(f"新卡示例 /路由器 {example}",needle in r["text"])
+        check("新卡工具名入日志",all(k in open(log).read() for k in ("autostart","task-manager","shell-shortcuts","file-manager","log-center","connections","cron-manager","storage-clean")))
+        r=cmd(owner,"文件 删除 /data/test.txt"); check("文件删除须确认","确认" in r["text"])
+        r=cmd(owner,"存储 清理"); check("存储清理须确认","确认" in r["text"])
+        r=cmd(owner,"任务 结束 123"); check("结束进程须确认","确认" in r["text"])
         # 显隐: 没装只露基础+安装选项, 全套项拦下
         with open(fake, "w") as f:
             f.write(f'#!/bin/sh\necho "$@" >> {log}\necho "RUINYAN_MISSING"\n')
