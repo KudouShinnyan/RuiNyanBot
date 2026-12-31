@@ -976,18 +976,21 @@ def _set_term_cwd(cwd):
         pass
 
 
-UDP_RELAY_HELP = """Discord 语音 UDP 中继（路由器 udp-relay 卡）
+UDP_RELAY_HELP = """Discord 语音 UDP 中继（udp-relay，不限路由器）
 Discord 语音走 UDP。Bot 机器 UDP 出网被禁时，语音包改经 TCP
-连到路由器上的 udp-relay，由路由器代发 UDP 到 Discord 语音
+连到中继端的 udp-relay，由中继端代发 UDP 到 Discord 语音
 服务器，回包原路返回；文字聊天不受影响，不用中继。
-路由器端：RuiNyanRouter 网页「网络」页 UDP 中继卡（或软件包
-装 udp-relay），启用后监听只绑回环/局域网/tailnet，默认端口
-1056，token 鉴权只存路由器 600 不回显；已有语音中继部署会
-被卡片认领不打断。固定目标保持 off（每连接指定，语音模式）。
+中继端不限路由器：Windows/macOS/Linux/NAS/小主机任一台
+UDP 通畅、Bot 能 TCP 够到的机器都能跑 udp-relay（Extras
+自研包有各平台版）；路由器只是常见一端，RuiNyanRouter 网页
+「网络」页 UDP 中继卡（或软件包装 udp-relay）是现成入口，
+启用后监听只绑回环/局域网/tailnet，默认端口 1056，token
+鉴权只存中继端 600 不回显，已有语音中继部署会被卡片认领
+不打断。固定目标保持 off（每连接指定，语音模式）。
 Bot 端配置入口：Discord 侧车 data/voice_channel.json 顶层加
-"udp_relay": {"host": "<路由器tailnet或局域网地址>", "port": 1056, "token": "<与路由器同一份>"}
+"udp_relay": {"host": "<中继端tailnet或局域网地址>", "port": 1056, "token": "<与中继端同一份>"}
 或环境变量 VC_UDP_RELAY=host:port + VC_UDP_RELAY_TOKEN。
-token 不要发群里、不要入仓；换 token 在路由器卡轮换后两边同步。
+token 不要发群里、不要入仓；换 token 后两边同步。
 中继在 tailnet 时 Bot 经 Tailscale 通道连过去。没配中继且
 UDP 通畅时不用开，配了才走中继。"""
 
@@ -2113,7 +2116,7 @@ def selftest():
         r=cmd(owner,"文件 删除 /data/test.txt"); check("文件删除须确认","确认" in r["text"])
         r=cmd(owner,"存储 清理"); check("存储清理须确认","确认" in r["text"])
         r=cmd(owner,"任务 结束 123"); check("结束进程须确认","确认" in r["text"])
-        r=cmd(owner,"网络 UDP中继"); check("DC语音中继说明", all(k in r["text"] for k in ("Discord 语音","UDP 出网被禁","udp-relay","voice_channel.json","VC_UDP_RELAY","1056")) and "udp-relay" in open(log).read())
+        r=cmd(owner,"网络 UDP中继"); check("DC语音中继说明", all(k in r["text"] for k in ("Discord 语音","UDP 出网被禁","udp-relay","voice_channel.json","VC_UDP_RELAY","1056","不限路由器","NAS")) and "udp-relay" in open(log).read())
         # 显隐: 没装只露基础+安装选项, 全套项拦下
         with open(fake, "w") as f:
             f.write(f'#!/bin/sh\necho "$@" >> {log}\necho "RUINYAN_MISSING"\n')
