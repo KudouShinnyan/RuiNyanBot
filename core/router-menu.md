@@ -74,7 +74,7 @@ Release 的精简版 `tailscale-small-<架构>` 包、sha256 校验后
 |---|---|
 | `/路由器 总览` | 在线/型号/运行时间/闪存RAM/网页地址 |
 | `/路由器 设备` | 在线+已存唤醒设备；`设备 唤醒 名字`；`设备 拉黑/解禁 MAC或IP 确认`；`设备 限速 IP kbps 确认` |
-| `/路由器 网络` | WiFi/访客/DDNS/端口转发/UDP中继状态 |
+| `/路由器 网络` | WiFi/访客/DDNS/端口转发/UDP中继状态；`网络 UDP中继` 看 DC 语音中继说明+状态 |
 | `/路由器 软件包` | 已装与更新；`查更新`；`安装/卸载 组件名 确认`；`opkg 搜索/兼容/已装/安装 包名` |
 | `/路由器 代理` | 内核状态；`节点`；`切节点 组 节点 确认`；`测速 节点` |
 | `/路由器 兑换` | 米哈游四款+寒霜/无尽状态（登记走邮件模板，不收 cookie/玩家ID） |
@@ -139,3 +139,22 @@ Tailscale 通只说明网络可能通，路由器 SSH 开没开、公钥授权�
 精简版 Tailscale 的 SSH 功能已裁掉，不用找回；菜单只认路由器
 本身的 SSH（dropbear）。Docker 里 Tailscale 的 SSH 只进容器、
 管不了路由器宿主机，也没必要。
+
+## Discord 语音 UDP 中继
+
+Discord 语音走 UDP。Bot 机器 UDP 出网被禁时，语音包改经 TCP
+连到路由器上的 udp-relay，由路由器代发 UDP 到 Discord 语音
+服务器，回包原路返回；文字聊天不受影响，不用中继。主人私信
+发 `/路由器 网络 UDP中继` 看说明和路由器端状态。
+
+- 路由器端：RuiNyanRouter 网页「网络」页 UDP 中继卡（本体是
+  RuiNyanRouter-Extras 的 `udp-relay` 包，软件包页装），启用后
+  监听只绑回环/局域网/tailnet，默认端口 1056，token 鉴权只存
+  路由器 600 不回显；已有语音中继部署会被卡片认领不打断。
+  固定目标保持 `off`（每连接指定目标，语音模式）。
+- Bot 端配置入口：Discord 侧车 `data/voice_channel.json` 顶层加
+  `"udp_relay": {"host": "<路由器tailnet或局域网地址>", "port": 1056, "token": "<与路由器同一份>"}`，
+  或环境变量 `VC_UDP_RELAY=host:port` + `VC_UDP_RELAY_TOKEN`。
+  中继在 tailnet 时 Bot 经 Tailscale 通道连过去。
+- token 不要发群里、不要入仓；路由器卡轮换 token 后 Bot 端同步换。
+- 没配中继且 UDP 通畅时不用开；配了 `udp_relay` 才走中继。

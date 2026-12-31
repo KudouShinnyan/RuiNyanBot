@@ -976,11 +976,26 @@ def _set_term_cwd(cwd):
         pass
 
 
+UDP_RELAY_HELP = """Discord 语音 UDP 中继（路由器 udp-relay 卡）
+Discord 语音走 UDP。Bot 机器 UDP 出网被禁时，语音包改经 TCP
+连到路由器上的 udp-relay，由路由器代发 UDP 到 Discord 语音
+服务器，回包原路返回；文字聊天不受影响，不用中继。
+路由器端：RuiNyanRouter 网页「网络」页 UDP 中继卡（或软件包
+装 udp-relay），启用后监听只绑回环/局域网/tailnet，默认端口
+1056，token 鉴权只存路由器 600 不回显；已有语音中继部署会
+被卡片认领不打断。固定目标保持 off（每连接指定，语音模式）。
+Bot 端配置入口：Discord 侧车 data/voice_channel.json 顶层加
+"udp_relay": {"host": "<路由器tailnet或局域网地址>", "port": 1056, "token": "<与路由器同一份>"}
+或环境变量 VC_UDP_RELAY=host:port + VC_UDP_RELAY_TOKEN。
+token 不要发群里、不要入仓；换 token 在路由器卡轮换后两边同步。
+中继在 tailnet 时 Bot 经 Tailscale 通道连过去。没配中继且
+UDP 通畅时不用开，配了才走中继。"""
+
 MENU_TEXT = """/路由器 子菜单（主人私信专属，固定动作，不接受自由命令）
 /路由器 总览　在线/型号/运行时间/闪存RAM/网页地址
 /路由器 状态　Tailscale 状态（查更新/更新 确认/持久化/重启 确认 同旧）
 /路由器 设备　在线设备+已存唤醒设备；设备 唤醒 名字；设备 拉黑 MAC或IP [分钟] 确认；设备 限速 IP kbps 确认；设备 解禁 MAC或IP 确认
-/路由器 网络　WiFi/访客/DDNS/端口转发/UDP中继状态
+/路由器 网络　WiFi/访客/DDNS/端口转发/UDP中继状态；网络 UDP中继 看DC语音中继说明
 /路由器 软件包　已装与更新；软件包 查更新；软件包 安装 组件名 确认；软件包 卸载 组件名 确认；软件包 opkg 搜索 关键词；软件包 opkg 兼容 包名；软件包 opkg 已装
 /路由器 代理　内核/节点状态；代理 节点；代理 切节点 策略组 节点 确认；代理 测速 节点
 /路由器 兑换　米哈游四款+寒霜/无尽巡查自动兑换状态（登记走邮件模板，不在这里收 cookie/玩家ID）
@@ -1503,6 +1518,11 @@ def _category(cat, rest, confirm, cfg):
             return {"ok": True, "text": "没装 RuiNyanRouter 时设备只读；唤醒/拉黑/限速装好后才有。/路由器 安装RuiNyanRouter 确认"}
         return run_remote("ip neigh 2>/dev/null || arp -a 2>/dev/null || cat /proc/net/arp",
                           "路由器设备（只读）", cfg)
+    if cat == "network" and rest and rest[0] in ("UDP中继", "udp-relay", "语音中继", "中继"):
+        if not installed:
+            return {"ok": True, "text": UDP_RELAY_HELP + "\n路由器还没装 RuiNyanRouter：先 /路由器 安装RuiNyanRouter 确认，装好在网页「网络」页开 UDP 中继卡。"}
+        r = run_remote(_tool(cfg, "udp-relay", "status"), "路由器 UDP 中继状态", cfg)
+        return {"ok": True, "text": UDP_RELAY_HELP + "\n" + r["text"]}
     if cat == "network" and not installed:
         return run_remote("ip addr 2>/dev/null | head -40; echo ---; ip route 2>/dev/null",
                           "路由器网络（只读）", cfg)
@@ -2093,6 +2113,7 @@ def selftest():
         r=cmd(owner,"文件 删除 /data/test.txt"); check("文件删除须确认","确认" in r["text"])
         r=cmd(owner,"存储 清理"); check("存储清理须确认","确认" in r["text"])
         r=cmd(owner,"任务 结束 123"); check("结束进程须确认","确认" in r["text"])
+        r=cmd(owner,"网络 UDP中继"); check("DC语音中继说明", all(k in r["text"] for k in ("Discord 语音","UDP 出网被禁","udp-relay","voice_channel.json","VC_UDP_RELAY","1056")) and "udp-relay" in open(log).read())
         # 显隐: 没装只露基础+安装选项, 全套项拦下
         with open(fake, "w") as f:
             f.write(f'#!/bin/sh\necho "$@" >> {log}\necho "RUINYAN_MISSING"\n')

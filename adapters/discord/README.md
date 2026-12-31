@@ -58,6 +58,16 @@
   DAVE 解密（侧车已内置补丁）；版本钉死别随手升，升了先
   在自己服务器实测听/说。TTS 命令在 `voice_channel.tts_cmd`
   配置（`{lang}`/`{out}` 占位、文本走 stdin）。
+  UDP 被禁时走中继：Discord 语音走 UDP，Bot 机器 UDP 出网
+  被禁（只剩 TCP/代理出口）时，语音包经 TCP 连路由器上的
+  udp-relay 代发。路由器端开 RuiNyanRouter 网页「网络」页
+  UDP 中继卡（Extras `udp-relay` 包，默认端口 1056、token
+  鉴权、只绑回环/局域网/tailnet）；Bot 端在侧车
+  `data/voice_channel.json` 顶层加
+  `"udp_relay": {"host": "<路由器tailnet或局域网地址>", "port": 1056, "token": "<与路由器同一份>"}`，
+  或环境变量 `VC_UDP_RELAY=host:port` + `VC_UDP_RELAY_TOKEN`。
+  token 不入仓不发群，路由器卡轮换后两边同步。没配且 UDP
+  通畅不用开。主人私信 `/路由器 网络 UDP中继` 看说明+状态。
 - 慢任务等待提示（typing + 文案）、投递日志（message_id、
   不重不丢）、B站链接默认不自动解析（`/B站解析 链接`
   显式解析，主人/管理员 `/B站解析 开/关/状态`）。
@@ -90,6 +100,8 @@
   `delivery_log`：同其他适配器。
 - `voice_channel`：语音频道互动配置（默认关，结构见
   config.example.json；运行时状态在 `voice_data/`，不入仓）。
+- `udp_relay`（侧车 `data/voice_channel.json` 顶层，可选）：
+  UDP 被禁时经路由器 udp-relay 转发语音，见上「UDP 被禁时走中继」。
 
 未在真实 Discord 服务器上全量真机验证（自测为离线纯逻辑）；
 斜杠命令注册、语音条 flags、语音频道听/说上线前请在自己的服务器实测。
