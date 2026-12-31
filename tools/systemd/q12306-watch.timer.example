@@ -1,0 +1,11 @@
+# 低频触发 poll，实际查不查由 watch_enabled/订阅/分档间隔决定
+[Unit]
+Description=Poll q12306 ticket watch every 5 minutes (optional)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+Unit=q12306-watch.service
+
+[Install]
+WantedBy=timers.target

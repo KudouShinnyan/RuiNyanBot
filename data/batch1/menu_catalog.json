@@ -689,6 +689,33 @@
   "tw": "查票"
  },
  {
+  "cmd": "余票提醒",
+  "aliases": [
+   "票提醒"
+  ],
+  "ja": "空席アラート",
+  "en": "ticket-watch",
+  "category": "查询",
+  "desc": "12306余票提醒（主人/信任名单私信登记，通知主人私信，默认关）：/余票提醒 添加 明天 广州南 虎门",
+  "desc_ja": "12306空席アラート（既定オフ、私信登録）",
+  "desc_en": "12306 ticket watch (off by default, DM only)",
+  "desc_tw": "12306餘票提醒（主人/信任名單私信登記，通知主人私信，預設關）：/餘票提醒 添加 明天 廣州南 虎門",
+  "example": "/余票提醒 添加 明天 广州南 虎门",
+  "example_ja": "/空席アラート 添加 明天 广州南 虎门",
+  "example_en": "/ticket-watch 添加 明天 广州南 虎门",
+  "example_tw": "/餘票提醒 添加 明天 广州南 虎門",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "tw": "餘票提醒"
+ },
+ {
   "cmd": "翻译",
   "aliases": [],
   "ja": "翻訳",

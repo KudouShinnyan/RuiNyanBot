@@ -1,1 +1,8 @@
-{"_说明":"复制到 core/data/q12306/config.json（0600）再改。default_from/default_to 是无参「查票」的默认路线，留空=没配、无参回用法；比如填 广州南 / 虎门。socks5 可选出口 host:port，留空直连。daemon_enabled 默认关，开了才走可选守护进程。环境变量 Q12306_FROM/Q12306_TO/Q12306_SOCKS5/Q12306_DAEMON 优先于本文件。真实出口地址不进仓。","daemon_enabled":false,"default_from":"","default_to":"","socks5":""}
+{
+ "_说明": "复制到 core/data/q12306/config.json（0600）再改。default_from/default_to 是无参「查票」的默认路线，留空=没配、无参回用法；比如填 广州南 / 虎门。socks5 可选出口 host:port，留空直连。daemon_enabled 默认关，开了才走可选守护进程。环境变量 Q12306_FROM/Q12306_TO/Q12306_SOCKS5/Q12306_DAEMON 优先于本文件。真实出口地址不进仓。 watch_enabled 是余票提醒巡查开关，默认关。",
+ "daemon_enabled": false,
+ "default_from": "",
+ "default_to": "",
+ "socks5": "",
+ "watch_enabled": false
+}

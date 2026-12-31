@@ -430,6 +430,9 @@ def selftest():
         ("查票", "明天 广州南 虎门")
     import q12306 as _q12306
     _q12306.selftest()
+    assert resolve("余票提醒")[0] == "余票提醒"
+    import q12306_watch as _qw
+    _qw.selftest()
     print("batch1_dispatch selftest ok")
 
 def run_args(script, args):
@@ -720,6 +723,7 @@ def ja_fix_text(text):
 
 ROUTES = {
     "查票": ("q12306.py", "cmd", ""),
+    "余票提醒": ("q12306_watch.py", "cmd", ""),
     "猜拳": ("batch1_games.py", "guess_fist", ""),
     "猜数字": ("batch1_games.py", "guess_num", ""),
     "押大小": ("batch1_games.py", "dice_bet", ""),

@@ -1,0 +1,8 @@
+# 余票提醒巡查（默认不安装；watch_enabled 关或无订阅时 poll 直接返回）
+[Unit]
+Description=RuiNyanBot q12306 ticket watch poll (optional, off by default)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /path/to/RuiNyanBot/core/q12306_watch.py poll

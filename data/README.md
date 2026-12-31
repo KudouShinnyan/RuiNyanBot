@@ -16,7 +16,7 @@
 | [`wos_furnace.json`](wos_furnace.json) | 熔炉升级材料表（估算口径写在文件内） | 社区工具站核实 |
 | [`bear_layout/`](bear_layout/) | 熊坑布局成品图+Excel（中/日/英，下载就能用）与排布说明 | 见该目录 README |
 | [`gallery/`](gallery/) | 图库索引格式说明与占位示例图（真图自备保留署名） | 见该目录 README |
-| [`batch1/menu_catalog.json`](batch1/menu_catalog.json) | 菜单目录 307 条（可见 306、隐藏转发 1；四语别名、分类、示例） | 随插件维护 |
+| [`batch1/menu_catalog.json`](batch1/menu_catalog.json) | 菜单目录 308 条（可见 307、隐藏转发 1；四语别名、分类、示例） | 随插件维护 |
 | [`batch1/enemy_index.json`](batch1/enemy_index.json)、`batch3/catalog_*.json` | 玩法目录数据 | 随插件维护 |
 
 更新角色数据：`python3 tools/sync_data.py`（见 tools/README.md）。
