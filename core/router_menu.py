@@ -891,6 +891,8 @@ BASIC_MENU = """/路由器 子菜单（已连上，路由器还没装 RuiNyanRou
 图片版含需复制指令，底部提示：文字版发 /路由器 文字。"""
 
 CONNECT_MENU = """/路由器 还没连上（只露连接入口）
+前提：路由器已开 SSH。没开先按官方/机型方法开 SSH，再授权公钥
+（/路由器 帮助 看全流程），不绕其他路装。
 /路由器 连接　同内网直连/异地 tailnet 判路连通
 /路由器 Tailscale启动　本机没装按需拉精简版（Win/macOS userspace+socks5 不要管理员），给登录链接
 /路由器 Tailscale状态　本机+路由器状态
@@ -930,7 +932,7 @@ def probe_router(cfg=None, force=False):
 
 def install_ruinyanrouter(cfg, confirm):
     if not confirm:
-        return {"ok": True, "text": "安装 RuiNyanRouter 会 SSH 到路由器拉整包解到 "
+        return {"ok": True, "text": "前提路由器已开 SSH 并授权公钥（没开先开 SSH，/路由器 帮助 看流程，不绕其他路）。安装 RuiNyanRouter 会 SSH 到路由器拉整包解到 "
                 f"{_root(cfg)} 并启动网页（默认开、要登录）。确认执行发 /路由器 安装RuiNyanRouter 确认。"}
     root = _root(cfg)
     remote = (

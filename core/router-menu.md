@@ -132,3 +132,5 @@ SOCKS5 代理连路由器 tailnet 地址。dbclient 不支持 ProxyCommand，
 要经 socks 时自动改走 paramiko。镜像能改的话加 `openssh-client`
 更省事（可选）：`apt-get install -y openssh-client` 或
 `apk add openssh-client`；不加也能用 paramiko 兜底。
+安装口径：直接 SSH 装最方便，前提装时路由器已开 SSH；没开时
+菜单引导开 SSH/授权公钥，不绕其他路。
