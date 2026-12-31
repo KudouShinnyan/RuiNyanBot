@@ -116,3 +116,10 @@ SSH 经 socks5（自带 ProxyCommand helper）连路由器 tailnet
 地址。无 TUN 限制：本机其他程序不能直连 tailnet，只有走
 socks5 的 SSH 能通，exit node/子网路由用不了。只有配置
 `windows_install_mode: "msi"` 才系统安装（须确认管理员）。
+
+显隐：没连上只露连接/Tailscale 入口；连上探测路由器装没装
+RuiNyanRouter（`ruinyan-router.sh` 在不在，缓存 10 分钟），
+没装只露基础管理（总览/状态/设备只读/网络只读/终端/Tailscale）
+加 `/路由器 安装RuiNyanRouter 确认`（SSH 拉整包安装、回报网页
+地址）；装了才露软件包/代理/兑换/通知/配置全套。
+macOS 本机同样拉精简版 userspace+socks5，不要管理员。

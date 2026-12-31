@@ -228,6 +228,8 @@ def _socks5(cfg):
     if cfg.get("socks5"):
         return str(cfg["socks5"])
     marker = os.path.join(DATA_DIR, "tailscale-win", "userspace.json")
+    if not os.path.isfile(marker):
+        marker = os.path.join(DATA_DIR, "tailscale-mac", "userspace.json")
     if os.path.isfile(marker):
         try:
             return str(json.load(open(marker, encoding="utf-8")).get("socks5") or "127.0.0.1:1055")
@@ -438,24 +440,36 @@ def install_windows(cfg, confirm_admin=False):
         return _win_start_userspace(cfg, win_dir)
     os.makedirs(win_dir, exist_ok=True)
     # 1) 自编精简版
-    slim_url = str(cfg.get("windows_slim_url") or "")
+    slim_url = cfg.get("windows_slim_url")
+    if slim_url is None:
+        slim_url = ("https://github.com/KudouShinnyan/router-tailscale/"
+                    "releases/latest/download/tailscale-small-windows-{arch}.exe")
+    slim_url = str(slim_url or "")
     if slim_url:
         url = slim_url.replace("{arch}", _win_arch())
         try:
             with urllib.request.urlopen(url, timeout=120) as resp:
                 data = resp.read(200 * 1024 * 1024)
-        except Exception as e:
-            return {"ok": True, "text": f"下载 Windows 精简版失败（{url}）：{e}。没装上。"}
-        want = str(cfg.get("windows_slim_sha256") or "")
-        if want:
-            import hashlib
-            if hashlib.sha256(data).hexdigest() != want.lower():
-                return {"ok": True, "text": "精简版 sha256 校验失败，不安装。"}
-        # 精简版单文件双用：同一 exe 按 argv0 分 tailscale/tailscaled
-        for name in ("tailscale.exe", "tailscaled.exe"):
-            with open(os.path.join(win_dir, name), "wb") as f:
-                f.write(data)
-        return _win_start_userspace(cfg, win_dir)
+        except Exception:
+            slim_url = ""  # 精简版还没出包/下载失败: 回退官方 MSI 解压
+            url = ""
+        if url:
+            want = str(cfg.get("windows_slim_sha256") or "")
+            if not want:
+                try:
+                    with urllib.request.urlopen(url + ".sha256", timeout=30) as resp:
+                        want = resp.read().decode().split()[0]
+                except Exception:
+                    want = ""
+            if want:
+                import hashlib
+                if hashlib.sha256(data).hexdigest() != want.lower():
+                    return {"ok": True, "text": "精简版 sha256 校验失败，不安装。"}
+            # 精简版单文件双用：同一 exe 按 argv0 分 tailscale/tailscaled
+            for name in ("tailscale.exe", "tailscaled.exe"):
+                with open(os.path.join(win_dir, name), "wb") as f:
+                    f.write(data)
+            return _win_start_userspace(cfg, win_dir)
     # 2) 官方 MSI 解压取 exe（msiexec /a，不安装不要管理员）
     if str(cfg.get("windows_install_mode") or "") == "msi" and not confirm_admin:
         return {"ok": True, "text": (
@@ -507,6 +521,75 @@ def install_windows(cfg, confirm_admin=False):
             pass
     return _win_start_userspace(cfg, win_dir)
 
+def install_darwin(cfg):
+    """macOS：拉精简版 tailscale-small-darwin-<arch> 到 Bot 目录，
+    userspace-networking + socks5 运行，state 存 Bot 目录，不要管理员。
+    无 TUN 限制同 Windows：只有走 socks5 的 SSH 能通。"""
+    arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "amd64"
+    mac_dir = os.path.expanduser(str(cfg.get("darwin_tailscale_dir")
+                                     or os.path.join(DATA_DIR, "tailscale-mac")))
+    exe = os.path.join(mac_dir, "tailscale-small")
+    if not os.path.isfile(exe):
+        url = str(cfg.get("darwin_slim_url") or
+                  "https://github.com/KudouShinnyan/router-tailscale/"
+                  "releases/latest/download/tailscale-small-darwin-{arch}").replace("{arch}", arch)
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp:
+                data = resp.read(200 * 1024 * 1024)
+        except Exception as e:
+            return {"ok": True, "text": f"下载 macOS 精简版失败（{url}）：{e}。没装上。"}
+        want = str(cfg.get("darwin_slim_sha256") or "")
+        if not want:
+            try:
+                with urllib.request.urlopen(url + ".sha256", timeout=30) as resp:
+                    want = resp.read().decode().split()[0]
+            except Exception:
+                want = ""
+        if want:
+            import hashlib
+            if hashlib.sha256(data).hexdigest() != want.lower():
+                return {"ok": True, "text": "macOS 精简版 sha256 校验失败，不安装。"}
+        os.makedirs(mac_dir, exist_ok=True)
+        with open(exe, "wb") as f:
+            f.write(data)
+        os.chmod(exe, 0o755)
+    # 二合一按文件名切换：软链接 tailscale=命令
+    cli = os.path.join(mac_dir, "tailscale")
+    try:
+        if not os.path.exists(cli):
+            os.symlink(exe, cli)
+    except Exception:
+        cli = exe
+    socks = str(cfg.get("socks5") or "127.0.0.1:1055")
+    state_dir = os.path.join(DATA_DIR, "tailscale-state")
+    os.makedirs(state_dir, exist_ok=True)
+    with open(os.path.join(mac_dir, "userspace.json"), "w", encoding="utf-8") as f:
+        json.dump({"socks5": socks, "mode": "userspace-networking"}, f)
+    # socks 标记也放 win 目录同名位置供 _socks5 读取（统一标记）
+    log_path = os.path.join(DATA_DIR, "tailscale-mac.log")
+    with open(log_path, "ab") as logf:
+        subprocess.Popen([exe, "--tun=userspace-networking",
+                          f"--socks5-server={socks}",
+                          f"--state={os.path.join(state_dir, 'tailscaled.state')}"],
+                         stdout=logf, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    time.sleep(2)
+    auth = ""
+    try:
+        r = subprocess.run([cli, "up", f"--hostname={cfg.get('hostname') or 'ruinyan-bot'}"],
+                           capture_output=True, text=True, timeout=25)
+        m = _AUTH_URL_RE.search((r.stdout or "") + (r.stderr or ""))
+        auth = m.group(0) if m else ""
+    except Exception:
+        pass
+    note = (f"macOS 精简版已用 userspace-networking + socks5 ({socks}) 启动，"
+            "state 存 Bot 目录，不要管理员。无 TUN 限制：只有走 socks5 的 SSH 能通。")
+    if auth:
+        return {"ok": True, "text": note + f"\n等你授权加入 tailnet：\n{auth}\n批准后发 /路由器 连接。"}
+    return {"ok": True, "text": note + "\n没拿到登录链接（可能已登录），发 /路由器 连接 试连。"}
+
+
+
 def install_tailscale(cfg=None, confirm_admin=False):
     """Bot 机器没装 Tailscale 时按需拉取并运行：复用 router-tailscale
     的 tailscale-start.sh（按架构下载+sha256 校验二进制、启动、打印
@@ -521,6 +604,8 @@ def install_tailscale(cfg=None, confirm_admin=False):
             "跳过 Tailscale 安装。填好 user/identity_file 后 /路由器 状态 直接走内网。")}
     if platform.system() == "Windows" or cfg.get("_force_windows"):
         return install_windows(cfg, confirm_admin=confirm_admin)
+    if platform.system() == "Darwin" or cfg.get("_force_darwin"):
+        return install_darwin(cfg)
     st = _local_status(cfg)
     if st.get("running"):
         return {"ok": True, "text": (
@@ -674,9 +759,89 @@ MENU_TEXT = """/路由器 子菜单（主人私信专属，固定动作，不接
 图片版含需复制指令，底部提示：文字版发 /路由器 文字。"""
 
 
+BASIC_MENU = """/路由器 子菜单（已连上，路由器还没装 RuiNyanRouter，只露基础管理）
+/路由器 总览　在线/型号/运行时间/闪存RAM
+/路由器 状态　Tailscale 状态
+/路由器 设备　邻居表只读（装了 RuiNyanRouter 才有唤醒/拉黑/限速）
+/路由器 网络　接口/路由只读
+/路由器 终端　当前路径；cd/ls/whoami/hostname/uptime/df/free 白名单
+/路由器 连接　同内网直连/异地 tailnet 判路
+/路由器 Tailscale状态 / Tailscale启动
+/路由器 安装RuiNyanRouter 确认　SSH 拉整包安装，装完回报网页地址
+装好后自动露全套：软件包/代理/兑换/通知/配置。
+图片版含需复制指令，底部提示：文字版发 /路由器 文字。"""
+
+CONNECT_MENU = """/路由器 还没连上（只露连接入口）
+/路由器 连接　同内网直连/异地 tailnet 判路连通
+/路由器 Tailscale启动　本机没装按需拉精简版（Win/macOS userspace+socks5 不要管理员），给登录链接
+/路由器 Tailscale状态　本机+路由器状态
+连上并探测到 RuiNyanRouter 后露全套菜单。"""
+
+
+def probe_router(cfg=None, force=False):
+    """连上后探测装没装 RuiNyanRouter。返回 installed|missing|unreachable。
+    结果缓存 10 分钟（data/router-probe.json），force 绕过。"""
+    cfg = load_config() if cfg is None else cfg
+    if not configured(cfg):
+        return "unreachable"
+    cache = os.path.join(DATA_DIR, "router-probe.json")
+    if not force:
+        try:
+            d = json.load(open(cache, encoding="utf-8"))
+            if time.time() - float(d.get("ts") or 0) < 600 and d.get("host") == cfg.get("host"):
+                return str(d.get("result") or "unreachable")
+        except Exception:
+            pass
+    r = run_remote(f"test -f {_root(cfg)}/ruinyan-router.sh && echo RUINYAN_INSTALLED || echo RUINYAN_MISSING",
+                   "探测", cfg, timeout=20)
+    if "RUINYAN_INSTALLED" in r["text"]:
+        result = "installed"
+    elif "RUINYAN_MISSING" in r["text"]:
+        result = "missing"
+    else:
+        result = "unreachable"
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump({"ts": time.time(), "host": cfg.get("host"), "result": result}, f)
+    except Exception:
+        pass
+    return result
+
+
+def install_ruinyanrouter(cfg, confirm):
+    if not confirm:
+        return {"ok": True, "text": "安装 RuiNyanRouter 会 SSH 到路由器拉整包解到 "
+                f"{_root(cfg)} 并启动网页（默认开、要登录）。确认执行发 /路由器 安装RuiNyanRouter 确认。"}
+    root = _root(cfg)
+    remote = (
+        f"mkdir -p {root} && cd /tmp && "
+        "(curl -fsSL -o ruinyanrouter.tar.gz https://github.com/KudouShinnyan/RuiNyanRouter/archive/refs/heads/main.tar.gz "
+        "|| curl -fsSL -o ruinyanrouter.tar.gz https://gh-proxy.com/https://github.com/KudouShinnyan/RuiNyanRouter/archive/refs/heads/main.tar.gz) && "
+        f"tar -xzf ruinyanrouter.tar.gz -C {root} --strip-components=1 && "
+        f"sh {root}/tools/web-ui/web-ui.sh start; "
+        f"echo 安装完成; sh {root}/tools/web-ui/web-ui.sh status")
+    r = run_remote(remote, "安装 RuiNyanRouter", cfg, timeout=300)
+    probe_router(cfg, force=True)
+    r["text"] += "\n网页地址看上面 status 输出（局域网/tailnet 地址:18080，要登录）。发 /路由器 看全套菜单。"
+    return r
+
+
+
 def _category(cat, rest, confirm, cfg):
     """rest: 子参数列表；confirm: 是否带确认。返回结果 dict。"""
     script = str(cfg.get("script") or "/data/tailscale-start.sh")
+    installed = probe_router(cfg) == "installed"
+    if cat in ("packages", "proxy", "redeem", "notify", "config") and not installed:
+        return {"ok": True, "text": "路由器还没装 RuiNyanRouter，这项先不露。装：/路由器 安装RuiNyanRouter 确认，装好自动露全套。"}
+    if cat == "devices" and not installed:
+        if rest:
+            return {"ok": True, "text": "没装 RuiNyanRouter 时设备只读；唤醒/拉黑/限速装好后才有。/路由器 安装RuiNyanRouter 确认"}
+        return run_remote("ip neigh 2>/dev/null || arp -a 2>/dev/null || cat /proc/net/arp",
+                          "路由器设备（只读）", cfg)
+    if cat == "network" and not installed:
+        return run_remote("ip addr 2>/dev/null | head -40; echo ---; ip route 2>/dev/null",
+                          "路由器网络（只读）", cfg)
     if cat == "overview":
         remote = ("echo 主机: $(hostname); uptime; "
                   "df -h /data 2>/dev/null | tail -1; "
@@ -873,9 +1038,20 @@ def cmd(ctx, arg):
         r = run_action("status", cfg)
         r["text"] = local + "\n" + r["text"]
         return r
+    if arg in ("安装RuiNyanRouter", "安装ruinyanrouter", "install-ruinyanrouter",
+               "安装RuiNyanRouter 确认", "安装ruinyanrouter 确认"):
+        if not configured(cfg):
+            return {"ok": True, "text": CONNECT_MENU}
+        return install_ruinyanrouter(cfg, confirm=arg.endswith("确认"))
     if not arg or arg in ("帮助", "help", "菜单", "選單", "メニュー", "menu", "文字", "文本", "text"):
-        note = "" if configured(cfg) else "（SSH 还没填 host/user/identity_file，先 /路由器 Tailscale启动 并补配置）\n"
-        return {"ok": True, "text": note + MENU_TEXT}
+        if not configured(cfg):
+            return {"ok": True, "text": CONNECT_MENU}
+        state = probe_router(cfg)
+        if state == "installed":
+            return {"ok": True, "text": MENU_TEXT}
+        if state == "missing":
+            return {"ok": True, "text": BASIC_MENU}
+        return {"ok": True, "text": CONNECT_MENU + "\n（刚才 SSH 没连上，检查 tailnet/路由器在线）"}
     confirm = False
     for suf in (" 确认", " --yes", " yes", " 確認", " confirm"):
         if arg.endswith(suf):
@@ -1060,6 +1236,10 @@ def selftest():
             json.dump(cfg, f)
         if os.path.exists(log):
             os.unlink(log)
+        with open(fake, "w") as f:
+            f.write(f'#!/bin/sh\necho "$@" >> {log}\necho "RUINYAN_INSTALLED fake-status-ok"\n')
+        os.chmod(fake, 0o755)
+        probe_router(cfg, force=True)
         r = cmd(owner, "")
         check("菜单含全套子命令", all(k in r["text"] for k in
               ("总览", "设备", "网络", "软件包", "代理", "兑换", "通知", "终端", "配置", "连接", "Tailscale启动")))
@@ -1093,6 +1273,25 @@ def selftest():
         check("通知测试须确认", "确认" in r["text"])
         r = cmd(owner, "Tailscale状态")
         check("Tailscale状态", "本机 Tailscale" in r["text"])
+        # 显隐: 没装只露基础+安装选项, 全套项拦下
+        with open(fake, "w") as f:
+            f.write(f'#!/bin/sh\necho "$@" >> {log}\necho "RUINYAN_MISSING"\n')
+        os.chmod(fake, 0o755)
+        probe_router(cfg, force=True)
+        r = cmd(owner, "")
+        check("没装只露基础菜单", "基础管理" in r["text"] and "安装RuiNyanRouter" in r["text"]
+              and "软件包 查更新" not in r["text"])
+        r = cmd(owner, "软件包")
+        check("没装全套项不露", "还没装" in r["text"])
+        r = cmd(owner, "安装RuiNyanRouter")
+        check("安装须确认", "确认" in r["text"])
+        # 没连上只露连接入口
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\nexit 255\n')
+        os.chmod(fake, 0o755)
+        probe_router(cfg, force=True)
+        r = cmd(owner, "")
+        check("没连上只露连接入口", "还没连上" in r["text"] and "Tailscale启动" in r["text"])
     print(f"selftest: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 
