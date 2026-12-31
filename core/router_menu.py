@@ -263,6 +263,131 @@ def _ssh_argv(cfg, remote):
 
 
 
+def _find_ssh_client(cfg):
+    """探测 SSH 客户端：env 指定 > ssh > dbclient > paramiko > 无。
+    Docker 容器常没 ssh，不假设有。"""
+    env_bin = os.environ.get("ROUTER_MENU_SSH_BIN")
+    if env_bin:
+        return ("ssh", env_bin)
+    for name in ("ssh", "dbclient"):
+        path = shutil.which(name)
+        if path:
+            return (name, path)
+    try:
+        import paramiko  # noqa
+        return ("paramiko", "")
+    except Exception:
+        pass
+    # Bot 目录按需装的 paramiko
+    deps = os.path.join(DATA_DIR, "pydeps")
+    if os.path.isdir(os.path.join(deps, "paramiko")):
+        if deps not in sys.path:
+            sys.path.insert(0, deps)
+        try:
+            import paramiko  # noqa
+            return ("paramiko", "")
+        except Exception:
+            pass
+    return ("", "")
+
+
+def _install_paramiko(cfg):
+    """按需 pip 装 paramiko 到 Bot 目录 data/pydeps（不装系统）。"""
+    deps = os.path.join(DATA_DIR, "pydeps")
+    os.makedirs(deps, exist_ok=True)
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
+                            "--target", deps, "paramiko"],
+                           capture_output=True, text=True, timeout=180)
+    except Exception as e:
+        return False, f"pip 装 paramiko 没跑起来：{e}"
+    if r.returncode != 0:
+        return False, ("pip 装 paramiko 失败（容器可能没 pip/没网）。"
+                       "镜像里加 openssh-client，或手动 pip install paramiko。")
+    if deps not in sys.path:
+        sys.path.insert(0, deps)
+    return True, ""
+
+
+def _paramiko_exec(cfg, remote, timeout):
+    import paramiko
+    direct, lan_host, _ = lan_direct(cfg)
+    host = lan_host if direct else str(cfg.get("host", ""))
+    identity = os.path.expanduser(str(cfg["identity_file"]))
+    pkey = None
+    for cls in (paramiko.Ed25519Key, paramiko.RSAKey, paramiko.ECDSAKey):
+        try:
+            pkey = cls.from_private_key_file(identity)
+            break
+        except Exception:
+            continue
+    sock = None
+    socks = _socks5(cfg)
+    if socks and not direct and ":" in socks:
+        sh, sp = socks.rsplit(":", 1)
+        helper = os.path.join(DATA_DIR, "socks5_proxy.py")
+        os.makedirs(DATA_DIR, exist_ok=True)
+        if not os.path.isfile(helper):
+            with open(helper, "w", encoding="utf-8") as f:
+                f.write(_SOCKS_HELPER)
+        sock = paramiko.ProxyCommand(
+            f'"{sys.executable}" "{helper}" {sh} {sp} {host} {int(cfg.get("port") or 22)}')
+    client = paramiko.SSHClient()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    client.connect(host, port=int(cfg.get("port") or 22), username=str(cfg["user"]),
+                   pkey=pkey, sock=sock, timeout=10, banner_timeout=10,
+                   auth_timeout=10, look_for_keys=False, allow_agent=False)
+    _in, out, err = client.exec_command(remote, timeout=timeout)
+    rc = out.channel.recv_exit_status()
+    body = out.read().decode("utf-8", "replace")
+    ebody = err.read().decode("utf-8", "replace")
+    client.close()
+    return rc, body, ebody
+
+
+def _ssh_exec(cfg, remote, timeout):
+    """统一 SSH 执行：ssh/dbclient 子进程，或 paramiko 纯 Python。
+    返回 (rc, stdout, stderr)；rc=None 时 stdout 是给用户的说明。"""
+    kind, path = _find_ssh_client(cfg)
+    if not kind:
+        ok, msg = _install_paramiko(cfg)
+        if not ok:
+            return None, ("本机/容器没有 ssh 客户端（Docker 里常见）。"
+                          + msg), ""
+        kind = "paramiko"
+    if kind == "paramiko":
+        try:
+            return _paramiko_exec(cfg, remote, timeout)
+        except Exception as e:
+            return None, f"paramiko SSH 连接失败：{e}（tailnet/公钥/路由器在线先确认）", ""
+    if kind == "dbclient":
+        direct, lan_host, _ = lan_direct(cfg)
+        host = lan_host if direct else str(cfg.get("host", ""))
+        if _socks5(cfg) and not direct:
+            # dbclient 不支持 ProxyCommand，走 paramiko 经 socks
+            ok, msg = _install_paramiko(cfg) if _find_ssh_client(cfg)[0] != "paramiko" else (True, "")
+            if ok:
+                try:
+                    return _paramiko_exec(cfg, remote, timeout)
+                except Exception as e:
+                    return None, f"paramiko SSH 连接失败：{e}", ""
+            return None, "只有 dbclient 且要经 socks5 连 tailnet，它不支持 ProxyCommand。" + msg, ""
+        argv = [path, "-i", os.path.expanduser(str(cfg["identity_file"])),
+                "-p", str(int(cfg.get("port") or 22)), "-y",
+                f"{cfg['user']}@{host}", remote]
+    else:
+        argv = _ssh_argv(cfg, remote)
+        argv[0] = path
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout or "", r.stderr or ""
+    except subprocess.TimeoutExpired:
+        return None, "路由器 SSH 超时（tailnet 通不通、路由器在不在线先确认）。", ""
+    except FileNotFoundError:
+        return None, "SSH 客户端不见了，装 openssh-client 或 paramiko 后再试。", ""
+
+
+
 def run_action(action, cfg=None, ssh_bin=None):
     cfg = load_config() if cfg is None else cfg
     err = _validate(cfg)
@@ -270,18 +395,15 @@ def run_action(action, cfg=None, ssh_bin=None):
         return {"ok": True, "text": err}
     script = str(cfg.get("script") or "/data/tailscale-start.sh")
     remote = f"{script} {action}"  # action 只来自固定表，不拼用户输入
-    argv = _ssh_argv(cfg, remote)
     if ssh_bin:
-        argv[0] = ssh_bin
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True,
-                           timeout=int(cfg.get("timeout") or 30))
-    except subprocess.TimeoutExpired:
-        return {"ok": True, "text": "路由器 SSH 超时（tailnet 通不通、路由器在不在线先确认）。"}
-    except FileNotFoundError:
-        return {"ok": True, "text": "本机没有 ssh 命令，装 openssh-client 后再试。"}
-    out = (r.stdout or "").strip()
-    err_out = (r.stderr or "").strip()
+        os.environ["ROUTER_MENU_SSH_BIN"] = ssh_bin
+    rc, out_raw, err_raw = _ssh_exec(cfg, remote, int(cfg.get("timeout") or 30))
+    if rc is None:
+        return {"ok": True, "text": out_raw}
+    class _R: pass
+    r = _R(); r.returncode = rc
+    out = out_raw.strip()
+    err_out = err_raw.strip()
     body = out or err_out or "（无输出）"
     if len(body) > 3000:
         body = body[:3000] + "\n…（太长截断）"
@@ -701,15 +823,12 @@ def run_remote(remote, label, cfg=None, timeout=None):
     err = _validate(cfg)
     if err:
         return {"ok": True, "text": err}
-    argv = _ssh_argv(cfg, remote)
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True,
-                           timeout=int(timeout or cfg.get("timeout") or 60))
-    except subprocess.TimeoutExpired:
-        return {"ok": True, "text": "路由器 SSH 超时（tailnet 通不通、路由器在不在线先确认）。"}
-    except FileNotFoundError:
-        return {"ok": True, "text": "本机没有 ssh 命令，装 openssh-client 后再试。"}
-    body = (r.stdout or "").strip() or (r.stderr or "").strip() or "（无输出）"
+    rc, out_raw, err_raw = _ssh_exec(cfg, remote, int(timeout or cfg.get("timeout") or 60))
+    if rc is None:
+        return {"ok": True, "text": out_raw}
+    class _R: pass
+    r = _R(); r.returncode = rc
+    body = out_raw.strip() or err_raw.strip() or "（无输出）"
     if len(body) > 3000:
         body = body[:3000] + "\n…（太长截断）"
     head = label + ("" if r.returncode == 0 else f"（退出码 {r.returncode}）")
@@ -1292,6 +1411,21 @@ def selftest():
         probe_router(cfg, force=True)
         r = cmd(owner, "")
         check("没连上只露连接入口", "还没连上" in r["text"] and "Tailscale启动" in r["text"])
+        # Docker 没 ssh: 探测顺序 + paramiko 兜底(假模块)
+        _old_which = shutil.which
+        _old_env = os.environ.pop("ROUTER_MENU_SSH_BIN", None)
+        shutil.which = lambda n: None
+        try:
+            check("没ssh探测为空或paramiko", _find_ssh_client(cfg)[0] in ("", "paramiko"))
+            import types as _types
+            fake_pm = _types.ModuleType("paramiko")
+            sys.modules["paramiko"] = fake_pm
+            check("没ssh走paramiko", _find_ssh_client(cfg)[0] == "paramiko")
+            del sys.modules["paramiko"]
+        finally:
+            shutil.which = _old_which
+            if _old_env:
+                os.environ["ROUTER_MENU_SSH_BIN"] = _old_env
     print(f"selftest: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 

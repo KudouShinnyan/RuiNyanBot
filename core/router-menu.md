@@ -123,3 +123,12 @@ RuiNyanRouter（`ruinyan-router.sh` 在不在，缓存 10 分钟），
 加 `/路由器 安装RuiNyanRouter 确认`（SSH 拉整包安装、回报网页
 地址）；装了才露软件包/代理/兑换/通知/配置全套。
 macOS 本机同样拉精简版 userspace+socks5，不要管理员。
+
+Docker 场景：Bot/Tailscale 在容器里可能没 SSH 客户端，菜单不假设
+容器有 ssh。探测顺序：`ROUTER_MENU_SSH_BIN` > `ssh` > `dbclient`
+> paramiko（纯 Python SSH）；都没有时按需 `pip install --target
+data/pydeps paramiko` 装到 Bot 目录（不装系统），经 Tailscale
+SOCKS5 代理连路由器 tailnet 地址。dbclient 不支持 ProxyCommand，
+要经 socks 时自动改走 paramiko。镜像能改的话加 `openssh-client`
+更省事（可选）：`apt-get install -y openssh-client` 或
+`apk add openssh-client`；不加也能用 paramiko 兜底。
