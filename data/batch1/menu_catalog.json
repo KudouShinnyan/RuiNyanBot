@@ -661,6 +661,34 @@
   "example_ja": "/天気 東京"
  },
  {
+  "cmd": "查票",
+  "aliases": [
+   "火车票",
+   "余票"
+  ],
+  "ja": "列車チケット",
+  "en": "train",
+  "category": "查询",
+  "desc": "查12306火车余票（只查不订）：查票 明天 广州南 虎门，站名在前也行；配了默认路线只发查票",
+  "desc_ja": "12306列車の空席確認（予約不可）：查票 明天 广州南 虎门",
+  "desc_en": "Check 12306 train tickets (query only): /train tomorrow 广州南 虎门",
+  "desc_tw": "查12306火車餘票（只查不訂）：查票 明天 廣州南 虎門，站名在前也行；配了預設路線只發查票",
+  "example": "/查票 明天 广州南 虎门",
+  "example_ja": "/列車チケット 明天 广州南 虎门",
+  "example_en": "/train tomorrow 广州南 虎门",
+  "example_tw": "/查票 明天 广州南 虎门",
+  "groups": [
+   "all"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "tw": "查票"
+ },
+ {
   "cmd": "翻译",
   "aliases": [],
   "ja": "翻訳",

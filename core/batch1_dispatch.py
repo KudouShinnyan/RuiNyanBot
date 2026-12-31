@@ -422,6 +422,14 @@ def selftest():
         run, _im.load_config = _old_run, _old_cfg
         CURRENT_CMD = CURRENT_ARG = ""
         CURRENT_CTX.clear()
+    _cat = load_catalog()
+    _q = [e for e in _cat if e.get("cmd") == "查票"]
+    assert _q and _q[0].get("example") == "/查票 明天 广州南 虎门", _q
+    assert resolve("查票")[0] == "查票" and resolve("train")[0] == "查票"
+    assert split_slash_attach("查票明天", "广州南 虎门") == \
+        ("查票", "明天 广州南 虎门")
+    import q12306 as _q12306
+    _q12306.selftest()
     print("batch1_dispatch selftest ok")
 
 def run_args(script, args):
@@ -711,6 +719,7 @@ def ja_fix_text(text):
     return text
 
 ROUTES = {
+    "查票": ("q12306.py", "cmd", ""),
     "猜拳": ("batch1_games.py", "guess_fist", ""),
     "猜数字": ("batch1_games.py", "guess_num", ""),
     "押大小": ("batch1_games.py", "dice_bet", ""),

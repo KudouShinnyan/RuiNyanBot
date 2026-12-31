@@ -1,0 +1,16 @@
+# 可选守护进程示例（默认不安装、不常驻）。不装也能直连查票。
+# 用法: 改好路径后复制到 ~/.config/systemd/user/q12306-daemon.service,
+# systemctl --user daemon-reload && systemctl --user enable --now q12306-daemon
+# 同时在 core/data/q12306/config.json 里把 daemon_enabled 改 true,
+# 或给桥进程设环境变量 Q12306_DAEMON=1, 客户端才会走守护。
+[Unit]
+Description=RuiNyanBot q12306 daemon (optional, off by default)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /path/to/RuiNyanBot/core/q12306.py --daemon
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

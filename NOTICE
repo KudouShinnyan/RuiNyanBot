@@ -18,3 +18,6 @@ relevant README files in this repository.
 
 Telegram Topics experience document (adapters/telegram/TOPICS.md)
 Copyright © 暮色小狼, licensed under the Apache License, Version 2.0.
+
+Train ticket query (core/q12306.py)
+Copyright © 老滑稽, licensed under the Apache License, Version 2.0.
