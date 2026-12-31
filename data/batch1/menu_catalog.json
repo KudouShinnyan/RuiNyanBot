@@ -3773,7 +3773,7 @@
   ],
   "category": "订阅",
   "cmd": "订阅",
-  "desc": "看可订源并开关；管理员 /订阅 <新名> <链接或源名>（不分前后）加源/改备注，/订阅 可加 看能加什么",
+  "desc": "看可订源并开关；/订阅 静默 设夜间直推/静默（GitHub发布默认直推）；管理员 /订阅 <新名> <链接或源名>（不分前后）加源/改备注，/订阅 可加 看能加什么",
   "desc_en": "List & toggle sources; admin /subscribe <new name> <link or source> to add/rename, /subscribe addable for types",
   "desc_ja": "購読一覧とオン/オフ。管理者は /購読 <新しい名前> <リンクまたは源名>（順不同）で追加/名前付け、/購読 追加可能 で詳細",
   "en": "subscribe",

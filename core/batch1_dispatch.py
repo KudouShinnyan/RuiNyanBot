@@ -3705,7 +3705,8 @@ def main():
         # 带参是短确认/报错, 仍文本。
         _sub_usage_page = len(_sub_parts) == 1 and _sub_head in (
             "改名", "名前変更", "rename", "显示名", "顯示名", "表示名",
-            "label", "类型", "類型", "種類", "type")
+            "label", "类型", "類型", "種類", "type",
+            "静默", "靜默", "夜间", "夜間", "quiet", "bypass")
         if cmd in ("订阅", "B站订阅", "GitHub订阅") and (_sub_usage_page or _sub_head in (
                 "", "列表", "list", "一覧", "清單", "清单", "状态", "status",
                 "状態", "狀態", "可加", "addable", "追加可能", "可加源",

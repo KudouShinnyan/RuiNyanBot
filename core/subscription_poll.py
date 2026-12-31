@@ -6,8 +6,8 @@
                                [--flush-digest] [--push-first]
 流程: 读 data/batch2/sub_state.json -> 只抓有群订阅开启的源（短超时6s）
   -> 内容ID去重（首次抓取只建基线不推历史，--push-first 除外）
-  -> 防吵过滤（分开关/直播只推开播+1h冷却/夜间静默按群时区攒摘要、
-     直播静默期丢弃、地震预警绕静默、单源每小时<=3、单群每日<=10 超量进摘要）
+  -> 防吵过滤（分开关/直播只推开播+1h冷却/夜间静默按群时区攒摘要（GitHub发布默认绕过直推，
+     /订阅 静默 可按源/按类改）、直播静默期丢弃、地震预警绕静默、单源每小时<=3、单群每日<=10 超量进摘要）
   -> 写待推队列 data/batch2/sub_push_queue.jsonl（桥消费由协调者接，
      队列条目 {id,ts,platform,group_key,group_kind,lang,source_id,
      source_name,kind,text,link,status:pending,dedupe_key}，同 id 不重复入队）
@@ -233,7 +233,8 @@ def poll(args):
                         continue
                     if kinds_on and not kinds_on.get(it.get("kind"), False):
                         continue  # 分开关关了: 过滤前不写 seen, 以后开还能推
-                    urgent = bool(it.get("urgent"))
+                    urgent = bool(it.get("urgent")) or \
+                        sub.bypass_quiet(g, src, it, gsub)
                     if in_quiet(g) and not urgent:
                         seen[it["id"]] = time.time()
                         if it.get("kind") == "live":

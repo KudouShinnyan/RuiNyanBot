@@ -2411,6 +2411,107 @@ def cmd_ghtype(ctx, arg):
     return with_state(work)
 
 
+
+# ---------------------------------------------------------------- 夜间静默绕过
+# 解析顺序: 每源设置(g.subs[sid].bypass_quiet) > 每类设置(g.quiet_bypass[type])
+# > 默认(GitHub 发布 release 直推, 其余静默攒摘要; 地震等 urgent 本就绕过)。
+def bypass_quiet(g, src, item=None, gsub=None):
+    if gsub is None:
+        gsub = (g.get("subs") or {}).get(src.get("id")) or {}
+    if "bypass_quiet" in gsub:
+        return bool(gsub["bypass_quiet"])
+    by_type = g.get("quiet_bypass") or {}
+    if src.get("type") in by_type:
+        return bool(by_type[src["type"]])
+    if src.get("type") == "github_releases":
+        # 只发布直推; push 提交仍静默(可每源/每类改)
+        return not item or item.get("gh_kind") in (None, "release")
+    return False
+
+def bypass_label(g, src):
+    gsub = (g.get("subs") or {}).get(src.get("id")) or {}
+    if "bypass_quiet" in gsub:
+        return "夜间直推" if gsub["bypass_quiet"] else "夜间静默"
+    by_type = g.get("quiet_bypass") or {}
+    if src.get("type") in by_type:
+        return "夜间直推" if by_type[src["type"]] else "夜间静默"
+    return "夜间直推(默认)" if bypass_quiet(g, src) else ""
+
+
+QUIET_TYPE_ALIASES = {
+    "github": "github_releases", "github发布": "github_releases",
+    "githubリリース": "github_releases", "epic": "epic_free",
+    "epic喜加一": "epic_free", "番剧": "bangumi_calendar",
+    "番剧更新表": "bangumi_calendar", "b站动态": "bilibili_dynamic",
+    "b站直播": "bilibili_live", "b站番剧": "bilibili_bangumi",
+    "youtube": "youtube", "rss": "rss", "steam": "steam_news",
+    "地震": "quake_p2p", "天气": "weather_alert",
+}
+def cmd_quiet(ctx, arg):
+    """夜间静默设置: /订阅 静默 [名字|类型 绕过|静默|默认]（管理员）。
+    无参看本群设置页; 每源优先于每类; 默认 GitHub 发布夜间直推。"""
+    parts = (arg or "").strip().split()
+    usage_head = ("🌙 订阅夜间静默\n"
+        "静默时段内默认攒摘要、早上合并发；设了绕过的立即推。\n"
+        "默认：GitHub 发布夜间直推，其他源夜间静默。\n\n"
+        "【按源设置】\n"
+        "/订阅 静默 <名字> 绕过\n"
+        "/订阅 静默 <名字> 静默\n"
+        "/订阅 静默 <名字> 默认\n\n"
+        "【按类设置】\n"
+        "/订阅 静默 GitHub 绕过\n"
+        "/订阅 静默 GitHub 静默\n"
+        "/订阅 静默 Epic 绕过\n"
+        "/订阅 静默 番剧 静默\n\n"
+        "每源设置优先于每类；写「默认」清掉这一层设置。\n"
+        "要复制指令发：/订阅 静默 文字")
+    if not parts:
+        def work(st):
+            gk, g = group_state(st, ctx)
+            q0, q1 = g.get("quiet", [23, 8])
+            lines = [usage_head, f"\n【本群现状】静默 {q0}:00–{q1}:00"]
+            by_type = g.get("quiet_bypass") or {}
+            for t, v in sorted(by_type.items()):
+                label = (SOURCE_TYPES.get(t) or {}).get("label", t)
+                lines.append(f"· {label}类：{'夜间直推' if v else '夜间静默'}")
+            for src, grey in visible_sources(ctx, st):
+                lab = bypass_label(g, src)
+                if lab:
+                    lines.append(f"· {display_name(src)}：{lab}")
+            return ok("\n".join(lines))
+        return with_state(work)
+    if len(parts) < 2 or parts[-1] not in ("绕过", "直推", "静默", "默认", "bypass", "quiet", "default"):
+        return ok(usage_head)
+    if not is_admin(ctx):
+        return ok("改订阅夜间静默" + admin_hint(ctx))
+    name, mode = " ".join(parts[:-1]), parts[-1]
+    val = True if mode in ("绕过", "直推", "bypass") else False if mode in ("静默", "quiet") else None
+    def work(st):
+        gk, g = group_state(st, ctx)
+        t = QUIET_TYPE_ALIASES.get(name.lower()) or QUIET_TYPE_ALIASES.get(name)
+        if t:
+            by_type = g.setdefault("quiet_bypass", {})
+            if val is None:
+                by_type.pop(t, None)
+                return ok(f"已恢复「{(SOURCE_TYPES.get(t) or {}).get('label', t)}」类默认"
+                          f"（{'夜间直推' if t == 'github_releases' else '夜间静默'}）。")
+            by_type[t] = val
+            return ok(f"已设「{(SOURCE_TYPES.get(t) or {}).get('label', t)}」类"
+                      f"{'夜间直推，静默时段也立即推' if val else '夜间静默，攒摘要早上发'}"
+                      "（单个源另设过的以源为准）。")
+        src = find_source(st, ctx, name)
+        if not src:
+            return ok(_ambig_hint(st, ctx, name) or _not_found_hint(st, ctx, name))
+        gsub = g.setdefault("subs", {}).setdefault(src["id"], {"on": False})
+        if val is None:
+            gsub.pop("bypass_quiet", None)
+            return ok(f"已恢复「{display_name(src)}」默认"
+                      f"（{bypass_label(g, src) or '夜间静默'}）。")
+        gsub["bypass_quiet"] = val
+        return ok(f"已设「{display_name(src)}」"
+                  f"{'夜间直推，静默时段也立即推' if val else '夜间静默，攒摘要早上发'}。")
+    return with_state(work)
+
 def cmd_status(ctx, arg):
     def work(st):
         gk, g = group_state(st, ctx)
@@ -2419,7 +2520,8 @@ def cmd_status(ctx, arg):
         q0, q1 = g.get("quiet", [23, 8])
         quiet = (now.hour >= q0 or now.hour < q1) if q0 > q1 else (q0 <= now.hour < q1 if q0 != q1 else False)
         lines = [f"🔔 订阅状态（{tzname} {now:%H:%M}，夜间静默 "
-                 f"{q0}:00–{q1}:00{'，现在静默中' if quiet else ''}）"]
+                 f"{q0}:00–{q1}:00{'，现在静默中' if quiet else ''}；"
+                 "GitHub发布默认夜间直推，/订阅 静默 可改）"]
         for src, grey in visible_sources(ctx, st):
             sub = g["subs"].get(src["id"]) or {}
             h = st["health"].get(src["id"]) or {}
@@ -2427,8 +2529,10 @@ def cmd_status(ctx, arg):
                       "down": "源挂了"}.get(h.get("status"), "未检查")
             origin = (f"（来源：{scope_label(st, src)}）"
                       if ctx.get("group_kind") == "c2c" and is_designated(ctx) else "")
+            bl = bypass_label(g, src)
             lines.append(f"· {display_name(src)}{gh_mode_suffix(src)}{origin}：{'已订' if sub.get('on') else '未订'}"
-                         f"｜{health}" + (f"（{grey}）" if grey else ""))
+                         f"｜{health}" + (f"｜{bl}" if bl else "")
+                         + (f"（{grey}）" if grey else ""))
         digest_n = len(g.get("digest") or [])
         if digest_n:
             lines.append(f"静默摘要攒了 {digest_n} 条，早上合并发。")
@@ -2556,6 +2660,8 @@ SUB_ACTIONS = {
     "显示名": "label", "顯示名": "label", "表示名": "label", "label": "label",
     "类型": "ghtype", "類型": "ghtype", "種類": "ghtype", "type": "ghtype",
     "改名": "rename", "名前変更": "rename", "rename": "rename",
+    "静默": "quiet", "靜默": "quiet", "夜间": "quiet", "夜間": "quiet",
+    "quiet": "quiet", "bypass": "quiet",
     "タイプ": "addable", "addable": "addable", "types": "addable",
     "可加類型": "addable",
 }
@@ -2611,7 +2717,7 @@ def cmd_subs(ctx, arg):
         return cmd_list(ctx, arg)
     return {"list": cmd_list, "status": cmd_status, "add": cmd_add,
             "addable": cmd_addable, "label": cmd_label, "ghtype": cmd_ghtype,
-            "rename": cmd_rename_alias,
+            "rename": cmd_rename_alias, "quiet": cmd_quiet,
             "del": cmd_del,
             "on": lambda c, a: _toggle(c, a, True),
             "off": lambda c, a: _toggle(c, a, False)}[action](ctx, rest)
