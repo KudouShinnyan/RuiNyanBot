@@ -143,3 +143,6 @@ Bot 运行环境有没有 SSH 客户端，不是探 Tailscale 容器；Tailscale
 探测顺序：网络够不够到 → 路由器 SSH 端口开没开 → 公钥通不通。
 Tailscale 通只说明网络可能通，路由器 SSH 开没开、公钥授权没
 授权不一定；端口没通引导开 SSH，公钥没通引导授权。
+精简版 Tailscale 的 SSH 功能已裁掉，不用找回；菜单只认路由器
+本身的 SSH（dropbear）。Docker 里 Tailscale 的 SSH 只进容器、
+管不了路由器宿主机，也没必要。
