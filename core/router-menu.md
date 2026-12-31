@@ -13,8 +13,11 @@
 SSH、跳过 Tailscale 安装，SSH 动作也优先走内网；内网不可达
 才走 Tailscale 拉取运行。
 
-Bot 机器没装 Tailscale 时，先在 `data/router.json` 写
-`{"enabled": true}`（默认关，没填专属菜单不显示），发
+启用不用手填配置：主人私信发 `/路由器 一键启用`，自动探测
+现有 Tailscale（本机/路由器节点）、SSH 配置与密钥，试通后自动
+写 `data/router.json`（0600，不入仓）；缺公钥授权时自动生成
+专用密钥并回公钥与添加引导。停用发 `/路由器 停用`。
+Bot 机器没装 Tailscale 时，发
 `/路由器 安装tailscale`：本地脚本下载 router-tailscale 的
 `tailscale-start.sh`（内容/语法校验后落盘），由它按本机架构
 （arm64/armv7/mips 小端/x86_64，另 x86）拉 router-tailscale
@@ -25,8 +28,7 @@ Release 的精简版 `tailscale-small-<架构>` 包、sha256 校验后
 （`pkgs.tailscale.com/stable/tailscale-setup-latest.msi`）静默
 安装，须主人发 `/路由器 安装tailscale 确认管理员` 才执行
 （UAC/管理员终端，没管理员明说装不上）；已装检测
-`tailscale.exe status` 直接用，未登录给登录链接。登录后填 host/user/
-identity_file，SSH 动作才可用。本机二进制/状态默认放
+`tailscale.exe status` 直接用，未登录给登录链接。登录后发 `/路由器 一键启用` 自动探测写配置，SSH 动作才可用。本机二进制/状态默认放
 `data/tailscale-bin/`、`data/tailscale-state/`（配置
 `local_script`/`script_url`/`env` 可改，env 只认 `TAILSCALE_*`）。
 
@@ -39,48 +41,28 @@ identity_file，SSH 动作才可用。本机二进制/状态默认放
 | `/路由器 持久化`（persist） | `persist status` |
 | `/路由器 重启 确认`（restart） | `restart`，须带确认 |
 
-## 公钥授权全流程
+## 一键启用与密码兜底
 
-1. 本机生成专用密钥对（不复用个人主密钥）：
+`/路由器 一键启用` 自动探测：现有 Tailscale 节点（优先带子网
+路由/exit 的路由器节点）、`~/.ssh/config`、现有密钥
+（`*router*` 优先）、局域网网关，逐个试 SSH，通了自动写
+`data/router.json`（0600）。都没授权时自动生成专用密钥
+`~/.ssh/ruinyan-router` 并回公钥：把公钥加到路由器
+`/etc/dropbear/authorized_keys`（普通 Linux
+`~/.ssh/authorized_keys`）后再发一次一键启用。
 
-   ```sh
-   ssh-keygen -t ed25519 -f ~/.ssh/ruinyan-router -N "" -C ruinyan-router
-   ```
+密码兜底：`/路由器 设置密码 密码` 存本地
+`data/router-password.txt`（0600，不回显、不入仓），密钥优先、
+认证失败才用密码（paramiko，或 dbclient 的
+`DROPBEAR_PASSWORD` 环境变量，密码不进命令行参数）。
+密码经私信发送会经过聊天平台、可能留在聊天记录里，用完发
+`/路由器 删除密码` 删掉改回只用密钥；`/路由器 密码状态` 查状态。
 
-2. 公钥加到路由器（先用现有方式登路由器）：
-
-   ```sh
-   cat ~/.ssh/ruinyan-router.pub   # 复制这一行
-   # 路由器上（dropbear 常见位置）：
-   mkdir -p /etc/dropbear && echo '<公钥行>' >> /etc/dropbear/authorized_keys
-   # 普通 Linux 则是 ~/.ssh/authorized_keys，权限 600
-   ```
-
-   `/etc` 重启不持久的机型，把公钥副本放持久目录开机恢复，见
-   [RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter)
-   仓 `tools/router-ssh/`。
-
-3. 验证免密（不问密码直接出状态才算通；问密码说明公钥没生效，
-   不要把密码填进配置）：
-
-   ```sh
-   ssh -i ~/.ssh/ruinyan-router -o BatchMode=yes <user>@<路由器tailnet名或100.x地址> '/data/tailscale-start.sh status'
-   ```
-
-4. 填私有配置 `data/router.json`（0600，不入仓，`.gitignore` 已挡；
-   模板 `data/router.example.json`）：
-
-   ```json
-   {"enabled": true, "host": "<tailnet名或100.x>", "user": "root",
-    "port": 22, "identity_file": "~/.ssh/ruinyan-router",
-    "script": "/data/tailscale-start.sh"}
-   ```
-
-   填好后专属菜单出现 `/路由器`。地址与密钥只存本地私有配置，
-   回复不回显私钥路径。
-
-撤销：删路由器 `authorized_keys` 里 `ruinyan-router` 那行 +
-本机删密钥对 + 配置 `enabled` 改 `false`，菜单行随之消失。
+默认密码试连默认不自动试：`/路由器 试默认密码` 先说明，
+主人私信发 `/路由器 试默认密码 确认` 才跑极小清单
+（root/admin/空/厂商常见共 8 组）各试一次即停，防锁防爆破，
+只对自己的路由器用。试通提示改掉默认密码，并可发
+`/路由器 换密钥授权 确认` 一键生成密钥、加公钥、验证免密后删本地密码。
 
 ## 联动菜单全套（2026-12-31）
 
@@ -107,6 +89,9 @@ identity_file，SSH 动作才可用。本机二进制/状态默认放
 | `/路由器 连接查看` | 当前连接/排行 |
 | `/路由器 定时` | 列表；`删除 行号 确认` |
 | `/路由器 存储` | 占用排行；`清理 确认` |
+| `/路由器 一键启用` / `停用` | 自动探测现有 Tailscale/密钥写配置 / 停用菜单 |
+| `/路由器 设置密码 密码` / `删除密码` | 密码兜底（私信发送有风险，用完可删） |
+| `/路由器 试默认密码 确认` / `换密钥授权 确认` | 极小清单各试一次 / 一键换密钥删密码 |
 | `/路由器 连接` | 同内网直连/异地 tailnet 判路连通 |
 | `/路由器 Tailscale状态` / `Tailscale启动` | 本机+路由器状态 / 按需拉精简版给登录链接 |
 

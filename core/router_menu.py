@@ -10,23 +10,10 @@
      "user": "root", "port": 22,
      "identity_file": "<本机私钥路径>",
      "script": "/data/tailscale-start.sh", "timeout": 30}
-没填/没 enabled：专属菜单不显示路由器行；主人直达 /路由器 看公钥
-授权全流程说明。地址与密钥只存本地私有配置，回复不回显私钥路径。
-
-公钥授权全流程（/路由器 帮助 同文，见 core/router-menu.md）：
-  1) 本机生成专用密钥对（不复用个人主密钥）：
-     ssh-keygen -t ed25519 -f ~/.ssh/ruinyan-router -N "" -C ruinyan-router
-  2) 把公钥加到路由器 authorized_keys（先用现有方式登路由器）：
-     cat ~/.ssh/ruinyan-router.pub   # 复制这一行
-     路由器上: mkdir -p /etc/dropbear && echo '<公钥行>' >> /etc/dropbear/authorized_keys
-     （OpenWrt/dropbear 常见位置；普通 Linux 是 ~/.ssh/authorized_keys，权限 600）
-     /etc 重启不持久的机型把公钥副本放持久目录开机恢复，
-     见 RuiNyanRouter 仓 tools/router-ssh/。
-  3) 验证免密：ssh -i ~/.ssh/ruinyan-router -o BatchMode=yes <user>@<host> '/data/tailscale-start.sh status'
-     能直接出状态、不问密码才算通；问密码说明公钥没生效，别把密码填进配置。
-  4) 填 data/router.json（enabled/host/user/identity_file）后专属菜单出现 /路由器。
-  撤销：删路由器 authorized_keys 里 ruinyan-router 那行 + 本机删密钥对
-  + router.json 改 enabled:false，菜单行随之消失。
+没填/没 enabled：专属菜单不显示路由器行；主人私信发
+/路由器 一键启用，自动探测现有 Tailscale 节点、SSH 配置与密钥，
+试通后自动写配置（0600）。缺公钥授权时自动生成专用密钥并回公钥
+与添加引导，不让用户手填 json/敲 keygen。撤销发 /路由器 停用。
 
 调用: python3 router_menu.py cmd --ctx '<json>' --arg '<参数>'
       python3 router_menu.py --selftest   # 离线假 SSH 自测
@@ -63,22 +50,11 @@ _SCRIPT_RE = re.compile(r"^/[A-Za-z0-9_./-]+$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _USER_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
-SETUP_GUIDE = """路由器还没配置（默认关，没填私有配置专属菜单不显示这一行）。
-先建 data/router.json 写 {"enabled": true}（0600，不入仓），专属菜单出现 /路由器；
-发 /路由器 安装tailscale 本机按架构下载校验并启动 Tailscale、给登录链接授权加入 tailnet。
-公钥授权全流程（登录后填 host/user/identity_file，SSH 动作才可用）：
-1) 本机生成专用密钥对（不复用个人主密钥）：
-ssh-keygen -t ed25519 -f ~/.ssh/ruinyan-router -N "" -C ruinyan-router
-2) 公钥加到路由器（先用现有方式登路由器）：
-cat ~/.ssh/ruinyan-router.pub
-路由器上执行：mkdir -p /etc/dropbear && echo '<上面那行公钥>' >> /etc/dropbear/authorized_keys
-普通 Linux 则是 ~/.ssh/authorized_keys（权限 600）。/etc 重启不持久的机型，公钥副本放持久目录开机恢复，见 RuiNyanRouter 仓 tools/router-ssh/。
-3) 验证免密（不问密码直接出状态才算通）：
-ssh -i ~/.ssh/ruinyan-router -o BatchMode=yes <user>@<路由器tailnet名或100.x地址> '/data/tailscale-start.sh status'
-4) 填私有配置 data/router.json（0600，不入仓）：
-{"enabled": true, "host": "<tailnet名或100.x>", "user": "root", "port": 22, "identity_file": "~/.ssh/ruinyan-router", "script": "/data/tailscale-start.sh"}
-填好后专属菜单出现 /路由器，固定动作 status/check-update/update/persist status/restart。
-撤销：删路由器 authorized_keys 里 ruinyan-router 那行 + 本机删密钥对 + 配置 enabled 改 false。"""
+SETUP_GUIDE = """路由器菜单还没启用（默认关）。
+发 /路由器 一键启用：自动探测现有 Tailscale（本机/路由器节点）、
+现有 SSH 配置与密钥，试通后自动写好配置，不用手填 json。
+缺公钥授权时会生成专用密钥并把公钥发你；也可发 /路由器 设置密码 密码 用密码兜底（经私信有留聊天记录风险，用完可删）。按提示加到路由器后
+再发一次 /路由器 一键启用 就行。"""
 
 
 def load_config(path=None):
@@ -90,6 +66,45 @@ def load_config(path=None):
         return {}
 
 
+def _password_path():
+    return os.environ.get("ROUTER_MENU_PASSWORD_FILE") or os.path.join(DATA_DIR, "router-password.txt")
+
+def _load_password():
+    try:
+        return open(_password_path(), encoding="utf-8").read().rstrip("\n")
+    except Exception:
+        return ""
+
+def set_password(pw):
+    pw = str(pw or "")
+    if len(pw) < 1 or len(pw) > 128 or "\n" in pw or "\r" in pw:
+        return {"ok": True, "text": "密码格式不对（1-128 位、不要换行）。"}
+    os.makedirs(os.path.dirname(os.path.abspath(_password_path())), exist_ok=True)
+    fd = os.open(_password_path(), os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(pw + "\n")
+    try: os.chmod(_password_path(), 0o600)
+    except Exception: pass
+    cfg = load_config(); cfg["password_auth"] = True
+    if cfg.get("enabled"):
+        _write_config(cfg)
+    return {"ok": True, "text": ("路由器 SSH 密码已存本地（0600，不回显、不入仓），密钥优先、密码兜底。\n"
+            "提醒：密码经私信发送会经过聊天平台、可能留在聊天记录里；用完发 /路由器 删除密码 就能删掉改回只用密钥。\n"
+            "还没启用的话发 /路由器 一键启用，会自动用密码试连。")}
+
+def delete_password():
+    try: os.remove(_password_path())
+    except FileNotFoundError: pass
+    cfg = load_config()
+    if "password_auth" in cfg:
+        cfg.pop("password_auth", None); _write_config(cfg)
+    return {"ok": True, "text": "路由器 SSH 密码已删，改回只用密钥。"}
+
+def password_status():
+    return {"ok": True, "text": ("已设置 SSH 密码（本地 0600，密钥优先、密码兜底；删除发 /路由器 删除密码）。"
+            if _load_password() else
+            "没设置 SSH 密码。设置发 /路由器 设置密码 你的密码（经私信发送有留在聊天记录的风险，用完可删）。")}
+
 def enabled(cfg=None):
     cfg = load_config() if cfg is None else cfg
     return bool(cfg.get("enabled"))
@@ -99,7 +114,7 @@ def configured(cfg=None):
     """SSH 动作就绪：enabled 且 host/user/identity_file 齐。"""
     cfg = load_config() if cfg is None else cfg
     return bool(cfg.get("enabled") and cfg.get("host") and cfg.get("user")
-                and cfg.get("identity_file"))
+                and (cfg.get("identity_file") or cfg.get("password_auth")))
 
 
 def menu_line(cfg=None):
@@ -130,7 +145,15 @@ def _validate(cfg):
 def _is_private_ip(host):
     try:
         ip = ipaddress.ip_address(str(host))
+        if ip in ipaddress.ip_network("100.64.0.0/10"):
+            return False  # tailnet CGNAT 不是局域网
         return ip.is_private and not ip.is_loopback or ip.is_loopback
+    except Exception:
+        return False
+
+def _is_tailnet_ip(host):
+    try:
+        return ipaddress.ip_address(str(host)) in ipaddress.ip_network("100.64.0.0/10")
     except Exception:
         return False
 
@@ -225,6 +248,8 @@ pump(sys.stdin.buffer.raw if hasattr(sys.stdin.buffer, "raw") else sys.stdin.buf
 
 def _socks5(cfg):
     """userspace Tailscale 的 socks5 地址：cfg 显式填，或 Win 精简版已装标记。"""
+    if os.environ.get("ROUTER_MENU_NO_PROXY"):
+        return ""
     if cfg.get("socks5"):
         return str(cfg["socks5"])
     marker = os.path.join(DATA_DIR, "tailscale-win", "userspace.json")
@@ -243,9 +268,15 @@ def _ssh_argv(cfg, remote):
     argv = [os.environ.get("ROUTER_MENU_SSH_BIN") or "ssh",
             "-i", identity, "-p", str(int(cfg.get("port") or 22)),
             "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-            "-o", "StrictHostKeyChecking=accept-new"]
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "HostKeyAlgorithms=+ssh-rsa",
+            "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa"]
     direct, lan_host, _ = lan_direct(cfg)
     host = lan_host if direct else str(cfg.get("host", ""))
+    if cfg.get("proxy_command") and not direct:
+        argv += ["-o", "ProxyCommand=" + str(cfg["proxy_command"])]
+        argv += [f"{cfg['user']}@{host}", remote]
+        return argv
     socks = _socks5(cfg)
     if socks and not direct and ":" in socks:
         sh, sp = socks.rsplit(":", 1)
@@ -309,19 +340,23 @@ def _install_paramiko(cfg):
     return True, ""
 
 
-def _paramiko_exec(cfg, remote, timeout):
+def _paramiko_exec(cfg, remote, timeout, use_password=False):
     import paramiko
     direct, lan_host, _ = lan_direct(cfg)
     host = lan_host if direct else str(cfg.get("host", ""))
-    identity = os.path.expanduser(str(cfg["identity_file"]))
+    identity = os.path.expanduser(str(cfg.get("identity_file") or ""))
     pkey = None
-    for cls in (paramiko.Ed25519Key, paramiko.RSAKey, paramiko.ECDSAKey):
+    for cls in (() if use_password or not identity else (paramiko.Ed25519Key, paramiko.RSAKey, paramiko.ECDSAKey)):
         try:
             pkey = cls.from_private_key_file(identity)
             break
         except Exception:
             continue
     sock = None
+    if cfg.get("proxy_command") and not direct:
+        argv += ["-o", "ProxyCommand=" + str(cfg["proxy_command"])]
+        argv += [f"{cfg['user']}@{host}", remote]
+        return argv
     socks = _socks5(cfg)
     if socks and not direct and ":" in socks:
         sh, sp = socks.rsplit(":", 1)
@@ -335,7 +370,8 @@ def _paramiko_exec(cfg, remote, timeout):
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(host, port=int(cfg.get("port") or 22), username=str(cfg["user"]),
-                   pkey=pkey, sock=sock, timeout=10, banner_timeout=10,
+                   pkey=pkey, password=(_load_password() if use_password else None),
+                   sock=sock, timeout=10, banner_timeout=10,
                    auth_timeout=10, look_for_keys=False, allow_agent=False)
     _in, out, err = client.exec_command(remote, timeout=timeout)
     rc = out.channel.recv_exit_status()
@@ -344,6 +380,32 @@ def _paramiko_exec(cfg, remote, timeout):
     client.close()
     return rc, body, ebody
 
+
+def _password_exec(cfg, remote, timeout, pw_override=None):
+    """密码兜底：dbclient 走 DROPBEAR_PASSWORD 环境变量，否则 paramiko。
+    密码不进命令行参数、不回显。"""
+    pw = _load_password() if pw_override is None else pw_override
+    if pw_override is None and not pw:
+        return None, "没设置 SSH 密码。", ""
+    dbclient = os.environ.get("ROUTER_MENU_DBCLIENT_BIN") or shutil.which("dbclient")
+    direct, lan_host, _ = lan_direct(cfg)
+    host = lan_host if direct else str(cfg.get("host", ""))
+    if dbclient and not cfg.get("proxy_command") and not (_socks5(cfg) and not direct):
+        env = dict(os.environ); env["DROPBEAR_PASSWORD"] = pw
+        try:
+            r = subprocess.run([dbclient, "-p", str(int(cfg.get("port") or 22)), "-y",
+                                f"{cfg['user']}@{host}", remote],
+                               capture_output=True, text=True, timeout=timeout, env=env)
+            return r.returncode, r.stdout or "", r.stderr or ""
+        except Exception as e:
+            return None, f"dbclient 密码连接失败：{e}", ""
+    ok, msg = _install_paramiko(cfg) if _find_ssh_client(cfg)[0] != "paramiko" else (True, "")
+    if not ok:
+        return None, "密码连接需要 paramiko 或 dbclient。" + msg, ""
+    try:
+        return _paramiko_exec(cfg, remote, timeout, use_password=True)
+    except Exception as e:
+        return None, f"paramiko 密码连接失败：{e}", ""
 
 def _ssh_exec(cfg, remote, timeout):
     """统一 SSH 执行：ssh/dbclient 子进程，或 paramiko 纯 Python。
@@ -356,9 +418,13 @@ def _ssh_exec(cfg, remote, timeout):
                           + msg), ""
         kind = "paramiko"
     if kind == "paramiko":
+        if not cfg.get("identity_file") and _load_password():
+            return _password_exec(cfg, remote, timeout)
         try:
             return _paramiko_exec(cfg, remote, timeout)
         except Exception as e:
+            if _load_password() and re.search(r"auth|permission", str(e), re.I):
+                return _password_exec(cfg, remote, timeout)
             return None, f"paramiko SSH 连接失败：{e}（tailnet/公钥/路由器在线先确认）", ""
     if kind == "dbclient":
         direct, lan_host, _ = lan_direct(cfg)
@@ -378,9 +444,16 @@ def _ssh_exec(cfg, remote, timeout):
     else:
         argv = _ssh_argv(cfg, remote)
         argv[0] = path
+    if not cfg.get("identity_file") and _load_password():
+        return _password_exec(cfg, remote, timeout)
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-        return r.returncode, r.stdout or "", r.stderr or ""
+        out, err = r.stdout or "", r.stderr or ""
+        # 密钥优先：只有明确认证失败才密码兜底，避免远程命令重复执行
+        if r.returncode != 0 and _load_password() and re.search(
+                r"Permission denied|Authentication failed|auth.*fail", out + err, re.I):
+            return _password_exec(cfg, remote, timeout)
+        return r.returncode, out, err
     except subprocess.TimeoutExpired:
         return None, "路由器 SSH 超时（tailnet 通不通、路由器在不在线先确认）。", ""
     except FileNotFoundError:
@@ -591,6 +664,8 @@ def install_windows(cfg, confirm_admin=False):
             for name in ("tailscale.exe", "tailscaled.exe"):
                 with open(os.path.join(win_dir, name), "wb") as f:
                     f.write(data)
+                try: os.chmod(os.path.join(win_dir, name), 0o755)
+                except Exception: pass
             return _win_start_userspace(cfg, win_dir)
     # 2) 官方 MSI 解压取 exe（msiexec /a，不安装不要管理员）
     if str(cfg.get("windows_install_mode") or "") == "msi" and not confirm_admin:
@@ -923,6 +998,301 @@ Tailscale 只打通网络，SSH 才执行命令。
 连上并探测到 RuiNyanRouter 后露全套菜单。"""
 
 
+def _write_config(cfg):
+    os.makedirs(os.path.dirname(os.path.abspath(CONFIG_PATH)), exist_ok=True)
+    fd=os.open(CONFIG_PATH, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
+    with os.fdopen(fd,"w",encoding="utf-8") as f:
+        json.dump(cfg,f,ensure_ascii=False,indent=2); f.write("\n")
+    try: os.chmod(CONFIG_PATH,0o600)
+    except Exception: pass
+
+def _candidate_keys():
+    home=os.path.expanduser("~"); sshdir=os.path.join(home,".ssh"); out=[]
+    try: names=sorted(os.listdir(sshdir))
+    except Exception: names=[]
+    def rank(n):
+        low=n.lower()
+        return (0 if "router" in low else 1 if n in ("id_ed25519","id_rsa","id_ecdsa") else 2, n)
+    for n in sorted(names,key=rank):
+        path=os.path.join(sshdir,n)
+        if n.endswith(".pub") or n in ("config","known_hosts","known_hosts.old","authorized_keys"): continue
+        if os.path.isfile(path):
+            try:
+                head=open(path,encoding="utf-8",errors="ignore").read(80)
+            except Exception: continue
+            if "PRIVATE KEY" in head: out.append(path)
+    return out[:8]
+
+def _ssh_config_hosts():
+    path=os.path.join(os.path.expanduser("~"),".ssh","config"); out=[]; cur=None
+    try: lines=open(path,encoding="utf-8",errors="ignore").read().splitlines()
+    except Exception: return out
+    for line in lines:
+        line=line.strip()
+        if not line or line.startswith("#"): continue
+        parts=line.split(None,1)
+        if len(parts)<2: continue
+        k,v=parts[0].lower(),parts[1].strip()
+        if k=="host":
+            if cur and cur.get("host"): out.append(cur)
+            cur={"name":v.split()[0]} if "*" not in v else None
+        elif cur is not None:
+            if k=="hostname": cur["host"]=v
+            elif k=="user": cur["user"]=v
+            elif k=="port" and v.isdigit(): cur["port"]=int(v)
+            elif k=="identityfile": cur["identity_file"]=os.path.expanduser(v)
+            elif k=="proxycommand": cur["proxy_command"]=v
+    if cur and cur.get("host"): out.append(cur)
+    return [c for c in out if _HOST_RE.match(str(c.get("host","")))]
+
+def _tailscale_peers():
+    """现有 Tailscale：标准 status --json，托管包装器退文本解析。"""
+    binp=os.environ.get("ROUTER_MENU_TAILSCALE_BIN") or shutil.which("tailscale")
+    if not binp: return [], ""
+    peers=[]; self_ip=""
+    try:
+        r=subprocess.run([binp,"status","--json"],capture_output=True,text=True,timeout=8)
+        d=json.loads(r.stdout or "{}")
+        self_ip=((d.get("Self") or {}).get("TailscaleIPs") or [""])[0]
+        for peer in (d.get("Peer") or {}).values():
+            ips=peer.get("TailscaleIPs") or []
+            if not ips: continue
+            routes=peer.get("PrimaryRoutes") or peer.get("AllowedIPs") or []
+            peers.append({"host":ips[0],"name":peer.get("HostName") or peer.get("DNSName") or ips[0],
+                          "online":bool(peer.get("Online",True)),"routes":routes,
+                          "exit":bool(peer.get("ExitNode") or peer.get("ExitNodeOption"))})
+    except Exception:
+        pass
+    if not peers:
+        try:
+            r=subprocess.run([binp,"status"],capture_output=True,text=True,timeout=8)
+            cur=None
+            for line in (r.stdout or "").splitlines():
+                m=re.match(r"^(\S+)\s+(\d+\.\d+\.\d+\.\d+)",line)
+                if m and not line.startswith(("100.",)):
+                    cur={"host":m.group(2),"name":m.group(1),"online":True,"routes":[],"exit":False}
+                    peers.append(cur); continue
+                if cur and "routes" in line:
+                    cur["routes"].append(line.strip().split()[-1])
+                    if "0.0.0.0/0" in line: cur["exit"]=True
+                m2=re.match(r"^(100\.\d+\.\d+\.\d+)$",line.strip())
+                if m2 and not self_ip: self_ip=m2.group(1)
+        except Exception:
+            pass
+    def rank(peer):
+        name=str(peer.get("name","")).lower(); routes=peer.get("routes") or []
+        score=0
+        if peer.get("exit"): score-=4
+        if any("/24" in str(x) or "/16" in str(x) for x in routes): score-=3
+        if any(x in name for x in ("router","xiaoqiang","openwrt","miwifi","gateway")): score-=2
+        if not peer.get("online",True): score+=5
+        return score
+    return sorted(peers,key=rank)[:6], self_ip
+
+def _gateway_ip():
+    clues=_gateway_and_mac("")
+    for c in clues:
+        m=re.search(r"(\d+\.\d+\.\d+\.\d+)",c)
+        if m: return m.group(1)
+    return ""
+
+def _existing_proxy_command():
+    if os.environ.get("ROUTER_MENU_NO_PROXY"):
+        return ""
+    if os.environ.get("ROUTER_MENU_PROXY_COMMAND"):
+        return os.environ["ROUTER_MENU_PROXY_COMMAND"]
+    for cand in (os.path.expanduser("~/workspace/router-ops/router_ssh_proxy.py"),
+                 os.path.join(os.path.dirname(os.path.abspath(DATA_DIR)),"router-ops","router_ssh_proxy.py")):
+        if os.path.isfile(cand) and (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")):
+            return f'"{sys.executable}" "{cand}" 127.0.0.1 %p'
+    return ""
+
+def _detect_candidates():
+    cands=[]; seen=set()
+    def add(c):
+        key=(c.get("host"),c.get("user","root"),c.get("identity_file",""),c.get("proxy_command",""))
+        if c.get("host") and key not in seen:
+            seen.add(key); cands.append(c)
+    keys=_candidate_keys()
+    for c in _ssh_config_hosts():
+        base={"host":c["host"],"user":c.get("user") or "root","port":c.get("port") or 22,"source":"SSH 配置 "+c.get("name","")}
+        if c.get("proxy_command"): base["proxy_command"]=c["proxy_command"]
+        for k in ([c["identity_file"]] if c.get("identity_file") else keys): add({**base,"identity_file":k})
+    peers,self_ip=_tailscale_peers(); proxy=_existing_proxy_command()
+    for peer in peers:
+        base={"host":peer["host"],"user":"root","port":22,"source":"Tailscale 节点 "+str(peer.get("name") or peer["host"])}
+        if proxy: base["proxy_command"]=proxy
+        for k in keys: add({**base,"identity_file":k})
+    gw=_gateway_ip()
+    if gw:
+        for k in keys: add({"host":gw,"user":"root","port":22,"identity_file":k,"source":"局域网网关"})
+    if _load_password() and not keys:
+        hosts=[(p["host"],"Tailscale 节点 "+str(p.get("name") or p["host"])) for p in peers]
+        if gw: hosts.append((gw,"局域网网关"))
+        for h,src in hosts:
+            c={"host":h,"user":"root","port":22,"identity_file":"","source":src}
+            if proxy and h.startswith("100."): c["proxy_command"]=proxy
+            add(c)
+    return cands,peers,self_ip,keys
+
+def _try_candidate(cand):
+    cfg={"enabled":True,"host":cand["host"],"user":cand.get("user") or "root",
+         "port":cand.get("port") or 22,"identity_file":cand["identity_file"],
+         "script":"/data/tailscale-start.sh","timeout":10}
+    if cand.get("proxy_command"): cfg["proxy_command"]=cand["proxy_command"]
+    if _load_password(): cfg["password_auth"]=True
+    # 无代理时先探端口，省得逐把密钥等超时
+    if not cfg.get("proxy_command") and not _socks5(cfg) and not _is_tailnet_ip(cfg["host"]):
+        if not _tcp_reachable(cfg["host"],cfg["port"],timeout=2): return None
+    rc,out,err=_ssh_exec(cfg,"echo RUINYAN_SSH_OK",12)
+    return cfg if rc==0 and "RUINYAN_SSH_OK" in out else None
+
+def auto_enable():
+    cands,peers,self_ip,keys=_detect_candidates()
+    deadline=time.time()+75
+    for cand in cands[:24]:
+        if time.time()>deadline: break
+        cfg=_try_candidate(cand)
+        if cfg:
+            gw=_gateway_ip()
+            if gw and gw!=cfg["host"] and _tcp_reachable(gw,22,timeout=1): cfg["lan_host"]=gw
+            _write_config(cfg)
+            state=probe_router(cfg,force=True)
+            extra={"installed":"已探测到 RuiNyanRouter，全套菜单已露。",
+                   "missing":"路由器还没装 RuiNyanRouter，只露基础管理，可发 /路由器 安装RuiNyanRouter 确认。"}.get(state,"菜单已启用。")
+            return {"ok":True,"text":f"已一键启用：{cand.get('source','现有配置')}，SSH 通（密钥优先、密码兜底），配置已自动写好。\n{extra}\n发 /路由器 看菜单。"}
+    # 没试通：生成/复用专用密钥，给公钥引导，配置先写好待授权
+    host=""
+    if peers: host=peers[0]["host"]
+    elif cands: host=cands[0]["host"]
+    else: host=_gateway_ip()
+    if not host:
+        return {"ok":True,"text":"没探测到现有 Tailscale 节点，也没找到路由器地址。\n先发 /路由器 Tailscale启动 登录同一 tailnet，或确认 Bot 与路由器同内网，再发 /路由器 一键启用。"}
+    sshdir=os.path.join(os.path.expanduser("~"),".ssh"); os.makedirs(sshdir,exist_ok=True)
+    try: os.chmod(sshdir,0o700)
+    except Exception: pass
+    identity=os.path.join(sshdir,"ruinyan-router")
+    if not os.path.isfile(identity+".pub"):
+        keygen=shutil.which("ssh-keygen")
+        if not keygen:
+            return {"ok":True,"text":"探测到路由器但公钥没授权，本机又没有 ssh-keygen 生成不了密钥。装 openssh-client 后再发 /路由器 一键启用。"}
+        r=subprocess.run([keygen,"-t","ed25519","-f",identity,"-N","","-C","ruinyan-router"],
+                         capture_output=True,text=True,timeout=20)
+        if r.returncode!=0:
+            return {"ok":True,"text":"生成专用密钥失败："+(r.stderr or r.stdout or "")[:300]}
+    pub=open(identity+".pub",encoding="utf-8").read().strip()
+    cfg={"enabled":True,"host":host,"user":"root","port":22,"identity_file":identity,
+         "script":"/data/tailscale-start.sh","timeout":30}
+    proxy=_existing_proxy_command()
+    if proxy and host.startswith("100."): cfg["proxy_command"]=proxy
+    _write_config(cfg)
+    return {"ok":True,"text":("探测到路由器，但现有密钥还没授权。已生成专用密钥并写好配置，只差把公钥加到路由器：\n"
+            f"{pub}\n"
+            "用现有方式登路由器执行：mkdir -p /etc/dropbear && echo '上面那行公钥' >> /etc/dropbear/authorized_keys\n"
+            "（普通 Linux 放 ~/.ssh/authorized_keys；/etc 重启不持久的机型，RuiNyanRouter 的 SSH 自动恢复会保住。）\n"
+            "加好再发 /路由器 一键启用，就会直接通。")}
+
+def auto_disable():
+    cfg=load_config(); cfg["enabled"]=False; _write_config(cfg)
+    return {"ok":True,"text":"路由器菜单已停用，专属菜单不再显示这一行。再启用发 /路由器 一键启用。"}
+
+
+# 常见默认密码极小清单：仅主人私信确认后各试一次，默认不自动试，防锁防爆破
+_DEFAULT_PW_TRIALS = [("root",""),("root","root"),("root","admin"),
+                      ("admin","admin"),("admin",""),("root","password"),
+                      ("root","123456"),("admin","123456")]
+
+def _trial_cfg(host,user):
+    cfg={"enabled":True,"host":host,"user":user,"port":22,"identity_file":"",
+         "script":"/data/tailscale-start.sh","timeout":10}
+    proxy=_existing_proxy_command()
+    if proxy and str(host).startswith("100."): cfg["proxy_command"]=proxy
+    return cfg
+
+def trial_default_passwords(confirm=False):
+    if not confirm:
+        return {"ok":True,"text":("试默认密码只在你确认后跑：极小清单（root/admin/空/厂商常见共 "
+                f"{len(_DEFAULT_PW_TRIALS)} 组）各试一次即停，不循环不爆破，防账号锁定。\n"
+                "只对你自己的路由器用。确认执行发 /路由器 试默认密码 确认。")}
+    cfg0=load_config(); hosts=[]
+    if cfg0.get("host"): hosts.append(str(cfg0["host"]))
+    peers=_tailscale_peers()[0]
+    for peer in peers:
+        if peer["host"] not in hosts: hosts.append(peer["host"])
+    gw=_gateway_ip()
+    if gw and gw not in hosts: hosts.append(gw)
+    if not hosts:
+        return {"ok":True,"text":"没探测到路由器地址，先 /路由器 Tailscale启动 登录同一 tailnet 再试。"}
+    host=hosts[0]
+    # 先探端口/通道，够不到就不试密码，免得白触发锁定计数
+    probe=_trial_cfg(host,"root")
+    if not probe.get("proxy_command") and not _is_tailnet_ip(host) and not _tcp_reachable(host,22,timeout=3):
+        return {"ok":True,"text":f"路由器 {host} SSH 端口没通，没试密码。先确认路由器已开 SSH。"}
+    old_pw=_load_password()
+    for user,pw in _DEFAULT_PW_TRIALS:
+        # 临时写密码文件供 _password_exec 读取，试完恢复/保留成功的那组
+        fd=os.open(_password_path(),os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+        with os.fdopen(fd,"w",encoding="utf-8") as f: f.write(pw+"\n")
+        try: os.chmod(_password_path(),0o600)
+        except Exception: pass
+        rc,out,err=_password_exec(_trial_cfg(host,user),"echo RUINYAN_SSH_OK",12,pw_override=pw)
+        if rc==0 and "RUINYAN_SSH_OK" in out:
+            cfg=_trial_cfg(host,user); cfg["password_auth"]=True; cfg["timeout"]=30
+            _write_config(cfg)
+            return {"ok":True,"text":(f"默认密码试通了（用户 {user}，密码不回显），已存本地 0600 并启用菜单。\n"
+                    "强烈建议马上改掉路由器默认密码。更稳的是换密钥授权：发 /路由器 换密钥授权 确认，"
+                    "会自动生成专用密钥、把公钥加到路由器、验证免密后删掉本地密码。")}
+        if rc is None and "连接失败" in out and "auth" not in out.lower():
+            break  # 通道问题，停试防锁
+        time.sleep(1)
+    # 全失败恢复原密码文件
+    if old_pw:
+        fd=os.open(_password_path(),os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+        with os.fdopen(fd,"w",encoding="utf-8") as f: f.write(old_pw+"\n")
+    else:
+        try: os.remove(_password_path())
+        except FileNotFoundError: pass
+    return {"ok":True,"text":"极小清单各试一次都没通，已停（不继续试，防锁定）。确认路由器 SSH 已开，或发 /路由器 设置密码 密码 用你自己的密码。"}
+
+def swap_to_key(confirm=False):
+    if not confirm:
+        return {"ok":True,"text":"换密钥授权会生成专用密钥、经当前密码连接把公钥加到路由器、验证免密后删本地密码。确认执行发 /路由器 换密钥授权 确认。"}
+    cfg=load_config()
+    if not cfg.get("host"):
+        return {"ok":True,"text":"还没探测到路由器，先 /路由器 一键启用 或 /路由器 试默认密码 确认。"}
+    sshdir=os.path.join(os.path.expanduser("~"),".ssh"); os.makedirs(sshdir,exist_ok=True)
+    identity=os.path.join(sshdir,"ruinyan-router")
+    if not os.path.isfile(identity+".pub"):
+        keygen=shutil.which("ssh-keygen")
+        if not keygen: return {"ok":True,"text":"本机没有 ssh-keygen，生成不了密钥。"}
+        r=subprocess.run([keygen,"-t","ed25519","-f",identity,"-N","","-C","ruinyan-router"],
+                         capture_output=True,text=True,timeout=20)
+        if r.returncode!=0: return {"ok":True,"text":"生成密钥失败："+(r.stderr or "")[:200]}
+    pub=open(identity+".pub",encoding="utf-8").read().strip()
+    if not re.match(r"^ssh-[A-Za-z0-9@._-]+ [A-Za-z0-9+/=]+( .*)?$",pub):
+        return {"ok":True,"text":"公钥格式异常，没写入路由器。"}
+    remote=("mkdir -p /etc/dropbear ~/.ssh; "
+            f"grep -qxF '{pub}' /etc/dropbear/authorized_keys 2>/dev/null || echo '{pub}' >> /etc/dropbear/authorized_keys; "
+            f"grep -qxF '{pub}' ~/.ssh/authorized_keys 2>/dev/null || echo '{pub}' >> ~/.ssh/authorized_keys; "
+            "chmod 600 /etc/dropbear/authorized_keys ~/.ssh/authorized_keys 2>/dev/null; echo RUINYAN_KEY_ADDED")
+    r=run_remote(remote,"换密钥授权",cfg,timeout=30)
+    if "RUINYAN_KEY_ADDED" not in r["text"]:
+        return {"ok":True,"text":"公钥没加进去（当前连接可能没通）：\n"+r["text"]}
+    cfg["identity_file"]=identity; cfg["enabled"]=True; _write_config(cfg)
+    # 验证免密：临时移走密码文件，确保走密钥
+    pw_path=_password_path(); bak=pw_path+".bak-swap"
+    moved=False
+    try:
+        if os.path.isfile(pw_path): os.rename(pw_path,bak); moved=True
+        rc,out,err=_ssh_exec(cfg,"echo RUINYAN_SSH_OK",15)
+    finally:
+        if moved and os.path.isfile(bak): os.rename(bak,pw_path)
+    if rc==0 and "RUINYAN_SSH_OK" in out:
+        delete_password()
+        return {"ok":True,"text":"已换密钥授权：公钥已加到路由器、免密验证通，本地密码已删。记得把路由器默认密码也改掉。"}
+    return {"ok":True,"text":"公钥已写入但免密没验证通，本地密码先保留兜底。发 /路由器 连接 看诊断。"}
+
+
 def probe_router(cfg=None, force=False):
     """连上后探测装没装 RuiNyanRouter。返回 installed|missing|unreachable。
     结果缓存 10 分钟（data/router-probe.json），force 绕过。"""
@@ -1014,7 +1384,7 @@ def connect_diag(cfg):
             port_open = _tcp_reachable(host, port, timeout=5) if host else False
             lines.append(f"1 网络：异地经 tailnet 够路由器 {host or '(未填 host)'}。")
     if not configured(cfg):
-        lines.append("SSH 还没填齐 host/user/identity_file，先 /路由器 Tailscale启动 登录，再按 /路由器 帮助 补配置。")
+        lines.append("还没连通，发 /路由器 一键启用 自动探测现有 Tailscale 与密钥。")
         return {"ok": True, "text": "\n".join(lines)}
     if not port_open:
         lines.append(f"2 SSH 端口：{host}:{port} 没通。路由器本身 SSH 可能没开，"
@@ -1284,6 +1654,21 @@ def cmd(ctx, arg):
         return {"ok": True, "text": "这个暂时只给指定的人用哦。"}
     arg = (arg or "").strip()
     cfg = load_config()
+    for _pre in ("设置密码 ", "设置密码\t", "密码设置 ", "set-password "):
+        if arg.startswith(_pre):
+            return set_password(arg[len(_pre):].strip())
+    if arg in ("删除密码","删密码","delete-password","清除密码"):
+        return delete_password()
+    if arg in ("密码状态","password-status"):
+        return password_status()
+    if arg in ("试默认密码","试默认密码 确认","trial-default-password","trial-default-password confirm"):
+        return trial_default_passwords(confirm=arg.endswith("确认") or arg.endswith("confirm"))
+    if arg in ("换密钥授权","换密钥授权 确认","swap-to-key","swap-to-key confirm"):
+        return swap_to_key(confirm=arg.endswith("确认") or arg.endswith("confirm"))
+    if arg in ("一键启用","启用","开启","enable","auto-enable","一键开启","啟用","有効化"):
+        return auto_enable()
+    if arg in ("停用","关闭","disable","停用菜单"):
+        return auto_disable()
     if not enabled(cfg):
         return {"ok": True, "text": SETUP_GUIDE}
     # Tailscale 启动/状态（本机侧，不要求 SSH 已配置）
@@ -1298,7 +1683,7 @@ def cmd(ctx, arg):
         local = (f"本机 Tailscale：{'运行中' if st.get('running') else '未运行/未装'}"
                  f" 版本 {st.get('version') or '?'} 设备名 {st.get('hostname') or '?'}")
         if not configured(cfg):
-            return {"ok": True, "text": local + "\n路由器 SSH 还没填齐，先 /路由器 Tailscale启动 登录再补配置。"}
+            return {"ok": True, "text": local + "\n发 /路由器 一键启用 自动探测连接。"}
         r = run_action("status", cfg)
         r["text"] = local + "\n" + r["text"]
         return r
@@ -1326,11 +1711,11 @@ def cmd(ctx, arg):
     cat = _CAT_ALIASES.get(parts[0]) or _CAT_ALIASES.get(parts[0].lower())
     if cat:
         if cat != "connect" and not configured(cfg):
-            return {"ok": True, "text": "SSH 还没填齐 host/user/identity_file，先 /路由器 Tailscale启动 登录，再按 /路由器 帮助 补配置。"}
+            return {"ok": True, "text": "还没连通，发 /路由器 一键启用 自动探测现有 Tailscale 与密钥。"}
         return _category(cat, parts[1:], confirm, cfg)
     # 旧固定动作兼容
     if not configured(cfg):
-        return {"ok": True, "text": "SSH 还没填齐 host/user/identity_file，先 /路由器 Tailscale启动 登录，再按帮助补配置。"}
+        return {"ok": True, "text": "还没连通，发 /路由器 一键启用 自动探测。"}
     action = ACTIONS.get(arg) or ACTIONS.get(arg.lower())
     if not action:
         return {"ok": True, "text": "没这个子命令。发 /路由器 看菜单（固定动作，不接受自由命令）。"}
@@ -1358,13 +1743,12 @@ def selftest():
         CONFIG_PATH = os.path.join(tmp, "router.json")
         check("没配置菜单不显示", menu_line() == "")
         r = cmd(owner, "")
-        check("没配置给公钥流程", "ssh-keygen" in r["text"] and "authorized_keys" in r["text"]
-              and "撤销" in r["text"] and "BatchMode" in r["text"])
+        check("没配置给一键启用", "一键启用" in r["text"] and "不用手填" in r["text"])
         # 假 SSH：记录参数
         fake = os.path.join(tmp, "ssh")
         log = os.path.join(tmp, "ssh.log")
         with open(fake, "w") as f:
-            f.write(f'#!/bin/sh\necho "$@" >> {log}\necho "fake-status-ok"\n')
+            f.write(f'#!/bin/sh\necho "$@" >> {log}\necho "RUINYAN_SSH_OK fake-status-ok RUINYAN_INSTALLED"\n')
         os.chmod(fake, 0o755)
         os.environ["ROUTER_MENU_SSH_BIN"] = fake
         cfg = {"enabled": True, "host": "router-example", "user": "root",
@@ -1395,6 +1779,76 @@ def selftest():
         with open(CONFIG_PATH, "w") as f:
             json.dump(cfg, f)
         check("enabled=false 不显示", menu_line() == "")
+        # 一键启用：假 Tailscale 节点 + 现有 router 密钥，自动写配置
+        home2=os.path.join(tmp,"home2"); os.makedirs(os.path.join(home2,".ssh"))
+        with open(os.path.join(home2,".ssh","id_rsa_router2"),"w") as f: f.write("-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n")
+        fake_ts=os.path.join(tmp,"tailscale")
+        with open(fake_ts,"w") as f:
+            f.write("#!/bin/sh\necho 'xiaoqiang 100.121.159.56'\necho ' routes 192.168.31.0/24'\n")
+        os.chmod(fake_ts,0o755)
+        old_home=os.environ.get("HOME"); os.environ["HOME"]=home2
+        os.environ["ROUTER_MENU_TAILSCALE_BIN"]=fake_ts
+        if os.path.isfile(CONFIG_PATH): os.remove(CONFIG_PATH)
+        r=cmd(owner,"一键启用")
+        cfg2=load_config()
+        check("一键启用自动探测写配置", "已一键启用" in r["text"] and cfg2.get("host")=="100.121.159.56"
+              and cfg2.get("identity_file","").endswith("id_rsa_router2")
+              and oct(os.stat(CONFIG_PATH).st_mode)[-3:]=="600")
+        r=cmd(owner,"停用"); check("停用菜单", not enabled() and "已停用" in r["text"])
+        # SSH 密码：设置不回显、0600、dbclient 环境变量兜底、删除
+        os.environ["ROUTER_MENU_PASSWORD_FILE"]=os.path.join(tmp,"router-password.txt")
+        r=cmd(owner,"设置密码 test-pw-123")
+        check("设置密码不回显", "test-pw-123" not in r["text"] and "聊天记录" in r["text"]
+              and oct(os.stat(os.environ["ROUTER_MENU_PASSWORD_FILE"]).st_mode)[-3:]=="600")
+        fake_db=os.path.join(tmp,"dbclient"); db_log=os.path.join(tmp,"db.log")
+        with open(fake_db,"w") as f:
+            f.write(f'#!/bin/sh\necho "argv:$@" >> {db_log}\necho "env:$DROPBEAR_PASSWORD" >> {db_log}\necho RUINYAN_SSH_OK\n')
+        os.chmod(fake_db,0o755); os.environ["ROUTER_MENU_DBCLIENT_BIN"]=fake_db
+        fake_auth=os.path.join(tmp,"ssh-authfail")
+        with open(fake_auth,"w") as f: f.write("#!/bin/sh\necho 'Permission denied (publickey)' >&2; exit 255\n")
+        os.chmod(fake_auth,0o755); os.environ["ROUTER_MENU_SSH_BIN"]=fake_auth
+        cfg_pw={"enabled":True,"host":"router-example","user":"root","port":22,
+                "identity_file":os.path.join(tmp,"key"),"password_auth":True}
+        rc,out,err=_ssh_exec(cfg_pw,"echo RUINYAN_SSH_OK",10)
+        dbtxt=open(db_log).read()
+        check("密钥失败密码兜底不进参数", rc==0 and "env:test-pw-123" in dbtxt
+              and "test-pw-123" not in dbtxt.splitlines()[0])
+        r=cmd(owner,"删除密码")
+        check("删除密码", "已删" in r["text"] and not os.path.isfile(os.environ["ROUTER_MENU_PASSWORD_FILE"]))
+        # 默认密码试连：确认门、极小清单试到成功即停、换密钥删密码
+        os.environ["ROUTER_MENU_PASSWORD_FILE"]=os.path.join(tmp,"router-password.txt")
+        with open(CONFIG_PATH,"w") as f: json.dump({"enabled":True,"host":"100.121.159.56","user":"root"},f)
+        trial_log=os.path.join(tmp,"trial.log")
+        with open(fake_db,"w") as f:
+            f.write(f'#!/bin/sh\necho "$DROPBEAR_PASSWORD" >> {trial_log}\n'
+                    'if [ "$DROPBEAR_PASSWORD" = "admin" ]; then echo "RUINYAN_SSH_OK RUINYAN_KEY_ADDED"; exit 0; fi\n'
+                    'echo "Permission denied" >&2; exit 255\n')
+        os.chmod(fake_db,0o755); os.environ["ROUTER_MENU_DBCLIENT_BIN"]=fake_db; os.environ["ROUTER_MENU_NO_PROXY"]="1"
+        r=cmd(owner,"试默认密码")
+        check("试默认密码须确认", "确认" in r["text"] and not os.path.isfile(trial_log))
+        r=cmd(owner,"试默认密码 确认")
+        tries=open(trial_log).read().splitlines()
+        check("默认密码试通即停", "试通" in r["text"] and "改掉" in r["text"] and len(tries)==3)
+        os.environ["ROUTER_MENU_SSH_BIN"]=fake
+        r=cmd(owner,"换密钥授权 确认")
+        check("换密钥授权删密码", "已换密钥授权" in r["text"]
+              and not os.path.isfile(os.environ["ROUTER_MENU_PASSWORD_FILE"])
+              and load_config().get("identity_file","").endswith("ruinyan-router"))
+        os.environ.pop("ROUTER_MENU_PASSWORD_FILE",None); os.environ.pop("ROUTER_MENU_DBCLIENT_BIN",None); os.environ.pop("ROUTER_MENU_NO_PROXY",None)
+        os.environ["ROUTER_MENU_SSH_BIN"]=fake
+        # 缺授权：假 SSH 失败 -> 自动生成密钥给公钥
+        fake_bad=os.path.join(tmp,"ssh-bad")
+        with open(fake_bad,"w") as f: f.write("#!/bin/sh\necho denied >&2; exit 255\n")
+        os.chmod(fake_bad,0o755); os.environ["ROUTER_MENU_SSH_BIN"]=fake_bad
+        home3=os.path.join(tmp,"home3"); os.makedirs(home3); os.environ["HOME"]=home3
+        if os.path.isfile(CONFIG_PATH): os.remove(CONFIG_PATH)
+        r=cmd(owner,"一键启用")
+        check("缺授权生成密钥给公钥", "ssh-ed25519" in r["text"] and "authorized_keys" in r["text"]
+              and load_config().get("identity_file","").endswith("ruinyan-router"))
+        os.environ["ROUTER_MENU_SSH_BIN"]=fake
+        if old_home: os.environ["HOME"]=old_home
+        os.environ.pop("ROUTER_MENU_TAILSCALE_BIN",None)
+        with open(CONFIG_PATH,"w") as f: json.dump(cfg,f)
         # --- 安装 Tailscale：离线假下载 ---
         fake_script = os.path.join(tmp, "fake-tailscale-start.sh")
         with open(fake_script, "w") as f:
@@ -1463,7 +1917,7 @@ def selftest():
         with open(fake_msiexec, "w") as f:
             f.write('#!/bin/sh\necho msiexec-ok\nexit 0\n')
         os.chmod(fake_msiexec, 0o755)
-        cfg_win = {"enabled": True, "_force_windows": True,
+        cfg_win = {"enabled": True, "_force_windows": True, "windows_slim_url": "",
                    "msi_url": "file://" + fake_msi, "msiexec_bin": fake_msiexec,
                    "windows_tailscale_exe": os.path.join(tmp, "nope.exe")}
         with open(CONFIG_PATH, "w") as f:
