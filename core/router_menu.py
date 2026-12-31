@@ -507,18 +507,45 @@ def _script_env(cfg):
 
 
 def _local_status(cfg):
-    """已装脚本的 status --json；没装/读不出返回 {}。"""
+    """本机 Tailscale 状态：不只看二进制/脚本。
+    判据顺序：脚本 status -> 现有 tailscale 节点 -> 进程 -> SOCKS/代理
+    -> 路由器可达。任一通都算运行中，文案不自相矛盾。"""
     script = _local_script(cfg)
-    if not os.path.isfile(script):
-        return {}
+    if os.path.isfile(script):
+        try:
+            r = subprocess.run(["sh", script, "status", "--json"],
+                               capture_output=True, text=True, timeout=15,
+                               env=_script_env(cfg))
+            d = json.loads(r.stdout.strip().splitlines()[-1])
+            if d.get("running"):
+                d.setdefault("source", "本机脚本"); return d
+        except Exception:
+            pass
     try:
-        r = subprocess.run(["sh", script, "status", "--json"],
-                           capture_output=True, text=True, timeout=15,
-                           env=_script_env(cfg))
-        return json.loads(r.stdout.strip().splitlines()[-1])
+        peers, self_ip = _tailscale_peers()
     except Exception:
-        return {}
-
+        peers, self_ip = [], ""
+    if peers or self_ip:
+        return {"running": True, "version": "", "hostname": self_ip or "",
+                "source": "现有 Tailscale 节点", "peers": len(peers)}
+    for pat in ("tailscaled", "tailscale-small"):
+        try:
+            r = subprocess.run(["pgrep", "-f", pat], capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip():
+                return {"running": True, "source": "Tailscale 进程"}
+        except Exception:
+            pass
+    socks = _socks5(cfg)
+    if socks and ":" in socks:
+        sh, sp = socks.rsplit(":", 1)
+        if _tcp_reachable(sh, int(sp), timeout=2):
+            return {"running": True, "source": "Tailscale SOCKS5"}
+    if cfg.get("proxy_command"):
+        return {"running": True, "source": "现有 Tailscale 代理通道"}
+    host = str(cfg.get("host") or "")
+    if host and _is_tailnet_ip(host) and _tcp_reachable(host, int(cfg.get("port") or 22), timeout=2):
+        return {"running": True, "source": "路由器 tailnet 可达"}
+    return {}
 
 def _download_script(cfg):
     """下载 tailscale-start.sh 本体（下载/校验二进制的逻辑在脚本里，不另写）。
@@ -1325,7 +1352,8 @@ def probe_router(cfg=None, force=False):
     if not force:
         try:
             d = json.load(open(cache, encoding="utf-8"))
-            if time.time() - float(d.get("ts") or 0) < 600 and d.get("host") == cfg.get("host"):
+            ttl = 20 if d.get("result") == "unreachable" else 600
+            if time.time() - float(d.get("ts") or 0) < ttl and d.get("host") == cfg.get("host"):
                 return str(d.get("result") or "unreachable")
         except Exception:
             pass
@@ -1430,7 +1458,10 @@ def connect_diag(cfg):
 def _category(cat, rest, confirm, cfg):
     """rest: 子参数列表；confirm: 是否带确认。返回结果 dict。"""
     script = str(cfg.get("script") or "/data/tailscale-start.sh")
-    installed = probe_router(cfg) == "installed"
+    _probe = probe_router(cfg)
+    if _probe == "unreachable":
+        _probe = probe_router(cfg, force=True)
+    installed = _probe == "installed"
     if cat in ("packages", "proxy", "redeem", "notify", "config", "autostart", "tasks", "shortcuts", "files", "logs", "connections", "cron", "storage") and not installed:
         return {"ok": True, "text": "路由器还没装 RuiNyanRouter，这项先不露。装：/路由器 安装RuiNyanRouter 确认，装好自动露全套。"}
     if cat == "devices" and not installed:
@@ -1702,11 +1733,14 @@ def cmd(ctx, arg):
         return install_tailscale(cfg, confirm_admin="确认管理员" in arg or "--confirm-admin" in arg)
     if arg in ("Tailscale状态", "tailscale状态", "tailscale-status"):
         st = _local_status(cfg)
-        local = (f"本机 Tailscale：{'运行中' if st.get('running') else '未运行/未装'}"
-                 f" 版本 {st.get('version') or '?'} 设备名 {st.get('hostname') or '?'}")
+        local = (f"本机 Tailscale：{'运行中（' + str(st.get('source') or '已探测') + '）' if st.get('running') else '未探测到'}"
+                 + (f" 版本 {st['version']}" if st.get('version') else "")
+                 + (f" 本机 {st['hostname']}" if st.get('hostname') else ""))
         if not configured(cfg):
             return {"ok": True, "text": local + "\n发 /路由器 一键启用 自动探测连接。"}
         r = run_action("status", cfg)
+        if "退出码" not in r["text"] and not st.get("running"):
+            local = "本机 Tailscale：运行中（路由器 SSH 已通，以实际连通为准）"
         r["text"] = local + "\n" + r["text"]
         return r
     if arg in ("安装RuiNyanRouter", "安装ruinyanrouter", "install-ruinyanrouter",
@@ -1718,6 +1752,8 @@ def cmd(ctx, arg):
         if not configured(cfg):
             return {"ok": True, "text": CONNECT_MENU}
         state = probe_router(cfg)
+        if state == "unreachable":
+            state = probe_router(cfg, force=True)  # 不拿旧失败缓存钉死，SSH 通为准
         if state == "installed":
             return {"ok": True, "text": MENU_TEXT}
         if state == "missing":
@@ -1875,6 +1911,7 @@ def selftest():
         os.environ.pop("ROUTER_MENU_TAILSCALE_BIN",None)
         with open(CONFIG_PATH,"w") as f: json.dump(cfg,f)
         # --- 安装 Tailscale：离线假下载 ---
+        os.environ["ROUTER_MENU_TAILSCALE_BIN"]="/nonexistent/tailscale"
         fake_script = os.path.join(tmp, "fake-tailscale-start.sh")
         with open(fake_script, "w") as f:
             f.write('#!/bin/sh\n# tailscale-small SCRIPT_VERSION="9.9.9"\n'
@@ -2041,6 +2078,14 @@ def selftest():
         probe_router(cfg, force=True)
         r = cmd(owner, "")
         check("没连上只露连接入口", "还没连上" in r["text"] and "Tailscale启动" in r["text"])
+        # 旧 unreachable 缓存不钉死：SSH 通就出全套菜单
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\necho "RUINYAN_SSH_OK RUINYAN_INSTALLED"\n')
+        os.chmod(fake, 0o755)
+        with open(os.path.join(DATA_DIR,"router-probe.json"),"w") as f:
+            json.dump({"ts":time.time(),"host":cfg["host"],"result":"unreachable"},f)
+        r=cmd(owner,"文字")
+        check("旧失败缓存不钉死菜单", "软件包" in r["text"] and "还没连上" not in r["text"])
         # Docker 没 ssh: 探测顺序 + paramiko 兜底(假模块)
         _old_which = shutil.which
         _old_env = os.environ.pop("ROUTER_MENU_SSH_BIN", None)
