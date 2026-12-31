@@ -1378,9 +1378,11 @@ def install_complete_hint(status_text):
     """与路由器脚本同一显隐判据：探测到 Tailscale 地址才显示
     tailnet 地址与外网提示；没装只给局域网/ruinyan.home。"""
     if "tailscale_url=" in status_text or "Tailscale 打开" in status_text or "Tailscale IP 打开" in status_text:
-        return ("\n网页地址看上面 status 输出（局域网/ruinyan.home 与 Tailscale 地址:18080，要登录）。"
-                "\n外网打开：在对应平台装 Tailscale 客户端，登同一账号后用上面的 Tailscale 地址打开。"
-                "\n发 /路由器 看全套菜单。")
+        hint = ("\n网页地址看上面 status 输出（局域网/ruinyan.home 与 Tailscale 地址:18080，要登录）。"
+                "\n外网打开：在对应平台装 Tailscale 客户端，登同一账号后用上面的 Tailscale 地址打开。")
+        if "subnet_route=yes" in status_text or "子网路由已生效" in status_text:
+            hint += "\n子网路由已生效，外网经 Tailscale 用上面的局域网地址也行。"
+        return hint + "\n发 /路由器 看全套菜单。"
     return ("\n网页地址看上面 status 输出（局域网/ruinyan.home 地址:18080，要登录）。"
             "\n发 /路由器 看全套菜单。")
 
@@ -2093,6 +2095,8 @@ def selftest():
         check("安装须确认", "确认" in r["text"])
         check("装完已有Tailscale提外网", "外网打开" in install_complete_hint("tailscale_url=http://x:18080/"))
         check("装完没Tailscale不提外网", "外网" not in install_complete_hint("lan_url=http://ruinyan.home:18080/") and "ruinyan.home" in install_complete_hint("lan_url=http://ruinyan.home:18080/"))
+        check("子网路由生效提内网外网可用", "局域网地址也行" in install_complete_hint("tailscale_url=http://x:18080/\nsubnet_route=yes"))
+        check("子网路由未批准不提内网外网", "局域网地址也行" not in install_complete_hint("tailscale_url=http://x:18080/\nsubnet_route=no"))
         # 没连上只露连接入口
         with open(fake, "w") as f:
             f.write('#!/bin/sh\nexit 255\n')
