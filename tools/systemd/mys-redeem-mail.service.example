@@ -1,0 +1,9 @@
+[Unit]
+Description=RuiNyan auto-redeem mail registration scan
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /path/to/core/mys_redeem.py scan-mail
+StandardOutput=append:/path/to/core/data/mys_redeem_mail.log
+StandardError=append:/path/to/core/data/mys_redeem_mail.log

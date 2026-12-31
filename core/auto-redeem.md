@@ -64,8 +64,13 @@
 
    两条都 ✓ 才算配好；有 ✗ 按提示改（最常见：register_email
    填了别的邮箱、授权码填成了登录密码、IMAP 服务没开）。
-5. 挂巡查：登记信靠 `scan-mail` 扫，每 10 分钟一轮。cron 示例
-   （路径换成你的；flock 防两轮叠跑）：
+5. 挂巡查：登记信靠 `scan-mail` 扫，每 10 分钟一轮。systemd
+   用 `tools/systemd/mys-redeem-mail.service.example` +
+   `mys-redeem-mail.timer.example`（改路径、去掉 `.example` 后缀
+   装到 `/etc/systemd/system/`，`systemctl enable --now
+   mys-redeem-mail.timer`；注意只装 service 不装 timer 等于没挂，
+   换机器/重装系统后 unit 会丢，看门狗巡检里带上 timer 自愈）。
+   cron 示例（路径换成你的；flock 防两轮叠跑）：
 
    ```cron
    */10 * * * * flock -n /tmp/mys-redeem-scan.lock python3 /path/to/core/mys_redeem.py scan-mail >> /path/to/core/data/mys_redeem_scan.log 2>&1
@@ -75,10 +80,16 @@
    每日查一次等工单回复）是两回事：cookie 登记信不能等一天，
    必须单独挂 `scan-mail`。没挂巡查 = 邮箱配了也白配，
    `check-mail` 查不出这一项，自己确认 cron/systemd timer 在跑。
-6. 验通：用另一个邮箱发一封主题「自动兑换登记」、正文随便写
-   （不带 cookie）的测试信，10 分钟内应收到「没解析出 cookie」
-   的回信且原信被删。收到回信说明扫信+回信全通，再让群友
-   带绑定码正式登记。
+6. 验通：用另一个邮箱发一封主题「自动兑换登记」、正文写
+   「无尽冬日 12345678 393」（占位 ID）的测试信，10 分钟内应
+   收到登记成功回信（ID 只露后 4 位）且原信被删；验完把占位
+   登记删掉。收到回信说明扫信+解析+回信全通，再让群友正式登记。
+
+无尽/寒霜也能走同一封登记信（不用 cookie）：主题「自动兑换登记」，
+正文一行一款写「无尽冬日 角色ID 王国」或「寒霜启示录 玩家ID 区号」
+（如「寒霜 ID:12345678 区号:1548」），可带 `昵称:` / `绑定码:`，
+与米哈游 cookie 可同封。带绑定码直接绑账号身份；没带回信给认领码，
+群里 `/自动兑换 绑定 <码>` 绑账号。登记进与群里登记同一张表。
 
 ### CookieIntake 预留接口（临时会话/好友私信，默认关）
 

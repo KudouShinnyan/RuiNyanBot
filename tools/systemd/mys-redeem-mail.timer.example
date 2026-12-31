@@ -1,0 +1,10 @@
+[Unit]
+Description=Scan auto-redeem registration mail every 10 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=10min
+Unit=mys-redeem-mail.service
+
+[Install]
+WantedBy=timers.target

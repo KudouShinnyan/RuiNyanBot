@@ -68,6 +68,12 @@ CONFIG = os.environ.get("MYS_REDEEM_CONFIG") or os.path.join(
 REGISTRY = os.environ.get("MYS_REDEEM_REGISTRY") or os.path.join(
     DATA, "mys_redeem_registry.json")
 WAKE_QUEUE = os.path.join(DATA, "mys_redeem_wake_queue.jsonl")
+# 无尽/寒霜邮箱 ID 登记与群里登记共用同一登记表（0600）
+WOS_REGISTRIES = {
+    "wujin": os.path.join(DATA, "wjdr_redeem_registry.json"),
+    "hanshuang": os.path.join(DATA, "wos_redeem_registry.json"),
+}
+WOS_NAMES = {"wujin": "无尽冬日", "hanshuang": "寒霜启示录"}
 
 _LUNA = "https://api-takumi.mihoyo.com/event/luna"
 GAMES = {
@@ -498,13 +504,34 @@ def _decode(v):
 
 
 def _body_text(msg):
-    texts = []
+    texts, htmls = [], []
     for part in msg.walk():
-        if part.get_content_type() == "text/plain":
+        if part.get_content_type() in ("text/plain", "text/html"):
             payload = part.get_payload(decode=True) or b""
-            texts.append(payload.decode(
-                part.get_content_charset() or "utf-8", "replace"))
-    return "\n".join(texts)
+            # charset 标错会把游戏名解成乱码：声明/UTF-8/GB18030
+            # 三种解法挑含登记关键词最多的
+            cands = []
+            for cs in (part.get_content_charset() or "utf-8",
+                       "utf-8", "gb18030"):
+                try:
+                    cands.append(payload.decode(cs, "replace"))
+                except (LookupError, UnicodeDecodeError):
+                    pass
+            text = max(cands, key=lambda t: sum(
+                t.count(k) for k in ("无尽", "寒霜", "绑定码",
+                                     "cookie_token", "原神")))
+            (texts if part.get_content_type() == "text/plain"
+             else htmls).append(text)
+    if texts and "".join(texts).strip():
+        return "\n".join(texts)
+    # 有些邮箱 App 只发 HTML 正文：剥标签兜底，免得登记信解析不到
+    import html as _html
+    out = []
+    for h in htmls:
+        h = re.sub(r"(?is)<(script|style).*?</\1>", " ", h)
+        h = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li)>", "\n", h)
+        out.append(_html.unescape(re.sub(r"<[^>]+>", " ", h)))
+    return "\n".join(out)
 
 
 def parse_registration(subject, body):
@@ -546,6 +573,107 @@ def parse_registration(subject, body):
             "source_group_name": group_m.group(1).strip()[:64]
             if group_m else "", "signin": signin,
             "bind_code": code_m.group(1) if code_m else ""}
+
+
+WOS_ALIASES = (("无尽冬日", "wujin"), ("无尽", "wujin"),
+               ("寒霜启示录", "hanshuang"), ("寒霜", "hanshuang"),
+               ("Whiteout Survival", "hanshuang"), ("ホワサバ", "hanshuang"))
+
+
+def parse_wos_registration(subject, body):
+    """无尽/寒霜邮箱 ID 登记解析：一行一款，如
+    「无尽冬日 12345678 393」「寒霜 ID:12345678 区号:1548」，
+    可带昵称:/绑定码:。返回 [{game, player_id, kid, nickname,
+    bind_code}]，没认出返回 []。"""
+    text = f"{subject or ''}\n{body or ''}"
+    nick_m = re.search(r"(?:QQ昵称|昵称)\s*[:：]\s*(.+)", body or "")
+    code_m = re.search(r"绑定码\s*[:：]?\s*([A-Za-z0-9]{6})", body or "")
+    out, seen = [], set()
+    for line in text.splitlines():
+        for alias, game in WOS_ALIASES:
+            if alias not in line:
+                continue
+            seg = line.split(alias, 1)[1]
+            id_m = re.search(r"(?:玩家ID|角色ID|ID|id)\s*[:：]?\s*(\d{5,12})", seg)
+            kid_m = re.search(r"(?:王国|区号|州号|州|kid)\s*[:：]?\s*(\d{1,6})", seg)
+            nums = re.findall(r"\d+", seg)
+            pid = id_m.group(1) if id_m else next(
+                (n for n in nums if 5 <= len(n) <= 12), "")
+            kid = kid_m.group(1) if kid_m else next(
+                (n for n in nums if n != pid and 1 <= len(n) <= 6), "")
+            if pid and (game, pid) not in seen:
+                seen.add((game, pid))
+                out.append({"game": game, "player_id": pid, "kid": kid,
+                            "nickname": nick_m.group(1).strip()[:32]
+                            if nick_m else "",
+                            "bind_code": code_m.group(1) if code_m else ""})
+            break
+    return out
+
+
+def register_wos_entries(entries, sender):
+    """登记无尽/寒霜 ID 进各自登记表（与群里登记同表同格式）。
+    带绑定码绑账号身份；没带给认领码，群里 /自动兑换 绑定 <码>。
+    返回 (ok, 说明)。"""
+    ident = None
+    bind_code = next((e.get("bind_code") for e in entries
+                      if e.get("bind_code")), "")
+    if bind_code:
+        ident, err = _consume_bind_code(
+            bind_code, next((e.get("nickname") for e in entries
+                             if e.get("nickname")), ""))
+        if ident is None:
+            return False, err + "未登记、原信已删，请带新码重发。"
+    import secrets as _sec
+    claim = _sec.token_hex(3).upper()
+    email_hash = hashlib.sha256(
+        (sender or "").lower().encode()).hexdigest()[:16]
+    done = []
+    for e in entries:
+        path = WOS_REGISTRIES[e["game"]]
+        reg = load_json(path, []) or []
+        nickname = e.get("nickname") or \
+            f"邮箱登记…{e['player_id'][-4:]}"
+        hit = next((x for x in reg
+                    if str(x.get("player_id")) == e["player_id"]), None)
+        if hit is None:
+            hit = {"nickname": nickname, "player_id": e["player_id"],
+                   "kid": e.get("kid") or "", "source_group": "",
+                   "registered_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            reg.append(hit)
+        else:
+            if e.get("kid"):
+                hit["kid"] = e["kid"]
+            if e.get("nickname"):
+                hit["nickname"] = e["nickname"]
+        hit["source"] = "email"
+        hit["email_hash"] = email_hash
+        hit["email"] = sender
+        if ident:
+            idents = hit.get("identities") or []
+            new = {"platform": ident["platform"], "uid": ident["uid"],
+                   "raw_hash": ident["raw_hash"]}
+            if new not in idents:
+                idents.append(new)
+            hit["identities"] = idents
+            if ident.get("source_group"):
+                hit["source_group"] = ident["source_group"]
+            hit.pop("claim_hash", None)
+        elif not hit.get("identities"):
+            hit["claim_hash"] = hashlib.sha256(
+                claim.encode()).hexdigest()[:16]
+        save_private(path, reg)
+        kid_word = "王国" if e["game"] == "wujin" else "区号"
+        done.append(f"{WOS_NAMES[e['game']]}（ID …{e['player_id'][-4:]}"
+                    f"，{kid_word}{hit.get('kid') or '未填，补上才能兑'}）")
+    note = "自动兑换登记成功：" + "、".join(done) + "，新码出来自动帮你兑"
+    if ident:
+        return True, note + "，已绑到你的账号；注销发 /自动兑换 注销。"
+    if any(not (load_json(WOS_REGISTRIES[e["game"]], []) or [])
+           for e in entries):
+        pass
+    return True, note + f"；在群里发 /自动兑换 绑定 {claim} " \
+        "把登记绑到你的账号（结果通知发群里）；注销发 /自动兑换 注销。"
 
 
 def register_entry(parsed, sender, source="email"):
@@ -757,20 +885,32 @@ def cmd_scan_mail():
                 done += 1
                 continue
             parsed = parse_registration(subject, body)
-            if parsed is None:
-                ok, note = False, ("没解析出 cookie，未登记。格式：主题写"
-                                   f"「{keyword}」，正文写绑定码和 cookie。")
+            wos_entries = parse_wos_registration(subject, body)
+            notes, oks = [], []
+            if parsed is not None:
+                _ok, _note = register_entry(parsed, sender)
+                oks.append(_ok); notes.append(_note)
+            if wos_entries:
+                _ok, _note = register_wos_entries(wos_entries, sender)
+                oks.append(_ok); notes.append(_note)
+            if notes:
+                ok, note = any(oks), "\n".join(notes)
             else:
-                ok, note = register_entry(parsed, sender)
+                ok, note = False, (
+                    "没解析出登记内容，未登记。格式：主题写"
+                    f"「{keyword}」；米哈游正文写绑定码和 cookie；"
+                    "无尽/寒霜正文写「无尽冬日 角色ID 王国」或"
+                    "「寒霜启示录 玩家ID 区号」（一行一款，可带昵称:/绑定码:）。")
             # 处理后删信（cookie 不留在邮箱里），再回信通知（不回显 cookie）
             m.store(uid, "+FLAGS", "\\Deleted")
             _smtp_reply(cfg, sender, "Re: " + subject,
-                        note + "\n（cookie 只存本地、只做兑换，随时可注销；"
+                        note + "\n（登记信息只存本地、只做兑换，随时可注销；"
                                "本信已删除。）")
             with open(WAKE_QUEUE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(
                     {"type": "mys_redeem_register", "ok": ok,
-                     "game": (parsed or {}).get("game"),
+                     "game": (parsed or {}).get("game") or
+                     (wos_entries[0]["game"] if wos_entries else None),
                      "nickname": (parsed or {}).get("nickname", ""),
                      "at": int(time.time())}, ensure_ascii=False) + "\n")
             done += 1
@@ -872,6 +1012,30 @@ def cmd_bind(platform, uid, raw_hash, nickname, source_group, claim):
             f"UID {mask(e.get('player_id'))}" for e in bound)
             + "，新码自动兑。通知默认跟随：之后在哪查自动兑换状态，"
               "结果就发哪；想钉在本群发 /自动兑换 固定。")
+        return
+    wos_bound = []
+    for game, path in WOS_REGISTRIES.items():
+        wreg = load_json(path, []) or []
+        hits = [e for e in wreg if e.get("claim_hash") == h]
+        for e in hits:
+            idents = e.get("identities") or []
+            new_ident = {"platform": platform, "uid": uid,
+                         "raw_hash": raw_hash}
+            if new_ident not in idents:
+                idents.append(new_ident)
+            e["identities"] = idents
+            e["source_group"] = source_group
+            if nickname:
+                e["nickname"] = nickname
+            e.pop("claim_hash", None)
+            wos_bound.append(f"{WOS_NAMES[game]}自动兑换 "
+                             f"ID …{str(e.get('player_id'))[-4:]}")
+        if hits:
+            save_private(path, wreg)
+    if wos_bound:
+        print("绑定成功：" + "、".join(wos_bound)
+              + "，新码自动兑。通知默认跟随：之后在哪查自动兑换状态，"
+                "结果就发哪；想钉在本群发 /自动兑换 固定。")
         return
     print("绑定码不对或已用过，看看登记回信里的码再发一次。")
 
@@ -1655,6 +1819,19 @@ def cmd_selftest():
         q = parse_registration(subj, "绑定码 ABC123\ncookie_token=tok")
         assert q and q["games"] == want, (subj, q)
     assert parse_registration("hi", "no cookie") is None
+    # 无尽/寒霜邮箱 ID 登记：占位格式原样解析+登记+认领绑定
+    w = parse_wos_registration("自动兑换登记", "无尽冬日 12345678 393")
+    assert w == [{"game": "wujin", "player_id": "12345678", "kid": "393",
+                  "nickname": "", "bind_code": ""}], w
+    w = parse_wos_registration(
+        "自动兑换登记", "寒霜启示录 ID:87654321 区号:1548\n昵称:测试")
+    assert w[0]["game"] == "hanshuang" and w[0]["kid"] == "1548", w
+    assert parse_wos_registration("自动兑换登记", "随便写") == []
+    _msg = email_lib.message_from_bytes(
+        ("Content-Type: text/html; charset=utf-8\n\n"
+         "<div>无尽冬日 12345678 393</div>").encode("utf-8"))
+    assert parse_wos_registration(
+        "自动兑换登记", _body_text(_msg))[0]["kid"] == "393"
     # 一套 cookie 双登记：临时登记表+假查角色，不碰真实数据/网络
     import tempfile
     global REGISTRY, BIND_CODES, fetch_roles
