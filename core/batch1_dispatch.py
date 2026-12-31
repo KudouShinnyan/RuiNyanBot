@@ -147,7 +147,7 @@ def resolve(cmd):
     return None, lang
 
 
-_SLASH_EXTRA = ["大脑","大脑帮助","自动切换","上传Cookie","上传API","删除凭证","凭证状态","测大脑","专属功能","专属菜单","怼人设置","怼人目标","怼人形式","怼人冷却","怼人文案池","怼人文案","怼人开关","怼人关键词","夺舍","路由器","生成设置","音源设置",
+_SLASH_EXTRA = ["大脑","大脑帮助","自动切换","上传Cookie","上传API","删除凭证","凭证状态","测大脑","专属功能","专属菜单","怼人设置","怼人目标","怼人形式","怼人冷却","怼人文案池","怼人文案","怼人开关","怼人关键词","夺舍","路由器","ルーター","router","生成设置","音源设置",
                 "显示模式","图片模式","投稿","生图记录","产出清理","巡检","巡查","群类型","群類型","推码","推碼",
                 "推码频道","推碼頻道","群开关","群開關","原神","星铁","原神星铁",
                 "星鐵","スターレイル","绝区零","絕區零","崩坏三","崩壞三","崩三",
@@ -2994,6 +2994,9 @@ def main():
     if a.cmd.strip() == "__brick_step":
         emit(brick_step(ctx))
     cmd, lang = resolve(a.cmd.strip().lstrip("/"))
+    if cmd is None and a.cmd.strip().lstrip("/").lower() in ("ルーター", "router"):
+        cmd = "路由器"  # 路由器四语别名(主人专属,不进公开目录)
+        lang = "ja" if "ルーター" in a.cmd else "en"
     if a.cmd.strip().lstrip("/").upper() == "OCR" and ctx.get("menu_lang") in ("zh", "zh-tw", "ja"):
         lang = ctx["menu_lang"]  # OCR 四语同名, 按群语言不算英文证据
     if a.cmd.strip().lstrip("/") in REDEEM_PROMPT_CMDS:
@@ -3523,10 +3526,15 @@ def main():
         _vs = run("voice_settings.py", "show", ctx, arg)
         emit(_vs if arg else page_image_result(ctx, _vs))
     if cmd == "路由器":
-        # 路由器子菜单(纯本地): 主人私聊专属, 经 Tailscale SSH 执行
-        # tailscale-start.sh 固定动作; 默认关, 没填 data/router.json
-        # 专属菜单不显示、直达给公钥授权流程(权限/校验在 router_menu.py 内)。
-        emit(run("router_menu.py", "cmd", ctx, arg, timeout=180))
+        # 路由器联动子菜单(纯本地): 主人私聊专属, 默认关, 群里普通人不露;
+        # 总览/设备/网络/软件包/代理/兑换/通知/终端/配置/连接固定动作白名单,
+        # 危险动作须确认, 不开放自由命令(权限/校验在 router_menu.py 内)。
+        # 无参菜单跟随图片模式(底部提示文字子命令), 带参结果/链接/确认走文字可复制。
+        arg, _ft = _strip_text_suffix(arg)
+        if _ft:
+            ctx["force_text"] = True
+        _rm = run("router_menu.py", "cmd", ctx, arg, timeout=300)
+        emit(_rm if arg else page_image_result(ctx, _rm))
     if cmd == "生图记录":
         # 生图记录(2026-12-28): 按人登记谁生了哪些图, 只看自己的;
         # 最近/N 直接发图, 主人汇总只条数。登记在生图产出时由生成方调 register。

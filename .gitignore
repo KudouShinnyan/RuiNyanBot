@@ -166,3 +166,13 @@ agent/public-context.md
 adapters/discord/voice_data/
 
 adapters/discord/vendor/
+data/tailscale-win/
+data/tailscale-state/
+data/tailscale-bin/
+data/tailscale-msi-extract/
+data/tailscale-setup.msi
+data/tailscale-start.sh
+data/tailscale*.log
+data/router-install.log
+data/router-terminal.json
+data/socks5_proxy.py

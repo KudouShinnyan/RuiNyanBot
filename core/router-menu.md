@@ -81,3 +81,38 @@ identity_file，SSH 动作才可用。本机二进制/状态默认放
 
 撤销：删路由器 `authorized_keys` 里 `ruinyan-router` 那行 +
 本机删密钥对 + 配置 `enabled` 改 `false`，菜单行随之消失。
+
+## 联动菜单全套（2026-12-31）
+
+`/路由器` 无参出子菜单（图片模式出图，底部提示 `/路由器 文字`；
+带参结果走文字可复制）。子命令固定动作白名单，危险动作须带
+`确认`，不开放自由命令，群里/普通人不露：
+
+| 指令 | 说明 |
+|---|---|
+| `/路由器 总览` | 在线/型号/运行时间/闪存RAM/网页地址 |
+| `/路由器 设备` | 在线+已存唤醒设备；`设备 唤醒 名字`；`设备 拉黑/解禁 MAC或IP 确认`；`设备 限速 IP kbps 确认` |
+| `/路由器 网络` | WiFi/访客/DDNS/端口转发/UDP中继状态 |
+| `/路由器 软件包` | 已装与更新；`查更新`；`安装/卸载 组件名 确认`；`opkg 搜索/兼容/已装/安装 包名` |
+| `/路由器 代理` | 内核状态；`节点`；`切节点 组 节点 确认`；`测速 节点` |
+| `/路由器 兑换` | 米哈游四款+寒霜/无尽状态（登记走邮件模板，不收 cookie/玩家ID） |
+| `/路由器 通知` | 渠道/订阅/股票状态；`通知 测试 确认` |
+| `/路由器 终端` | 当前路径；`cd/ls/whoami/hostname/uptime/df/free` 白名单；`SSH客户端`；`SSH连接 主机名 确认` |
+| `/路由器 配置` | 只读/备份状态；`备份 确认`；`恢复出厂 预览/确认`；`卸载 预览/确认`（Tailscale 不动） |
+| `/路由器 连接` | 同内网直连/异地 tailnet 判路连通 |
+| `/路由器 Tailscale状态` / `Tailscale启动` | 本机+路由器状态 / 按需拉精简版给登录链接 |
+
+繁/日/英别名同义（總覽/設備/網路/軟體包/兌換/終端、
+概要/デバイス/ネットワーク/パッケージ/プロキシ/交換/ターミナル/
+設定/接続、overview/devices/network/packages/proxy/redeem/
+notify/terminal/config/connect；指令名 `/ルーター`、`/router`）。
+
+Windows 本机 Tailscale 默认不装 MSI、不要 UAC/管理员：优先
+`windows_slim_url` 自编精简版（amd64/arm64），否则下官方 MSI
+用 `msiexec /a` 静默解压取 `tailscale.exe`/`tailscaled.exe`
+到 `data/tailscale-win/`，以 `--tun=userspace-networking
+--socks5-server=127.0.0.1:1055` 运行，state 存 Bot 目录，
+SSH 经 socks5（自带 ProxyCommand helper）连路由器 tailnet
+地址。无 TUN 限制：本机其他程序不能直连 tailnet，只有走
+socks5 的 SSH 能通，exit node/子网路由用不了。只有配置
+`windows_install_mode: "msi"` 才系统安装（须确认管理员）。

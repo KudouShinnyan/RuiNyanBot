@@ -106,7 +106,7 @@ def menu_line(cfg=None):
     """专属菜单行：没配置返回空串（不显示）。"""
     if not enabled(cfg):
         return ""
-    return "/路由器　本机 Tailscale 安装/状态 + 路由器 SSH 固定动作"
+    return "/路由器　总览/状态/设备/网络/软件包/代理/兑换/通知/终端/配置 + Tailscale 连接"
 
 
 def _validate(cfg):
@@ -188,6 +188,79 @@ def effective_host(cfg=None):
     return lan_host if direct else str(cfg.get("host", ""))
 
 
+_SOCKS_HELPER = """#!/usr/bin/env python3
+# SOCKS5 ProxyCommand helper (Bot 自带, 给 ssh 经 userspace Tailscale 连 tailnet)
+import socket, struct, sys
+proxy_host, proxy_port, host, port = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
+s = socket.create_connection((proxy_host, proxy_port), timeout=15)
+s.sendall(b"\x05\x01\x00")
+assert s.recv(2) == b"\x05\x00"
+try:
+    addr = socket.inet_aton(host); req = b"\x05\x01\x00\x01" + addr
+except Exception:
+    h = host.encode(); req = b"\x05\x01\x00\x03" + bytes([len(h)]) + h
+s.sendall(req + struct.pack(">H", port))
+head = s.recv(4)
+assert head[1] == 0, head
+atyp = head[3]
+if atyp == 1: s.recv(4)
+elif atyp == 3: s.recv(s.recv(1)[0])
+elif atyp == 4: s.recv(16)
+s.recv(2)
+import threading
+def pump(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d: break
+            b.sendall(d)
+    except Exception: pass
+    try: b.shutdown(socket.SHUT_WR)
+    except Exception: pass
+t = threading.Thread(target=pump, args=(s, sys.stdout.buffer.raw if hasattr(sys.stdout.buffer, "raw") else sys.stdout.buffer), daemon=True)
+t.start()
+pump(sys.stdin.buffer.raw if hasattr(sys.stdin.buffer, "raw") else sys.stdin.buffer, s)
+"""
+
+
+def _socks5(cfg):
+    """userspace Tailscale 的 socks5 地址：cfg 显式填，或 Win 精简版已装标记。"""
+    if cfg.get("socks5"):
+        return str(cfg["socks5"])
+    marker = os.path.join(DATA_DIR, "tailscale-win", "userspace.json")
+    if os.path.isfile(marker):
+        try:
+            return str(json.load(open(marker, encoding="utf-8")).get("socks5") or "127.0.0.1:1055")
+        except Exception:
+            return "127.0.0.1:1055"
+    return ""
+
+
+def _ssh_argv(cfg, remote):
+    identity = os.path.expanduser(str(cfg["identity_file"]))
+    argv = [os.environ.get("ROUTER_MENU_SSH_BIN") or "ssh",
+            "-i", identity, "-p", str(int(cfg.get("port") or 22)),
+            "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new"]
+    direct, lan_host, _ = lan_direct(cfg)
+    host = lan_host if direct else str(cfg.get("host", ""))
+    socks = _socks5(cfg)
+    if socks and not direct and ":" in socks:
+        sh, sp = socks.rsplit(":", 1)
+        helper = os.path.join(DATA_DIR, "socks5_proxy.py")
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            if not os.path.isfile(helper):
+                with open(helper, "w", encoding="utf-8") as f:
+                    f.write(_SOCKS_HELPER)
+        except Exception:
+            pass
+        argv += ["-o", f'ProxyCommand="{sys.executable}" "{helper}" {sh} {sp} %h %p']
+    argv += [f"{cfg['user']}@{host}", remote]
+    return argv
+
+
+
 def run_action(action, cfg=None, ssh_bin=None):
     cfg = load_config() if cfg is None else cfg
     err = _validate(cfg)
@@ -195,12 +268,9 @@ def run_action(action, cfg=None, ssh_bin=None):
         return {"ok": True, "text": err}
     script = str(cfg.get("script") or "/data/tailscale-start.sh")
     remote = f"{script} {action}"  # action 只来自固定表，不拼用户输入
-    identity = os.path.expanduser(str(cfg["identity_file"]))
-    argv = [ssh_bin or os.environ.get("ROUTER_MENU_SSH_BIN") or "ssh",
-            "-i", identity, "-p", str(int(cfg.get("port") or 22)),
-            "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-            "-o", "StrictHostKeyChecking=accept-new",
-            f"{cfg['user']}@{effective_host(cfg)}", remote]
+    argv = _ssh_argv(cfg, remote)
+    if ssh_bin:
+        argv[0] = ssh_bin
     try:
         r = subprocess.run(argv, capture_output=True, text=True,
                            timeout=int(cfg.get("timeout") or 30))
@@ -294,37 +364,103 @@ def _windows_tailscale_exe(cfg):
     return ""
 
 
+def _win_arch():
+    m = platform.machine().lower()
+    return "arm64" if m in ("arm64", "aarch64") else "amd64"
+
+
+def _win_dir(cfg):
+    return os.path.expanduser(str(cfg.get("windows_tailscale_dir")
+                                  or os.path.join(DATA_DIR, "tailscale-win")))
+
+
+def _win_start_userspace(cfg, exe_dir):
+    """userspace-networking + socks5 跑 tailscaled（无 TUN、无服务、无管理员）。
+    state 存 Bot 目录；SSH 经 socks5 连路由器 tailnet 地址。
+    限制：没有 TUN 网卡，本机其他程序不能直连 tailnet，只有走 socks5
+    代理的（咱的 SSH）能通；exit node/子网路由这类 TUN 功能用不了。"""
+    tailscaled = os.path.join(exe_dir, "tailscaled.exe")
+    tailscale = os.path.join(exe_dir, "tailscale.exe")
+    socks = str(cfg.get("socks5") or "127.0.0.1:1055")
+    state_dir = os.path.join(DATA_DIR, "tailscale-state")
+    os.makedirs(state_dir, exist_ok=True)
+    os.makedirs(exe_dir, exist_ok=True)
+    with open(os.path.join(exe_dir, "userspace.json"), "w", encoding="utf-8") as f:
+        json.dump({"socks5": socks, "mode": "userspace-networking"}, f)
+    log_path = os.path.join(DATA_DIR, "tailscale-win.log")
+    with open(log_path, "ab") as logf:
+        subprocess.Popen([tailscaled, "--tun=userspace-networking",
+                          f"--socks5-server={socks}",
+                          f"--state={os.path.join(state_dir, 'tailscaled.state')}"],
+                         stdout=logf, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    time.sleep(2)
+    auth = ""
+    if os.path.isfile(tailscale):
+        try:
+            r = subprocess.run([tailscale, "up", f"--hostname={cfg.get('hostname') or 'ruinyan-bot'}"],
+                               capture_output=True, text=True, timeout=25)
+            m = _AUTH_URL_RE.search((r.stdout or "") + (r.stderr or ""))
+            auth = m.group(0) if m else ""
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            m = _AUTH_URL_RE.search(out)
+            auth = m.group(0) if m else ""
+        except Exception:
+            pass
+    note = ("Windows 精简版已用 userspace-networking + socks5 "
+            f"({socks}) 启动，state 存 Bot 目录，不装服务、不要管理员。"
+            "无 TUN 限制：本机其他程序不能直连 tailnet，只有走 socks5 的 SSH 能通，"
+            "exit node/子网路由用不了。")
+    if auth:
+        return {"ok": True, "text": note + f"\n等你授权加入 tailnet：\n{auth}\n批准后发 /路由器 连接。"}
+    return {"ok": True, "text": note + "\n没拿到登录链接（可能已登录），发 /路由器 连接 试连路由器。"}
+
+
 def install_windows(cfg, confirm_admin=False):
-    """Windows：官方 msi 静默安装。已装直接用；静默安装需管理员，
-    没确认不执行、明说要管理员确认（UAC/管理员终端）。"""
+    """Windows：默认不装 msi、不要 UAC/管理员。
+    优先自编精简版 tailscale-small.exe（cfg windows_slim_url，amd64/arm64）；
+    没有就下官方 MSI 用 msiexec /a 静默解压（管理映像，不安装）取
+    tailscale.exe/tailscaled.exe 到 Bot 目录，userspace+socks5 运行。
+    只有 cfg windows_install_mode=msi 才走系统安装（须确认管理员）。"""
     exe = _windows_tailscale_exe(cfg)
-    if exe:
+    if exe and not cfg.get("_force_windows_slim"):
         try:
             r = subprocess.run([exe, "status", "--json"], capture_output=True,
                                text=True, timeout=15)
-            st = json.loads(r.stdout or "{}")
-            state = st.get("BackendState", "")
+            state = json.loads(r.stdout or "{}").get("BackendState", "")
         except Exception:
             state = ""
         if state == "Running":
             return {"ok": True, "text": "本机 Tailscale 已装并运行中（Windows 官方版），不重复装。"}
-        # 已装未登录：tailscale up 给登录链接
+    win_dir = _win_dir(cfg)
+    if os.path.isfile(os.path.join(win_dir, "tailscaled.exe")):
+        return _win_start_userspace(cfg, win_dir)
+    os.makedirs(win_dir, exist_ok=True)
+    # 1) 自编精简版
+    slim_url = str(cfg.get("windows_slim_url") or "")
+    if slim_url:
+        url = slim_url.replace("{arch}", _win_arch())
         try:
-            r = subprocess.run([exe, "up"], capture_output=True, text=True, timeout=20)
-            m = _AUTH_URL_RE.search((r.stdout or "") + (r.stderr or ""))
-            if m:
-                return {"ok": True, "text": f"Tailscale 已装，等你授权加入 tailnet：\n{m.group(0)}"}
-        except subprocess.TimeoutExpired as e:
-            m = _AUTH_URL_RE.search(((e.stdout or b"").decode("utf-8", "replace")
-                                      if isinstance(e.stdout, bytes) else (e.stdout or "")))
-            if m:
-                return {"ok": True, "text": f"Tailscale 已装，等你授权加入 tailnet：\n{m.group(0)}"}
-        return {"ok": True, "text": f"Tailscale 已装（状态 {state or '未知'}），在托盘图标登录后发 /路由器 安装tailscale 看状态。"}
-    if not confirm_admin:
+            with urllib.request.urlopen(url, timeout=120) as resp:
+                data = resp.read(200 * 1024 * 1024)
+        except Exception as e:
+            return {"ok": True, "text": f"下载 Windows 精简版失败（{url}）：{e}。没装上。"}
+        want = str(cfg.get("windows_slim_sha256") or "")
+        if want:
+            import hashlib
+            if hashlib.sha256(data).hexdigest() != want.lower():
+                return {"ok": True, "text": "精简版 sha256 校验失败，不安装。"}
+        # 精简版单文件双用：同一 exe 按 argv0 分 tailscale/tailscaled
+        for name in ("tailscale.exe", "tailscaled.exe"):
+            with open(os.path.join(win_dir, name), "wb") as f:
+                f.write(data)
+        return _win_start_userspace(cfg, win_dir)
+    # 2) 官方 MSI 解压取 exe（msiexec /a，不安装不要管理员）
+    if str(cfg.get("windows_install_mode") or "") == "msi" and not confirm_admin:
         return {"ok": True, "text": (
-            "Windows 没装 Tailscale。官方 msi 静默安装需要管理员权限，"
-            "确认后发 /路由器 安装tailscale 确认管理员（会弹 UAC 或需管理员终端，"
-            "没管理员装不上会明说）。")}
+            "配置选了系统安装 msi，需要管理员。确认后发 /路由器 Tailscale启动 确认管理员；"
+            "不想弹 UAC 就删掉 windows_install_mode，默认解压精简跑。")}
     url = str(cfg.get("msi_url") or DEFAULT_MSI_URL)
     os.makedirs(DATA_DIR, exist_ok=True)
     msi = os.path.join(DATA_DIR, "tailscale-setup.msi")
@@ -333,25 +469,43 @@ def install_windows(cfg, confirm_admin=False):
             data = resp.read(200 * 1024 * 1024)
     except Exception as e:
         return {"ok": True, "text": f"下载官方 msi 失败（{url}）：{e}。没装上。"}
-    import hashlib
     want = str(cfg.get("msi_sha256") or "")
-    if want and hashlib.sha256(data).hexdigest() != want.lower():
-        return {"ok": True, "text": "msi sha256 校验失败，不安装。"}
+    if want:
+        import hashlib
+        if hashlib.sha256(data).hexdigest() != want.lower():
+            return {"ok": True, "text": "msi sha256 校验失败，不解压。"}
     with open(msi, "wb") as f:
         f.write(data)
+    extract_dir = os.path.join(DATA_DIR, "tailscale-msi-extract")
     msiexec = str(cfg.get("msiexec_bin") or "msiexec")
+    if str(cfg.get("windows_install_mode") or "") == "msi":
+        argv = [msiexec, "/i", msi, "/quiet", "/norestart"]
+    else:
+        argv = [msiexec, "/a", msi, "/qn", f"TARGETDIR={extract_dir}"]
     try:
-        r = subprocess.run([msiexec, "/i", msi, "/quiet", "/norestart"],
-                           capture_output=True, text=True,
+        r = subprocess.run(argv, capture_output=True, text=True,
                            timeout=int(cfg.get("install_wait_seconds") or 300))
     except Exception as e:
-        return {"ok": True, "text": f"msi 静默安装没跑起来：{e}。多半是没管理员权限。"}
+        return {"ok": True, "text": f"msiexec 没跑起来：{e}。"}
     if r.returncode != 0:
-        return {"ok": True, "text": (
-            f"msi 静默安装失败（退出码 {r.returncode}），没装上。"
-            "常见原因：没管理员权限/UAC 被拒。用管理员终端装或确认 UAC 后重试。")}
-    return {"ok": True, "text": "Tailscale msi 已静默装好。发 /路由器 安装tailscale 登录授权加入 tailnet。"}
-
+        return {"ok": True, "text": f"msiexec 失败（退出码 {r.returncode}），没装上。"}
+    if str(cfg.get("windows_install_mode") or "") == "msi":
+        return {"ok": True, "text": "Tailscale msi 已静默装好。发 /路由器 Tailscale启动 登录授权。"}
+    found = {}
+    for dirpath, _dirs, files in os.walk(extract_dir):
+        for fn in files:
+            if fn.lower() in ("tailscale.exe", "tailscaled.exe"):
+                found[fn.lower()] = os.path.join(dirpath, fn)
+    if "tailscaled.exe" not in found:
+        return {"ok": True, "text": "MSI 解压完没找到 tailscaled.exe，没装上（官方包结构可能变了）。"}
+    import shutil as _sh
+    for name, src in found.items():
+        _sh.copyfile(src, os.path.join(win_dir, name))
+        try:
+            os.chmod(os.path.join(win_dir, name), 0o755)
+        except Exception:
+            pass
+    return _win_start_userspace(cfg, win_dir)
 
 def install_tailscale(cfg=None, confirm_admin=False):
     """Bot 机器没装 Tailscale 时按需拉取并运行：复用 router-tailscale
@@ -425,6 +579,274 @@ def install_tailscale(cfg=None, confirm_admin=False):
     return {"ok": True, "text": f"{head}\n最近输出：{tail}"}
 
 
+# ===== 路由器联动菜单全套（2026-12-31）=====
+# 固定动作白名单：子命令 -> 路由器上固定脚本/命令模板。用户参数只进
+# 校验过的占位（名字/包名/IP/MAC/路径正则），不拼自由命令。
+# 路由器根目录 cfg router_root（默认 /data/ruinyan-router）。
+_CAT_ALIASES = {
+    "总览": "overview", "總覽": "overview", "overview": "overview", "概要": "overview",
+    "状态": "status", "狀態": "status", "status": "status", "状態": "status",
+    "设备": "devices", "設備": "devices", "devices": "devices", "デバイス": "devices",
+    "网络": "network", "網路": "network", "network": "network", "ネットワーク": "network",
+    "软件包": "packages", "軟體包": "packages", "packages": "packages", "パッケージ": "packages",
+    "代理": "proxy", "proxy": "proxy", "プロキシ": "proxy",
+    "兑换": "redeem", "兌換": "redeem", "redeem": "redeem", "交換": "redeem",
+    "通知": "notify", "notify": "notify", "通知設定": "notify",
+    "终端": "terminal", "終端": "terminal", "terminal": "terminal", "ターミナル": "terminal",
+    "配置": "config", "config": "config", "設定": "config",
+    "连接": "connect", "連接": "connect", "connect": "connect", "接続": "connect",
+}
+_NAME_RE = re.compile(r"^[A-Za-z0-9_.\-\u4e00-\u9fff]{1,64}$")
+_PKG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+_.\-]{0,63}$")
+_MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+_PATH_RE = re.compile(r"^/[A-Za-z0-9_./\-]{0,200}$")
+
+
+def _root(cfg):
+    r = str(cfg.get("router_root") or "/data/ruinyan-router")
+    return r if _PATH_RE.match(r) else "/data/ruinyan-router"
+
+
+def _tool(cfg, name, args=""):
+    return f"sh {_root(cfg)}/tools/{name}/{name}.sh {args}".strip()
+
+
+def run_remote(remote, label, cfg=None, timeout=None):
+    cfg = load_config() if cfg is None else cfg
+    err = _validate(cfg)
+    if err:
+        return {"ok": True, "text": err}
+    argv = _ssh_argv(cfg, remote)
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True,
+                           timeout=int(timeout or cfg.get("timeout") or 60))
+    except subprocess.TimeoutExpired:
+        return {"ok": True, "text": "路由器 SSH 超时（tailnet 通不通、路由器在不在线先确认）。"}
+    except FileNotFoundError:
+        return {"ok": True, "text": "本机没有 ssh 命令，装 openssh-client 后再试。"}
+    body = (r.stdout or "").strip() or (r.stderr or "").strip() or "（无输出）"
+    if len(body) > 3000:
+        body = body[:3000] + "\n…（太长截断）"
+    head = label + ("" if r.returncode == 0 else f"（退出码 {r.returncode}）")
+    return {"ok": True, "text": f"{head}：\n{body}"}
+
+
+def _need_confirm(what, example):
+    return {"ok": True, "text": f"「{what}」会动路由器，确认执行发 {example} 确认。"}
+
+
+def _term_state_path():
+    return os.path.join(DATA_DIR, "router-terminal.json")
+
+
+def _term_cwd():
+    try:
+        return json.load(open(_term_state_path(), encoding="utf-8")).get("cwd") or "/data"
+    except Exception:
+        return "/data"
+
+
+def _set_term_cwd(cwd):
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(_term_state_path(), "w", encoding="utf-8") as f:
+            json.dump({"cwd": cwd}, f)
+    except Exception:
+        pass
+
+
+MENU_TEXT = """/路由器 子菜单（主人私信专属，固定动作，不接受自由命令）
+/路由器 总览　在线/型号/运行时间/闪存RAM/网页地址
+/路由器 状态　Tailscale 状态（查更新/更新 确认/持久化/重启 确认 同旧）
+/路由器 设备　在线设备+已存唤醒设备；设备 唤醒 名字；设备 拉黑 MAC或IP [分钟] 确认；设备 限速 IP kbps 确认；设备 解禁 MAC或IP 确认
+/路由器 网络　WiFi/访客/DDNS/端口转发/UDP中继状态
+/路由器 软件包　已装与更新；软件包 查更新；软件包 安装 组件名 确认；软件包 卸载 组件名 确认；软件包 opkg 搜索 关键词；软件包 opkg 兼容 包名；软件包 opkg 已装
+/路由器 代理　内核/节点状态；代理 节点；代理 切节点 策略组 节点 确认；代理 测速 节点
+/路由器 兑换　米哈游四款+寒霜/无尽巡查自动兑换状态（登记走邮件模板，不在这里收 cookie/玩家ID）
+/路由器 通知　提醒渠道/订阅巡检/股票盯盘状态；通知 测试 确认
+/路由器 终端　当前路径；终端 cd 路径；终端 ls [路径]；终端 whoami/hostname/uptime/df/free；终端 SSH客户端；终端 SSH连接 主机名 确认
+/路由器 配置　只读/备份状态；配置 备份 确认；配置 恢复出厂 预览；配置 恢复出厂 确认；配置 卸载 预览；配置 卸载 确认（Tailscale 不动）
+/路由器 连接　同内网直连/异地走 tailnet 判路并连通测试
+/路由器 Tailscale状态　本机+路由器 Tailscale 状态
+/路由器 Tailscale启动　本机没装按需拉精简版（Win 解压官方包 userspace+socks5，不要管理员/无TUN），给登录链接
+/路由器 安装tailscale　同 Tailscale启动（旧名）
+繁/日/英别名同义：總覽/設備/網路/軟體包/兌換/終端、概要/デバイス/ネットワーク/パッケージ/プロキシ/交換/ターミナル/設定/接続、overview/devices/network/packages/proxy/redeem/notify/terminal/config/connect。
+图片版含需复制指令，底部提示：文字版发 /路由器 文字。"""
+
+
+def _category(cat, rest, confirm, cfg):
+    """rest: 子参数列表；confirm: 是否带确认。返回结果 dict。"""
+    script = str(cfg.get("script") or "/data/tailscale-start.sh")
+    if cat == "overview":
+        remote = ("echo 主机: $(hostname); uptime; "
+                  "df -h /data 2>/dev/null | tail -1; "
+                  "free 2>/dev/null | head -2; "
+                  f"{script} status 2>/dev/null | head -5; "
+                  f"echo 网页: http://$(hostname -i 2>/dev/null | awk '{{print $1}}'):18080/")
+        return run_remote(remote, "路由器总览", cfg)
+    if cat == "status":
+        return run_action("status", cfg)
+    if cat == "devices":
+        if not rest:
+            return run_remote(_tool(cfg, "device-watch", "list") + "; echo ---; "
+                              + _tool(cfg, "wol", "list"), "路由器设备", cfg)
+        sub, args = rest[0], rest[1:]
+        if sub in ("唤醒", "wake") and len(args) == 1 and _NAME_RE.match(args[0]):
+            return run_remote(_tool(cfg, "wol", f"wake '{args[0]}'"), f"唤醒 {args[0]}", cfg)
+        if sub in ("拉黑", "block") and args and (_MAC_RE.match(args[0]) or _is_private_ip(args[0])):
+            mins = args[1] if len(args) > 1 and args[1].isdigit() else ""
+            if not confirm:
+                return _need_confirm("拉黑", f"/路由器 设备 拉黑 {args[0]}" + (f" {mins}" if mins else ""))
+            return run_remote(_tool(cfg, "device-control", f"block {args[0]} {mins}".strip()),
+                              f"拉黑 {args[0]}", cfg)
+        if sub in ("解禁", "unblock") and args and (_MAC_RE.match(args[0]) or _is_private_ip(args[0])):
+            if not confirm:
+                return _need_confirm("解禁", f"/路由器 设备 解禁 {args[0]}")
+            return run_remote(_tool(cfg, "device-control", f"unblock {args[0]}"),
+                              f"解禁 {args[0]}", cfg)
+        if sub in ("限速", "limit") and len(args) == 2 and _is_private_ip(args[0]) and args[1].isdigit():
+            if not confirm:
+                return _need_confirm("限速", f"/路由器 设备 限速 {args[0]} {args[1]}")
+            return run_remote(_tool(cfg, "device-control", f"limit {args[0]} {args[1]}"),
+                              f"限速 {args[0]}", cfg)
+        return {"ok": True, "text": "设备子命令：唤醒 名字 / 拉黑 MAC或IP [分钟] 确认 / 解禁 MAC或IP 确认 / 限速 IP kbps 确认。"}
+    if cat == "network":
+        parts = [f"echo == {n}; " + _tool(cfg, n, "status")
+                 for n in ("wifi-settings", "guest-ssid", "ddns", "port-forward", "udp-relay")]
+        return run_remote("; ".join(parts), "路由器网络", cfg)
+    if cat == "packages":
+        if not rest:
+            return run_remote(_tool(cfg, "extras", "list"), "软件包", cfg, timeout=120)
+        sub, args = rest[0], rest[1:]
+        if sub in ("查更新", "check-updates", "检查更新"):
+            return run_remote(_tool(cfg, "extras", "check-updates"), "软件包查更新", cfg, timeout=180)
+        if sub in ("安装", "install") and len(args) == 1 and _PKG_RE.match(args[0]):
+            if not confirm:
+                return _need_confirm(f"安装 {args[0]}", f"/路由器 软件包 安装 {args[0]}")
+            return run_remote(_tool(cfg, "extras", f"install {args[0]} --confirm"),
+                              f"安装 {args[0]}", cfg, timeout=300)
+        if sub in ("卸载", "uninstall") and len(args) == 1 and _PKG_RE.match(args[0]):
+            if not confirm:
+                return _need_confirm(f"卸载 {args[0]}", f"/路由器 软件包 卸载 {args[0]}")
+            return run_remote(_tool(cfg, "extras", f"uninstall {args[0]} --confirm"),
+                              f"卸载 {args[0]}", cfg, timeout=180)
+        if sub == "opkg" and args:
+            op, oargs = args[0], args[1:]
+            if op in ("搜索", "search") and len(oargs) == 1 and _PKG_RE.match(oargs[0]):
+                return run_remote(_tool(cfg, "opkg", f"search {oargs[0]}"), "opkg 搜索", cfg, timeout=120)
+            if op in ("兼容", "compat") and len(oargs) == 1 and _PKG_RE.match(oargs[0]):
+                return run_remote(_tool(cfg, "opkg", f"compat {oargs[0]}"), "opkg 兼容", cfg, timeout=120)
+            if op in ("已装", "list-installed"):
+                return run_remote(_tool(cfg, "opkg", "list-installed"), "opkg 已装", cfg, timeout=120)
+            if op in ("安装", "install") and len(oargs) == 1 and _PKG_RE.match(oargs[0]):
+                if not confirm:
+                    return _need_confirm(f"opkg 安装 {oargs[0]}", f"/路由器 软件包 opkg 安装 {oargs[0]}")
+                return run_remote(_tool(cfg, "opkg", f"install {oargs[0]}"),
+                                  f"opkg 安装 {oargs[0]}", cfg, timeout=300)
+        return {"ok": True, "text": "软件包子命令：查更新 / 安装 组件名 确认 / 卸载 组件名 确认 / opkg 搜索|兼容|已装|安装 包名。"}
+    if cat == "proxy":
+        if not rest:
+            return run_remote(_tool(cfg, "clash-card", "status"), "代理", cfg)
+        sub, args = rest[0], rest[1:]
+        if sub in ("节点", "proxies", "节点列表"):
+            return run_remote(_tool(cfg, "clash-card", "proxies"), "代理节点", cfg)
+        if sub in ("切节点", "switch") and len(args) == 2 and all(_NAME_RE.match(a) for a in args):
+            if not confirm:
+                return _need_confirm("切节点", f"/路由器 代理 切节点 {args[0]} {args[1]}")
+            return run_remote(_tool(cfg, "clash-card", f"switch '{args[0]}' '{args[1]}'"),
+                              "切节点", cfg)
+        if sub in ("测速", "delay") and len(args) == 1 and _NAME_RE.match(args[0]):
+            return run_remote(_tool(cfg, "clash-card", f"delay '{args[0]}'"), "代理测速", cfg)
+        return {"ok": True, "text": "代理子命令：节点 / 切节点 策略组 节点 确认 / 测速 节点。"}
+    if cat == "redeem":
+        if rest:
+            return {"ok": True, "text": "兑换只看状态；登记走路由器网页的邮件登记模板，这里不收 cookie/玩家ID，也别发群里。"}
+        parts = []
+        for n, label in (("genshin-helper", "原神"), ("starrail-helper", "星铁"),
+                         ("zzz-helper", "绝区零"), ("bh3-helper", "崩坏三"),
+                         ("wos-redeem", "寒霜"), ("wjdr-redeem", "无尽")):
+            parts.append(f"echo == {label}; " + _tool(cfg, n, "status"))
+        return run_remote("; ".join(parts), "兑换状态", cfg)
+    if cat == "notify":
+        if rest and rest[0] in ("测试", "test"):
+            if not confirm:
+                return _need_confirm("通知测试", "/路由器 通知 测试")
+            return run_remote(f"sh {_root(cfg)}/tools/web-ui/notify.sh 'RuiNyanRouter 测试' '路由器联动菜单通知测试'",
+                              "通知测试", cfg)
+        parts = [f"echo == {n}; " + _tool(cfg, n, "status")
+                 for n in ("notify-center", "subscribe-watch", "stock-watch")]
+        return run_remote("; ".join(parts), "通知状态", cfg)
+    if cat == "terminal":
+        cwd = _term_cwd()
+        if not rest or rest[0] in ("pwd", "路径", "当前路径"):
+            return {"ok": True, "text": f"终端当前路径：{cwd}\n子命令：cd 路径 / ls [路径] / whoami / hostname / uptime / df / free / SSH客户端 / SSH连接 主机名 确认（白名单，不开放自由命令）"}
+        sub, args = rest[0], rest[1:]
+        if sub == "cd" and len(args) == 1 and _PATH_RE.match(args[0]) and ".." not in args[0]:
+            r = run_remote(f"cd {args[0]} && pwd", "终端 cd", cfg)
+            m = re.search(r"(/[^\s]*)", r["text"].split("：\n", 1)[-1])
+            if m and "退出码" not in r["text"]:
+                _set_term_cwd(m.group(1))
+                r["text"] += f"\n当前路径：{m.group(1)}"
+            return r
+        if sub == "ls" and (not args or (len(args) == 1 and _PATH_RE.match(args[0]) and ".." not in args[0])):
+            path = args[0] if args else cwd
+            return run_remote(f"ls -la {path}", f"终端 ls {path}", cfg)
+        if sub in ("whoami", "hostname", "uptime", "df", "free") and not args:
+            remote = {"whoami": "whoami", "hostname": "hostname", "uptime": "uptime",
+                      "df": "df -h /data", "free": "free"}[sub]
+            return run_remote(f"cd {cwd} 2>/dev/null; echo 路径: $(pwd); {remote}",
+                              f"终端 {sub}", cfg)
+        if sub in ("SSH客户端", "ssh-client", "ssh"):
+            return run_remote(_tool(cfg, "ssh-client", "status") + "; echo ---; "
+                              + _tool(cfg, "ssh-client", "list"), "SSH 客户端", cfg)
+        if sub in ("SSH连接", "ssh-connect") and len(args) == 1 and _NAME_RE.match(args[0]):
+            if not confirm:
+                return _need_confirm(f"SSH连接 {args[0]}", f"/路由器 终端 SSH连接 {args[0]}")
+            return run_remote(_tool(cfg, "ssh-client", f"connect '{args[0]}'"),
+                              f"SSH连接 {args[0]}", cfg)
+        return {"ok": True, "text": "终端只认白名单：cd 路径 / ls [路径] / whoami / hostname / uptime / df / free / SSH客户端 / SSH连接 主机名 确认。不开放自由命令。"}
+    if cat == "config":
+        if not rest:
+            return run_remote(_tool(cfg, "config-backup", "status") + "; echo ---; "
+                              + _tool(cfg, "web-ui", "status"),
+                              "路由器配置（只读/备份状态）", cfg)
+        sub = rest[0]
+        if sub in ("备份", "backup"):
+            if not confirm:
+                return _need_confirm("配置备份", "/路由器 配置 备份")
+            return run_remote(_tool(cfg, "config-backup", "backup"), "配置备份", cfg, timeout=180)
+        if sub in ("恢复出厂", "factory-reset"):
+            if rest[1:] and rest[1] in ("预览", "dry-run"):
+                return run_remote(f"sh {_root(cfg)}/ruinyan-router.sh factory-reset --dry-run",
+                                  "恢复出厂预览（Tailscale 不动）", cfg)
+            if not confirm:
+                return {"ok": True, "text": "恢复出厂会清空 RuiNyanRouter 配置（Tailscale 与 SSH 自动恢复不动）。先发 /路由器 配置 恢复出厂 预览，确认执行发 /路由器 配置 恢复出厂 确认。"}
+            return run_remote(f"sh {_root(cfg)}/ruinyan-router.sh factory-reset --confirm --confirm-delete-config",
+                              "恢复出厂（Tailscale 不动）", cfg, timeout=180)
+        if sub in ("卸载", "uninstall"):
+            if rest[1:] and rest[1] in ("预览", "dry-run"):
+                return run_remote(f"sh {_root(cfg)}/ruinyan-router.sh uninstall --dry-run",
+                                  "卸载预览（Tailscale 不动）", cfg)
+            if not confirm:
+                return {"ok": True, "text": "卸载 RuiNyanRouter（默认保留配置，Tailscale 与 SSH 自动恢复不动）。先发 /路由器 配置 卸载 预览，确认执行发 /路由器 配置 卸载 确认。"}
+            return run_remote(f"sh {_root(cfg)}/ruinyan-router.sh uninstall --confirm",
+                              "卸载 RuiNyanRouter（Tailscale 不动）", cfg, timeout=180)
+        return {"ok": True, "text": "配置子命令：备份 确认 / 恢复出厂 预览|确认 / 卸载 预览|确认。"}
+    if cat == "connect":
+        direct, lan_host, clues = lan_direct(cfg)
+        if direct:
+            clue = ("（" + "，".join(clues) + "）") if clues else ""
+            head = f"同内网直连 {lan_host}{clue}，跳过 Tailscale。\n"
+        else:
+            head = "不在同一内网（或内网 SSH 不可达），走 tailnet 连路由器。\n"
+        if not configured(cfg):
+            return {"ok": True, "text": head + "SSH 还没填齐 host/user/identity_file，先 /路由器 Tailscale启动 登录，再按 /路由器 帮助 补配置。"}
+        r = run_action("status", cfg)
+        r["text"] = head + r["text"]
+        return r
+    return {"ok": True, "text": MENU_TEXT}
+
+
 def cmd(ctx, arg):
     # 主人私聊专属：群里/普通人不露不生效（与夺舍同档）
     if (ctx.get("group_kind") or "") != "c2c":
@@ -435,36 +857,46 @@ def cmd(ctx, arg):
     cfg = load_config()
     if not enabled(cfg):
         return {"ok": True, "text": SETUP_GUIDE}
+    # Tailscale 启动/状态（本机侧，不要求 SSH 已配置）
+    low = arg.lower()
     if arg in ("安装tailscale", "安装Tailscale", "install-tailscale", "装tailscale",
-               "安装tailscale 确认管理员", "install-tailscale --confirm-admin"):
+               "Tailscale启动", "tailscale启动", "启动tailscale", "tailscale-start",
+               "安装tailscale 确认管理员", "Tailscale启动 确认管理员",
+               "install-tailscale --confirm-admin"):
         return install_tailscale(cfg, confirm_admin="确认管理员" in arg or "--confirm-admin" in arg)
-    if not arg or arg in ("帮助", "help", "菜单"):
-        ssh_note = "" if configured(cfg) else "（SSH 还没填 host/user/identity_file，先装 Tailscale 并补配置）\n"
-        return {"ok": True, "text": (
-            "/路由器 子菜单（固定动作，不接受自由命令）\n"
-            "/路由器 安装tailscale　本机没装时按架构(arm64/armv7/mips/x86_64)拉精简版 tailscale-small 校验启动，给登录链接；已装显示状态\n"
-            + ssh_note +
-            "/路由器 状态　路由器 tailscale-start.sh status\n"
-            "/路由器 查更新　check-update\n"
-            "/路由器 更新 确认　update（须带确认）\n"
-            "/路由器 持久化　persist status（开机自启状态）\n"
-            "/路由器 重启 确认　restart（须带确认）\n"
-            "英文 status/check-update/update/persist/restart 同义。")}
-    if not configured(cfg):
-        return {"ok": True, "text": "SSH 还没填齐 host/user/identity_file，先 /路由器 安装tailscale 登录，再按帮助补配置。"}
+    if arg in ("Tailscale状态", "tailscale状态", "tailscale-status"):
+        st = _local_status(cfg)
+        local = (f"本机 Tailscale：{'运行中' if st.get('running') else '未运行/未装'}"
+                 f" 版本 {st.get('version') or '?'} 设备名 {st.get('hostname') or '?'}")
+        if not configured(cfg):
+            return {"ok": True, "text": local + "\n路由器 SSH 还没填齐，先 /路由器 Tailscale启动 登录再补配置。"}
+        r = run_action("status", cfg)
+        r["text"] = local + "\n" + r["text"]
+        return r
+    if not arg or arg in ("帮助", "help", "菜单", "選單", "メニュー", "menu", "文字", "文本", "text"):
+        note = "" if configured(cfg) else "（SSH 还没填 host/user/identity_file，先 /路由器 Tailscale启动 并补配置）\n"
+        return {"ok": True, "text": note + MENU_TEXT}
     confirm = False
-    for suf in (" 确认", " --yes", " yes"):
+    for suf in (" 确认", " --yes", " yes", " 確認", " confirm"):
         if arg.endswith(suf):
             confirm = True
             arg = arg[: -len(suf)].strip()
             break
+    parts = arg.split()
+    cat = _CAT_ALIASES.get(parts[0]) or _CAT_ALIASES.get(parts[0].lower())
+    if cat:
+        if cat != "connect" and not configured(cfg):
+            return {"ok": True, "text": "SSH 还没填齐 host/user/identity_file，先 /路由器 Tailscale启动 登录，再按 /路由器 帮助 补配置。"}
+        return _category(cat, parts[1:], confirm, cfg)
+    # 旧固定动作兼容
+    if not configured(cfg):
+        return {"ok": True, "text": "SSH 还没填齐 host/user/identity_file，先 /路由器 Tailscale启动 登录，再按帮助补配置。"}
     action = ACTIONS.get(arg) or ACTIONS.get(arg.lower())
     if not action:
-        return {"ok": True, "text": "只有固定动作：状态/查更新/更新/持久化/重启（英文同义），不接受自由命令。"}
+        return {"ok": True, "text": "没这个子命令。发 /路由器 看菜单（固定动作，不接受自由命令）。"}
     if action in CONFIRM_ACTIONS and not confirm:
         return {"ok": True, "text": f"「{arg}」会动路由器，确认执行发 /路由器 {arg} 确认。"}
     return run_action(action, cfg)
-
 
 def selftest():
     import tempfile
@@ -596,10 +1028,21 @@ def selftest():
                    "windows_tailscale_exe": os.path.join(tmp, "nope.exe")}
         with open(CONFIG_PATH, "w") as f:
             json.dump(cfg_win, f)
-        r = cmd(owner, "安装tailscale")
-        check("Win 没确认管理员不装", "管理员" in r["text"] and "确认" in r["text"])
-        r = cmd(owner, "安装tailscale 确认管理员")
-        check("Win msi 静默安装", "已静默装好" in r["text"])
+        # 假 msiexec /a 解压: 在 TARGETDIR 造 tailscale(d).exe
+        with open(fake_msiexec, "w") as f:
+            f.write('#!/bin/sh\nfor a in "$@"; do case "$a" in TARGETDIR=*) d="${a#TARGETDIR=}";; esac; done\n'
+                    'mkdir -p "$d/Tailscale"\n'
+                    'printf "#!/bin/sh\\necho https://login.tailscale.com/a/winlink123\\n" > "$d/Tailscale/tailscale.exe"\n'
+                    'printf "#!/bin/sh\\nsleep 2\\n" > "$d/Tailscale/tailscaled.exe"\n'
+                    'chmod +x "$d/Tailscale/tailscale.exe" "$d/Tailscale/tailscaled.exe"\nexit 0\n')
+        os.chmod(fake_msiexec, 0o755)
+        cfg_win["windows_tailscale_dir"] = os.path.join(tmp, "tailscale-win")
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg_win, f)
+        r = cmd(owner, "Tailscale启动")
+        check("Win 解压精简 userspace 不要管理员", "userspace" in r["text"] and "无 TUN" in r["text"]
+              and "winlink123" in r["text"])
+        check("Win exe 落 Bot 目录", os.path.isfile(os.path.join(tmp, "tailscale-win", "tailscaled.exe")))
         fake_exe = os.path.join(tmp, "tailscale.exe")
         with open(fake_exe, "w") as f:
             f.write('#!/bin/sh\necho \'{"BackendState":"Running"}\'\n')
@@ -609,6 +1052,47 @@ def selftest():
             json.dump(cfg_win, f)
         r = cmd(owner, "安装tailscale")
         check("Win 已装直接用", "已装并运行中" in r["text"])
+        # --- 联动菜单全套（假 SSH）---
+        cfg = {"enabled": True, "host": "router-example", "user": "root",
+               "port": 22, "identity_file": os.path.join(tmp, "key"),
+               "script": "/data/tailscale-start.sh"}
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(cfg, f)
+        if os.path.exists(log):
+            os.unlink(log)
+        r = cmd(owner, "")
+        check("菜单含全套子命令", all(k in r["text"] for k in
+              ("总览", "设备", "网络", "软件包", "代理", "兑换", "通知", "终端", "配置", "连接", "Tailscale启动")))
+        for example, needle in [
+            ("总览", "路由器总览"), ("設備", "路由器设备"), ("network", "路由器网络"),
+            ("パッケージ", "软件包"), ("代理", "代理"), ("兑换", "兑换状态"),
+            ("通知", "通知状态"), ("配置", "路由器配置"), ("接続", "tailnet"),
+        ]:
+            r = cmd(owner, example)
+            check(f"示例 /路由器 {example}", needle in r["text"])
+        logged = open(log).read()
+        check("兑换查六款状态", all(k in logged for k in
+              ("genshin-helper", "starrail-helper", "zzz-helper", "bh3-helper", "wos-redeem", "wjdr-redeem")))
+        r = cmd(owner, "兑换 cookie=abc")
+        check("兑换不收cookie", "不收 cookie" in r["text"])
+        r = cmd(owner, "设备 拉黑 aa:bb:cc:dd:ee:ff")
+        check("拉黑须确认", "确认" in r["text"])
+        r = cmd(owner, "设备 拉黑 aa:bb:cc:dd:ee:ff 确认")
+        check("拉黑确认执行", "device-control" in open(log).read())
+        r = cmd(owner, "软件包 安装 mihomo")
+        check("装包须确认", "确认" in r["text"])
+        r = cmd(owner, "软件包 opkg 兼容 htop")
+        check("opkg兼容", "opkg" in open(log).read())
+        r = cmd(owner, "终端")
+        check("终端显示路径", "当前路径" in r["text"])
+        r = cmd(owner, "终端 rm -rf /")
+        check("终端自由命令拒绝", "白名单" in r["text"])
+        r = cmd(owner, "配置 恢复出厂")
+        check("恢复出厂须确认且Tailscale不动", "Tailscale" in r["text"] and "确认" in r["text"])
+        r = cmd(owner, "通知 测试")
+        check("通知测试须确认", "确认" in r["text"])
+        r = cmd(owner, "Tailscale状态")
+        check("Tailscale状态", "本机 Tailscale" in r["text"])
     print(f"selftest: {passed} passed, {failed} failed")
     return 0 if failed == 0 else 1
 
