@@ -178,3 +178,11 @@ data/tailscale*.log
 data/router-install.log
 data/router-terminal.json
 data/socks5_proxy.py
+data/generation_dispatch.json
+data/generation_dispatch_state.json
+data/dispatch_bridge.json
+data/dispatch_queue/
+core/data/generation_dispatch.json
+core/data/generation_dispatch_state.json
+core/data/dispatch_bridge.json
+core/data/dispatch_queue/
