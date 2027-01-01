@@ -70,3 +70,5 @@ stable-diffusion.cpp 的 sd-cli 跑 Anima 模型，纯 CPU 无 GPU）。
 - 半智能体（官方 API / cookie 网页版）同样能切：本地规矩写清风格
   判断与各模型参数，催眠协议里大脑只回提示词 + 风格标记，
   本地解析后切模型——切不切、切哪个本地拍板，不靠大脑自觉。
+
+写实三模型（Z-Image 优先/SDXL Turbo/Flux Schnell）、本地生视频 Wan 备用与自动下载清单见 [`local-video.md`](local-video.md)。

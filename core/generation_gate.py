@@ -96,7 +96,9 @@ def load_cfg():
     if isinstance(raw.get("sing"), dict) and "sing_local" not in raw:
         raw = dict(raw); raw["sing_local"] = raw["sing"]  # 旧配置迁移
     cfg = {"image_provider": raw.get("image_provider")
-           if raw.get("image_provider") in IMAGE_PROVIDERS else "builtin"}
+           if raw.get("image_provider") in IMAGE_PROVIDERS else "builtin",
+           "video_provider": raw.get("video_provider")
+           if raw.get("video_provider") in IMAGE_PROVIDERS else "builtin"}
     for t, d in DEFAULTS.items():
         c = dict(d)
         if isinstance(raw.get(t), dict):
@@ -171,7 +173,8 @@ def render(cfg=None):
         _line("video", cfg["video"]),
         _line("image", cfg["image"]),
         f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}（内置/本地/自动，默认内置）",
-        "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图来源改自动」「生图切内置」",
+        f"生视频来源：{IMAGE_PROVIDERS[cfg['video_provider']]}（内置/本地/自动，默认内置；本地 Wan 备用，缺模型先跑 tools/download_models.py download wan2.1-t2v-1.3b-q4）",
+        "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图来源改自动」「生图切内置」「生视频切本地」",
         "只说「唱歌」默认改本地唱歌档；Suno档要带 Suno 说。",
     ])
 
@@ -197,7 +200,12 @@ def parse_change(text):
             break
     if not t:
         return None, "没听清改哪样，本地唱歌、Suno唱歌、生视频还是生图？比如「生视频冷却改 10 分钟」。"
-    if t == "image":
+    if t in ("image", "video"):
+        m = re.search(r"(?:来源|provider)?\s*(?:切|换|改|用|走)\s*(?:到|成)?\s*(本地|内置|自动)", text, re.I)
+        if m and not re.search(r"冷却|每天|指定|所有人|关", text):
+            prov = {"本地": "local", "内置": "builtin", "自动": "auto"}[m.group(1)]
+            return {t + "_provider": prov}, None
+    if False:  # 旧生图分支已并入上面
         m = re.search(r"(?:来源|provider)?\s*(?:切|换|改|用|走)\s*(?:到|成)?\s*(本地|内置|自动)", text, re.I)
         if m and not re.search(r"冷却|每天|指定|所有人|关", text):
             prov = {"本地": "local", "内置": "builtin", "自动": "auto"}[m.group(1)]
@@ -247,17 +255,17 @@ def apply_change(text):
         return {"ok": True, "text": err}
     cfg = load_cfg()
     for t, ch in changes.items():
-        if t == "image_provider":
-            cfg["image_provider"] = ch
+        if t in ("image_provider", "video_provider"):
+            cfg[t] = ch
         else:
             cfg[t].update(ch)
     save_cfg(cfg)
     desc = []
     for t in changes:
-        desc.append(f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}"
-                    if t == "image_provider" else _line(t, cfg[t]))
+        desc.append(f"{'生图' if t=='image_provider' else '生视频'}来源：{IMAGE_PROVIDERS[cfg[t]]}"
+                    if t in ("image_provider", "video_provider") else _line(t, cfg[t]))
     lines = ["好，" + "；".join(desc) + "。"]
-    others = [TYPES[t] for t in TYPES if t not in changes and not (t=="image" and "image_provider" in changes)]
+    others = [TYPES[t] for t in TYPES if t not in changes and not (t=="image" and "image_provider" in changes) and not (t=="video" and "video_provider" in changes)]
     lines.append("、".join(others) + "不变。")
     return {"ok": True, "text": "\n".join(lines), "settings": cfg}
 

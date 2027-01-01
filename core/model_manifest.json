@@ -1,0 +1,367 @@
+{
+ "entries": [
+  {
+   "files": [
+    {
+     "path": "{ANIMA_HOME}/anima-turbo-v1.2-Q6_K.gguf",
+     "sha256": "432534236bc6f1407845411254f4517a5e2c878426e23ca99bab75de581f1629",
+     "size": 1896243072,
+     "url": "https://huggingface.co/Pentium95/Anima-Turbo-v1.2-GGUF/resolve/main/anima-turbo-v1.2-Q6_K.gguf"
+    },
+    {
+     "path": "{ANIMA_HOME}/qwen3-q4.gguf",
+     "sha256": "7ba759e9ce54b7d059d19a64aa6f6365ac07cc522fdd33c34ccec4487f37b798",
+     "size": 383270080,
+     "url": "https://huggingface.co/mradermacher/Qwen3-0.6B-Base-GGUF/resolve/main/Qwen3-0.6B-Base.Q4_K_S.gguf"
+    },
+    {
+     "path": "{ANIMA_HOME}/vae.safetensors",
+     "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f",
+     "size": 253806246,
+     "url": "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/main/split_files/vae/qwen_image_vae.safetensors"
+    },
+    {
+     "path": "{ANIMA_HOME}/snapref_v3.safetensors",
+     "sha256": "bb386052eb97e8339c26711c05d297fbd5e7e555dedf29ab2f01542b62bbc655",
+     "size": 763737160,
+     "url": "https://huggingface.co/0ppxnhximxr/snapref-v3/resolve/main/snapref_v3.safetensors"
+    }
+   ],
+   "kind": "image",
+   "license": "Anima 模型非商用、生成图可商用（CircleStone Labs Non-Commercial）；sd-cli MIT/SnapRef Apache-2.0",
+   "manual_steps": "sd-cli 二进制与 taew.safetensors 由 anima-cpu install.sh 拉取（见 core/anima-image.md 安装避坑：主人批准、只读审查、主会话直跑）。",
+   "name": "anima-v1.2",
+   "params": "512x512 8步 CFG1 euler/beta；SnapRef 贴角色不能叠 LoRA",
+   "priority": 1,
+   "style": "二次元/贴角色"
+  },
+  {
+   "files": [
+    {
+     "path": "{ANIMA_HOME}/anima-q4.gguf",
+     "sha256": "709fceeec6b4f0eb155330c83fd2539406e86c01e431407276a1f31095484782",
+     "size": 1384407168,
+     "url": "https://huggingface.co/vanes430/Anima-Turbo-V1.1-GGUF/resolve/main/anima-turbo-v1.1-Q4_K_M.gguf"
+    }
+   ],
+   "kind": "image",
+   "license": "同 anima-v1.2",
+   "name": "anima-v1.1",
+   "params": "512x512 4步 CFG1 euler/beta",
+   "priority": 3,
+   "style": "二次元/贴角色（旧版回退）"
+  },
+  {
+   "files": [
+    {
+     "path": "{ANIMA_HOME}/zimage/z_image_turbo-Q4_K.gguf",
+     "sha256": "14b375ab4f226bc5378f68f37e899ef3c2242b8541e61e2bc1aff40976086fbd",
+     "size": 3864250304,
+     "url": "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q4_K.gguf"
+    },
+    {
+     "path": "{ANIMA_HOME}/zimage/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+     "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+     "size": 2497281120,
+     "url": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    },
+    {
+     "path": "{ANIMA_HOME}/zimage/vae.safetensors",
+     "sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3",
+     "size": 167666902,
+     "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/main/vae/diffusion_pytorch_model.safetensors"
+    }
+   ],
+   "kind": "image",
+   "license": "Apache-2.0（Z-Image/Qwen3/VAE）",
+   "name": "z-image-turbo-q4k",
+   "params": "512x512 8步 CFG1 euler；内存峰值高，一次一张",
+   "priority": 2,
+   "style": "写实/风景（质量档）"
+  },
+  {
+   "files": [
+    {
+     "path": "{ANIMA_HOME}/sdxl/sdxl_turbo-q4_0.gguf",
+     "sha256": "e4fa4a391d04c482031623e11d688f64b9cefe39ad1780ed4be16caf54c31fbb",
+     "size": 2710150176,
+     "url": "https://huggingface.co/FraserB-dev/sdxl-turbo-gguf/resolve/main/sdxl_turbo-q4_0.gguf"
+    },
+    {
+     "path": "{ANIMA_HOME}/sdxl/taesdxl.safetensors",
+     "url": "https://huggingface.co/madebyollin/taesdxl/resolve/main/diffusion_pytorch_model.safetensors",
+     "size": 9793292,
+     "sha256": "ff4824aca94dd6111e0340fa749347fb74101060d9712cb5ef1ca8f1cf17502f"
+    }
+   ],
+   "kind": "image",
+   "license": "Stability AI SDXL-Turbo 许可证（使用前查模型页）；GGUF 转换 FraserB-dev",
+   "name": "sdxl-turbo-q4",
+   "params": "512x512 1步 CFG1；另需 taesdxl 小解码器（madebyollin/taesdxl）",
+   "priority": 1,
+   "style": "写实（优先，快）"
+  },
+  {
+   "files": [
+    {
+     "path": "{ANIMA_HOME}/flux/flux1-schnell-q4_k.gguf",
+     "sha256": "619697cc4c2bf587416aa1afa98d474a44c80eb4e3a3f64ea8f99ab0ed9adb7a",
+     "size": 6884606880,
+     "url": "https://huggingface.co/leejet/FLUX.1-schnell-gguf/resolve/main/flux1-schnell-q4_k.gguf"
+    },
+    {
+     "path": "{ANIMA_HOME}/flux/clip_l.safetensors",
+     "sha256": "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd",
+     "size": 246144152,
+     "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors"
+    },
+    {
+     "path": "{ANIMA_HOME}/flux/t5xxl_fp8_e4m3fn.safetensors",
+     "sha256": "7d330da4816157540d6bb7838bf63a0f02f573fc48ca4d8de34bb0cbfd514f09",
+     "size": 4893934904,
+     "url": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn.safetensors"
+    }
+   ],
+   "kind": "image",
+   "license": "Apache-2.0（FLUX.1 schnell）",
+   "manual_steps": "另需 FLUX VAE ae.safetensors（官方源可能需登录同意条款），手动下好放 {ANIMA_HOME}/flux/。",
+   "name": "flux-schnell-q4",
+   "params": "4步 CFG1 euler；T5 编码器大，CPU 很慢",
+   "priority": 3,
+   "style": "写实（强但大/慢）"
+  },
+  {
+   "files": [
+    {
+     "path": "{ANIMA_HOME}/wan/Wan2.1-T2V-1.3B-calibrated-Q4_K_S.gguf",
+     "sha256": "82788a4a3ce6e206edd3e8e5fe512b2a75344a3d272d80f07cd4e48b60b7aaf7",
+     "size": 816061024,
+     "url": "https://huggingface.co/off-grid-ai/Wan2.1-T2V-1.3B-GGUF/resolve/main/Wan2.1-T2V-1.3B-calibrated-Q4_K_S.gguf"
+    },
+    {
+     "path": "{ANIMA_HOME}/wan/umt5-xxl-encoder-Q4_K_M.gguf",
+     "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+     "size": 3655145312,
+     "url": "https://huggingface.co/off-grid-ai/Video-Companions-GGUF/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf"
+    },
+    {
+     "path": "{ANIMA_HOME}/wan/wan_2.1_vae.safetensors",
+     "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+     "size": 253815318,
+     "url": "https://huggingface.co/off-grid-ai/Video-Companions-GGUF/resolve/main/wan_2.1_vae.safetensors"
+    }
+   ],
+   "kind": "video",
+   "license": "Apache-2.0（Wan2.1/UMT5/VAE，off-grid-ai GGUF 转换）",
+   "name": "wan2.1-t2v-1.3b-q4",
+   "params": "vid_gen 低规格起步 480x272 17-33帧；排队低优先级一次一条",
+   "priority": 1,
+   "style": "本地生视频备用"
+  },
+  {
+   "files": [
+    {
+     "extract_to": "{SINGING_ENGINE_DIR}/singers/qixuan",
+     "marker": "{SINGING_ENGINE_DIR}/singers/qixuan/dsconfig.yaml",
+     "path": "{SINGING_ENGINE_DIR}/singers/qixuan.zip",
+     "sha256": "fe8ee7c95883d327a2b7facbbe832a7a53e1344918dc791ca83fc23b08034110",
+     "size": 420707627,
+     "url": "https://github.com/yqzhishen/qixuan-diffsinger/releases/download/v2.7.0/Qixuan_v2.7.0_DiffSinger_OpenUtau.zip"
+    }
+   ],
+   "kind": "voicebank",
+   "license": "可商用，须署名「绮萱」+「DiffSinger」并标 AI 合成；形象图不可商用；禁止训练/改权重等见 core/music.md",
+   "name": "qixuan",
+   "params": "解压到 singers/qixuan；声码器干净链做法见 core/music.md（拷 CHiAKi 声码器改 dsconfig，只本地用不分发）",
+   "priority": 1,
+   "style": "唱歌默认声库（中/日/英）"
+  },
+  {
+   "files": [
+    {
+     "extract_to": "{SINGING_ENGINE_DIR}/singers/awata-weak",
+     "marker": "{SINGING_ENGINE_DIR}/singers/awata-weak/dsconfig.yaml",
+     "path": "{SINGING_ENGINE_DIR}/singers/awata-weak.zip",
+     "sha256": "cbfff37dae3cc69abee76ec6c6285d8ac0a14b0da92027486091bd3034e3567e",
+     "size": 461684451,
+     "url": "https://github.com/hhskt/Awata_Weak/releases/download/diffsinger_v3.0/Awata_Weak_DS_v3.zip"
+    }
+   ],
+   "kind": "voicebank",
+   "license": "商用可、无需许可、正常使用不要求署名/标AI（包内 readme）；转引擎须 credit HHS_kt",
+   "name": "awata-weak",
+   "params": "解压后跑 tools/awata_zh_dict_fix.py 修中文词典（见 core/music.md）",
+   "priority": 2,
+   "style": "唱歌候选声库（中/日/英）"
+  },
+  {
+   "kind": "voicebank",
+   "license": "免费可商用，须标 credit Vocal: CHiAKi (DiffSinger)；音源不可单独再分发",
+   "manual": true,
+   "manual_steps": "GitHub chiakich/OpenUtau-chiaki releases 下 OpenUtau-Chiaki-cli-linux-x64.tar.gz 解到 {SINGING_ENGINE_DIR}/ou/（--no-same-owner），再从上游 openutau/OpenUtau linux-x64 包抽 libworldline.so 补进 ou/。版本随上游变，手动核对不自动拉。",
+   "name": "chiaki-openutau",
+   "priority": 2,
+   "style": "CHiAKi 声库+OpenUtau CLI"
+  },
+  {
+   "kind": "voicebank",
+   "license": "各官方规约见 core/music.md（商用/署名/非商用逐个不同）",
+   "manual": true,
+   "manual_steps": "官网配布页手动下载解到 {SINGING_ENGINE_DIR}/singers/<名>/，来源与授权逐个见 core/music.md「音源/音色库获取与授权」。官网页结构常变/需同意规约，不自动拉不冒充。",
+   "name": "voicebanks-manual",
+   "priority": 3,
+   "style": "笔音クミ/Hanami/波音リツ/重音テト/つくよみちゃん/三色零歌/三色彩歌"
+  },
+  {
+   "kind": "soundfont",
+   "license": "GeneralUser GS License v2.0：做音乐私用/商用无限制；部分采样来源作者不能100%确定，打包商用软件自行权衡",
+   "manual": true,
+   "manual_steps": "官网 https://www.schristiancollins.com/generaluser 下 GeneralUser-GS.sf2 放 {ARRANGE_ENGINE_DIR}/soundfonts/generaluser-gs/。官网直链不稳定，手动下不自动拉。",
+   "name": "generaluser-gs",
+   "priority": 1,
+   "style": "编曲默认 GM 音色库"
+  },
+  {
+   "kind": "soundfont",
+   "license": "MIT（Frank Wen），副本保留版权声明",
+   "manual": true,
+   "manual_steps": "apt install fluid-soundfont-gm 后复制 /usr/share/sounds/sf2/FluidR3_GM.sf2 到 {ARRANGE_ENGINE_DIR}/soundfonts/；fluidsynth 本体持久版做法见 core/music.md。",
+   "name": "fluidr3-gm",
+   "priority": 2,
+   "style": "编曲回退 GM 音色库"
+  },
+  {
+   "files": [
+    {
+     "extract_to": "{ARRANGE_ENGINE_DIR}/soundfonts/erhu-aliexpress",
+     "path": "{ARRANGE_ENGINE_DIR}/soundfonts/erhu-aliexpress.zip",
+     "size": 81597246,
+     "url": "https://github.com/sfzinstruments/aliexpress-erhu/releases/download/v1.000/aliexpress-erhu_v1000.zip"
+    },
+    {
+     "extract_to": "{ARRANGE_ENGINE_DIR}/soundfonts/guitar-acoustic-spanish-classical-freepats",
+     "path": "{ARRANGE_ENGINE_DIR}/soundfonts/guitar-acoustic.zip",
+     "size": 4943846,
+     "url": "https://github.com/freepats/spanish-classical-guitar/releases/download/v1.0.0/SpanishClassicalGuitar-20190618.zip"
+    },
+    {
+     "extract_to": "{ARRANGE_ENGINE_DIR}/soundfonts/guitar-electric-emilyguitar-karoryfer",
+     "path": "{ARRANGE_ENGINE_DIR}/soundfonts/emilyguitar.zip",
+     "size": 103484350,
+     "url": "https://github.com/sfzinstruments/karoryfer.emilyguitar/releases/download/v1.001/Karoryfer.Emilyguitar.v1.001.zip"
+    },
+    {
+     "extract_to": "{ARRANGE_ENGINE_DIR}/soundfonts/choir-epic-choir",
+     "path": "{ARRANGE_ENGINE_DIR}/soundfonts/epic-choir-A.zip",
+     "sha256": "a0ab193e78f45a9e8925280bc19b6dfee215b87f968481d14fd3dcbb2d58b7cf",
+     "size": 171659141,
+     "url": "https://github.com/thepok/epic-choir/releases/download/v1.0/epic-choir-v1.0-A.zip"
+    }
+   ],
+   "kind": "samples",
+   "license": "CC0 为主；合唱 CC BY 4.0 署名 VocalSet+thepok；其余逐样见 core/music.md",
+   "manual_steps": "无 sha256 的文件只验大小；解压后目录结构按 core/extra_samples.py 认的目录名核对，合唱其余声部 B/S/T 同 release 按需下。",
+   "name": "samples-github",
+   "priority": 2,
+   "style": "真采样（二胡/木吉他/电吉他/合唱等 GitHub 直链）"
+  },
+  {
+   "kind": "samples",
+   "license": "Pianobook 社区授权成品免版税商用免署名禁再分发采样；古筝不得出售采样；钢琴 CC BY 3.0 署名 Alexander Holm；鼓组 CC BY 4.0；其余见 core/music.md 表",
+   "manual": true,
+   "manual_steps": "Pianobook 需免费注册登录、Freesound 原 WAV 需登录，其余来源页手动下，逐样来源/目录/授权见 core/music.md「逐样下载与放置」表。不自动拉不冒充。",
+   "name": "samples-manual",
+   "priority": 3,
+   "style": "Pianobook/古筝/三味线/Freesound/VSCO/VCSL/FreePats 其余真采样"
+  },
+  {
+   "name": "faster-whisper-base",
+   "kind": "stt",
+   "style": "转文字/字幕 STT",
+   "priority": 1,
+   "license": "MIT（Whisper 权重/faster-whisper/CTranslate2）",
+   "params": "base int8 CPU；pip 包 faster-whisper 另装 vendor",
+   "files": [
+    {
+     "path": "data/models/faster-whisper-base/model.bin",
+     "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/main/model.bin",
+     "size": 145217532,
+     "sha256": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"
+    },
+    {
+     "path": "data/models/faster-whisper-base/config.json",
+     "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/main/config.json"
+    },
+    {
+     "path": "data/models/faster-whisper-base/tokenizer.json",
+     "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/main/tokenizer.json"
+    },
+    {
+     "path": "data/models/faster-whisper-base/vocabulary.txt",
+     "url": "https://huggingface.co/Systran/faster-whisper-base/resolve/main/vocabulary.txt"
+    }
+   ]
+  },
+  {
+   "name": "system-tools",
+   "kind": "tools",
+   "style": "ffmpeg/fluidsynth/tesseract/LibreOffice/字体/Pillow 等系统工具",
+   "priority": 1,
+   "license": "各包许可证（ffmpeg LGPL/GPL 构建差异、tesseract Apache-2.0、Noto CJK OFL）",
+   "manual": true,
+   "manual_steps": "系统包管理器装：ffmpeg fluidsynth tesseract-ocr(+chi_sim/jpn 语言包) fonts-noto-cjk libreoffice；pip 包 Pillow/faster-whisper/mido/pilk/websockets/discord.py 按各文档 pip install --target vendor。fluidsynth 持久版做法见 core/music.md。版本随发行版变，不自动拉二进制冒充。"
+  },
+  {
+   "name": "tts-external",
+   "kind": "tts",
+   "style": "朗读/语音回/动态漫配音 TTS",
+   "priority": 2,
+   "license": "随所选 TTS 服务/声线",
+   "manual": true,
+   "manual_steps": "外部 TTS 命令 TTS_CMD/TTS_VOICE 私有配置填（声线 ID 不入仓）；本地 TTS 模型如需自备按其许可证手动下。没装时相关功能如实报错。"
+  },
+  {
+   "name": "gallery-sync",
+   "kind": "assets",
+   "style": "图库/角色参考图/头像库存",
+   "priority": 2,
+   "license": "各图源版权归原作者/同人署名，本地使用不入仓真图",
+   "manual": true,
+   "manual_steps": "运行时按需补齐：本地没有查 BWIKI/同人图源存本地（gallery.py），头像库存靠群友发图登记。素材自备、真图不上仓，不批量自动爬。"
+  },
+  {
+   "name": "game-data-sync",
+   "kind": "data",
+   "style": "米哈游四款材料/攻略数据集、别名表",
+   "priority": 1,
+   "license": "数据来自 Wiki/公开接口，本地缓存使用",
+   "manual": true,
+   "manual_steps": "每周插件数据更新同步本地数据集（guide.py），秒回读本地、缺失查 Wiki 补齐。不是模型下载，不进 download --all。"
+  },
+  {
+   "name": "templates-inrepo",
+   "kind": "assets",
+   "style": "表情包/菜单模板/动态漫素材/熊坑布局",
+   "priority": 1,
+   "license": "仓内模板随仓分发；角色立绘等素材自备",
+   "manual": true,
+   "manual_steps": "菜单/表情/熊坑布局由代码生成或仓内模板，无需下载；动态漫立绘/背景素材自备放本地，缺失降级明说。"
+  },
+  {
+   "name": "private-data-never",
+   "kind": "private",
+   "style": "凭证/cookie/玩家ID/私人数据",
+   "priority": 9,
+   "license": "私人数据",
+   "manual": true,
+   "manual_steps": "绝不自动下载、绝不入清单文件项：cookie/API key/订阅链接/私人登记只本地 0600 自备，扫码绑定优先。"
+  }
+ ],
+ "note": "单一数据源：本地模型/声库/采样清单。默认不自动下载大文件，显式 download 才拉；manual 条目只给手动步骤不冒充可自动拉。",
+ "roots": {
+  "ANIMA_HOME": "engines/anima",
+  "ARRANGE_ENGINE_DIR": "engines/music-arrange",
+  "SINGING_ENGINE_DIR": "engines/singing-prototype"
+ },
+ "version": 1
+}
