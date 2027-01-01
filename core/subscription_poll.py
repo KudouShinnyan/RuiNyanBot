@@ -15,7 +15,7 @@
 --sim: 不联网，用假条目跑通去重/静默/队列全流程（自测用，配 BATCH2_STATE/
   BATCH2_QUEUE 指向临时文件）。
 """
-import argparse, fcntl, hashlib, json, os, sys, time
+import argparse, fcntl, hashlib, json, os, re, sys, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -137,6 +137,70 @@ def sim_items(src):
              "published": "", "live": True}]
 
 
+
+def bangumi_group_items(items, seen, g, src, gsub):
+    """番剧源按群变换条目: 整表摘要未推过只推摘要并把表内 subject
+    全记已见(新订阅不逐条补); 摘要已推后中途新增的 subject 合并成
+    一条「今日新增」补推(同轮多部一条, 删条/改名按 subject id 认不推)。
+    夜间静默且整表摘要还攒在 digest 里时, 新增并入那条整表摘要更新
+    部数与名单, 不单独列一条, 晨间摘要不重复出现同一部。"""
+    summary = items[0] if items else None
+    if not summary or "subjects" not in summary:
+        return items
+    date = summary.get("date") or summary.get("raw_id") or ""
+    subjects = summary.get("subjects") or []
+    marker = lambda s: f"bgm-{date}-{s['id']}"
+    if summary["id"] not in seen:
+        for s in subjects:
+            seen[marker(s)] = time.time()
+        return [summary]
+    if not any(k.startswith(f"bgm-{date}-") for k in seen):
+        # 旧版已推过摘要但没记 subject 标记: 按摘要已含当前表初始化,
+        # 不把整表当新增逐条补推。
+        for s in subjects:
+            seen[marker(s)] = time.time()
+        return []
+    new = [s for s in subjects if marker(s) not in seen]
+    if not new:
+        return []
+    kinds_on = (gsub or {}).get("kinds") or {}
+    if kinds_on and not kinds_on.get("digest", False):
+        pass  # 分开关关着: 不记已见, 交通用逻辑跳过, 开了还能补
+    elif in_quiet(g) and not sub.bypass_quiet(g, src, summary, gsub):
+        for d in g.get("digest") or []:
+            is_summary = (d.get("source_id") == src["id"]
+                          and d.get("item_id") == summary["id"]) or (
+                not d.get("source_id")
+                and str(d.get("title") or "").startswith("今日放送"))
+            if not is_summary:
+                continue
+            title = str(d.get("title") or "")
+            head, _, rest = title.partition("\n")
+            names = [n for n in rest.split("、") if n]
+            added = [s["name"] for s in new if s["name"] not in names]
+            names += added
+            head = re.sub(r"共\d+部", f"共{len(names)}部", head)
+            d["title"] = head + "\n" + "、".join(names)
+            for s in new:
+                seen[marker(s)] = time.time()
+            return []
+    if not (kinds_on and not kinds_on.get("digest", False)):
+        for s in new:
+            seen[marker(s)] = time.time()
+    if len(new) == 1:
+        title = f"今日新增：{new[0]['name']}"
+        link = new[0].get("url") or "https://bgm.tv/calendar"
+    else:
+        title = (f"今日新增（共{len(new)}部）\n"
+                 + "、".join(s["name"] for s in new))
+        link = "https://bgm.tv/calendar"
+    nid = hashlib.sha1(
+        (f"bangumi-new-{date}-"
+         + ",".join(sorted(s["id"] for s in new))).encode()
+    ).hexdigest()[:20]
+    return [{"id": nid, "raw_id": date, "title": title, "link": link,
+             "kind": "digest", "published": date, "date": date}]
+
 def poll(args):
     entries, log = [], []
 
@@ -211,7 +275,10 @@ def poll(args):
                 # 基线对不上: 已有 seen 但本批未见条目>=5 (含部分重叠: 上次抓取
                 # 只拿到1条建了残缺基线, 下次抓全10条时9条未见1条重叠),
                 # 当基线重建不推历史, 防历史刷屏 (真一次出5+新条目极罕见)
-                real = [it for it in items if it.get("title") and not it.get("empty")]
+                group_items = (bangumi_group_items(items, seen, g, src, gsub)
+                               if daily_digest else items)
+                real = [it for it in group_items
+                        if it.get("title") and not it.get("empty")]
                 unseen = [it for it in real if it["id"] not in seen]
                 if seen and len(unseen) >= 5 and not args.push_first \
                         and not daily_digest:
@@ -220,7 +287,7 @@ def poll(args):
                 today = datetime.now(ZoneInfo(g.get("tz") or "Asia/Shanghai")
                                      ).strftime("%Y-%m-%d")
                 hour_key = f"{sid}:{int(time.time()) // 3600}"
-                for it in items:
+                for it in group_items:
                     if it.get("empty"):
                         seen[it["id"]] = time.time()  # 空源也记基线, 首个更新才推
                         continue
@@ -249,6 +316,7 @@ def poll(args):
                         g.setdefault("digest", []).append(
                             {"source": sub.display_name(src), "title": it["title"],
                              "link": it.get("link") or "",
+                             "source_id": sid, "item_id": it["id"],
                              "ts": int(time.time())})
                         log.append(f"{sid}->{gk}: 静默期攒摘要")
                         continue
@@ -260,6 +328,7 @@ def poll(args):
                         g.setdefault("digest", []).append(
                             {"source": sub.display_name(src), "title": it["title"],
                              "link": it.get("link") or "",
+                             "source_id": sid, "item_id": it["id"],
                              "ts": int(time.time())})
                         log.append(f"{sid}->{gk}: 超限频进摘要")
                         continue
