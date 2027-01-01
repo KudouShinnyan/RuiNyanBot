@@ -37,7 +37,7 @@ CLI:
   hook-check              hook 脚本用: 输出 wake/silent 决策(带去重状态)
   status / selftest
 """
-import argparse, hashlib, json, os, socket, struct, sys, time
+import argparse, hashlib, json, os, socket, struct, sys, threading, time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("QQ_DATA_DIR") or os.path.join(BASE, "data")
@@ -92,6 +92,8 @@ class MqttClient:
         self._pid = 0
         self._buf = b""
         self._last_send = 0
+        self._send_lock = threading.Lock()
+        self._closed = False
 
     def _connect_sock(self):
         if self.socks5 and self.socks5.startswith("http://"):
@@ -153,11 +155,26 @@ class MqttClient:
         typ, body, _ = self._read_packet(self.timeout)
         if typ != 0x20 or len(body) < 2 or body[1] != 0:
             raise MqttError(f"broker 拒绝连接 rc={body[1] if len(body)>1 else '?'}")
+        # 后台 ping: 生成侧 handle_task 阻塞等成品、主号等成品时 poll 不跑,
+        # 没 ping 会被 broker keepalive/代理空闲超时踢掉(真机33秒断过)
+        threading.Thread(target=self._ping_loop, daemon=True).start()
         return self
 
+    def _ping_loop(self):
+        while not self._closed:
+            time.sleep(15)
+            if self._closed:
+                return
+            if time.time() - self._last_send > 10:
+                try:
+                    self._send(0xC0, b"")
+                except Exception:
+                    return
+
     def _send(self, typ, body):
-        self.sock.sendall(bytes([typ]) + _enc_len(len(body)) + body)
-        self._last_send = time.time()
+        with self._send_lock:
+            self.sock.sendall(bytes([typ]) + _enc_len(len(body)) + body)
+            self._last_send = time.time()
 
     def _recv_exact(self, n, deadline):
         while len(self._buf) < n:
@@ -274,6 +291,7 @@ class MqttClient:
                 return topic, body[off:]
 
     def close(self):
+        self._closed = True
         try:
             if self.sock:
                 self._send(0xE0, b"")
@@ -295,12 +313,13 @@ def result_meta(task_id, name, data, peer=""):
 
 def publish_result(client, prefix, task_id, name, data, peer=""):
     meta = result_meta(task_id, name, data, peer)
+    # 保留消息: 代理连接约30秒会被掐, 主号断线重连后还能收齐成品
     client.publish(f"{prefix}/result/{task_id}/meta",
-                   json.dumps(meta, ensure_ascii=False))
+                   json.dumps(meta, ensure_ascii=False), retain=True)
     # 分块流水线: 全发出去再收 PUBACK, 不逐块等确认(代理延迟下逐块等太慢)
     parts = chunk_bytes(data)
     for i, part in enumerate(parts):
-        client.publish(f"{prefix}/result/{task_id}/{i}", part, wait_ack=False)
+        client.publish(f"{prefix}/result/{task_id}/{i}", part, wait_ack=False, retain=True)
     client.wait_acks(len(parts))
     return meta
 
@@ -336,7 +355,7 @@ def client_from_cfg(cfg, client_id):
     m = cfg.get("mqtt") or {}
     return MqttClient(m.get("host", ""), m.get("port", 1883),
                       m.get("username", ""), m.get("password", ""),
-                      client_id=client_id, socks5=m.get("socks5") or None)
+                      client_id=f"{client_id}-{os.getpid()}", socks5=m.get("socks5") or None)
 
 
 
@@ -567,39 +586,67 @@ def mqtt_send(task_id):
             "topic": f"{prefix}/task/{task['account']}"}
 
 
-def mqtt_wait(task_id, out_path, timeout=600):
-    """订阅成品分块, 收齐拼好对哈希落盘; 失败/超时回 fallback=main。"""
+def _mqtt_collect(task_id, out_path, timeout, task=None):
+    """订阅成品收齐落盘; 连接被代理掐断就重连重订阅(成品保留消息),
+    有 task 时每轮重发任务(生成侧去重/成品已在 outbox 时秒回)。"""
     mc = mqtt_config()
     if not mc["enabled"] or not mc.get("host"):
         return {"ok": False, "error": "MQTT 中继未启用/未配 broker",
                 "fallback": "main"}
     prefix = mc.get("prefix") or DEFAULT_PREFIX
-    client = client_from_cfg({"mqtt": mc}, "ruinyan-main").connect()
     started = time.time()
-    try:
-        client.subscribe([f"{prefix}/result/{task_id}/#",
-                          f"{prefix}/fail/{task_id}"])
-        col = ResultCollector(task_id)
-        while time.time() - started < timeout:
-            msg = client.poll(timeout=10)
-            if not msg:
-                continue
-            topic, payload = msg
-            if topic.endswith(f"/fail/{task_id}"):
-                reason = json.loads(payload.decode()).get("reason", "")
-                return {"ok": False, "error": f"生成侧失败: {reason}",
-                        "fallback": "main"}
-            got = col.feed(topic, payload)
-            if got:
-                meta, data = got
-                with open(out_path, "wb") as f:
-                    f.write(data)
-                return {"ok": True, "task_id": task_id, "meta": meta,
-                        "path": out_path, "bytes": len(data),
-                        "secs": round(time.time() - started, 2)}
-        return {"ok": False, "error": "等成品超时", "fallback": "main"}
-    finally:
-        client.close()
+    col = ResultCollector(task_id)
+    rounds = 0
+    while time.time() - started < timeout:
+        rounds += 1
+        client = None
+        try:
+            client = client_from_cfg({"mqtt": mc}, "ruinyan-main").connect()
+            client.subscribe([f"{prefix}/result/{task_id}/#",
+                              f"{prefix}/fail/{task_id}"])
+            if task is not None:
+                payload = {k: task.get(k) for k in
+                           ("task_id", "type", "kind", "account", "title",
+                            "prompt", "refs", "test", "result_name")}
+                client.publish(f"{prefix}/task/{task['account']}",
+                               json.dumps(payload, ensure_ascii=False))
+            while time.time() - started < timeout:
+                msg = client.poll(timeout=10)
+                if not msg:
+                    continue
+                topic, body = msg
+                if topic.endswith(f"/fail/{task_id}"):
+                    reason = json.loads(body.decode()).get("reason", "")
+                    return {"ok": False, "error": f"生成侧失败: {reason}",
+                            "fallback": "main"}
+                got = col.feed(topic, body)
+                if got:
+                    meta, data = got
+                    with open(out_path, "wb") as f:
+                        f.write(data)
+                    # 清保留成品, 免得 broker 一直存着
+                    try:
+                        client.publish(f"{prefix}/result/{task_id}/meta",
+                                       b"", retain=True)
+                        for i in range(meta["chunks"]):
+                            client.publish(f"{prefix}/result/{task_id}/{i}",
+                                           b"", retain=True)
+                    except Exception:
+                        pass
+                    return {"ok": True, "task_id": task_id, "meta": meta,
+                            "path": out_path, "bytes": len(data),
+                            "secs": round(time.time() - started, 2),
+                            "reconnects": rounds - 1}
+        except (MqttError, OSError, TimeoutError):
+            time.sleep(2)
+        finally:
+            if client:
+                client.close()
+    return {"ok": False, "error": "等成品超时", "fallback": "main"}
+
+
+def mqtt_wait(task_id, out_path, timeout=600):
+    return _mqtt_collect(task_id, out_path, timeout)
 
 
 def mqtt_roundtrip(task_id, out_path, timeout=600):
@@ -607,44 +654,7 @@ def mqtt_roundtrip(task_id, out_path, timeout=600):
     task = find_task(task_id)
     if not task:
         return {"ok": False, "error": f"任务不存在 {task_id}", "fallback": "main"}
-    mc = mqtt_config()
-    if not mc["enabled"] or not mc.get("host"):
-        return {"ok": False, "error": "MQTT 中继未启用/未配 broker",
-                "fallback": "main"}
-    prefix = mc.get("prefix") or DEFAULT_PREFIX
-    client = client_from_cfg({"mqtt": mc}, "ruinyan-main").connect()
-    started = time.time()
-    try:
-        client.subscribe([f"{prefix}/result/{task_id}/#",
-                          f"{prefix}/fail/{task_id}"])
-        payload = {k: task.get(k) for k in
-                   ("task_id", "type", "kind", "account", "title", "prompt",
-                    "refs", "test", "result_name")}
-        client.publish(f"{prefix}/task/{task['account']}",
-                       json.dumps(payload, ensure_ascii=False))
-        sent_at = time.time()
-        col = ResultCollector(task_id)
-        while time.time() - started < timeout:
-            msg = client.poll(timeout=10)
-            if not msg:
-                continue
-            topic, body = msg
-            if topic.endswith(f"/fail/{task_id}"):
-                reason = json.loads(body.decode()).get("reason", "")
-                return {"ok": False, "error": f"生成侧失败: {reason}",
-                        "fallback": "main"}
-            got = col.feed(topic, body)
-            if got:
-                meta, data = got
-                with open(out_path, "wb") as f:
-                    f.write(data)
-                return {"ok": True, "task_id": task_id, "meta": meta,
-                        "path": out_path, "bytes": len(data),
-                        "secs": round(time.time() - started, 2),
-                        "transfer_secs": round(time.time() - sent_at, 2)}
-        return {"ok": False, "error": "等成品超时", "fallback": "main"}
-    finally:
-        client.close()
+    return _mqtt_collect(task_id, out_path, timeout, task=task)
 
 
 def mqtt_peers_online(timeout=5):
