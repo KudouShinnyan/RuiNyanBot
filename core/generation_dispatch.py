@@ -5,7 +5,7 @@
 开启后: 内置(kind=builtin)优先派其他号不吃主号额度, 都满才回主号;
 本地(kind=local, 默认)谁空闲谁跑, 主号先满才派空闲号;
 任务板登记防重复、成品走文件交换回主号、失败回退主号——
-这三步由主号智能体按 core/multi-account-generation.md 执行,
+这三步由主号智能体按 core/dispatch-bridge/README.md 执行,
 本模块只做本地记账与选号, 不联网、不存凭证。
 
 配置 data/generation_dispatch.json (0600):
