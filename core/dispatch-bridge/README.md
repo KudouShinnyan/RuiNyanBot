@@ -133,9 +133,9 @@ taskId 去重，生成侧重复任务不重生成。
 ### 通用配置例子（照抄改密码就能用）
 
 命名约定与 RuiNyanRouter MQTT 工具预设对齐：broker 账号
-`ruinyan-bridge`、主题前缀 `ruinyan/dispatch`、端口 1883；
+`ruinyan-dispatch`、主题前缀 `ruinyan/dispatch`、端口 1883；
 peer 名自定（`peer1`、`peer2`…），不写死任何具体账号。
-在路由器 MQTT 卡账号列表里加账号 `ruinyan-bridge` 设个密码，
+在路由器 MQTT 卡账号列表里加账号 `ruinyan-dispatch` 设个密码，
 下面两份配置填同一套账号密码即可。
 
 主号 `data/dispatch_bridge.json`：
@@ -150,8 +150,8 @@ peer 名自定（`peer1`、`peer2`…），不写死任何具体账号。
     "enabled": true,
     "host": "<broker 地址, 如路由器局域网 IP 或 tailnet IP>",
     "port": 1883,
-    "username": "ruinyan-bridge",
-    "password": "<在 MQTT 卡设的密码>",
+    "username": "ruinyan-dispatch",
+    "password": "ruinyan",
     "prefix": "ruinyan/dispatch",
     "socks5": ""
   }
@@ -167,8 +167,8 @@ peer 名自定（`peer1`、`peer2`…），不写死任何具体账号。
   "mqtt": {
     "host": "<broker 地址>",
     "port": 1883,
-    "username": "ruinyan-bridge",
-    "password": "<同一个密码>",
+    "username": "ruinyan-dispatch",
+    "password": "ruinyan",
     "prefix": "ruinyan/dispatch",
     "socks5": ""
   }
