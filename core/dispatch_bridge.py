@@ -5,13 +5,18 @@
 其他号也喊不动, 只能回退主号。调度桥补这一环:
   群 worker --enqueue--> data/dispatch_queue/pending/<task_id>.json
   主号 hook 每 5 秒 hook-check, 有新任务就 wake 主号 worker
-  主号 worker claim-next 领任务, 经连接派给对应账号生成
-  成品回主号后 complete, 主号按任务里的 reply 信息发回原群
+  主号 worker claim-next 领任务, 把任务写到传话板(共享 Space),
+  只发一句短通知给对应账号(不带附件, 不用批文件); 对方在传话板
+  认领生成, 成品上传文件交换板并在传话板标完成(带文件板文件 id),
+  主号从文件板取成品发回原群后 board-complete
   对方失败/超时 fail, 回 fallback=main, 主号自己生成不让群友等没下文
 
 本地形态: 只写本地文件队列, 不联网、不存凭证。其他账号的连接 id
 放 data/dispatch_bridge.json(0600, 不入仓):
-  {"peers": {"backup": "<connection_id>", "third": "<connection_id>"}}
+  {"peers": {"backup": "<connection_id>", "third": "<connection_id>"},
+   "relay_board": "<传话板 Space slug>", "file_board": "<文件交换板 slug>"}
+传话板/文件板是主号主持、其他号可用的共享 Space; 没配板时退回
+连接消息派活+附件回成品(要批文件), 配了板就全程不用批文件。
 调度开关与选号仍归 generation_dispatch.py; 关时 enqueue 永远回 main
 不写队列, 单机照常。
 
@@ -22,6 +27,10 @@ CLI:
           回 account=main 就本机生成; queued=true 就已入队, worker
           先 claim-release 原消息再结束, 不要自己生成也不要 finish
   claim-next              主号 hook worker 领最老一件(原子改名防重复领)
+  board-payload --id <task_id>  输出写传话板的任务载荷+对方操作口径
+  notify-text --id <task_id>    输出给对方的一句短通知(无附件不批文件)
+  board-complete --id <task_id> --file-id <文件板id> [--file-name <名>]
+                                成品已从文件板取回发群后收尾
   complete --id <task_id> [--result-file <成品路径>]
   fail --id <task_id> [--reason ...]   回 fallback 与原任务, 主号回退生成
   reap [--timeout-secs 1200]           claimed 超时未回的判失败回退
@@ -79,6 +88,59 @@ def peer_connections():
         return {str(k): str(v) for k, v in peers.items() if v}
     except Exception:
         return {}
+
+
+def board_config():
+    try:
+        cfg = _read(CFG_PATH)
+        return {"relay_board": str(cfg.get("relay_board") or ""),
+                "file_board": str(cfg.get("file_board") or "")}
+    except Exception:
+        return {"relay_board": "", "file_board": ""}
+
+
+def find_task(task_id):
+    for state in STATES:
+        path = os.path.join(_dir(state), task_id + ".json")
+        if os.path.exists(path):
+            return _read(path)
+    return None
+
+
+def board_payload(task_id):
+    task = find_task(task_id)
+    if not task:
+        return {"ok": False, "error": f"任务不存在 {task_id}"}
+    boards = board_config()
+    return {"ok": True, **boards, "task": {
+        k: task.get(k) for k in
+        ("task_id", "type", "kind", "account", "title", "prompt", "refs")},
+        "peer_instructions": (
+            "在传话板认领这件(认领防重复, 已被认领就别做); 按 prompt 生成"
+            "(refs 是参考图名, 用自己库存同名图, 没有就按描述生成并注明); "
+            "成品上传文件交换板, 文件名带 task_id 前缀、备注写 task_id; "
+            "在传话板标完成并填文件板文件 id/文件名; 再发一句短消息回主号"
+            "连接(只带 task_id 和文件 id, 不要发附件, 免得批文件); "
+            "失败也在传话板标失败带原因。不要自己发群, 主号取成品发原群。")}
+
+
+def notify_text(task_id):
+    task = find_task(task_id)
+    if not task:
+        return {"ok": False, "error": f"任务不存在 {task_id}"}
+    boards = board_config()
+    return {"ok": True, "connection_id": peer_connections().get(task["account"], ""),
+            "text": (f"传话板新任务 {task_id}: {task.get('title','')}。"
+                     f"去传话板({boards['relay_board'] or '未配'})认领生成, "
+                     f"成品传文件交换板({boards['file_board'] or '未配'})"
+                     "标完成带文件 id, 别发附件。")}
+
+
+def board_complete(task_id, file_id, file_name=""):
+    task = _move(task_id, "done", {"result_board_file_id": str(file_id),
+                                   "result_board_file_name": file_name})
+    fin = gd.finish(task_id, ok=True)
+    return {"ok": bool(task), "task": task, "finish": fin}
 
 
 def enqueue(t, kind, title, prompt, reply_to, platform="qq", caption="", refs=None):
@@ -178,6 +240,7 @@ def status():
     return {"ok": True,
             "counts": {s: len(_list(s)) for s in STATES},
             "peers_configured": sorted(peer_connections()),
+            "boards": board_config(),
             "dispatch": gd.status()}
 
 
@@ -218,8 +281,21 @@ def selftest():
         t = _read(p); t["claimed_at"] = time.time() - CLAIM_TIMEOUT - 1; _write(p, t)
         assert reap()["reaped"] == [ce["task"]["task_id"]]
         assert hook_check()["decision"] == "silent"
+        # 传话板协议: 载荷/短通知/文件板收尾
+        _write(CFG_PATH, {"peers": {"peer1": "conn-1", "peer2": "conn-2"},
+                          "relay_board": "relay-x", "file_board": "files-x"})
+        f = enqueue("image", "builtin", "板", "画板", "m5")
+        assert f["queued"]
+        cf = claim_next()
+        bp = board_payload(cf["task"]["task_id"])
+        assert bp["relay_board"] == "relay-x" and bp["file_board"] == "files-x"
+        assert bp["task"]["prompt"] == "画板" and "不要发附件" in bp["peer_instructions"]
+        nt = notify_text(cf["task"]["task_id"])
+        assert cf["task"]["task_id"] in nt["text"] and "别发附件" in nt["text"]
+        bc = board_complete(cf["task"]["task_id"], 42, "x.png")
+        assert bc["ok"] and bc["task"]["result_board_file_id"] == "42"
         st = status()
-        assert st["counts"] == {"pending": 0, "claimed": 0, "done": 1, "failed": 2}, st
+        assert st["counts"] == {"pending": 0, "claimed": 0, "done": 2, "failed": 2}, st
     print("dispatch_bridge selftest ok")
 
 
@@ -239,6 +315,8 @@ def main():
     p.add_argument("--result-file", default="")
     p.add_argument("--reason", default="")
     p.add_argument("--timeout-secs", type=int, default=CLAIM_TIMEOUT)
+    p.add_argument("--file-id", default="")
+    p.add_argument("--file-name", default="")
     a = p.parse_args()
     if a.action == "selftest":
         selftest(); return
@@ -253,6 +331,12 @@ def main():
                       a.platform, a.caption, a.ref)
     elif a.action == "claim-next":
         out = claim_next()
+    elif a.action == "board-payload":
+        out = board_payload(a.id)
+    elif a.action == "notify-text":
+        out = notify_text(a.id)
+    elif a.action == "board-complete":
+        out = board_complete(a.id, a.file_id, a.file_name)
     elif a.action == "complete":
         out = complete(a.id, a.result_file)
     elif a.action == "fail":

@@ -16,8 +16,12 @@
 - `data/generation_dispatch.json`：`enabled` 开关、`peers` 其他账号
   名字列表（可增删，2 个、3 个、更多都行；空列表就是本机跑）、
   `capacity` 每类同时几件（默认生图/生视频/唱歌各 1）。
-- `data/dispatch_bridge.json`：`{"peers": {"<其他号名>": "<连接id>"}}`，
-  主号靠它把任务派给对应账号。没有其他账号就不用配。
+- `data/dispatch_bridge.json`：`{"peers": {"<其他号名>": "<连接id>"},
+  "relay_board": "<传话板 slug>", "file_board": "<文件交换板 slug>"}`。
+  传话板和文件交换板是主号主持、其他号可用的共享 Space（传话板
+  只管生成任务认领/完成，文件板只管成品文件，两板不混用）。
+  配了板全程不用批文件；没配板退回连接消息派活+附件回成品，
+  每件成品要主人在主聊天点接受。没有其他账号就不用配。
 
 ## 选号规则
 
@@ -45,12 +49,21 @@
    后结束本轮，不要自己生成、不要 finish。
 2. 主号 hook 每 5 秒跑 `dispatch_bridge.py hook-check`，
    有新任务才唤醒主号 worker（同批不重复唤醒）；worker
-   `claim-next` 原子领一件（防重复领），按
-   `data/dispatch_bridge.json` 里的连接派给对应账号。
-3. 成品回主号后按任务里的 reply 信息发回原群，
-   `dispatch_bridge.py complete --id <task_id>`；对方失败或
-   claimed 超时（默认 20 分钟，`reap` 回收）就
+   `claim-next` 原子领一件（防重复领），跑
+   `board-payload --id <task_id>` 把任务写到传话板，再跑
+   `notify-text --id <task_id>` 只发一句短通知给对应账号
+   （不带提示词、不带附件，不用批文件）。
+3. 对方在传话板认领（已被认领就别做），按提示词生成，
+   成品上传文件交换板（文件名带 task_id 前缀、备注写 task_id），
+   在传话板标完成填文件板文件 id，再发一句短消息回主号连接
+   （只带 task_id 和文件 id，不发附件）。主号从文件板取成品
+   （`getFileContent` 按 id 取本体），按任务里的 reply 信息
+   发回原群，`board-complete --id <task_id> --file-id <id>` 收尾；
+   对方失败或 claimed 超时（默认 20 分钟，`reap` 回收）就
    `fail --id <task_id>` 回原任务，主号自己生成发回原群。
+   注意文件板取本体是 base64 返回进智能体上下文：图片/语音
+   这类几百 KB 的成品没问题，几十 MB 的大文件别走这条，
+   仍走连接附件整包（要批一次）或先压缩。
 4. 调度关时 enqueue 永远回 main、不写队列，单机照常。
 
 直接在主聊天派活（不经群 worker）时可只用选号记账：
