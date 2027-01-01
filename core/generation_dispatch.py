@@ -2,7 +2,8 @@
 """三边并行生成调度(可选, 默认关)。
 
 单机/纯本地模式不受影响: enabled=false 时 decide 永远回 main。
-开启后: 主号同类任务已在跑(容量满)才派空闲的备用/第三号;
+开启后: 内置(kind=builtin)优先派备用/第三号不吃主号额度, 都满才回主号;
+本地(kind=local, 默认)谁空闲谁跑, 主号先满才派空闲号;
 任务板登记防重复、成品走文件交换回主号、失败回退主号——
 这三步由主号智能体按 core/multi-account-generation.md 执行,
 本模块只做本地记账与选号, 不联网、不存凭证。
@@ -13,7 +14,7 @@
 超时(默认30分)未 finish 视为死掉自动释放。
 
 CLI:
-  decide --type image|video|sing [--title ...]  选号并登记, 输出 JSON
+  decide --type image|video|sing [--kind builtin|local] [--title ...]  选号并登记
   finish --id <id> [--ok 0]                     完成/失败释放; ok=0 回 fallback=main
   status                                        当前配置与在跑
   set --enabled 1|0                             开关(主人私聊路径调用)
@@ -86,7 +87,7 @@ def _with_state(fn):
         os.close(fd)
 
 
-def decide(t, title=""):
+def decide(t, title="", kind="local"):
     cfg = load_cfg()
     cap = cfg["capacity"].get(t, 1)
 
@@ -95,13 +96,17 @@ def decide(t, title=""):
         for r in st["running"]:
             if r.get("type") == t and r.get("account") in counts:
                 counts[r["account"]] += 1
-        if not cfg["enabled"] or counts["main"] < cap:
+        idle = [p for p in cfg["peers"] if counts[p] < cap]
+        if not cfg["enabled"]:
+            account = "main"
+        elif kind == "builtin" and idle:
+            account = min(idle, key=lambda p: counts[p])
+        elif counts["main"] < cap:
             account = "main"
         else:
-            idle = [p for p in cfg["peers"] if counts[p] < cap]
             account = min(idle, key=lambda p: counts[p]) if idle else "main"
         task = {"id": uuid.uuid4().hex[:12], "type": t,
-                "account": account, "at": time.time(), "title": title[:120]}
+                "account": account, "kind": kind, "at": time.time(), "title": title[:120]}
         st["running"].append(task)
         return {"ok": True, "account": account, "task_id": task["id"],
                 "enabled": cfg["enabled"], "counts": counts,
@@ -155,6 +160,9 @@ def selftest():
         f = finish(b["task_id"], ok=False)
         assert f["fallback"] == "main"
         assert decide("image")["account"] == "backup"  # 释放后复用
+        bi = decide("video", kind="builtin")
+        assert bi["account"] in ("backup", "third"), bi
+        finish(bi["task_id"])
         set_enabled(False)
         assert decide("video")["account"] == "main"
     print("generation_dispatch selftest ok")
@@ -165,6 +173,7 @@ def main():
     p.add_argument("action")
     p.add_argument("--type", default="image")
     p.add_argument("--title", default="")
+    p.add_argument("--kind", default="local", choices=["builtin", "local"])
     p.add_argument("--id", default="")
     p.add_argument("--ok", type=int, default=1)
     p.add_argument("--enabled", type=int, default=0)
@@ -175,7 +184,7 @@ def main():
         if a.type not in TYPES:
             print(json.dumps({"ok": False, "error": "type 必须是 image/video/sing"},
                              ensure_ascii=False)); return
-        out = decide(a.type, a.title)
+        out = decide(a.type, a.title, a.kind)
     elif a.action == "finish":
         out = finish(a.id, bool(a.ok))
     elif a.action == "status":

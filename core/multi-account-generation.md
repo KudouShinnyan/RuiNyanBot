@@ -12,9 +12,10 @@
 
 ## 调度规则
 
-- 生成前跑 `generation_dispatch.py decide --type image|video|sing --title <简述>`。
-- 主号同类任务没满（默认每类同时 1 件）就主号自己生成；
-  满了派空闲的备用号/第三号；三边都满回主号排队。
+- 生成前跑 `generation_dispatch.py decide --type image|video|sing --kind builtin|local --title <简述>`。
+- 内置生成（kind=builtin）优先派备用号/第三号，不吃主号额度，
+  两边都满才回主号；本地生成（kind=local）谁空闲谁跑，
+  主号同类任务满了（默认每类同时 1 件）派空闲号，三边都满回主号排队。
 - 派出去的任务在共享任务板登记防重复，成品走共享文件交换回主号，
   由主号发回原群；等待提示照常发，不让群友干等没下文。
 - 完成后 `generation_dispatch.py finish --id <task_id>` 释放；
