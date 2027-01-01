@@ -60,9 +60,9 @@
   "ja": "パネル",
   "en": "panel",
   "category": "攻略",
-  "desc": "查原神/星铁角色面板与双爆分",
-  "desc_ja": "原神/スタレのキャラステータスを確認",
-  "desc_en": "Genshin/Star Rail character stats panel",
+  "desc": "查原神/星铁/绝区零角色面板与双爆分（绝区零 /面板 绝区零 UID）",
+  "desc_ja": "原神/スタレ/ゼンゼロのキャラステータスを確認",
+  "desc_en": "Genshin/Star Rail/ZZZ character stats panel",
   "example": "/面板 123456789",
   "groups": [
    "acg",
@@ -200,6 +200,63 @@
   "subcategory": "博弈",
   "also_categories": [
    "攻略"
+  ]
+ },
+ {
+  "cmd": "装备评分",
+  "aliases": [
+   "圣遗物评分",
+   "遗器评分",
+   "驱动盘评分"
+  ],
+  "ja": "装備スコア",
+  "en": "gear score",
+  "category": "攻略",
+  "desc": "圣遗物/遗器/驱动盘副词条加权评分（按角色定位，只比同部位同主词条）",
+  "desc_ja": "聖遺物/遺器/ドライバディスクのサブステータス評価",
+  "desc_en": "Artifact/relic/drive-disc substat score by character role",
+  "example": "/装备评分 原神 胡桃 生之花 生命值 暴击率7.8,暴击伤害15.6,生命值%9.3,攻击力%5.3",
+  "groups": [
+   "acg",
+   "c2c"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "tw": "裝備評分",
+  "also_categories": [
+   "游戏"
+  ]
+ },
+ {
+  "cmd": "抽卡导入",
+  "aliases": [
+   "抽卡记录",
+   "导入抽卡"
+  ],
+  "ja": "ガチャ履歴",
+  "en": "gacha import",
+  "category": "攻略",
+  "desc": "导入 UIGF/SRGF 抽卡记录文件看保底/歪率统计（只解析文件，不碰凭证）",
+  "desc_ja": "UIGF/SRGFガチャ履歴の取り込みと天井統計",
+  "desc_en": "Import UIGF/SRGF gacha history for pity stats",
+  "example": "/抽卡导入",
+  "groups": [
+   "acg",
+   "c2c"
+  ],
+  "platforms": [
+   "qq",
+   "tg",
+   "dc"
+  ],
+  "reserved": false,
+  "tw": "抽卡導入",
+  "also_categories": [
+   "游戏"
   ]
  },
  {

@@ -77,7 +77,7 @@ BRICK_CMDS = ("闷砖", "抽闷砖", "敲闷砖", "送闷砖", "偷闷砖", "抢
 
 _KNOWN_CMDS = ("材料", "面板", "攻略", "兑换码", "运势", "吃什么", "塔罗",
                "算卦", "海龟汤", "签到", "余额", "打工", "排行", "轮盘",
-               "21点", "抽卡", "熊坑", "熔炉", "活动", "菜单", "唱歌编曲",
+               "21点", "抽卡导入", "抽卡", "装备评分", "熊坑", "熔炉", "活动", "菜单", "唱歌编曲",
                "唱歌", "编曲", "生图", "生视频", "天气", "翻译", "闷砖",
                "抽闷砖", "敲闷砖", "我的闷砖", "玩家查询", "联盟查询",
                "自动兑换", "生成设置", "语音回", "说", "巡检", "巡檢", "巡回", "watch",
@@ -277,13 +277,16 @@ def _handle_inner(text, name="群友", user_id=None, group=None, mentions=None,
         first, _, tail = arg.partition(" ")
         if first in ("星铁", "崩铁") and tail:
             game, rest = "starrail", tail
+        elif first in ("绝区零", "絕區零", "zzz") and tail:
+            game, rest = "zzz", tail
         bits = rest.split()
         uid = bits[0] if bits else ""
         if not uid.isdigit():
             return {"ok": True, "text": "UID 要是数字，比如 /面板 123456789 芙宁娜"}
-        if len(uid) == 8:
+        if len(uid) == 8 and game != "zzz":
             return {"ok": True, "text": "这是 8 位数，UID 一般 9 位，是不是少打了一位？"}
-        script = "starrail_panel.py" if game == "starrail" else "genshin_panel.py"
+        script = {"starrail": "starrail_panel.py", "zzz": "zzz_panel.py"}.get(
+            game, "genshin_panel.py")
         return run_script(script, bits[:2])
     if cmd == "兑换码":
         game = GAME_ALIASES.get(arg) if arg else None

@@ -3,7 +3,7 @@
 本地数据 + 本地状态，纯标准库为主（面板卡图渲染需要 Pillow，
 唱歌/编曲需要本地引擎，见 [`music.md`](music.md)）。通用入口是
 `ruimiao_plugin.py`：先走 `batch1_dispatch.py` 全量调度
-（菜单目录 308 条、可见 307 条、隐藏转发 1 条，四语别名等价；
+（菜单目录 310 条、可见 309 条、隐藏转发 1 条，四语别名等价；
 条数以 [`data/batch1/menu_catalog.json`](../data/batch1/menu_catalog.json) 实际计数为准，复核见
 [`tools/acceptance.py`](../tools/acceptance.py)），调度不认识时退回内置子集。
 其余脚本按功能拆分，也可以单独跑（每个脚本头部有用法）。
@@ -23,7 +23,7 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | 文件 | 功能 |
 |---|---|
 | [`ruimiao_plugin.py`](ruimiao_plugin.py) | 通用入口：全量调度、粘连参数拆分、单次/常驻调用 |
-| [`batch1_dispatch.py`](batch1_dispatch.py) | 全量指令调度（菜单目录 [`data/batch1/menu_catalog.json`](../data/batch1/menu_catalog.json)，308 条） |
+| [`batch1_dispatch.py`](batch1_dispatch.py) | 全量指令调度（菜单目录 [`data/batch1/menu_catalog.json`](../data/batch1/menu_catalog.json)，310 条） |
 | [`batch1_foundation.py`](batch1_foundation.py) / [`batch1_fun.py`](batch1_fun.py) / [`batch1_games.py`](batch1_games.py) / [`batch1_act.py`](batch1_act.py) / [`batch1_ext.py`](batch1_ext.py) | batch1 玩法：基础/菜单、娱乐、游戏、行动、扩展（含 B站解析默认关口径） |
 | `batch2_*.py` | batch2 玩法：核心、经济、娱乐、游戏、订阅、工具、按钮 |
 | `batch3_*.py` | batch3 玩法：棋牌、经济、派对、平台、工具 |
@@ -32,7 +32,8 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | [`economy.py`](economy.py) | 签到/余额/打工/排行/轮盘/21点；整活债豁免（余额 < -20000 花金币门槛当 0、押注走正常上限、债不清、平回 ≥0 自动恢复；转账/红包/市场/拍卖等价转出走 `--strict-balance` 按真实余额查，豁免不放行） |
 | [`fun.py`](fun.py) / [`fun2.py`](fun2.py) / [`soup.py`](soup.py) / [`gacha.py`](gacha.py) | 运势/吃什么、塔罗/算卦、海龟汤、模拟十连 |
 | [`guide.py`](guide.py) / [`ja_content.py`](ja_content.py) | 原神/星铁/绝区零/崩坏三角色材料/攻略（本地数据集 + Wiki 同步补齐）、日文内容映射 |
-| [`genshin_panel.py`](genshin_panel.py) / [`starrail_panel.py`](starrail_panel.py) / [`mys_master.py`](mys_master.py) | UID 面板卡图；米游社主 cookie 查询（凭证本地 0600、不进仓，限流口径见文件头） |
+| [`genshin_panel.py`](genshin_panel.py) / [`starrail_panel.py`](starrail_panel.py) / [`zzz_panel.py`](zzz_panel.py) / [`mys_master.py`](mys_master.py) | UID 面板（原神/星铁卡图、绝区零文字版含影画/核心/技能/音擎/驱动盘，Enka 展示柜+本地缓存）；米游社主 cookie 查询（凭证本地 0600、不进仓，限流口径见文件头） |
+| [`gear_score.py`](gear_score.py) / [`gacha_import.py`](gacha_import.py) | 装备评分（副词条按角色定位加权，速度/充能阈值档计分，只比同部位同主词条，崩三不硬套）；UIGF/SRGF 抽卡导入（只解析文件不碰凭证，按记录 ID 去重，保底/歪率统计，记录本地 0600 不进仓） |
 | [`codes_watch.py`](codes_watch.py) / [`codes_latest.py`](codes_latest.py) | 兑换码巡检/推送/自动兑换调度与最新码展示；主动推送被拒自动暂停该群、`--resume-push` 恢复 |
 | [`wos_redeem.py`](wos_redeem.py) / [`wjdr_redeem.py`](wjdr_redeem.py) | 寒霜/无尽自动兑换（登记口径见文件头） |
 | [`wos_player.py`](wos_player.py) / [`wos_bear.py`](wos_bear.py) / [`wos_events.py`](wos_events.py) / [`wos_furnace.py`](wos_furnace.py) / [`wos_gallery.py`](wos_gallery.py) | 寒霜玩家/联盟查询（API key 本地自备）、熊坑配比、活动日历、熔炉估算、寒霜图库 |

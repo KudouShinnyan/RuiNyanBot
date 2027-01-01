@@ -1080,19 +1080,19 @@ def _mihoyo_menu_text(text):
         ("📂 米哈游\n",
          "📂 米哈游（原神/星铁/绝区零/崩坏三）\n"
          "攻略/材料/抽卡/兑换码/自动兑换/签到便签四款都能用"
-         "（如 /抽卡 绝区零、/攻略 黄泉，攻略/材料不带游戏名跨四款对）；面板/深渊仍是原神/星铁的。\n"),
+         "（如 /抽卡 绝区零、/攻略 黄泉，攻略/材料不带游戏名跨四款对）；面板原神/星铁/绝区零都有（/面板 绝区零 UID），深渊仍是原神/星铁的。\n"),
         ("📂 米哈遊\n",
          "📂 米哈遊（原神/星鐵/絕區零/崩壞三）\n"
-         "攻略/材料/抽卡/兌換碼/自動兌換/簽到便簽四款都能用；面板/深淵仍是原神/星鐵的。\n"),
+         "攻略/材料/抽卡/兌換碼/自動兌換/簽到便簽四款都能用；面板原神/星鐵/絕區零都有，深淵仍是原神/星鐵的。\n"),
     ]
     if (CURRENT_CTX.get("menu_lang") or CURRENT_CTX.get("trigger_lang")) == "en":
         reps.append(("📂 miHoYo\n",
                      "📂 miHoYo (Genshin/Star Rail/ZZZ/Honkai Impact 3rd)\n"
-                     "Guides/materials/gacha/codes/auto-redeem/sign-in cover all 4; panel/abyss are Genshin/Star Rail only.\n"))
+                     "Guides/materials/gacha/codes/auto-redeem/sign-in cover all 4; panel covers Genshin/Star Rail/ZZZ, abyss is Genshin/Star Rail only.\n"))
     else:
         reps.append(("📂 miHoYo\n",
                      "📂 miHoYo（原神/スターレイル/ゼンゼロ/崩壊3rd）\n"
-                     "攻略・素材・ガチャ・ギフトコード・自動交換・サインインは4作対応；パネル/深淵は原神/スタレのみ。\n"))
+                     "攻略・素材・ガチャ・ギフトコード・自動交換・サインインは4作対応；パネルは原神/スタレ/ゼンゼロ対応、深淵は原神/スタレのみ。\n"))
     for old, new in reps:
         text = text.replace(old, new)
     return text
@@ -1187,11 +1187,12 @@ def _uid_flow(ctx, arg, game):
     if bindings is None:
         return None, None, "", "UID绑定文件损坏，我没敢覆盖，找主人处理。"
     bound = _bound_uid(bindings, game, ctx)
+    uid_re = r"\d{8,10}" if game == "zzz" else r"\d{9,10}"  # 绝区零UID 8~10位
     parts = arg.split() if arg else []
     if parts and parts[0] in ("绑定", "bind"):
         uid = parts[1] if len(parts) > 1 else ""
-        if not re.fullmatch(r"\d{9,10}", uid):
-            return None, None, "", "绑定要带9位UID，比如 /面板 绑定 123456789。"
+        if not re.fullmatch(uid_re, uid):
+            return None, None, "", "绑定要带UID，比如 /面板 绑定 123456789。"
         _save_binding(bindings, game, ctx, uid)
         return uid, None, "已绑定这个UID，下次直接查。", None
     uid, who = None, None
@@ -1203,8 +1204,8 @@ def _uid_flow(ctx, arg, game):
         uid = bound
     if not uid:
         return None, None, "", None
-    if not re.fullmatch(r"\d{9,10}", str(uid)):
-        hint = "你发的是8位，是不是少打了一位？UID是9位。" if len(str(uid)) == 8 else "UID是9位数字，检查一下再发我。"
+    if not re.fullmatch(uid_re, str(uid)):
+        hint = "你发的是8位，是不是少打了一位？UID是9位。" if len(str(uid)) == 8 and game != "zzz" else "UID位数不对，检查一下再发我。"
         return None, None, "", hint
     note = ""
     if parts and parts[0].isdigit():
@@ -1233,7 +1234,7 @@ def _recent_panel(ctx):
     try:
         all_ = json.load(open(PANEL_RECENT_F, encoding="utf-8"))
         rec = all_.get(_panel_recent_key(ctx)) or {}
-        if rec.get("uid") and rec.get("game") in ("genshin", "starrail") \
+        if rec.get("uid") and rec.get("game") in ("genshin", "starrail", "zzz") \
                 and time.time() - float(rec.get("at") or 0) < 1800:
             return rec
     except Exception:
@@ -1271,6 +1272,12 @@ def _panel_ask_uid_text(game, who=None):
                 "ja": f"まだUIDを覚えてないよ。UIDを送ってね（例：/パネル 123456789）。調べた後は /パネル {who} で詳細が見れるよ。",
                 "en": f"I don't have your UID yet — send it like /panel 123456789, then /panel {who} shows the detailed panel.",
                 }.get(lang) or f"还没记住你的UID，发我UID就行，比如 /面板 123456789；查完之后发 /面板 {who} 就能看详细面板。"
+    if game == "zzz":
+        return {"zh": "发我绝区零UID就行，比如 /面板 绝区零 1234567890；报过一次我就记住了。",
+                "zh-tw": "發我絕區零UID就行，比如 /面板 絕區零 1234567890；報過一次我就記住了。",
+                "ja": "ゼンゼロのUIDを送ってね（例：/パネル ゼンゼロ 1234567890）。一度教えてくれれば覚えるよ。",
+                "en": "Send your ZZZ UID like /panel zzz 1234567890 — I'll remember it.",
+                }.get(lang) or "发我绝区零UID就行，比如 /面板 绝区零 1234567890；报过一次我就记住了。"
     if game == "starrail":
         return {"zh": "发我星铁UID就行，比如 /面板 星铁 123456789；报过一次我就记住了。",
                 "zh-tw": "發我星鐵UID就行，比如 /面板 星鐵 123456789；報過一次我就記住了。",
@@ -1319,6 +1326,70 @@ def _panel_avatar_candidates(ctx, native):
             out.append(c)
     return out
 
+
+GEAR_SCORE_USAGE = (
+    "装备评分（原神圣遗物/星铁遗器/绝区零驱动盘，副词条加权）：\n"
+    "· /装备评分 原神 胡桃 生之花 生命值 暴击率7.8,暴击伤害15.6,生命值%9.3,攻击力%5.3\n"
+    "· /装备评分 星铁 黄泉 脚部 速度 暴击率5.8,暴击伤害11.6,攻击力%7.8,速度4\n"
+    "· /装备评分 绝区零 艾莲 4号位 暴击率 暴击伤害9.6,攻击力%6,穿透值18,生命值%3\n"
+    "权重按角色定位出表，速度/充能按档计分不线性堆；分数只适合同部位、"
+    "同主词条横向比较。崩坏三圣痕体系不同，不硬套评分。")
+
+def _gear_score_cmd(arg):
+    tokens = (arg or "").strip().split()
+    if not tokens or tokens[0] in ("帮助", "说明", "用法", "help"):
+        return {"ok": True, "text": GEAR_SCORE_USAGE}
+    game = "genshin"
+    if tokens and (tokens[0] in MIHOYO_GAME_ALIASES
+                   or tokens[0].lower() in MIHOYO_GAME_ALIASES):
+        game = MIHOYO_GAME_ALIASES.get(tokens[0]) or MIHOYO_GAME_ALIASES[tokens[0].lower()]
+        tokens = tokens[1:]
+    subs = ""
+    if tokens and re.search(r"\d", tokens[-1]):
+        subs = tokens.pop()
+    character = tokens[0] if tokens else ""
+    slot = tokens[1] if len(tokens) > 1 else ""
+    main = tokens[2] if len(tokens) > 2 else ""
+    if game != "bh3" and not subs:
+        return {"ok": True, "text": "要带副词条，比如 "
+                "/装备评分 原神 胡桃 生之花 生命值 暴击率7.8,暴击伤害15.6,生命值%9.3。\n"
+                + GEAR_SCORE_USAGE}
+    return run_args("gear_score.py", ["score", "--game", game,
+                                      "--character", character,
+                                      "--slot", slot, "--main", main,
+                                      "--subs", subs])
+
+GACHA_IMPORT_USAGE = (
+    "抽卡记录导入（只解析文件，不碰凭证、不走 authkey 代拉）：\n"
+    "· 先用导出工具生成 UIGF（原神）/ SRGF（星铁）JSON 文件，再把文件发我，"
+    "或发 /抽卡导入 原神 文件路径\n"
+    "· 看已导入统计：/抽卡导入 统计 原神 UID\n"
+    "导入按记录 ID 合并去重，重复导入不重复计数；统计含各池总抽数、"
+    "平均出五星抽数、当前垫抽和歪率估算。")
+
+def _gacha_import_cmd(arg):
+    tokens = (arg or "").strip().split()
+    if not tokens or tokens[0] in ("帮助", "说明", "用法", "help"):
+        return {"ok": True, "prompt_cmd": "抽卡导入", "text": GACHA_IMPORT_USAGE}
+    game = "genshin"
+    rest = []
+    for tok in tokens:
+        g = MIHOYO_GAME_ALIASES.get(tok) or MIHOYO_GAME_ALIASES.get(tok.lower())
+        if g and g != "bh3":
+            game = g
+        else:
+            rest.append(tok)
+    if rest and rest[0] in ("统计", "stats"):
+        uid = rest[1] if len(rest) > 1 else ""
+        if not uid.isdigit():
+            return {"ok": True, "text": "统计要带 UID，比如 /抽卡导入 统计 原神 123456789。"}
+        return run_args("gacha_import.py", ["stats", "--game", game, "--uid", uid])
+    path = rest[0] if rest else ""
+    if not path or not os.path.isfile(path):
+        return {"ok": True, "prompt_cmd": "抽卡导入",
+                "text": "把 UIGF/SRGF 导出的 JSON 文件发我就行（只解析文件，不碰凭证）。\n"
+                        + GACHA_IMPORT_USAGE}
+    return run_args("gacha_import.py", ["import", "--game", game, "--file", path])
 
 def native_cmd(cmd, ctx, arg):
     """兑换码/面板/深渊/全部角色/攻略/材料/天气/翻译 本地逻辑, 三桥共用。
@@ -1397,6 +1468,9 @@ def native_cmd(cmd, ctx, arg):
         if re.match(r"^(星铁|崩铁|スターレイル|starrail)(\s+|$)", rest, re.I):
             game, explicit = "starrail", True
             rest = re.sub(r"^(星铁|崩铁|スターレイル|starrail)\s*", "", rest, flags=re.I)
+        elif re.match(r"^(绝区零|絕區零|ゼンゼロ|zzz|zenless)(\s+|$)", rest, re.I):
+            game, explicit = "zzz", True
+            rest = re.sub(r"^(绝区零|絕區零|ゼンゼロ|zzz|zenless)\s*", "", rest, flags=re.I)
         elif re.match(r"^(原神|genshin)(\s+|$)", rest, re.I):
             explicit = True
             rest = re.sub(r"^(原神|genshin)\s*", "", rest, flags=re.I)
@@ -1416,10 +1490,12 @@ def native_cmd(cmd, ctx, arg):
                 uid, _w, note, prompt = _uid_flow(ctx, rest, game)
                 if prompt:
                     return {"ok": True, "text": prompt}
-                if not uid:  # 只绑了星铁: /面板 黄泉 直接查星铁
-                    uid, _w, note, prompt = _uid_flow(ctx, rest, "starrail")
-                    if uid:
-                        game = "starrail"
+                if not uid:  # 只绑了星铁/绝区零: /面板 黄泉、/面板 艾莲 直接查对应款
+                    for _g in ("starrail", "zzz"):
+                        uid, _w, note, prompt = _uid_flow(ctx, rest, _g)
+                        if uid:
+                            game = _g
+                            break
             if not uid:
                 return {"ok": True, "prompt_cmd": "面板",
                         "text": _panel_ask_uid_text(game, who)}
@@ -1432,7 +1508,8 @@ def native_cmd(cmd, ctx, arg):
             if not uid:
                 return {"ok": True, "prompt_cmd": "面板",
                         "text": _panel_ask_uid_text(game)}
-        script = "starrail_panel.py" if game == "starrail" else "genshin_panel.py"
+        script = {"starrail": "starrail_panel.py", "zzz": "zzz_panel.py"}.get(
+            game, "genshin_panel.py")
         r = run_args(script, [uid] + ([who] if who else []))
         if r.get("ok"):
             _save_recent_panel(ctx, game, uid)
@@ -1446,6 +1523,10 @@ def native_cmd(cmd, ctx, arg):
             return r
         return {"ok": True, "text": (f"面板没查到：{r.get('error')}" if r.get("error") else
                 f"你的UID {uid} 我记着呢，是面板接口刚才没响应，稍等一下再点一次。")}
+    if cmd == "装备评分":
+        return _gear_score_cmd(arg)
+    if cmd == "抽卡导入":
+        return _gacha_import_cmd(arg)
     if cmd in ("深渊", "全部角色"):
         uid, _who, note, prompt = _uid_flow(ctx, arg, "genshin")
         if prompt:

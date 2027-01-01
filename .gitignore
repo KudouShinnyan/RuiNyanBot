@@ -51,6 +51,8 @@ data/batch2/sub_push_queue.jsonl
 data/*.jsonl
 data/genshin/
 data/starrail/
+data/zzz/
+data/gacha_records/
 data/fun/
 data/gallery/index.json
 data/gallery_recent.json*
