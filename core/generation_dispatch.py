@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""三边并行生成调度(可选, 默认关)。
+"""多账号并行生成调度(可选, 默认关)。
 
 单机/纯本地模式不受影响: enabled=false 时 decide 永远回 main。
-开启后: 内置(kind=builtin)优先派备用/第三号不吃主号额度, 都满才回主号;
+开启后: 内置(kind=builtin)优先派其他号不吃主号额度, 都满才回主号;
 本地(kind=local, 默认)谁空闲谁跑, 主号先满才派空闲号;
 任务板登记防重复、成品走文件交换回主号、失败回退主号——
 这三步由主号智能体按 core/multi-account-generation.md 执行,
 本模块只做本地记账与选号, 不联网、不存凭证。
 
 配置 data/generation_dispatch.json (0600):
-  {enabled: false, peers: ["backup","third"], capacity: {image:1,video:1,sing:1}}
+  {enabled: false, peers: ["peer1","peer2"], capacity: {image:1,video:1,sing:1}}
+  peers 可增删任意多个(名字自定); 空列表或只有主号就是本机跑。
 状态 data/generation_dispatch_state.json: 在跑任务 {id,type,account,at,title}
 超时(默认30分)未 finish 视为死掉自动释放。
 
@@ -29,9 +30,9 @@ CFG_PATH = os.environ.get("GEN_DISPATCH_CFG") or os.path.join(
 STATE_PATH = os.environ.get("GEN_DISPATCH_STATE") or os.path.join(
     DATA, "generation_dispatch_state.json")
 TYPES = ("image", "video", "sing")
-ACCOUNTS = ("main", "backup", "third")
+
 STALE_SECS = 1800
-DEFAULT_CFG = {"enabled": False, "peers": ["backup", "third"],
+DEFAULT_CFG = {"enabled": False, "peers": [],
                "capacity": {"image": 1, "video": 1, "sing": 1}}
 
 
@@ -59,9 +60,9 @@ def load_cfg():
     if isinstance(raw, dict):
         if isinstance(raw.get("enabled"), bool):
             cfg["enabled"] = raw["enabled"]
-        peers = [p for p in (raw.get("peers") or []) if p in ACCOUNTS[1:]]
-        if peers:
-            cfg["peers"] = peers
+        peers = [str(p)[:32] for p in (raw.get("peers") or [])
+                 if str(p).strip() and str(p) != "main"]
+        cfg["peers"] = list(dict.fromkeys(peers))
         if isinstance(raw.get("capacity"), dict):
             for t in TYPES:
                 v = raw["capacity"].get(t)
@@ -92,7 +93,7 @@ def decide(t, title="", kind="local"):
     cap = cfg["capacity"].get(t, 1)
 
     def pick(st):
-        counts = {a: 0 for a in ACCOUNTS}
+        counts = {a: 0 for a in ["main"] + cfg["peers"]}
         for r in st["running"]:
             if r.get("type") == t and r.get("account") in counts:
                 counts[r["account"]] += 1
@@ -136,9 +137,9 @@ def set_enabled(enabled):
     cfg["enabled"] = bool(enabled)
     _save(CFG_PATH, cfg)
     return {"ok": True, "enabled": cfg["enabled"],
-            "text": "三边并行生成调度已开：主号忙时派空闲号，失败回退主号。"
+            "text": "多账号并行生成调度已开：主号忙时派空闲号，失败回退主号。"
                     if cfg["enabled"] else
-                    "三边并行生成调度已关：生成全在主号单机跑。"}
+                    "多账号并行生成调度已关：生成全在主号单机跑。"}
 
 
 def selftest():
@@ -151,17 +152,18 @@ def selftest():
         assert first["account"] == "main"  # 默认关
         finish(first["task_id"])
         set_enabled(True)
+        cfg = load_cfg(); cfg["peers"] = ["peer1", "peer2"]; _save(CFG_PATH, cfg)
         a = decide("image", "一"); b = decide("image", "二")
         c = decide("image", "三"); e = decide("image", "四")
         assert (a["account"], b["account"], c["account"]) == \
-            ("main", "backup", "third"), (a, b, c)
+            ("main", "peer1", "peer2"), (a, b, c)
         assert e["account"] == "main" and e["queued_on_main"]
         assert decide("sing")["account"] == "main"  # 按类型分开算
         f = finish(b["task_id"], ok=False)
         assert f["fallback"] == "main"
-        assert decide("image")["account"] == "backup"  # 释放后复用
+        assert decide("image")["account"] == "peer1"  # 释放后复用
         bi = decide("video", kind="builtin")
-        assert bi["account"] in ("backup", "third"), bi
+        assert bi["account"] in ("peer1", "peer2"), bi
         finish(bi["task_id"])
         set_enabled(False)
         assert decide("video")["account"] == "main"

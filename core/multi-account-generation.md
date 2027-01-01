@@ -7,15 +7,17 @@
 
 ## 怎么开
 
-主人私聊 `/生成设置 三边并行开`，关是「三边并行关」。
-默认关，配置在 `data/generation_dispatch.json`（0600，不入仓）。
+主人私聊 `/生成设置 并行生成开`，关是「并行生成关」。
+默认关，配置在 `data/generation_dispatch.json`（0600，不入仓）：
+`peers` 填其他账号的名字列表，可增删，2 个、3 个、更多都行；
+空列表就是只有主号、本机跑。
 
 ## 调度规则
 
 - 生成前跑 `generation_dispatch.py decide --type image|video|sing --kind builtin|local --title <简述>`。
-- 内置生成（kind=builtin）优先派备用号/第三号，不吃主号额度，
+- 内置生成（kind=builtin）优先派其他号，不吃主号额度，
   两边都满才回主号；本地生成（kind=local）谁空闲谁跑，
-  主号同类任务满了（默认每类同时 1 件）派空闲号，三边都满回主号排队。
+  主号同类任务满了（默认每类同时 1 件）派空闲号，都满回主号排队。
 - 派出去的任务在共享任务板登记防重复，成品走共享文件交换回主号，
   由主号发回原群；等待提示照常发，不让群友干等没下文。
 - 完成后 `generation_dispatch.py finish --id <task_id>` 释放；
