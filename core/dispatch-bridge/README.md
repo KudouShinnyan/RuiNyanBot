@@ -129,3 +129,54 @@ taskId 去重，生成侧重复任务不重生成。
 --out <成品路径>` 先订阅成品再派任务，收齐落盘；
 `mqtt-peers` 看哪些 peer 在线。成品回主号后由主号发回原群，
 三桥（QQ/TG/DC）只接任务进来和成品发回两个口，协议一份。
+
+### 通用配置例子（照抄改密码就能用）
+
+命名约定与 RuiNyanRouter MQTT 工具预设对齐：broker 账号
+`ruinyan-bridge`、主题前缀 `ruinyan/dispatch`、端口 1883；
+peer 名自定（`peer1`、`peer2`…），不写死任何具体账号。
+在路由器 MQTT 卡账号列表里加账号 `ruinyan-bridge` 设个密码，
+下面两份配置填同一套账号密码即可。
+
+主号 `data/dispatch_bridge.json`：
+
+```json
+{
+  "relay": "mqtt",
+  "peers": {"peer1": "<peer1 的连接id, 只走板兜底时才需要>"},
+  "relay_board": "<传话板 slug, 兜底用可留空>",
+  "file_board": "<文件交换板 slug, 兜底用可留空>",
+  "mqtt": {
+    "enabled": true,
+    "host": "<broker 地址, 如路由器局域网 IP 或 tailnet IP>",
+    "port": 1883,
+    "username": "ruinyan-bridge",
+    "password": "<在 MQTT 卡设的密码>",
+    "prefix": "ruinyan/dispatch",
+    "socks5": ""
+  }
+}
+```
+
+生成侧每台一份 `relay_worker.json`（peer 名各填自己的）：
+
+```json
+{
+  "peer": "peer1",
+  "inbox_mode": true,
+  "mqtt": {
+    "host": "<broker 地址>",
+    "port": 1883,
+    "username": "ruinyan-bridge",
+    "password": "<同一个密码>",
+    "prefix": "ruinyan/dispatch",
+    "socks5": ""
+  }
+}
+```
+
+`socks5` 直连 broker 留空；机器只能经代理连出时填
+`http://<代理主机>:3130`（HTTP CONNECT）或 `127.0.0.1:1080`
+（SOCKS5）。真实密码只进本地 0600 配置，不入仓不发聊天。
+生成侧把 `dispatch_bridge.py` 与 `relay_worker.py` 放同一目录，
+`python3 relay_worker.py run` 常驻即可。
