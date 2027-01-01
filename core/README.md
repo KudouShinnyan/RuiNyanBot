@@ -41,7 +41,7 @@ python3 core/ruimiao_plugin.py --serve   # stdin/stdout 逐行 JSON，常驻接�
 | `image_tools.py` / [`image-tools.md`](image-tools.md) | 像素画/ASCII、图片滤镜、表情包加字拼图、GIF 文字弹跳（Pillow 本地秒回） |
 | `light_tools.py` / `light_media.py` / [`light-tools.md`](light-tools.md) | 本地轻量第四批+剩余项：OCR/文档转换/图片处理/图表/二维码识别/条码/小工具/单位换算/背单词/文件整理/音频剪辑/鼓机/节拍器/合唱/电台剧/变声/调音器/对联/打油诗/随机生成/文字冒险/猜歌听音（依赖与限制见 light-tools.md） |
 | `diss.py` / [`diss.md`](diss.md) | 怼人模板化（目标/骂词/形式比例全配置、认账号哈希防冒充） |
-| `generation_gate.py` / [`generation-settings.md`](generation-settings.md) | 生成设置检查（唱歌/生视频/生图限谁/冷却/每日上限，指定的人默认不受限） |
+| `generation_gate.py` / [`generation-settings.md`](generation-settings.md) | 生成设置检查（唱歌/生视频/生图限谁/冷却/每日上限/生图 provider 内置·本地 anima-cpu·自动，指定的人默认不受限；本地口径见 [`anima-image.md`](anima-image.md)） |
 | [`image_reuse.py`](image_reuse.py) | 改图结果复用缓存（原图哈希+规范化要求、public/private 隔离、私聊成品不进群） |
 | [`possession.py`](possession.py) | 夺舍后端参考实现（go-cqhttp 兼容 OneBot 接口、只绑 localhost、token 不入仓） |
 | [`watch_status.py`](watch_status.py) | 巡检三项全专属（专属菜单列状态开关，订阅页/群菜单/搜索不露，直达指令保留）；开关位 `data/watch_switches.json`，守护进程每轮读 `enabled`，状态文件缺失如实显示未配置 |

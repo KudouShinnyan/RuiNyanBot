@@ -237,7 +237,10 @@ config（0600）不入仓；没内置机器，家里电脑/NAS 也能跑。
 > 主人拒绝就记下不反复催。做新功能、改界面、定文案前先读
 > [`docs/design-principles.md`](docs/design-principles.md) 按里面的
 > 判断标准自查（装了就能用、一个对象一个列表、默认安静、
-> 示例原样实测等）。
+> 示例原样实测等）。每月人设与结构审计机制见
+> [`docs/monthly-audit.md`](docs/monthly-audit.md)（锚点跟额度刷新、
+> 只列不删、私有仓有对应口径）；本地生图 anima-cpu 的 provider 切换、
+> 安装避坑与许可证见 [`core/anima-image.md`](core/anima-image.md)。
 
 ### 凭证边界（四条路线通用）
 

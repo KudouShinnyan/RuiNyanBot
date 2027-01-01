@@ -18,6 +18,10 @@ CLI:
   start 同 check 参数: 查+记账(+生视频占进行中锁), 放行才记
   record 同 check 参数: 只记账(已生成后补记)
   finish --type video                           清生视频进行中标记
+  provider                                      生图 provider 当前档与本地 anima 是否装好(JSON)
+生图 provider 切换(专属菜单/生成设置, 仅主人改): 内置|本地(anima-cpu)|自动,
+默认内置, 其他行为照旧; 本地档参考图走 SnapRef 复用头像库存, 一次只跑一张,
+失败如实报错不自动回退内置(自动档才回退)。口径见 core/anima-image.md。
 check/start 输出 JSON: {ok, allowed, reason, text, retry_after_min}
 internal 口径: --internal 1（机器人主动触发，如怼人生图）按指定的人
 放行，不吃冷却/每日额度、不占额度；who=off 时仍拦（功能关了就是关了），
@@ -52,6 +56,11 @@ DEFAULTS = {
     "image": {"who": "all", "cooldown_min": 0,
               "daily_limit": 0, "daily_scope": "user"},
 }
+IMAGE_PROVIDERS = {"builtin": "内置", "local": "本地 anima-cpu", "auto": "自动"}
+ANIMA_HOME = os.environ.get("ANIMA_HOME") or os.path.join(
+    os.path.expanduser("~"), "workspace", "anima")
+ANIMA_FILES = ["bin-lowmem/sd-cli", "anima-q4.gguf", "qwen3-q4.gguf",
+               "vae.safetensors", "taew.safetensors"]
 
 
 def emit(obj):
@@ -84,7 +93,8 @@ def load_cfg():
     raw = _load(CFG_PATH, {})
     if isinstance(raw.get("sing"), dict) and "sing_local" not in raw:
         raw = dict(raw); raw["sing_local"] = raw["sing"]  # 旧配置迁移
-    cfg = {}
+    cfg = {"image_provider": raw.get("image_provider")
+           if raw.get("image_provider") in IMAGE_PROVIDERS else "builtin"}
     for t, d in DEFAULTS.items():
         c = dict(d)
         if isinstance(raw.get(t), dict):
@@ -157,8 +167,8 @@ def render(cfg=None):
         _line("sing_local", cfg["sing_local"]),
         _line("sing_suno", cfg["sing_suno"]),
         _line("video", cfg["video"]),
-        _line("image", cfg["image"]),
-        "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」",
+        _line("image", cfg["image"]) + f" · provider {IMAGE_PROVIDERS[cfg['image_provider']]}",
+        "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图切内置」「生图切自动」",
         "只说「唱歌」默认改本地唱歌档；Suno档要带 Suno 说。",
     ])
 
@@ -184,6 +194,11 @@ def parse_change(text):
             break
     if not t:
         return None, "没听清改哪样，本地唱歌、Suno唱歌、生视频还是生图？比如「生视频冷却改 10 分钟」。"
+    if t == "image":
+        m = re.search(r"(?:切|换|改|用|走)\s*(?:到|成)?\s*(本地|内置|自动)", text)
+        if m and not re.search(r"冷却|每天|指定|所有人|关", text):
+            prov = {"本地": "local", "内置": "builtin", "自动": "auto"}[m.group(1)]
+            return {"image_provider": prov}, None
     ch = {}
     if re.search(r"关掉|关闭|停掉|不要了|禁用", text):
         ch["who"] = "off"
@@ -229,10 +244,17 @@ def apply_change(text):
         return {"ok": True, "text": err}
     cfg = load_cfg()
     for t, ch in changes.items():
-        cfg[t].update(ch)
+        if t == "image_provider":
+            cfg["image_provider"] = ch
+        else:
+            cfg[t].update(ch)
     save_cfg(cfg)
-    lines = ["好，" + "；".join(_line(t, cfg[t]) for t in changes) + "。"]
-    others = [TYPES[t] for t in TYPES if t not in changes]
+    desc = []
+    for t in changes:
+        desc.append(f"生图 provider {IMAGE_PROVIDERS[cfg['image_provider']]}"
+                    if t == "image_provider" else _line(t, cfg[t]))
+    lines = ["好，" + "；".join(desc) + "。"]
+    others = [TYPES[t] for t in TYPES if t not in changes and not (t=="image" and "image_provider" in changes)]
     lines.append("、".join(others) + "不变。")
     return {"ok": True, "text": "\n".join(lines), "settings": cfg}
 
@@ -335,6 +357,20 @@ def finish(t):
     return _with_usage(fin)
 
 
+def provider_info():
+    missing = [f for f in ANIMA_FILES
+               if not os.path.isfile(os.path.join(ANIMA_HOME, f))]
+    snapref = os.path.isfile(os.path.join(ANIMA_HOME, "snapref_v3.safetensors"))
+    cfg = load_cfg()
+    return {"ok": True, "provider": cfg["image_provider"],
+            "provider_name": IMAGE_PROVIDERS[cfg["image_provider"]],
+            "anima_home": ANIMA_HOME, "anima_installed": not missing,
+            "anima_missing": missing, "snapref_installed": snapref,
+            "text": f"生图 provider：{IMAGE_PROVIDERS[cfg['image_provider']]}"
+                    + ("，本地 anima 已装好" if not missing else
+                       f"，本地 anima 还没装好（缺 {', '.join(missing)}）")}
+
+
 # ---------------- CLI ----------------
 
 def main():
@@ -376,6 +412,8 @@ def main():
             emit({"ok": True, "text": "生成设置只有主人能改。"})
         emit(apply_change(a.text or a.arg))
 
+    if a.action == "provider":
+        emit(provider_info())
     if a.action in ("check", "start", "record", "finish"):
         t = TYPE_ALIASES.get(a.type, a.type)
         if t not in TYPES:
