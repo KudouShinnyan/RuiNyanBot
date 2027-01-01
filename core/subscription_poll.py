@@ -202,13 +202,19 @@ def poll(args):
                 gsub = (g.get("subs") or {}).get(sid) or {}
                 kinds_on = gsub.get("kinds") or {}
                 seen = by_group.setdefault(gk, {})
-                first_run = not seen and not args.push_first
+                # 番剧更新表是每日一条的当日放送摘要, 不是历史条目:
+                # 新群刚订阅当天也要收到今日摘要一次, 基线规则对它豁免
+                # (旧逐条 id 残留靠 prune 清理, 不影响日期 id 去重)。
+                daily_digest = src.get("type") == "bangumi_calendar"
+                first_run = not seen and not args.push_first \
+                    and not daily_digest
                 # 基线对不上: 已有 seen 但本批未见条目>=5 (含部分重叠: 上次抓取
                 # 只拿到1条建了残缺基线, 下次抓全10条时9条未见1条重叠),
                 # 当基线重建不推历史, 防历史刷屏 (真一次出5+新条目极罕见)
                 real = [it for it in items if it.get("title") and not it.get("empty")]
                 unseen = [it for it in real if it["id"] not in seen]
-                if seen and len(unseen) >= 5 and not args.push_first:
+                if seen and len(unseen) >= 5 and not args.push_first \
+                        and not daily_digest:
                     first_run = True
                     log.append(f"{sid}->{gk}: 基线对不上, 重建基线不推历史")
                 today = datetime.now(ZoneInfo(g.get("tz") or "Asia/Shanghai")

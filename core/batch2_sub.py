@@ -901,24 +901,33 @@ def fetch_bilibili_bangumi(src):
 
 
 def fetch_bangumi_calendar(src):
+    # 每日一条摘要: 当天放送合并成一个条目, id 按日期定, 同一天重复轮询
+    # 靠 seen 去重只推一次; 日历中途新增/改名当天不补推第二条, 明天新表
+    # 换新日期 id 照常推。链接只带日历页一条, 不逐部贴满刷屏。
     data = http_json("https://api.bgm.tv/calendar",
                      {"User-Agent": "RuiNyanBot/1.0 (group subscription)"})
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).isoweekday()
-    items = []
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    today = now.isoweekday()
+    date = now.strftime("%Y-%m-%d")
+    names, weekday_cn = [], ""
     for day in data if isinstance(data, list) else []:
         if (day.get("weekday") or {}).get("id") != today:
             continue
+        weekday_cn = (day.get("weekday") or {}).get("cn") or ""
         for it in day.get("items") or []:
-            name = it.get("name_cn") or it.get("name") or ""
-            items.append({
-                "id": hashlib.sha1(f"{today}-{it.get('id')}".encode()
-                                   ).hexdigest()[:20],
-                "raw_id": str(it.get("id")), "title": f"今日放送：{name}",
-                "link": it.get("url") or "", "kind": "digest",
-                "published": ""})
-    if not items:
+            name = str(it.get("name_cn") or it.get("name") or "").strip()
+            if name and name not in names:
+                names.append(name)
+    if not names:
         raise FetchError("Bangumi日历今日无条目")
-    return items
+    weekday_cn = weekday_cn or "星期" + "一二三四五六日"[today - 1]
+    title = (f"今日放送（{weekday_cn}，共{len(names)}部）\n"
+             + "、".join(names))
+    return [{"id": hashlib.sha1(f"bangumi-calendar-{date}".encode()
+                                ).hexdigest()[:20],
+             "raw_id": date, "title": title,
+             "link": "https://bgm.tv/calendar", "kind": "digest",
+             "published": date}]
 
 
 def fetch_epic(src):
