@@ -174,7 +174,6 @@ def render(cfg=None):
         _line("image", cfg["image"]),
         f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}（内置/本地/自动，默认内置）",
         f"生视频来源：{IMAGE_PROVIDERS[cfg['video_provider']]}（内置/本地/自动，默认内置；本地 Wan 备用，缺模型先跑 tools/download_models.py download wan2.1-t2v-1.3b-q4）",
-        f"多账号并行生成调度：{'开（主号忙时派空闲号）' if _dispatch_enabled() else '关（默认，单机跑）'}，改法「并行生成开」「并行生成关」",
         "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图来源改自动」「生图切内置」「生视频切本地」",
         "只说「唱歌」默认改本地唱歌档；Suno档要带 Suno 说。",
     ])
