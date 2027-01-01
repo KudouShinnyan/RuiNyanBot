@@ -822,6 +822,105 @@ def parse_arg(arg, strip_style=True):
         return m.group(1).strip(), "", style, gender  # 不截断: 长歌词照唱(Suno提交时再截)
     return None, arg.strip(" ，,、"), style, gender
 
+# ---------------- 现编关联最近群聊 (2027-01-01) ----------------
+# @唱歌只给主题时模板歌词容易与刚刚的对话脱节 (如群里正聊
+# 某话题, 歌里只有泛泛套话)。入队前从同群 chatlog 取最近
+# 30 分钟公开群消息的高频主题词, 织进歌词开头并喂模板打分。
+# 只读同群公开消息, 私聊/私事不进; AI 自带歌词不改。
+_CTX_STOP = set("的了是我你他她它这那就都也还又在有没不吗呢吧啊呀已"
+                "什么怎么为什么可以不要别来去说唱歌一首给把被让")
+def _recent_group_keywords(ctx, theme="", limit=2):
+    group_key = str(ctx.get("group_key") or "")
+    if not group_key or group_key.startswith("c2c:"):
+        return []
+    if str(ctx.get("group_kind") or "group") == "c2c":
+        return []
+    platform = str(ctx.get("platform") or "qq").lower()
+    cands = [os.path.join(DATA, "chatlog.jsonl"),
+             os.path.join(os.path.dirname(BASE), "telegram-bridge",
+                          "data", "chatlog.jsonl"),
+             os.path.join(os.path.dirname(BASE), "discord-bridge",
+                          "data", "chatlog.jsonl")]
+    if platform in ("tg", "telegram"):
+        cands = [cands[1], cands[0]]
+    elif platform in ("dc", "discord"):
+        cands = [cands[2], cands[0]]
+    rows = []
+    for path in cands:
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()[-400:]
+        except Exception:
+            continue
+        for line in lines:
+            try:
+                e = json.loads(line)
+            except Exception:
+                continue
+            gid = str(e.get("group_openid") or e.get("chat_id")
+                      or e.get("channel_id") or e.get("group_key") or "")
+            if gid != group_key or e.get("role") == "assistant":
+                continue
+            text = re.sub(r"https?://\S+|@\S+|\[[^\]]{1,12}\]",
+                          " ", str(e.get("text") or ""))
+            text = text.strip()
+            if len(text) < 3 or re.search(
+                    r"唱首歌|唱歌|/唱歌|带伴奏|带伴奏唱", text):
+                continue
+            try:
+                at = float(e.get("at") or 0)
+            except Exception:
+                at = 0
+            rows.append((at, text))
+        if rows:
+            break
+    if not rows:
+        return []
+    latest = max(at for at, _ in rows) or time.time()
+    rows = [(at, t) for at, t in rows if latest - at <= 1800][-15:]
+    if len(rows) < 2:
+        return []
+    # 2-4 字 n-gram 按出现消息数打分, 长词优先, 去子串重复
+    from collections import Counter
+    cnt = Counter()
+    for _at, text in rows:
+        grams = set()
+        for seq in re.findall(r"[\u4e00-\u9fff]{2,}", text):
+            for n in (2, 3, 4):
+                for i in range(len(seq) - n + 1):
+                    g = seq[i:i + n]
+                    if any(c in _CTX_STOP for c in g):
+                        continue
+                    if re.search(r"图片|语音|文件|已存|发送|收到|"
+                                 r"表情|链接|视频|消息", g):
+                        continue
+                    grams.add(g)
+        cnt.update(grams)
+    scored = sorted(((c * len(g), c, g) for g, c in cnt.items()
+                     if c >= 2 and g not in (theme or "")),
+                    reverse=True)
+    out = []
+    for _score, _c, g in scored:
+        if any(g in o or o in g for o in out):
+            continue
+        out.append(g)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _weave_context_lyrics(lyrics, keywords):
+    """把最近群聊主题词织进现编歌词开头 (已有则不重复)。"""
+    kws = [k for k in (keywords or []) if k and k not in (lyrics or "")]
+    if not kws:
+        return lyrics
+    if len(kws) >= 2:
+        hook = f"刚聊到{kws[0]}，{kws[1]}也别躲啦。"
+    else:
+        hook = f"刚聊到{kws[0]}，别装没听见啦。"
+    return hook + (lyrics or "")
+
+
 def make_lyrics(theme, lang, desc=None, title=None, moods=None):
     """主题现编歌词: 主歌+副歌完整一段(约20-40秒), 不再四句打发。
     desc=描述原文(描述句时按画面写进歌词, 标题另行凝练)。"""
@@ -1754,12 +1853,15 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
                         "tense": "紧张", "steady": "沉稳"}
             style = (style + " " + " ".join(
                 _mood_cn.get(m, m) for m in moods)).strip()
+    context_keywords = []
     if not lyrics:
-        lyrics = make_lyrics(theme, lang,
-                             desc=desc if info and not info["explicit"]
-                             else desc,
-                             title=info["title"] if info else None,
-                             moods=moods)
+        # 关联最近同群公开对话主题词 (私聊不取, AI 自带词不改)
+        context_keywords = _recent_group_keywords(ctx, theme)
+        lyrics = make_lyrics(
+            theme, lang,
+            desc=((desc or "") + " " + " ".join(context_keywords)).strip(),
+            title=info["title"] if info else None, moods=moods)
+        lyrics = _weave_context_lyrics(lyrics, context_keywords)
     # 生成设置门禁(分档): 本地所有人冷却3分/Suno指定的人(配置), 指定的人不受限,
     # internal=锐喵主动唱(怼人)不受拦。
     gate_res = None
@@ -1801,6 +1903,7 @@ def cmd_sing(ctx, arg, notes=None, pron_map=None, display_lyrics=None):
            "engine": engine, "voice": voice, "voice_explicit": _voice_explicit,
            "notes": notes,
            "theme": theme, "desc": desc, "moods": moods,
+           "context_keywords": context_keywords,
            "bpm_delta": bpm_delta if not notes else 0,
            "local_style": local_style, "bpm": (ctx.get("bpm") or None),
            "accompaniment": accompaniment or bool(ctx.get("accompaniment")),

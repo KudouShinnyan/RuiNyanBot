@@ -420,7 +420,7 @@ def parse_voice(arg):
 STYLES = {
     "guofeng": {  # 中国风小调: D 羽调式五声, 中速, 句尾拖腔
         "name": "中国风小调", "aliases": r"中国风小调|中國風小調|中国风|中國風|国风|國風|小调|小調|民谣|民謠",
-        "bpm": 96, "scale": [62, 64, 67, 69, 72], "base": 1, "lift": 1,
+        "bpm": 96, "scale": [62, 64, 67, 69, 72], "base": 0, "lift": 1,
         "rest": "1/4", "end_dur": "3/4",
         "contours": [[0, 1, 2, 1, 0, -1, 0], [2, 1, 0, 1, 2, 3, 2],
                      [0, 0, 1, 2, 1, 0, -1], [3, 2, 1, 2, 1, 0, 0],
@@ -456,7 +456,7 @@ STYLES = {
     },
     "shuqing": {  # 抒情慢歌: F 大调, 慢, 长音多
         "name": "抒情慢歌", "aliases": r"抒情慢歌|抒情|慢歌|情歌|ballad|バラード",
-        "bpm": 86, "scale": [65, 67, 69, 70, 72, 74, 76], "base": 1, "lift": 2,
+        "bpm": 86, "scale": [65, 67, 69, 70, 72, 74, 76], "base": 0, "lift": 1,
         "rest": "1/4", "end_dur": "1/1",
         "contours": [[0, 1, 2, 3, 2, 1, 0], [2, 3, 4, 3, 2, 1, 2],
                      [0, -1, 0, 1, 2, 1, 0], [4, 3, 2, 1, 2, 3, 2],
@@ -508,9 +508,9 @@ STYLES = {
         "acc": "arpeggio",
         "auto": r"江湖|剑|劍|侠|俠|仙|古|长安|長安|桃花|梅|兰|蘭|竹|菊|琴|箫|簫|笛|衣|袖|山水|云|雲",
     },
-    "pop": {  # 流行副歌: G 大调, 中快, 后半段明显抬升
+    "pop": {  # 流行副歌: D 大调, 中快, 后半段抬升(音域钳 C5 内)
         "name": "流行副歌", "aliases": r"流行副歌|流行|副歌|pop|ポップ|偶像|idol",
-        "bpm": 134, "scale": [62, 64, 66, 67, 69, 71, 73], "base": 1, "lift": 2,
+        "bpm": 134, "scale": [62, 64, 66, 67, 69, 71, 73], "base": 0, "lift": 1,
         "rest": "1/8", "end_dur": "3/4",
         "contours": [[0, 1, 2, 2, 3, 2, 1], [3, 2, 1, 2, 3, 4, 3],
                      [0, 2, 3, 2, 1, 2, 0], [2, 3, 4, 4, 3, 2, 3],
@@ -522,7 +522,7 @@ STYLES = {
                     ["1/4", "1/4", "1/8", "1/8", "1/4"],
                     ["3/8", "1/8", "3/8", "1/8", "1/4"]],
         "chords": [(43, [55, 59, 62]), (50, [62, 66, 69]),
-                   (52, [64, 67, 71]), (48, [60, 64, 67])],
+                   (52, [64, 67, 71]), (45, [57, 61, 64])],
         "acc": "popbeat",
         "auto": r"青春|夏天|梦想|夢想|舞台|闪耀|閃耀|心跳|恋|戀|少女|偶像|唱歌|歌声|歌聲",
     },
@@ -543,21 +543,21 @@ STYLES = {
     },
     "jazz": {  # 爵士: D 大调, 切分摇摆
         "name": "爵士", "aliases": r"爵士|jazz|ジャズ",
-        "bpm": 112, "scale": [62, 64, 66, 67, 69, 71, 73], "base": 1, "lift": 1,
+        "bpm": 112, "scale": [62, 64, 66, 67, 69, 71, 73], "base": 0, "lift": 1,
         "rest": "1/8", "end_dur": "3/4",
         "contours": [[0, 2, 1, 3, 2, 1, 0], [3, 2, 4, 3, 2, 1, 2],
                      [0, 1, 3, 2, 1, 0, -1], [2, 3, 2, 4, 3, 2, 1]],
         "rhythms": [["3/8", "1/8", "1/4", "3/8", "1/8"],
                     ["1/4", "3/8", "1/8", "1/2"],
                     ["3/8", "1/8", "3/8", "1/8", "1/4"]],
-        "chords": [(50, [62, 65, 69, 72]), (43, [55, 59, 62, 65]),
-                   (48, [60, 64, 67, 71]), (45, [57, 60, 64, 67])],
+        "chords": [(50, [62, 66, 69, 73]), (43, [55, 59, 62, 66]),
+                   (52, [64, 67, 71, 74]), (45, [57, 61, 64, 67])],
         "acc": "pad",
         "auto": r"咖啡|酒吧|慵懒|慵懶|爵士|cafe|coffee|カフェ",
     },
     "chiptune": {  # 8bit: C 大调, 快, 跳跃琶音感
         "name": "8bit", "aliases": r"8bit|8-bit|chiptune|芯片|晶片|像素|ピクセル",
-        "bpm": 150, "scale": [60, 62, 64, 65, 67, 69, 71], "base": 2, "lift": 2,
+        "bpm": 150, "scale": [60, 62, 64, 65, 67, 69, 71], "base": 1, "lift": 1,
         "rest": "1/8", "end_dur": "3/8",
         "contours": [[0, 2, 4, 2, 0, 2, 4], [4, 2, 0, 2, 4, 5, 4],
                      [0, 4, 2, 4, 0, 2, 0], [2, 4, 5, 4, 2, 0, 2]],
@@ -845,7 +845,7 @@ VAR_PROFILES = {
                 "arcs": ["wave", "call_response", "arch", "valley"],
                 "register": [-1, 0, 0, 1], "ends": ["3/4", "1/2", "1/1"],
                 "drag": 0.55},
-    "chiptune": {"leap": 0.34, "repeat": 0.20, "span": 6, "rest_in": 0.15,
+    "chiptune": {"leap": 0.34, "repeat": 0.20, "span": 5, "rest_in": 0.15,
                 "arcs": ["zigzag", "leap_return", "plateau", "climb"],
                 "register": [0, 1, 1, 2], "ends": ["3/8", "1/2"],
                 "drag": 0.15},
@@ -972,7 +972,7 @@ def _apply_melody_reference(var, mel):
         mel.get("repeat_note_ratio", 0.1)
         + mel.get("phrase_repeat_ratio", 0) * 0.3, 0.05, 0.35)
     var["span"] = int(round(blend(
-        var["span"], mel.get("range_semitones", 16) / 4, 3, 7)))
+        var["span"], mel.get("range_semitones", 16) / 4, 3, 5)))
     var["rest_in"] = blend(
         var["rest_in"],
         (min(mel.get("phrase_notes_median", 8), 14) - 6) / 12, 0.1, 0.7)
@@ -1064,7 +1064,14 @@ def _compose_once(phrases, st, rng, lift_from=None, style_key="pop",
                     f = min(Fraction(1, 1), Fraction(round(f * 16), 16))
                     dur = f"{f.numerator}/{f.denominator}"
             idx = st["base"] + lift + off
-            notes.append([tok, midi_name(_scale_note(st["scale"], idx)), dur])
+            _midi = _scale_note(st["scale"], idx)
+            # 现编音域硬钳 F3..C5: 童声声库高音区易尖/像跑调,
+            # 超界折八度保音级与调性 (翻唱原旋律不走这里)
+            while _midi > 72:
+                _midi -= 12
+            while _midi < 53:
+                _midi += 12
+            notes.append([tok, midi_name(_midi), dur])
             if i in breaths:
                 notes.append(["R", notes[-1][1],
                               rng.choice([st["rest"], "1/8", "1/4"])])
@@ -2277,6 +2284,39 @@ def japanese_phrasing_selftest():
         assert split_lyrics(_decorated) == split_lyrics(_plain), _decorated
     return {"ok": True, "phrases": phrases}
 
+
+def style_key_range_selftest():
+    """9 套风格调性/音域审计 (2027-01-01 跑调修复):
+    每套和弦音级须落在该调音级集内 (五声旋律配同调七声和弦),
+    现编旋律音高须在 F3..C5。"""
+    # 各调音级集 (pitch class): 五声风格按母调七声集判和弦
+    key_pcs = {
+        "guofeng": {2, 4, 5, 7, 9, 10, 0},      # D 小调
+        "erge": {0, 2, 4, 5, 7, 9, 11},          # C 大调
+        "shuqing": {5, 7, 9, 10, 0, 2, 4},       # F 大调
+        "rock": {9, 11, 0, 2, 4, 5, 7},          # A 小调
+        "gufeng": {7, 9, 11, 0, 2, 4, 6},        # G 大调
+        "pop": {2, 4, 6, 7, 9, 11, 1},           # D 大调
+        "electronic": {9, 11, 0, 2, 4, 5, 7},    # A 小调
+        "jazz": {2, 4, 6, 7, 9, 11, 1},          # D 大调
+        "chiptune": {0, 2, 4, 5, 7, 9, 11},      # C 大调
+    }
+    assert set(key_pcs) == set(STYLES), "风格审计表须覆盖全部风格"
+    ranges = {}
+    for key, st in STYLES.items():
+        for root, chord in st["chords"]:
+            bad = [n for n in [root] + list(chord)
+                   if n % 12 not in key_pcs[key]]
+            assert not bad, f"{key} 和弦出调: {bad}"
+        notes, _, _ = compose(
+            "刚聊的话题别翻啦，嘴硬也别躲啦。嘴上说着随便，心里早就等着这一首。",
+            key, reference=False)
+        pitches = [_note_midi(n[1]) for n in notes if n[0] != "R"]
+        assert pitches and 53 <= min(pitches) and max(pitches) <= 72, \
+            f"{key} 音域越界: {min(pitches)}..{max(pitches)}"
+        ranges[key] = [midi_name(min(pitches)), midi_name(max(pitches))]
+    return {"ok": True, "ranges": ranges}
+
 def melody_reference_selftest():
     """旋律参考自测: 参考版与原版不同; 生成旋律与缓存旋律
     无长片段重合 (间隔序列最长公共连续段 <8); 特征无序列字段。"""
@@ -2333,7 +2373,8 @@ def melody_reference_selftest():
         os.unlink(_mp)
     ja = japanese_phrasing_selftest()
     nasal = nasal_cap_selftest()
-    return {"ok": True, "japanese_phrasing": ja, "nasal_cap": nasal,
+    return {"ok": True, "style_key_range": style_key_range_selftest(),
+            "japanese_phrasing": ja, "nasal_cap": nasal,
             "cache_checked": checked,
             "longest_common_interval_run": worst,
             "real_melody_reference": real}

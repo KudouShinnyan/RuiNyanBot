@@ -612,6 +612,13 @@ libfluidsynth3` 及系统缺失的依赖库 deb，`dpkg-deb -x` 解到引擎
   版本/样本数/跳过原因可查；`reference-export-template` 导出
   上仓模板，`reference-profile` 看特征，`reference-selftest`
   自测。以后翻唱存新 MIDI、每周更新风格，特征越攒越准。
+- 现编调性/音域/上下文（2027-01-01）：9 套唱歌风格逐套审计，
+  和弦音级须落在该调音级集内（pop/jazz 音阶为 D 大调，和弦
+  不得混 C/F 自然音），自测 `style_key_range_selftest` 断言；
+  现编旋律硬钳 F3–C5（童声声库高音易尖像跑调，好样本
+  rock 亦 A3–C5），翻唱原旋律不钳。只给主题现编时从同群
+  最近 30 分钟公开群聊提取高频主题词织进歌词开头并喂模板
+  打分，私聊不取、AI 自带歌词不改。
 - 选音源（2026-12-27）：`/编曲 音源 GeneralUser 主题`（默认）/
   `/编曲 音源 FluidR3 主题`，大小写/别名宽松（generaluser、
   fluid 也认，裸 generaluser/fluidr3 也认），不写走默认
