@@ -187,6 +187,10 @@ token 接口回 `code=100007 appid invalid`，不能解封也不能注销）。
   `msg_elements` 的 103 元素解析为 `quoted_text`（连同
   `quoted_name`/`has_quote`/`quoted_ref_idx`），上层拼
   「[引用 某人：原文]」先认引用再答；查不到原文明说看不到。
+- 猜引用一般只对 QQ 官方 Bot 生效：官方引用不带原图才推测
+  关联；本地索引按消息 ID 精确对上的标直接关联、不用交代
+  推测。其他平台/正常 QQ 号能直接取到被引原文附件的直接
+  看标来源，还是看不到才猜。
 - 嵌套引用要追引用链：每条消息入索引时连同它自己引用了谁
   （`quoted_name`/`quoted_ref_idx`/`quoted_has_image`）一起存，
   别人再引用这条评论时按索引追到原图作者，拼
