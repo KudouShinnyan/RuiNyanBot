@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成设置 (项目口径): 唱歌/生视频/生图按需限制，口径见 core/generation-settings.md。
+"""生成设置 (2026-12-20 锐锐批准): 唱歌/生视频/生图按需限制。
 
 配置 data/generation_settings.json (0600):
   每样 {who: designated|all|off, cooldown_min, daily_limit, daily_scope: user|group}
@@ -11,29 +11,21 @@
 用量 data/generation_usage.json (0600, 游戏日界凌晨4点)。
 
 CLI:
-  show  --ctx <json> [--arg <自然语言改设置>]   /生成设置 秒回(主人改/信任名单看)
+  show  --ctx <json> [--arg <自然语言改设置>]   /生成设置 秒回(主人改/鼻毛看)
   apply --text <自然语言> --uid <哈希> [--from-owner 1]   AI私信路径改设置
   check --type sing_local|sing_suno|video|image（sing=本地唱歌旧别名） --uid <哈希> [--group <群标识>]
         [--platform qq] [--designated 1]        只查不记账
   start 同 check 参数: 查+记账(+生视频占进行中锁), 放行才记
   record 同 check 参数: 只记账(已生成后补记)
   finish --type video                           清生视频进行中标记
-  provider                                      生图 provider 当前档与本地 anima 是否装好(JSON)
-生图 provider 切换(专属菜单/生成设置, 仅主人改): 内置|本地(anima-cpu)|自动,
-默认内置, 其他行为照旧; 本地档参考图走 SnapRef 复用头像库存, 一次只跑一张,
-失败如实报错不自动回退内置(自动档才回退)。口径见 core/anima-image.md。
 check/start 输出 JSON: {ok, allowed, reason, text, retry_after_min}
-internal 口径: --internal 1（机器人主动触发，如怼人生图）按指定的人
-放行，不吃冷却/每日额度、不占额度；who=off 时仍拦（功能关了就是关了），
-生视频同时只跑1条的忙碌锁 internal 也要等。防刷屏靠触发侧冷却。
 """
 import argparse, fcntl, hashlib, json, os, re, sys, time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root
-DATA = os.environ.get("RUINYAN_DATA_DIR") or os.environ.get("QQ_DATA_DIR") \
-    or os.path.join(BASE, "data")
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.environ.get("QQ_DATA_DIR") or os.path.join(BASE, "data")
 CFG_PATH = os.environ.get("GEN_SETTINGS_PATH") or os.path.join(
     DATA, "generation_settings.json")
 USAGE_PATH = os.environ.get("GEN_USAGE_PATH") or os.path.join(
@@ -45,7 +37,7 @@ TYPES = {"sing_local": "本地唱歌", "sing_suno": "Suno唱歌",
          "video": "生视频", "image": "生图"}
 TYPE_ALIASES = {"sing": "sing_local"}  # 旧 type/旧配置 sing = 本地唱歌档
 DEFAULTS = {
-    # 唱歌分两档(2026-12-24主人定): 本地音源所有人冷却3分;
+    # 唱歌分两档(2026-12-24锐锐定): 本地音源所有人冷却3分;
     # Suno完整编曲指定的人不限次(积分硬额度), 两档分别配/分别记账。
     "sing_local": {"who": "all", "cooldown_min": 3,
                    "daily_limit": 0, "daily_scope": "user"},
@@ -164,6 +156,14 @@ def _line(t, c):
     return f"{TYPES[t]}：{' · '.join(parts)}"
 
 
+def _dispatch_enabled():
+    try:
+        import generation_dispatch
+        return generation_dispatch.load_cfg()["enabled"]
+    except Exception:
+        return False
+
+
 def render(cfg=None):
     cfg = cfg or load_cfg()
     return "\n".join([
@@ -174,6 +174,7 @@ def render(cfg=None):
         _line("image", cfg["image"]),
         f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}（内置/本地/自动，默认内置）",
         f"生视频来源：{IMAGE_PROVIDERS[cfg['video_provider']]}（内置/本地/自动，默认内置；本地 Wan 备用，缺模型先跑 tools/download_models.py download wan2.1-t2v-1.3b-q4）",
+        f"三边并行生成调度：{'开（主号忙时派空闲号）' if _dispatch_enabled() else '关（默认，单机跑）'}，改法「三边并行开」「三边并行关」",
         "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图来源改自动」「生图切内置」「生视频切本地」",
         "只说「唱歌」默认改本地唱歌档；Suno档要带 Suno 说。",
     ])
@@ -207,9 +208,8 @@ def parse_change(text):
             return {t + "_provider": prov}, None
     if False:  # 旧生图分支已并入上面
         m = re.search(r"(?:来源|provider)?\s*(?:切|换|改|用|走)\s*(?:到|成)?\s*(本地|内置|自动)", text, re.I)
-        if m and not re.search(r"冷却|每天|指定|所有人|关", text):
-            prov = {"本地": "local", "内置": "builtin", "自动": "auto"}[m.group(1)]
-            return {"image_provider": prov}, None
+        if m and not re.search(r"冷却|每天|指定|所有人|关掉|关闭", text):
+            return {"image_provider": {"本地": "local", "内置": "builtin", "自动": "auto"}[m.group(1)]}, None
     ch = {}
     if re.search(r"关掉|关闭|停掉|不要了|禁用", text):
         ch["who"] = "off"
@@ -247,9 +247,16 @@ def apply_change(text):
     if key in bare:  # /生成设置 唱歌 = 看这两档口径, 不是改设置
         cfg = load_cfg()
         lines = [_line(t, cfg[t]) for t in bare[key]]
+        if "image" in bare[key]:
+            lines.append(f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}（内置/本地/自动）")
         lines.append("改法：「本地唱歌冷却改 10 分钟」「Suno唱歌改成只给指定的人」；"
                      "只说「唱歌」默认改本地档。")
         return {"ok": True, "text": "\n".join(lines), "settings": cfg}
+    m = re.search(r"三边并行|并行生成|生成调度", text or "")
+    if m and re.search(r"开|关", text):
+        import generation_dispatch
+        out = generation_dispatch.set_enabled("关" not in text)
+        return {"ok": True, "text": out["text"] + "\n" + render()}
     changes, err = parse_change(text)
     if err:
         return {"ok": True, "text": err}
@@ -260,12 +267,11 @@ def apply_change(text):
         else:
             cfg[t].update(ch)
     save_cfg(cfg)
-    desc = []
-    for t in changes:
-        desc.append(f"{'生图' if t=='image_provider' else '生视频'}来源：{IMAGE_PROVIDERS[cfg[t]]}"
-                    if t in ("image_provider", "video_provider") else _line(t, cfg[t]))
+    desc = [f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}" if t == "image_provider"
+            else _line(t, cfg[t]) for t in changes]
     lines = ["好，" + "；".join(desc) + "。"]
-    others = [TYPES[t] for t in TYPES if t not in changes and not (t=="image" and "image_provider" in changes) and not (t=="video" and "video_provider" in changes)]
+    others = [TYPES[t] for t in TYPES if t not in changes
+              and not (t == "image" and "image_provider" in changes)]
     lines.append("、".join(others) + "不变。")
     return {"ok": True, "text": "\n".join(lines), "settings": cfg}
 
@@ -401,7 +407,7 @@ def main():
     p.add_argument("--group", default="")
     p.add_argument("--platform", default="qq")
     p.add_argument("--designated", type=int, default=0)
-    p.add_argument("--internal", type=int, default=0)  # 机器人主动(怼人生图等): internal 放行, 不被普通人限额/冷却拦(见 gate); who=off 仍拦
+    p.add_argument("--internal", type=int, default=0)  # 锐喵主动(怼人生图等), 同唱歌internal不被普通人限额拦
     p.add_argument("--from-owner", type=int, default=0)
     a = p.parse_args()
     try:
