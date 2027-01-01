@@ -3509,8 +3509,36 @@ def main():
                            "A bit slow — sent when ready"),
                 },
             }
+            _menu_text = _gen_texts[cmd].get(_gen_lang, _gen_texts[cmd]["zh"])
+            if cmd == "生图":
+                # 生图来源当前档(群里只显示当前, 切换说法只指定的人私聊露)
+                _gs_cfg = {}
+                for _gs_p in (os.environ.get("GEN_SETTINGS_PATH"),
+                              os.path.join(BASE, "data", "generation_settings.json"),
+                              os.path.join(os.path.dirname(BASE), "data",
+                                           "generation_settings.json")):
+                    try:
+                        if _gs_p and os.path.isfile(_gs_p):
+                            _gs_cfg = json.load(open(_gs_p, encoding="utf-8"))
+                            break
+                    except Exception:
+                        pass
+                _prov = _gs_cfg.get("image_provider") or "builtin"
+                _prov_names = {"zh": {"builtin": "内置", "local": "本地", "auto": "自动"},
+                               "zh-tw": {"builtin": "內置", "local": "本地", "auto": "自動"},
+                               "ja": {"builtin": "内蔵", "local": "ローカル", "auto": "自動"},
+                               "en": {"builtin": "built-in", "local": "local", "auto": "auto"}}
+                _pn = _prov_names.get(_gen_lang, _prov_names["zh"]).get(_prov, _prov)
+                _src_label = {"zh": "生图来源", "zh-tw": "生圖來源",
+                              "ja": "画像生成ソース", "en": "Image source"}.get(_gen_lang, "生图来源")
+                _menu_text += f"\n{_src_label}：{_pn}"
+                if ctx.get("group_kind") == "c2c" and (ctx.get("is_owner") or ctx.get("rule_break")):
+                    _menu_text += {"zh": "（私聊 /生成设置 里说「生图切本地/内置/自动」可改）",
+                                   "zh-tw": "（私聊 /生成設定 裡說「生圖切本地/內置/自動」可改）",
+                                   "ja": "（DMの /生成設定 で切替可）",
+                                   "en": " (switch in DM via /generation-settings)"}.get(_gen_lang, "")
             emit(page_image_result(ctx, {"ok": True,
-                  "text": _gen_texts[cmd].get(_gen_lang, _gen_texts[cmd]["zh"]),
+                  "text": _menu_text,
                   "prompt_cmd": cmd}))
         emit({"ok": True, "needs_ai": True,
               "text": "好，正在生成，慢一点，好了另发。",

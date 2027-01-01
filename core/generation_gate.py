@@ -56,10 +56,12 @@ DEFAULTS = {
     "image": {"who": "all", "cooldown_min": 0,
               "daily_limit": 0, "daily_scope": "user"},
 }
-IMAGE_PROVIDERS = {"builtin": "内置", "local": "本地 anima-cpu", "auto": "自动"}
+IMAGE_PROVIDERS = {"builtin": "内置", "local": "本地", "auto": "自动"}
 ANIMA_HOME = os.environ.get("ANIMA_HOME") or os.path.join(
     os.path.expanduser("~"), "workspace", "anima")
-ANIMA_FILES = ["bin-lowmem/sd-cli", "anima-q4.gguf", "qwen3-q4.gguf",
+# 本地默认模型 v1.2 Q6_K(8步); 旧 v1.1 Q4 只作文档备选, 本地不保留
+ANIMA_MODELS = ["anima-turbo-v1.2-Q6_K.gguf"]
+ANIMA_FILES = ["bin-lowmem/sd-cli", "qwen3-q4.gguf",
                "vae.safetensors", "taew.safetensors"]
 
 
@@ -167,8 +169,9 @@ def render(cfg=None):
         _line("sing_local", cfg["sing_local"]),
         _line("sing_suno", cfg["sing_suno"]),
         _line("video", cfg["video"]),
-        _line("image", cfg["image"]) + f" · provider {IMAGE_PROVIDERS[cfg['image_provider']]}",
-        "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图切内置」「生图切自动」",
+        _line("image", cfg["image"]),
+        f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}（内置/本地/自动，默认内置）",
+        "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图来源改自动」「生图切内置」",
         "只说「唱歌」默认改本地唱歌档；Suno档要带 Suno 说。",
     ])
 
@@ -195,7 +198,7 @@ def parse_change(text):
     if not t:
         return None, "没听清改哪样，本地唱歌、Suno唱歌、生视频还是生图？比如「生视频冷却改 10 分钟」。"
     if t == "image":
-        m = re.search(r"(?:切|换|改|用|走)\s*(?:到|成)?\s*(本地|内置|自动)", text)
+        m = re.search(r"(?:来源|provider)?\s*(?:切|换|改|用|走)\s*(?:到|成)?\s*(本地|内置|自动)", text, re.I)
         if m and not re.search(r"冷却|每天|指定|所有人|关", text):
             prov = {"本地": "local", "内置": "builtin", "自动": "auto"}[m.group(1)]
             return {"image_provider": prov}, None
@@ -251,7 +254,7 @@ def apply_change(text):
     save_cfg(cfg)
     desc = []
     for t in changes:
-        desc.append(f"生图 provider {IMAGE_PROVIDERS[cfg['image_provider']]}"
+        desc.append(f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}"
                     if t == "image_provider" else _line(t, cfg[t]))
     lines = ["好，" + "；".join(desc) + "。"]
     others = [TYPES[t] for t in TYPES if t not in changes and not (t=="image" and "image_provider" in changes)]
@@ -360,14 +363,20 @@ def finish(t):
 def provider_info():
     missing = [f for f in ANIMA_FILES
                if not os.path.isfile(os.path.join(ANIMA_HOME, f))]
+    model = next((m for m in ANIMA_MODELS
+                  if os.path.isfile(os.path.join(ANIMA_HOME, m))), None)
+    if not model:
+        missing.append("模型(" + "/".join(ANIMA_MODELS) + ")")
     snapref = os.path.isfile(os.path.join(ANIMA_HOME, "snapref_v3.safetensors"))
     cfg = load_cfg()
     return {"ok": True, "provider": cfg["image_provider"],
             "provider_name": IMAGE_PROVIDERS[cfg["image_provider"]],
             "anima_home": ANIMA_HOME, "anima_installed": not missing,
-            "anima_missing": missing, "snapref_installed": snapref,
-            "text": f"生图 provider：{IMAGE_PROVIDERS[cfg['image_provider']]}"
-                    + ("，本地 anima 已装好" if not missing else
+            "anima_missing": missing, "anima_model": model,
+            "anima_steps": 8 if model and "v1.2" in model else 4,
+            "snapref_installed": snapref,
+            "text": f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}"
+                    + (f"，本地 anima 已装好（{model}）" if not missing else
                        f"，本地 anima 还没装好（缺 {', '.join(missing)}）")}
 
 
