@@ -12,10 +12,11 @@
   {enabled: false, peers: ["peer1","peer2"], priority: "",
    capacity: {image:1,video:1,sing:1}}
   peers 可增删任意多个(名字自定); 空列表或只有主号就是本机跑。
-  priority 留空=默认(内置优先其他号/本地优先主号); "peers"=备用号
-  优先(peers 按顺序都算备用号, 满了顺延主号); "main"=主号优先。
-  主人私聊 /生成设置 说「优先备用号/优先主号/调度关」
-  即改这里的配置文件, 不临时定义、不写死派哪边。
+  priority 留空=默认(内置优先其他号/本地优先主号); 填有序列表如
+  ["backup","third"] / ["main","backup"], 顺序即优先级, 没列的号
+  只在列的都忙/不通/失败时补上兜底, 不参与正常优先级。
+  主人私聊 /生成设置 说「优先备用号/优先2号3号/优先主号2号/调度关」
+  (备用号统称 peers 按顺序)即改这里的配置文件, 不临时定义。
 状态 data/generation_dispatch_state.json: 在跑任务 {id,type,account,at,title}
 超时(默认30分)未 finish 视为死掉自动释放。
 
@@ -26,7 +27,7 @@ CLI:
   set --enabled 1|0 [--priority main|<peer>|]   开关/优先号(主人私聊路径调用)
   selftest                                      隔离自测
 """
-import argparse, fcntl, json, os, sys, time, uuid
+import argparse, fcntl, json, os, re, sys, time, uuid
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("QQ_DATA_DIR") or os.path.join(BASE, "data")
@@ -37,7 +38,7 @@ STATE_PATH = os.environ.get("GEN_DISPATCH_STATE") or os.path.join(
 TYPES = ("image", "video", "sing")
 
 STALE_SECS = 1800
-DEFAULT_CFG = {"enabled": False, "peers": [], "priority": "",
+DEFAULT_CFG = {"enabled": False, "peers": [], "priority": [],
                "capacity": {"image": 1, "video": 1, "sing": 1}}
 
 
@@ -68,8 +69,13 @@ def load_cfg():
         peers = [str(p)[:32] for p in (raw.get("peers") or [])
                  if str(p).strip() and str(p) != "main"]
         cfg["peers"] = list(dict.fromkeys(peers))
-        pr = str(raw.get("priority") or "")[:32]
-        cfg["priority"] = pr if pr in ("main", "peers") else ("peers" if pr in cfg["peers"] else "")  # 旧单号优先迁备用号统称
+        pr = raw.get("priority")
+        if pr == "peers":
+            pr = list(cfg["peers"])
+        elif isinstance(pr, str):
+            pr = [pr] if pr else []
+        cfg["priority"] = list(dict.fromkeys(
+            x for x in (pr or []) if x == "main" or x in cfg["peers"]))
         if isinstance(raw.get("capacity"), dict):
             for t in TYPES:
                 v = raw["capacity"].get(t)
@@ -108,8 +114,9 @@ def decide(t, title="", kind="local"):
         if not cfg["enabled"]:
             account = "main"
         elif cfg["priority"]:
-            order = (cfg["peers"] + ["main"] if cfg["priority"] == "peers"
-                     else ["main"] + cfg["peers"])
+            # 列的按顺序优先; 没列的只在列的都忙时兜底补上
+            order = cfg["priority"] + [a for a in ["main"] + cfg["peers"]
+                                       if a not in cfg["priority"]]
             account = next((a for a in order if counts[a] < cap), "main")
         elif kind == "builtin" and idle:
             account = min(idle, key=lambda p: counts[p])
@@ -131,9 +138,12 @@ def finish(task_id, ok=True):
         hit = [r for r in st["running"] if r.get("id") == task_id]
         st["running"] = [r for r in st["running"] if r.get("id") != task_id]
         account = hit[0]["account"] if hit else None
+        cfg = load_cfg()
+        unlisted = [a for a in ["main"] + cfg["peers"]
+                    if a not in cfg["priority"] and a != account]
         return {"ok": True, "found": bool(hit), "account": account,
-                "fallback": "main" if (not ok and account not in (None, "main"))
-                else None}
+                "fallback": (unlisted[0] if unlisted else "main")
+                if (not ok and account is not None) else None}
     return _with_state(fin)
 
 
@@ -153,31 +163,51 @@ def set_enabled(enabled):
                     "多账号并行生成调度已关：生成全在主号单机跑。"}
 
 
-PEER_ALIASES = {"主号": "main", "本机": "main", "备用号": "peers"}
-PEER_LABELS = {"main": "主号", "peers": "备用号"}
+PEER_ALIASES = {"主号": "main", "本机": "main", "2号": "backup",
+                "二号": "backup", "3号": "third", "三号": "third"}
+PEER_LABELS = {"main": "主号", "backup": "2号", "third": "3号"}
 
 
 def peer_label(name):
     return PEER_LABELS.get(name, name)
 
 
-def set_priority(name):
-    """优先写配置文件; name 只认主号/备用号(备用号=peers 统称)。"""
+def set_priority(names):
+    """优先有序列表写配置文件; names 可为说法串或列表。
+
+    说法: 主号/2号/3号/备用号(统称 peers 按顺序)/peer 名, 可连列
+    如「2号3号」「主号2号」, 顺序即优先级; 没列的只兜底。
+    """
     cfg = load_cfg()
-    target = PEER_ALIASES.get(str(name).strip(), str(name).strip())
-    if target == "peers" and not cfg["peers"]:
-        return {"ok": False,
-                "text": "配置里还没配备用号（peers 为空），先在配置文件 peers 里加上再切。"}
-    if target not in ("main", "peers"):
-        return {"ok": False,
-                "text": "调度优先只分主号/备用号，说「优先备用号」或「优先主号」。"}
-    cfg["priority"] = target
+    if isinstance(names, str):
+        toks = re.findall(r"备用号|主号|本机|2号|二号|3号|三号|[A-Za-z0-9_-]+",
+                          names)
+    else:
+        toks = [str(x) for x in names]
+    order = []
+    for t in toks:
+        if t == "备用号":
+            if not cfg["peers"]:
+                return {"ok": False, "text": "配置里还没配备用号（peers 为空），"
+                        "先在配置文件 peers 里加上再切。"}
+            order += cfg["peers"]
+            continue
+        target = PEER_ALIASES.get(t, t)
+        if target != "main" and target not in cfg["peers"]:
+            return {"ok": False,
+                    "text": f"配置里没有「{t}」这个号，先在配置文件 peers 里加上再切。"}
+        order.append(target)
+    order = list(dict.fromkeys(order))
+    if not order:
+        return {"ok": False, "text": "没听清优先谁，可以说「优先备用号」"
+                "「优先2号3号」「优先主号2号」。"}
+    cfg["priority"] = order
     cfg["enabled"] = True
     _save(CFG_PATH, cfg)
-    return {"ok": True, "enabled": True, "priority": target,
-            "text": f"调度优先{peer_label(target)}：生成先派它"
-                    + ("（备用号按顺序）" if target == "peers" else "")
-                    + "，忙满再顺延，失败回退主号。（已写配置文件）"}
+    label = "".join(peer_label(a) for a in order)
+    return {"ok": True, "enabled": True, "priority": order,
+            "text": f"调度优先{label}：按这个顺序派，没列的号只在列的都忙/"
+                    "不通/失败时补上兜底。（已写配置文件）"}
 
 
 def selftest():
@@ -206,14 +236,20 @@ def selftest():
         # 优先号切换: 别名解析 + 写配置 + 两种 kind 都先派优先号
         _save(STATE_PATH, {"running": []})  # 清在跑, 优先号断言不受占用干扰
         cfg = load_cfg(); cfg["peers"] = ["backup", "third"]; _save(CFG_PATH, cfg)
-        assert set_priority("备用号")["priority"] == "peers"
-        assert load_cfg()["priority"] == "peers" and load_cfg()["enabled"]
+        assert set_priority("备用号")["priority"] == ["backup", "third"]
+        assert load_cfg()["enabled"]
         assert decide("image")["account"] == "backup"  # local 也先派备用号
         assert decide("image")["account"] == "third"   # 备用号按顺序顺延
-        assert set_priority("主号")["priority"] == "main"
+        assert decide("image")["account"] == "main"    # 列的都忙, 没列的兜底
         _save(STATE_PATH, {"running": []})
+        assert set_priority("3号")["priority"] == ["third"]
+        assert decide("image")["account"] == "third"   # 单列也行
+        _save(STATE_PATH, {"running": []})
+        assert set_priority("主号2号")["priority"] == ["main", "backup"]
         assert decide("image", kind="builtin")["account"] == "main"
-        assert not set_priority("3号")["ok"]  # 不单独优先某个备用号
+        assert decide("image", kind="builtin")["account"] == "backup"
+        assert decide("image", kind="builtin")["account"] == "third"  # 没列兜底
+        assert not set_priority("9号")["ok"]  # 没配的号不乱切
         set_enabled(False)
         assert decide("video")["account"] == "main"
     print("generation_dispatch selftest ok")
