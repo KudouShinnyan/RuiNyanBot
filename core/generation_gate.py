@@ -156,12 +156,17 @@ def _line(t, c):
     return f"{TYPES[t]}：{' · '.join(parts)}"
 
 
-def _dispatch_enabled():
+def _dispatch_line():
     try:
-        import generation_dispatch
-        return generation_dispatch.load_cfg()["enabled"]
+        import generation_dispatch as gd
+        cfg = gd.load_cfg()
+        if not cfg["enabled"]:
+            return "调度：关（生成全在主号）"
+        pr = cfg.get("priority") or ""
+        who = f"优先{gd.peer_label(pr)}" if pr else "默认顺序"
+        return f"调度：开 · {who}"
     except Exception:
-        return False
+        return "调度：关（生成全在主号）"
 
 
 def render(cfg=None):
@@ -174,6 +179,7 @@ def render(cfg=None):
         _line("image", cfg["image"]),
         f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}（内置/本地/自动，默认内置）",
         f"生视频来源：{IMAGE_PROVIDERS[cfg['video_provider']]}（内置/本地/自动，默认内置；本地 Wan 备用，缺模型先跑 tools/download_models.py download wan2.1-t2v-1.3b-q4）",
+        _dispatch_line() + "（改法：「优先备用号」「优先主号」「优先3号」「调度关」「调度开」）",
         "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图来源改自动」「生图切内置」「生视频切本地」",
         "只说「唱歌」默认改本地唱歌档；Suno档要带 Suno 说。",
     ])
@@ -251,7 +257,13 @@ def apply_change(text):
         lines.append("改法：「本地唱歌冷却改 10 分钟」「Suno唱歌改成只给指定的人」；"
                      "只说「唱歌」默认改本地档。")
         return {"ok": True, "text": "\n".join(lines), "settings": cfg}
-    m = re.search(r"三边并行|多账号并行|并行生成|生成调度", text or "")
+    # 调度切换(主人私聊/主聊说一声同理): 写 generation_dispatch 配置文件
+    m = re.search(r"优先\s*(备用号|主号|本机|2号|二号|3号|三号|[A-Za-z0-9_-]+)", text or "")
+    if m:
+        import generation_dispatch
+        out = generation_dispatch.set_priority(m.group(1))
+        return {"ok": out["ok"], "text": out["text"] + "\n" + render()}
+    m = re.search(r"三边并行|多账号并行|并行生成|生成调度|调度", text or "")
     if m and re.search(r"开|关", text):
         import generation_dispatch
         out = generation_dispatch.set_enabled("关" not in text)
