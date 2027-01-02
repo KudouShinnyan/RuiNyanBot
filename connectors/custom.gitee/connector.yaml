@@ -1,0 +1,6 @@
+id: "custom.gitee"
+title: "Gitee"
+description: "Use Gitee through its Open API v5 with a personal access token: repositories and directory pushes."
+include_in_prompt: true
+require_auth: true
+aliases: ["gitee", "Gitee 自定义连接器"]

@@ -1,0 +1,6 @@
+id: "custom.github"
+title: "GitHub"
+description: "Use GitHub through its REST API with a fine-grained PAT: repositories, pushes, pull requests, issues, Actions and releases."
+include_in_prompt: true
+require_auth: true
+aliases: ["github", "GitHub 自定义连接器"]

@@ -245,6 +245,13 @@ config（0600）不入仓；没内置机器，家里电脑/NAS 也能跑。
 > 只列不删、私有仓有对应口径）；本地生图 anima-cpu 的 provider 切换、
 > 安装避坑与许可证见 [`core/anima-image.md`](core/anima-image.md)。
 
+### 自定义连接器（抄作业先装这个）
+
+[`connectors/`](connectors/README.md) 里有独立于插件的自定义连接器
+（GitHub、Gitee）：拉仓后先装连接器、主人走安全入口填自己的令牌、
+只读验证通过，再抄插件完善，推仓不用每次弹批准。
+顺序与令牌权限清单见 [`connectors/README.md`](connectors/README.md)。
+
 ### 凭证边界（四条路线通用）
 
 智能体/维护者**不向主人索要 cookie/key**，主人也不要把凭证经
