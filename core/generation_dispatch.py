@@ -12,9 +12,9 @@
   {enabled: false, peers: ["peer1","peer2"], priority: "",
    capacity: {image:1,video:1,sing:1}}
   peers 可增删任意多个(名字自定); 空列表或只有主号就是本机跑。
-  priority 留空=默认(内置优先其他号/本地优先主号); 填 "main" 或
-  某个 peer 名=该号优先(两种 kind 都先派它, 满了再顺延)。
-  主人私聊 /生成设置 说「优先备用号/优先主号/优先3号/调度关」
+  priority 留空=默认(内置优先其他号/本地优先主号); "peers"=备用号
+  优先(peers 按顺序都算备用号, 满了顺延主号); "main"=主号优先。
+  主人私聊 /生成设置 说「优先备用号/优先主号/调度关」
   即改这里的配置文件, 不临时定义、不写死派哪边。
 状态 data/generation_dispatch_state.json: 在跑任务 {id,type,account,at,title}
 超时(默认30分)未 finish 视为死掉自动释放。
@@ -69,7 +69,7 @@ def load_cfg():
                  if str(p).strip() and str(p) != "main"]
         cfg["peers"] = list(dict.fromkeys(peers))
         pr = str(raw.get("priority") or "")[:32]
-        cfg["priority"] = pr if pr == "main" or pr in cfg["peers"] else ""
+        cfg["priority"] = pr if pr in ("main", "peers") else ("peers" if pr in cfg["peers"] else "")  # 旧单号优先迁备用号统称
         if isinstance(raw.get("capacity"), dict):
             for t in TYPES:
                 v = raw["capacity"].get(t)
@@ -108,8 +108,8 @@ def decide(t, title="", kind="local"):
         if not cfg["enabled"]:
             account = "main"
         elif cfg["priority"]:
-            order = [cfg["priority"]] + [a for a in ["main"] + cfg["peers"]
-                                         if a != cfg["priority"]]
+            order = (cfg["peers"] + ["main"] if cfg["priority"] == "peers"
+                     else ["main"] + cfg["peers"])
             account = next((a for a in order if counts[a] < cap), "main")
         elif kind == "builtin" and idle:
             account = min(idle, key=lambda p: counts[p])
@@ -153,10 +153,8 @@ def set_enabled(enabled):
                     "多账号并行生成调度已关：生成全在主号单机跑。"}
 
 
-PEER_ALIASES = {"主号": "main", "本机": "main", "备用号": "backup",
-                "2号": "backup", "二号": "backup", "3号": "third",
-                "三号": "third"}
-PEER_LABELS = {"main": "主号", "backup": "备用号", "third": "3号"}
+PEER_ALIASES = {"主号": "main", "本机": "main", "备用号": "peers"}
+PEER_LABELS = {"main": "主号", "peers": "备用号"}
 
 
 def peer_label(name):
@@ -164,20 +162,22 @@ def peer_label(name):
 
 
 def set_priority(name):
-    """优先号写配置文件; name 可为 main/peer 名/别名(备用号/3号等)。"""
+    """优先写配置文件; name 只认主号/备用号(备用号=peers 统称)。"""
     cfg = load_cfg()
     target = PEER_ALIASES.get(str(name).strip(), str(name).strip())
-    if target != "main" and target not in cfg["peers"]:
-        have = "、".join(peer_label(p) for p in cfg["peers"]) or "（还没配其他号）"
+    if target == "peers" and not cfg["peers"]:
         return {"ok": False,
-                "text": f"配置里没有「{name}」这个号，现在配的是：主号、{have}。"
-                        "先在配置文件 peers 里加上再切。"}
+                "text": "配置里还没配备用号（peers 为空），先在配置文件 peers 里加上再切。"}
+    if target not in ("main", "peers"):
+        return {"ok": False,
+                "text": "调度优先只分主号/备用号，说「优先备用号」或「优先主号」。"}
     cfg["priority"] = target
     cfg["enabled"] = True
     _save(CFG_PATH, cfg)
     return {"ok": True, "enabled": True, "priority": target,
-            "text": f"调度优先{peer_label(target)}：生成先派它，忙满再顺延其他号，"
-                    "失败回退主号。（已写配置文件）"}
+            "text": f"调度优先{peer_label(target)}：生成先派它"
+                    + ("（备用号按顺序）" if target == "peers" else "")
+                    + "，忙满再顺延，失败回退主号。（已写配置文件）"}
 
 
 def selftest():
@@ -206,14 +206,14 @@ def selftest():
         # 优先号切换: 别名解析 + 写配置 + 两种 kind 都先派优先号
         _save(STATE_PATH, {"running": []})  # 清在跑, 优先号断言不受占用干扰
         cfg = load_cfg(); cfg["peers"] = ["backup", "third"]; _save(CFG_PATH, cfg)
-        assert set_priority("备用号")["priority"] == "backup"
-        assert load_cfg()["priority"] == "backup" and load_cfg()["enabled"]
+        assert set_priority("备用号")["priority"] == "peers"
+        assert load_cfg()["priority"] == "peers" and load_cfg()["enabled"]
         assert decide("image")["account"] == "backup"  # local 也先派备用号
+        assert decide("image")["account"] == "third"   # 备用号按顺序顺延
         assert set_priority("主号")["priority"] == "main"
+        _save(STATE_PATH, {"running": []})
         assert decide("image", kind="builtin")["account"] == "main"
-        assert set_priority("3号")["priority"] == "third"
-        assert decide("sing", kind="builtin")["account"] == "third"
-        assert not set_priority("9号")["ok"]  # 没配的号不乱切
+        assert not set_priority("3号")["ok"]  # 不单独优先某个备用号
         set_enabled(False)
         assert decide("video")["account"] == "main"
     print("generation_dispatch selftest ok")

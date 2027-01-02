@@ -179,7 +179,7 @@ def render(cfg=None):
         _line("image", cfg["image"]),
         f"生图来源：{IMAGE_PROVIDERS[cfg['image_provider']]}（内置/本地/自动，默认内置）",
         f"生视频来源：{IMAGE_PROVIDERS[cfg['video_provider']]}（内置/本地/自动，默认内置；本地 Wan 备用，缺模型先跑 tools/download_models.py download wan2.1-t2v-1.3b-q4）",
-        _dispatch_line() + "（改法：「优先备用号」「优先主号」「优先3号」「调度关」「调度开」）",
+        _dispatch_line() + "（改法：「优先备用号」「优先主号」「调度关」「调度开」）",
         "改法示例：「本地唱歌冷却改 10 分钟」「Suno唱歌放开给所有人，每人每天 1 首」「生视频冷却改 10 分钟」「生图切本地」「生图来源改自动」「生图切内置」「生视频切本地」",
         "只说「唱歌」默认改本地唱歌档；Suno档要带 Suno 说。",
     ])
@@ -258,7 +258,7 @@ def apply_change(text):
                      "只说「唱歌」默认改本地档。")
         return {"ok": True, "text": "\n".join(lines), "settings": cfg}
     # 调度切换(主人私聊/主聊说一声同理): 写 generation_dispatch 配置文件
-    m = re.search(r"优先\s*(备用号|主号|本机|2号|二号|3号|三号|[A-Za-z0-9_-]+)", text or "")
+    m = re.search(r"优先\s*(备用号|主号|本机)", text or "")
     if m:
         import generation_dispatch
         out = generation_dispatch.set_priority(m.group(1))
