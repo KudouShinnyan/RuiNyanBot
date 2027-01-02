@@ -457,7 +457,17 @@ def board_complete(task_id, file_id, file_name=""):
 
 
 def enqueue(t, kind, title, prompt, reply_to, platform="qq", caption="", refs=None):
-    dec = gd.decide(t, title, kind)
+    unavailable = set()
+    mc = mqtt_config()
+    if mc.get("relay") == "mqtt" and mc["enabled"]:
+        # 心跳超5分钟视为不通, 跳过不派(看门狗拉起后自动恢复)
+        try:
+            peers = mqtt_peers_online(timeout=3).get("peers") or {}
+            unavailable = {p for p in gd.load_cfg()["peers"]
+                           if time.time() - float((peers.get(p) or {}).get("at") or 0) > 300}
+        except Exception:
+            unavailable = set(gd.load_cfg()["peers"])
+    dec = gd.decide(t, title, kind, unavailable=unavailable)
     if dec["account"] == "main":
         return {"ok": True, "queued": False, "account": "main",
                 "task_id": dec["task_id"], "enabled": dec["enabled"]}
@@ -511,7 +521,7 @@ def complete(task_id, result_file=""):
 def fail(task_id, reason=""):
     task = _move(task_id, "failed", {"fail_reason": reason[:500]})
     fin = gd.finish(task_id, ok=False)
-    return {"ok": bool(task), "task": task, "fallback": "main", "finish": fin}
+    return {"ok": bool(task), "task": task, "fallback": fin.get("fallback") or "main", "finish": fin}
 
 
 def reap(timeout=CLAIM_TIMEOUT):
@@ -718,7 +728,7 @@ def selftest():
         done = complete(c1["task"]["task_id"], "/tmp/x.png")
         assert done["ok"] and done["task"]["status"] == "done"
         failed = fail(c2["task"]["task_id"], "对方失败")
-        assert failed["fallback"] == "main" and failed["task"]["prompt"]
+        assert failed["fallback"] in ("peer1", "peer2", "main") and failed["task"]["prompt"]
         # 超时回收
         e = enqueue("image", "builtin", "三", "画三", "m4")
         assert e["queued"]

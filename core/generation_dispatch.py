@@ -101,7 +101,7 @@ def _with_state(fn):
         os.close(fd)
 
 
-def decide(t, title="", kind="local"):
+def decide(t, title="", kind="local", unavailable=()):
     cfg = load_cfg()
     cap = cfg["capacity"].get(t, 1)
 
@@ -110,14 +110,14 @@ def decide(t, title="", kind="local"):
         for r in st["running"]:
             if r.get("type") == t and r.get("account") in counts:
                 counts[r["account"]] += 1
-        idle = [p for p in cfg["peers"] if counts[p] < cap]
+        idle = [p for p in cfg["peers"] if counts[p] < cap and p not in unavailable]
         if not cfg["enabled"]:
             account = "main"
         elif cfg["priority"]:
             # 列的按顺序优先; 没列的只在列的都忙时兜底补上
             order = cfg["priority"] + [a for a in ["main"] + cfg["peers"]
                                        if a not in cfg["priority"]]
-            account = next((a for a in order if counts[a] < cap), "main")
+            account = next((a for a in order if counts[a] < cap and a not in unavailable), "main")
         elif kind == "builtin" and idle:
             account = min(idle, key=lambda p: counts[p])
         elif counts["main"] < cap:
@@ -139,10 +139,12 @@ def finish(task_id, ok=True):
         st["running"] = [r for r in st["running"] if r.get("id") != task_id]
         account = hit[0]["account"] if hit else None
         cfg = load_cfg()
-        unlisted = [a for a in ["main"] + cfg["peers"]
-                    if a not in cfg["priority"] and a != account]
+        # 失败补派: 先列内下一个, 列内都试过才没列的兜底
+        order = cfg["priority"] + [a for a in ["main"] + cfg["peers"]
+                                   if a not in cfg["priority"]]
+        nxt = order[order.index(account) + 1:] if account in order else order
         return {"ok": True, "found": bool(hit), "account": account,
-                "fallback": (unlisted[0] if unlisted else "main")
+                "fallback": (nxt[0] if nxt else "main")
                 if (not ok and account is not None) else None}
     return _with_state(fin)
 
@@ -228,7 +230,7 @@ def selftest():
         assert e["account"] == "main" and e["queued_on_main"]
         assert decide("sing")["account"] == "main"  # 按类型分开算
         f = finish(b["task_id"], ok=False)
-        assert f["fallback"] == "main"
+        assert f["fallback"] == "peer2"  # 失败先补下一个号
         assert decide("image")["account"] == "peer1"  # 释放后复用
         bi = decide("video", kind="builtin")
         assert bi["account"] in ("peer1", "peer2"), bi
@@ -250,6 +252,12 @@ def selftest():
         assert decide("image", kind="builtin")["account"] == "backup"
         assert decide("image", kind="builtin")["account"] == "third"  # 没列兜底
         assert not set_priority("9号")["ok"]  # 没配的号不乱切
+        _save(STATE_PATH, {"running": []})
+        set_priority("备用号")
+        x = decide("image"); assert x["account"] == "backup"
+        assert finish(x["task_id"], ok=False)["fallback"] == "third"  # 列内下一个补派
+        assert decide("image", unavailable={"backup"})["account"] == "third"  # 不通跳过
+        assert decide("image", unavailable={"backup", "third"})["account"] == "main"
         set_enabled(False)
         assert decide("video")["account"] == "main"
     print("generation_dispatch selftest ok")
